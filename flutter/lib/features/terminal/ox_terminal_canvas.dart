@@ -1,3 +1,6 @@
+import 'dart:async' show unawaited;
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -139,6 +142,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
       return;
     }
     if (_composingPreview == composing) return;
+    if (composing.isNotEmpty) unawaited(widget.controller.scrollToBottom());
     setState(() => _composingPreview = composing);
   }
 
@@ -279,15 +283,97 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     _cellWidth = measuredW > 1.0 ? measuredW : 8.0;
     final h = painter.height;
     _lineHeight = h > 4.0 ? h.ceilToDouble() : 18.0;
+    painter.dispose();
   }
 
   void _focusAndShowIme() {
+    if (!_isBindingCurrent) return;
     _completeEntryFocus();
+    unawaited(widget.controller.scrollToBottom());
     if (!_focusNode.hasFocus) {
       _focusNode.requestFocus();
       return;
     }
     SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+  }
+
+  Widget _buildScreen(
+    BoxConstraints constraints,
+    OxPtySessionEntry? session,
+    TextStyle monoStyle,
+    Color foreground,
+    Color cursorColor,
+  ) {
+    final cols = (constraints.maxWidth / _cellWidth).floor().clamp(1, 512);
+    final rows = (constraints.maxHeight / _lineHeight).floor().clamp(1, 300);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isBindingCurrent) {
+        unawaited(widget.controller.updateViewportGrid(rows, cols));
+      }
+    });
+
+    final frame = session?.frame;
+    final live = session?.viewingLiveFrame ?? false;
+    final cursorRow = math.max(0, frame?.cursorRow ?? 0);
+    final cursorColumn = math.max(0, frame?.cursorColumn ?? 0);
+    // 等待 PTY 重排时，旧帧的视口跟随当前光标。
+    final firstRow = live ? math.max(0, cursorRow - rows + 1) : 0;
+    final firstColumn = live ? math.max(0, cursorColumn - cols + 1) : 0;
+    final anchor = live
+        ? Offset(
+            (cursorColumn - firstColumn) * _cellWidth,
+            (cursorRow - firstRow) * _lineHeight,
+          )
+        : Offset.zero;
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: CustomPaint(
+            painter: _OxTerminalCellsPainter(
+              frame: frame,
+              live: live,
+              firstRow: firstRow,
+              firstColumn: firstColumn,
+              anchor: anchor,
+              cursorStyle: widget.controller.cursorStyle,
+              cellWidth: _cellWidth,
+              lineHeight: _lineHeight,
+              baseTextStyle: monoStyle,
+              defaultForeground: foreground,
+              cursorColor: cursorColor,
+              composingText: _composingPreview,
+              focused: _focusNode.hasFocus,
+            ),
+          ),
+        ),
+        Positioned(
+          left: anchor.dx,
+          top: anchor.dy,
+          width: constraints.maxWidth,
+          height: _lineHeight,
+          child: ExcludeSemantics(
+            // 文字保持透明，EditableText 的合成回调继续报告候选窗坐标。
+            child: ColorFiltered(
+              colorFilter: const ColorFilter.mode(
+                Colors.transparent,
+                BlendMode.srcIn,
+              ),
+              child: _TerminalEditable(
+                controller: _imeController,
+                focusNode: _focusNode,
+                style: monoStyle,
+                directIme: session?.directIme ?? false,
+                onSubmitted: (_) {
+                  _imeController.commitComposing();
+                  _handleEnter();
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -311,108 +397,57 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
         );
         _measureCellMetrics(monoStyle);
         final session = widget.controller.activeSession;
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final horizontalPad = isV4 ? 15.0 : 12.0;
-            final topPad = isV4 ? 12.0 : 10.0;
-            const bottomPad = 10.0;
-            final innerW = (constraints.maxWidth - horizontalPad * 2).clamp(
-              16.0,
-              double.infinity,
-            );
-            final innerH = (constraints.maxHeight - topPad - bottomPad).clamp(
-              16.0,
-              double.infinity,
-            );
-            final cols = (innerW / _cellWidth).floor().clamp(2, 512);
-            final rows = (innerH / _lineHeight).floor().clamp(2, 300);
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              widget.controller.updateViewportGrid(rows, cols);
-            });
-
-            return Focus(
-              focusNode: _hardwareFocus,
-              onKeyEvent: _handleHardwareKey,
-              onFocusChange: (focused) {
-                if (!focused) _focusEpoch++;
-              },
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _focusAndShowIme,
-                onVerticalDragStart: (_) => _scrollRemainder = 0,
-                onVerticalDragUpdate: (details) => _scrollPixels(details.delta.dy),
-                onVerticalDragEnd: (_) => _scrollRemainder = 0,
-                onVerticalDragCancel: () => _scrollRemainder = 0,
-                child: Container(
-                  width: double.infinity,
-                  height: double.infinity,
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalPad,
-                    topPad,
-                    horizontalPad,
-                    bottomPad,
-                  ),
-                  decoration: isV4
-                      ? BoxDecoration(color: surfaceColor)
-                      : BoxDecoration(
-                          color: surfaceColor,
-                          borderRadius: t.radius.cardBorderRadius,
-                          border: Border.all(
-                            color: _focusNode.hasFocus
-                                ? t.colors.accent
-                                : t.colors.borderStrong,
-                          ),
-                        ),
-                  child: Semantics(
-                    container: true,
-                    label: '终端屏幕',
-                    value: session?.frame?.extractPlainText().trimRight() ?? '',
-                    readOnly: true,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: CustomPaint(
-                            painter: _OxTerminalCellsPainter(
-                              frame: session?.frame,
-                              scrollOffset: session?.scrollOffset ?? 0,
-                              cursorStyle: widget.controller.cursorStyle,
-                              cellWidth: _cellWidth,
-                              lineHeight: _lineHeight,
-                              baseTextStyle: monoStyle,
-                              defaultForeground: fgColor,
-                              cursorColor: cursorColor,
-                              composingText: _composingPreview,
-                              focused: _focusNode.hasFocus,
-                            ),
-                          ),
-                        ),
-                        // 透明辅助输入节点：负责在光标位置向系统 IME 报告编辑连接，界面不可见
-                        Positioned(
-                          left:
-                              ((session?.frame?.cursorColumn ?? 0) * _cellWidth)
-                                  .clamp(0.0, innerW - 2),
-                          top: ((session?.frame?.cursorRow ?? 0) * _lineHeight)
-                              .clamp(0.0, innerH - 2),
-                          width: 2,
-                          height: _lineHeight,
-                          child: Opacity(
-                            opacity: 0.0,
-                            child: _TerminalEditable(
-                              controller: _imeController,
-                              focusNode: _focusNode,
-                              style: monoStyle,
-                              directIme: session?.directIme ?? false,
-                              onSubmitted: (_) => _handleEnter(),
-                            ),
-                          ),
-                        ),
-                      ],
+        final horizontalPad = isV4 ? 15.0 : 12.0;
+        return Focus(
+          focusNode: _hardwareFocus,
+          onKeyEvent: _handleHardwareKey,
+          onFocusChange: (focused) {
+            if (!focused) _focusEpoch++;
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _focusAndShowIme,
+            onVerticalDragStart: (_) => _scrollRemainder = 0,
+            onVerticalDragUpdate: (details) => _scrollPixels(details.delta.dy),
+            onVerticalDragEnd: (_) => _scrollRemainder = 0,
+            onVerticalDragCancel: () => _scrollRemainder = 0,
+            child: Container(
+              width: double.infinity,
+              height: double.infinity,
+              padding: EdgeInsets.fromLTRB(
+                horizontalPad,
+                isV4 ? 12 : 10,
+                horizontalPad,
+                10,
+              ),
+              decoration: isV4
+                  ? BoxDecoration(color: surfaceColor)
+                  : BoxDecoration(
+                      color: surfaceColor,
+                      borderRadius: t.radius.cardBorderRadius,
+                      border: Border.all(
+                        color: _focusNode.hasFocus
+                            ? t.colors.accent
+                            : t.colors.borderStrong,
+                      ),
                     ),
+              child: Semantics(
+                container: true,
+                label: '终端屏幕',
+                value: session?.frame?.extractPlainText().trimRight() ?? '',
+                readOnly: true,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => _buildScreen(
+                    constraints,
+                    session,
+                    monoStyle,
+                    fgColor,
+                    cursorColor,
                   ),
                 ),
               ),
-            );
-          },
+            ),
+          ),
         );
       },
     );
@@ -430,8 +465,13 @@ class _TerminalEditable extends EditableText {
   }) : super(
          cursorColor: const Color(0x00000000),
          backgroundCursorColor: const Color(0x00000000),
+         showCursor: false,
+         textScaler: TextScaler.noScaling,
+         textDirection: TextDirection.ltr,
+         rendererIgnoresPointer: true,
+         enableInteractiveSelection: false,
+         scrollPadding: EdgeInsets.zero,
          autocorrect: false,
-         // Android 的可见密码输入模式会关闭拼音候选。
          enableSuggestions:
              defaultTargetPlatform == TargetPlatform.android && !directIme,
          enableIMEPersonalizedLearning: false,
@@ -448,7 +488,6 @@ class _TerminalEditableState extends EditableTextState {
   // 输入法可以提交换行字符，也可以调用系统编辑动作。两者都要送入 PTY。
   @override
   void performAction(TextInputAction action) {
-    widget.controller.clearComposing();
     widget.onSubmitted?.call('');
   }
 }
@@ -484,6 +523,21 @@ class _TerminalImeEditingController extends TextEditingController {
     text: placeholder,
     selection: const TextSelection.collapsed(offset: 1),
   );
+
+  void commitComposing() => super.clearComposing();
+
+  @override
+  void clearComposing() {
+    // EditableText 清理失去焦点的输入连接时会调用此方法。
+    if (_disposed || !value.isComposingRangeValid || value.composing.isCollapsed) {
+      return;
+    }
+    final empty = _emptyBuffer(_placeholder);
+    _previous = empty;
+    _pendingPlaceholder = null;
+    super.value = empty;
+    onComposingChanged('');
+  }
 
   static String _committed(TextEditingValue edit) {
     if (!edit.isComposingRangeValid || edit.composing.isCollapsed) {
@@ -576,7 +630,10 @@ class _TerminalImeEditingController extends TextEditingController {
 class _OxTerminalCellsPainter extends CustomPainter {
   _OxTerminalCellsPainter({
     required this.frame,
-    required this.scrollOffset,
+    required this.live,
+    required this.firstRow,
+    required this.firstColumn,
+    required this.anchor,
     required this.cursorStyle,
     required this.cellWidth,
     required this.lineHeight,
@@ -588,7 +645,10 @@ class _OxTerminalCellsPainter extends CustomPainter {
   });
 
   final OxTerminalFrame? frame;
-  final int scrollOffset;
+  final bool live;
+  final int firstRow;
+  final int firstColumn;
+  final Offset anchor;
   final OxTerminalCursorStyle cursorStyle;
   final double cellWidth;
   final double lineHeight;
@@ -608,8 +668,16 @@ class _OxTerminalCellsPainter extends CustomPainter {
     final bgPaint = Paint();
     final linePaint = Paint();
 
-    for (var row = 0; row < visible.rows; row++) {
-      for (var col = 0; col < visible.columns; col++) {
+    final lastRow = math.min(
+      visible.rows,
+      firstRow + (size.height / lineHeight).ceil(),
+    );
+    final lastColumn = math.min(
+      visible.columns,
+      firstColumn + (size.width / cellWidth).ceil(),
+    );
+    for (var row = firstRow; row < lastRow; row++) {
+      for (var col = math.max(0, firstColumn - 1); col < lastColumn; col++) {
         final at = 8 + (row * visible.columns + col) * 10;
         if (at + 9 >= visible.cells.length) break;
         final firstCp = visible.cells[at];
@@ -617,8 +685,8 @@ class _OxTerminalCellsPainter extends CustomPainter {
         final width = visible.cells[at + 9];
         if (firstCp == -1 || width == 0) continue;
 
-        final x = col * cellWidth;
-        final y = row * lineHeight;
+        final x = (col - firstColumn) * cellWidth;
+        final y = (row - firstRow) * lineHeight;
         final cellW = (width > 0 ? width : 1) * cellWidth;
 
         var fg = Color(visible.cells[at + 6]);
@@ -666,6 +734,7 @@ class _OxTerminalCellsPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
         )..layout();
         tp.paint(canvas, Offset(x, y));
+        tp.dispose();
 
         if (underline) {
           linePaint.color = fg;
@@ -677,9 +746,9 @@ class _OxTerminalCellsPainter extends CustomPainter {
       }
     }
 
-    if (scrollOffset == 0 && visible.cursorVisible) {
-      final cx = visible.cursorColumn * cellWidth;
-      final cy = visible.cursorRow * lineHeight;
+    if (live && visible.cursorVisible) {
+      final cx = anchor.dx;
+      final cy = anchor.dy;
       if (cursorStyle == OxTerminalCursorStyle.block) {
         if (focused) {
           bgPaint
@@ -712,6 +781,7 @@ class _OxTerminalCellsPainter extends CustomPainter {
                 textDirection: TextDirection.ltr,
               )..layout();
               invPainter.paint(canvas, Offset(cx, cy));
+              invPainter.dispose();
             }
           }
         } else {
@@ -730,20 +800,31 @@ class _OxTerminalCellsPainter extends CustomPainter {
           ..color = cursorColor.withValues(alpha: focused ? 0.9 : 0.55);
         canvas.drawRect(Rect.fromLTWH(cx, cy, 2.0, lineHeight), bgPaint);
       }
+    }
 
-      if (composingText.isNotEmpty) {
-        final compPainter = TextPainter(
-          text: TextSpan(
-            text: composingText,
-            style: baseTextStyle.copyWith(
-              color: cursorColor,
-              decoration: TextDecoration.underline,
-            ),
+    if (live && focused && composingText.isNotEmpty) {
+      final compPainter = TextPainter(
+        text: TextSpan(
+          text: composingText,
+          style: baseTextStyle.copyWith(
+            color: cursorColor,
+            decoration: TextDecoration.underline,
           ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        compPainter.paint(canvas, Offset(cx, cy));
-      }
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: size.width);
+      final position = Offset(
+        math.min(anchor.dx, math.max(0, size.width - compPainter.width)),
+        anchor.dy,
+      );
+      bgPaint
+        ..style = PaintingStyle.fill
+        ..color = OxPalette.ptyCanvas;
+      canvas.drawRect(position & Size(compPainter.width, lineHeight), bgPaint);
+      compPainter.paint(canvas, position);
+      compPainter.dispose();
     }
 
     canvas.restore();
@@ -752,7 +833,10 @@ class _OxTerminalCellsPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _OxTerminalCellsPainter oldDelegate) {
     return !identical(oldDelegate.frame, frame) ||
-        oldDelegate.scrollOffset != scrollOffset ||
+        oldDelegate.live != live ||
+        oldDelegate.firstRow != firstRow ||
+        oldDelegate.firstColumn != firstColumn ||
+        oldDelegate.anchor != anchor ||
         oldDelegate.cursorStyle != cursorStyle ||
         oldDelegate.cellWidth != cellWidth ||
         oldDelegate.lineHeight != lineHeight ||

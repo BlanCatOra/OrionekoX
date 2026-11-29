@@ -16,7 +16,8 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
-import 'package:ox_glass/ox_glass.dart' show OxFrostedSheetSurface, OxGlassScope;
+import 'package:ox_glass/ox_glass.dart'
+    show OxFrostedSheetSurface, OxGlassScope;
 
 /// v4 主导航分区，对应左侧窄竖栏的五个入口。
 enum OxV4NavDestination {
@@ -51,8 +52,12 @@ class OxV4DrawerPanel extends StatefulWidget {
     this.onManageAgents,
   });
 
+  static const wideBreakpoint = 840.0;
+
   static double widthFor(double viewportWidth) =>
-      math.min(viewportWidth * 0.80, 336.0);
+      viewportWidth >= wideBreakpoint
+      ? 400.0
+      : (viewportWidth - 28.0).clamp(0.0, 365.0);
 
   final OxV4NavDestination activeDestination;
   final OxChatRuntimeController chatRuntime;
@@ -97,7 +102,10 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             c.glassTint.withValues(alpha: 0.92),
             c.surfaceElevated,
           )
-        : c.surfaceElevated;
+        : Color.alphaBlend(
+            c.railSurface.withValues(alpha: 0.26),
+            c.surfaceElevated,
+          );
     final radius = BorderRadius.horizontal(
       right: Radius.circular(t.radius.panel),
     );
@@ -141,9 +149,10 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   }) {
     final c = t.colors;
     final media = MediaQuery.of(context);
+    final wide = media.size.width >= OxV4DrawerPanel.wideBreakpoint;
     final topPad = media.padding.top + 16.0;
     final bottomPad =
-        math.max(media.padding.bottom, media.viewInsets.bottom) + 20.0;
+        math.max(media.padding.bottom, media.viewInsets.bottom) + 12.0;
 
     final railBg = glass
         ? c.railSurface.withValues(alpha: c.railSurface.a * 0.52)
@@ -151,20 +160,21 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final dividerColor = c.railDivider;
 
     return Container(
-      width: 72,
+      width: 65,
       decoration: BoxDecoration(
         color: railBg,
         border: Border(right: BorderSide(color: dividerColor)),
       ),
-      padding: EdgeInsets.fromLTRB(10, topPad, 10, bottomPad),
+      padding: EdgeInsets.fromLTRB(6, topPad, 6, bottomPad),
       child: LayoutBuilder(
         builder: (context, constraints) {
           return SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: Center(
+              child: Align(
+                alignment: wide ? Alignment.topCenter : Alignment.bottomCenter,
                 child: _RailItemsStack(
-                  availableHeight: constraints.maxHeight,
+                  availableHeight: wide ? constraints.maxHeight : 0,
                   activeDestination: widget.activeDestination,
                   dividerColor: dividerColor,
                   onTap: widget.onSelectDestination,
@@ -199,8 +209,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               icon: Icons.close_rounded,
               semanticLabel: '关闭导航',
               tooltip: '关闭导航',
-              visualSize: 40,
-              circular: true,
+              visualSize: 44,
+              tone: OxIconButtonTone.bordered,
               onPressed: widget.onClose,
             ),
           );
@@ -232,17 +242,27 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                             _buildHistory(t, newChat: compact ? newChat : null),
                       ),
                     ),
-                    Divider(height: 12, color: t.colors.borderSubtle),
+                    const SizedBox(height: 12),
                   ],
-                  Row(
-                    key: const ValueKey('drawer-search-actions'),
-                    children: [
-                      Expanded(child: search),
-                      const SizedBox(width: 6),
-                      close,
-                    ],
-                  ),
-                  if (!compact) ...[const SizedBox(height: 6), newChat],
+                  if (compact)
+                    Row(
+                      children: [
+                        Expanded(child: search),
+                        const SizedBox(width: 8),
+                        close,
+                      ],
+                    )
+                  else ...[
+                    search,
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: newChat),
+                        const SizedBox(width: 8),
+                        close,
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -334,13 +354,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final terminalFirst =
         widget.activeDestination == OxV4NavDestination.terminal;
     final gap = SliverToBoxAdapter(child: SizedBox(height: t.spacing.md));
-    final chatSection = _buildChatGroup(
-      t,
-      chats,
-      headerTitle: providers == null || q.isNotEmpty
-          ? '近期对话'
-          : '${providers.resolveAgent(activeAgentId).name} · 对话',
-    );
+    final chatSection = _buildChatGroup(t, chats);
     final terminalSection = _buildTerminalGroup(
       t,
       terminals,
@@ -369,42 +383,51 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     OxAppProviders providers,
     String activeAgentId,
   ) {
-    final agents = providers.agents;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(child: _groupHeader(t, 'Agent', '${agents.length}')),
-            if (widget.onManageAgents != null)
-              OxKeyboardAction(
-                onActivate: widget.onManageAgents,
-                child: OxIconButton(
-                  icon: Icons.add_rounded,
-                  semanticLabel: '管理或新建 Agent',
-                  color: t.colors.accentInk,
-                  circular: true,
-                  visualSize: 32,
-                  iconSize: 17,
-                  onPressed: widget.onManageAgents,
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'Agent',
+      child: Row(
+        children: [
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final agent in providers.agents)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: math.max(0.0, constraints.maxWidth - 6),
+                          ),
+                          child: _buildAgentChip(
+                            t,
+                            agent: agent,
+                            selected: agent.id == activeAgentId,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final agent in agents)
-              _buildAgentChip(
-                t,
-                agent: agent,
-                selected: agent.id == activeAgentId,
+            ),
+          ),
+          if (widget.onManageAgents != null)
+            OxKeyboardAction(
+              onActivate: widget.onManageAgents,
+              child: OxIconButton(
+                icon: Icons.add_rounded,
+                semanticLabel: '管理或新建 Agent',
+                color: t.colors.accentInk,
+                visualSize: 34,
+                iconSize: 17,
+                onPressed: widget.onManageAgents,
               ),
-          ],
-        ),
-      ],
+            ),
+        ],
+      ),
     );
   }
 
@@ -452,6 +475,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 Flexible(
                   child: Text(
                     agent.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: t.typography.label.copyWith(
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                       color: selected ? c.accentInk : c.contentPrimary,
@@ -466,15 +491,11 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     );
   }
 
-  Widget _buildChatGroup(
-    OxThemeTokens t,
-    List<OxChatSessionMeta> sessions, {
-    required String headerTitle,
-  }) {
+  Widget _buildChatGroup(OxThemeTokens t, List<OxChatSessionMeta> sessions) {
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
-          child: _groupHeader(t, headerTitle, '${sessions.length}'),
+          child: _groupHeader(t, '近期对话', '${sessions.length}'),
         ),
         if (sessions.isEmpty)
           SliverToBoxAdapter(
@@ -629,7 +650,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               key: ValueKey(entry.id),
               title: entry.alive ? entry.name : '${entry.name}（已退出）',
               meta: _prettyTtyMeta(entry),
-              icon: OxIconGlyph.navTerminal,
               selected:
                   widget.activeDestination == OxV4NavDestination.terminal &&
                   terminal.index == widget.terminalController.activeIndex,
@@ -701,7 +721,6 @@ class _DrawerSessionItem extends StatelessWidget {
     required this.showDivider,
     required this.onTap,
     this.onLongPress,
-    this.icon = OxIconGlyph.navChat,
   });
 
   final String title;
@@ -710,7 +729,6 @@ class _DrawerSessionItem extends StatelessWidget {
   final bool showDivider;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
-  final OxIconGlyph icon;
 
   @override
   Widget build(BuildContext context) {
@@ -744,35 +762,32 @@ class _DrawerSessionItem extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
-                      vertical: 9,
+                      vertical: 8,
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        OxIcon(icon, size: 21, color: ink),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title,
-                                style: t.typography.body.copyWith(
-                                  color: ink,
-                                  fontWeight: selected
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                              if (meta.isNotEmpty)
-                                Text(
-                                  meta,
-                                  style: t.typography.label.copyWith(
-                                    color: c.contentSecondary,
-                                  ),
-                                ),
-                            ],
+                        Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.body.copyWith(
+                            color: ink,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
                           ),
                         ),
+                        if (meta.isNotEmpty)
+                          Text(
+                            meta,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                (t.typography.timestamp ?? t.typography.label)
+                                    .copyWith(color: c.contentSecondary),
+                          ),
                       ],
                     ),
                   ),
@@ -801,7 +816,7 @@ class _RailItemsStack extends StatelessWidget {
   final ValueChanged<OxV4NavDestination> onTap;
 
   static const double _itemH = 54.0;
-  static const double _gap = 8.0;
+  static const double _gap = 4.0;
   static const double _minDividerH = 24.0;
 
   double get _topGroupH => (_itemH + _gap) * 2 + _itemH;

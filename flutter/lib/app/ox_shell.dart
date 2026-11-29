@@ -770,6 +770,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             _terminalController.isPlatformSupported) {
           unawaited(_terminalController.openInitialSession());
         }
+        if (widget.router.activeSubEntry?.subRoute == OxSubRouteId.terminal &&
+            !_isTerminalFromToolCard) {
+          return;
+        }
         widget.router.switchTab(OxMainTab.chat);
         widget.router.popToRootOfTab();
         widget.router.pushSubRoute(
@@ -1348,7 +1352,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               builder: (themedContext) {
                 final t = OxThemeScope.of(themedContext);
                 final media = MediaQuery.of(themedContext);
-                final isWide = media.size.width >= 840;
+                final isWide =
+                    media.size.width >= OxV4DrawerPanel.wideBreakpoint;
                 final activeSub = widget.router.activeSubEntry;
                 final isDarkTerminal =
                     activeSub?.subRoute == OxSubRouteId.terminal;
@@ -1979,15 +1984,16 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         child: FocusScope(
                           node: _drawerFocus,
                           canRequestFocus: _drawerRequestedOpen,
+                          descendantsAreFocusable: _drawerRequestedOpen,
                           includeSemantics: false,
-                        onKeyEvent: (_, event) {
-                          if (event is KeyDownEvent &&
-                              event.logicalKey == LogicalKeyboardKey.escape) {
-                            _closeDrawer();
-                            return KeyEventResult.handled;
-                          }
-                          return KeyEventResult.ignored;
-                        },
+                          onKeyEvent: (_, event) {
+                            if (event is KeyDownEvent &&
+                                event.logicalKey == LogicalKeyboardKey.escape) {
+                              _closeDrawer();
+                              return KeyEventResult.handled;
+                            }
+                            return KeyEventResult.ignored;
+                          },
                           child: panel!,
                         ),
                       ),

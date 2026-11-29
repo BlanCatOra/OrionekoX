@@ -158,6 +158,71 @@ class _CtrlCTestBridge extends _WidgetFakeTerminalBridge {
   }
 }
 
+class _ViewportTerminalBridge extends _WidgetFakeTerminalBridge {
+  int rows = 24;
+  int columns = 80;
+  bool cursorVisible = true;
+  Completer<void>? resizeReply;
+  final resizeRequests = <({int rows, int columns})>[];
+
+  @override
+  Future<void> resize(
+    String sessionId, {
+    required int rows,
+    required int columns,
+  }) async {
+    resizeRequests.add((rows: rows, columns: columns));
+    if (resizeReply case final pending?) await pending.future;
+    this.rows = rows;
+    this.columns = columns;
+  }
+
+  @override
+  Future<OxTerminalFrame?> getFrame(String sessionId, {int scroll = 0}) async {
+    frameReads.add(scroll);
+    return OxTerminalFrame(
+      rows: rows,
+      columns: columns,
+      cursorRow: rows - 1,
+      cursorColumn: columns - 1,
+      cursorVisible: cursorVisible,
+      history: historyLines,
+      scrollTotal: historyLines,
+      alternate: false,
+      cells: Int32List(8),
+    );
+  }
+}
+
+Future<OxTerminalController> _mountTerminal(
+  WidgetTester tester,
+  _WidgetFakeTerminalBridge bridge,
+) async {
+  final controller = OxTerminalController(bridge: bridge);
+  final theme = OxThemeController();
+  addTearDown(bridge.dispose);
+  addTearDown(controller.dispose);
+  addTearDown(theme.dispose);
+  await controller.createNewSession();
+  await tester.pumpWidget(
+    OxThemeHost(
+      controller: theme,
+      child: MaterialApp(
+        home: TerminalSessionPage(controller: controller, v4ShellMode: true),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return controller;
+}
+
+Finder _terminalPaint() => find.descendant(
+  of: find.byType(OxTerminalCanvas),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is CustomPaint && widget.painter != null,
+  ),
+);
+
 void main() {
   testWidgets('打开终端只接硬件按键，点画布后显示输入法', (tester) async {
     final bridge = _WidgetFakeTerminalBridge();
@@ -459,6 +524,150 @@ void main() {
       OxPtyKeyCode.enter,
     ]);
     expect(input.isVisible, true);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('进入输入时从历史回到当前帧，光标隐藏时仍预览组合', (tester) async {
+    final bridge = _ViewportTerminalBridge()
+      ..historyLines = 30
+      ..cursorVisible = false;
+    final controller = await _mountTerminal(tester, bridge);
+    await controller.scrollByLines(6);
+    await tester.pump();
+    expect(bridge.frameReads.last, 6);
+
+    final screen = find.bySemanticsLabel('终端屏幕');
+    await tester.tap(screen);
+    await tester.pumpAndSettle();
+    final input = tester.testTextInput;
+    expect(input.isVisible, isTrue);
+    expect(bridge.frameReads.last, 0);
+    final base = input.editingState!['text'] as String;
+
+    await controller.scrollByLines(4);
+    await tester.pump();
+    expect(bridge.frameReads.last, 4);
+    input.updateEditingValue(
+      TextEditingValue(
+        text: '${base}shu',
+        selection: const TextSelection.collapsed(offset: 4),
+        composing: const TextRange(start: 1, end: 4),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(bridge.frameReads.last, 0);
+    expect(bridge.writes, isEmpty);
+    final paint = _terminalPaint();
+    final frameSize = tester.getSize(paint);
+    expect(
+      tester.renderObject(paint),
+      paints..paragraph(
+        offset: predicate<Offset>(
+          (position) => position.dx < frameSize.width - 20 && position.dy > 0,
+        ),
+      ),
+    );
+
+    input.updateEditingValue(
+      TextEditingValue(
+        text: '$base书',
+        selection: const TextSelection.collapsed(offset: 2),
+      ),
+    );
+    await tester.pump();
+    expect(bridge.writes.map((call) => call['text']), ['书']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('终端输入失焦丢弃未确认组合，显式回车仍发送组合和回车', (tester) async {
+    final keys = <Map<String, Object?>>[];
+    final bridge = _CtrlCTestBridge(keys);
+    await _mountTerminal(tester, bridge);
+    final terminal = find.byType(OxTerminalCanvas);
+    await tester.tap(terminal);
+    await tester.pumpAndSettle();
+    final input = tester.testTextInput;
+    void compose(String value) {
+      final base = input.editingState!['text'] as String;
+      input.updateEditingValue(
+        TextEditingValue(
+          text: '$base$value',
+          selection: TextSelection.collapsed(offset: base.length + value.length),
+          composing: TextRange(start: base.length, end: base.length + value.length),
+        ),
+      );
+    }
+
+    compose('shu');
+    await tester.pump();
+    final context = tester.element(terminal);
+    unawaited(showDialog<void>(
+      context: context,
+      builder: (_) => const AlertDialog(content: TextField(autofocus: true)),
+    ));
+    await tester.pumpAndSettle();
+    expect(bridge.writes, isEmpty);
+    expect(keys, isEmpty);
+
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(terminal);
+    await tester.pumpAndSettle();
+    expect((input.editingState!['text'] as String).trim(), isEmpty);
+    compose('book');
+    await input.receiveAction(TextInputAction.newline);
+    await tester.pump();
+    expect(bridge.writes.map((call) => call['text']), ['book']);
+    expect(keys.map((call) => call['key']), [OxPtyKeyCode.enter]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('键盘缩放时通过同一可见位置绘制光标并报告 IME 锚点', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+    final bridge = _ViewportTerminalBridge();
+    final controller = await _mountTerminal(tester, bridge);
+    controller.setCursorStyle(OxTerminalCursorStyle.bar);
+    final frameBeforeResize = controller.activeSession!.frame;
+    await tester.tap(find.byType(OxTerminalCanvas));
+    await tester.pumpAndSettle();
+    final editable = find.bySubtype<EditableText>();
+    final paint = _terminalPaint();
+    final before = tester.getTopLeft(editable);
+    final input = tester.testTextInput;
+    expect(input.isVisible, isTrue);
+    input.log.clear();
+
+    final delayed = Completer<void>();
+    bridge.resizeReply = delayed;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    await tester.pump();
+    await tester.pump();
+    expect(bridge.resizeRequests.last.rows, lessThan(frameBeforeResize!.rows));
+    expect(controller.activeSession!.frame, same(frameBeforeResize));
+    expect(before.dy, greaterThan(tester.getBottomLeft(paint).dy));
+
+    final anchor = tester.getTopLeft(editable);
+    final lineHeight = tester.getSize(editable).height;
+    expect(anchor.dy + lineHeight, lessThanOrEqualTo(tester.getBottomLeft(paint).dy));
+    final localAnchor = anchor - tester.getTopLeft(paint);
+    expect(
+      tester.renderObject(paint),
+      paints..rect(rect: localAnchor & Size(2, lineHeight)),
+    );
+    final transform = input.log.lastWhere(
+      (call) => call.method == 'TextInput.setEditableSizeAndTransform',
+    ).arguments['transform'] as List<dynamic>;
+    expect(Offset(transform[12] as double, transform[13] as double), anchor);
+
+    delayed.complete();
+    bridge.resizeReply = null;
+    await tester.pumpAndSettle();
+    expect(controller.activeSession!.frame?.rows, bridge.resizeRequests.last.rows);
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(editable), before);
+    expect(input.isVisible, isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('终端硬件编辑键保留方向、前删与修饰键', (tester) async {

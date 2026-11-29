@@ -49,8 +49,8 @@ void main() {
       await tester.tap(find.text('OrionekoX'));
       await tester.pumpAndSettle();
       expect(find.byType(OxV4DrawerPanel), findsOneWidget);
-      expect(find.text('Agent'), findsOneWidget);
-      expect(find.text('Ox 助手 · 对话'), findsOneWidget);
+      expect(find.text('Ox 助手'), findsOneWidget);
+      expect(find.text('近期对话'), findsOneWidget);
 
       // 点击新建对话自动关闭抽屉且不强弹输入法
       await tester.tap(find.text('新建对话'));

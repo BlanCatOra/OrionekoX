@@ -43,7 +43,7 @@ class OxPtySessionEntry {
     this.frame,
     this.scrollOffset = 0,
     this.occupiedByAgentName,
-  });
+  }) : _frameScrollOffset = scrollOffset;
 
   final String id;
   String name;
@@ -55,11 +55,19 @@ class OxPtySessionEntry {
   String? errorMessage;
   OxTerminalFrame? frame;
   int scrollOffset;
+  int _frameScrollOffset;
   int lastScrollTotal = 0;
   int frameEpoch = 0;
   String? occupiedByAgentName;
   bool directIme = false;
   bool get starting => pid < 0 && exitCode == null && errorMessage == null;
+  bool get viewingLiveFrame => scrollOffset == 0 && _frameScrollOffset == 0;
+
+  void _setFrame(OxTerminalFrame frame, {required int scroll}) {
+    this.frame = frame;
+    _frameScrollOffset = scroll;
+    lastScrollTotal = frame.scrollTotal;
+  }
 }
 
 class OxTerminalController extends ChangeNotifier {
@@ -292,6 +300,7 @@ class OxTerminalController extends ChangeNotifier {
     if (event is OxTerminalFrameEvent) {
       if (_displayPaused) return;
       final incoming = event.frame;
+      if (incoming.alternate) session.scrollOffset = 0;
       if (session.scrollOffset > 0) {
         final delta = incoming.scrollTotal > session.lastScrollTotal
             ? incoming.scrollTotal - session.lastScrollTotal
@@ -307,8 +316,7 @@ class OxTerminalController extends ChangeNotifier {
         }
       }
       session.frameEpoch += 1;
-      session.frame = incoming;
-      session.lastScrollTotal = incoming.scrollTotal;
+      session._setFrame(incoming, scroll: 0);
       if (idx == _activeIndex) {
         notifyListeners();
       }
@@ -346,13 +354,15 @@ class OxTerminalController extends ChangeNotifier {
     _renewInputBinding();
     notifyListeners();
 
+    final spawnRows = _lastRows;
+    final spawnColumns = _lastColumns;
     try {
       final info = await _bridge.createSession(
         sessionId: id,
         shell: sessionShell,
         cwd: cwd,
-        rows: _lastRows,
-        columns: _lastColumns,
+        rows: spawnRows,
+        columns: spawnColumns,
         history: _historyLines,
       );
       if (_disposed || !_sessions.any((s) => s.id == id)) {
@@ -365,14 +375,23 @@ class OxTerminalController extends ChangeNotifier {
       entry.cwd = info.cwd;
       entry.alive = entry.exitCode == null;
       entry.errorMessage = null;
-      final initialFrame = await _bridge.getFrame(id);
+      if (entry.alive &&
+          identical(entry, activeSession) &&
+          (spawnRows != _lastRows || spawnColumns != _lastColumns)) {
+        await _resizeActiveFrame(entry, readFrame: false);
+      }
+      final initialFrameEpoch = ++entry.frameEpoch;
+      final initialFrame = _disposed || !_sessions.contains(entry)
+          ? null
+          : await _bridge.getFrame(id);
       if (_disposed || !_sessions.any((s) => s.id == id)) {
         if (!_disposed || _closeAfterDispose) await _bridge.closeSession(id);
         return null;
       }
-      if (initialFrame != null) {
-        entry.frame = initialFrame;
-        entry.lastScrollTotal = initialFrame.scrollTotal;
+      if (initialFrame != null &&
+          entry.frameEpoch == initialFrameEpoch &&
+          entry.scrollOffset == 0) {
+        entry._setFrame(initialFrame, scroll: 0);
       }
       notifyListeners();
       return entry;
@@ -420,15 +439,12 @@ class OxTerminalController extends ChangeNotifier {
         index == _activeIndex) {
       return;
     }
+    final session = _sessions[index];
     _activeIndex = index;
-    unawaited(_remember(_sessions[index]));
+    unawaited(_remember(session));
     _renewInputBinding();
     notifyListeners();
-    final current = activeSession;
-    if (current != null && current.alive) {
-      _bridge.resize(current.id, rows: _lastRows, columns: _lastColumns);
-    }
-    _refreshActiveFrame();
+    unawaited(_resizeActiveFrame(session));
   }
 
   Future<bool> closeSession(int index) async {
@@ -457,7 +473,7 @@ class OxTerminalController extends ChangeNotifier {
           : currentIdx.clamp(0, _sessions.length - 1);
       _renewInputBinding();
       unawaited(_remember(_sessions[_activeIndex]));
-      unawaited(_refreshActiveFrame());
+      unawaited(_resizeActiveFrame(_sessions[_activeIndex]));
     }
     notifyListeners();
     return true;
@@ -481,8 +497,38 @@ class OxTerminalController extends ChangeNotifier {
     _lastColumns = boundedCols;
     final s = activeSession;
     if (s == null || !s.alive) return;
-    await _bridge.resize(s.id, rows: boundedRows, columns: boundedCols);
-    await _refreshActiveFrame();
+    await _resizeActiveFrame(s);
+  }
+
+  Future<void> _resizeActiveFrame(
+    OxPtySessionEntry session, {
+    bool readFrame = true,
+  }) async {
+    if (!identical(session, activeSession)) return;
+    final rows = _lastRows;
+    final columns = _lastColumns;
+    if (session.alive) {
+      try {
+        await _bridge.resize(session.id, rows: rows, columns: columns);
+      } on PlatformException catch (error) {
+        if (_disposed ||
+            !session.alive ||
+            !_sessions.contains(session) ||
+            rows != _lastRows ||
+            columns != _lastColumns) {
+          return;
+        }
+        session.errorMessage = error.message ?? error.code;
+        if (identical(session, activeSession)) notifyListeners();
+        return;
+      }
+    }
+    if (readFrame &&
+        identical(session, activeSession) &&
+        rows == _lastRows &&
+        columns == _lastColumns) {
+      await _fetchSessionFrame(session);
+    }
   }
 
   Future<void> scrollByLines(int deltaLines) async {
@@ -521,7 +567,13 @@ class OxTerminalController extends ChangeNotifier {
     final targetId = s.id;
     final requestedScroll = s.scrollOffset;
     final reqEpoch = ++s.frameEpoch;
-    final latest = await _bridge.getFrame(targetId, scroll: requestedScroll);
+    final OxTerminalFrame? latest;
+    try {
+      latest = await _bridge.getFrame(targetId, scroll: requestedScroll);
+    } on PlatformException {
+      if (_disposed || !_sessions.contains(s)) return;
+      rethrow;
+    }
     if (_disposed || _displayPaused || latest == null) return;
     final idx = _sessions.indexWhere((item) => item.id == targetId);
     if (idx < 0) return;
@@ -530,8 +582,10 @@ class OxTerminalController extends ChangeNotifier {
         currentEntry.scrollOffset != requestedScroll) {
       return;
     }
-    currentEntry.frame = latest;
-    currentEntry.lastScrollTotal = latest.scrollTotal;
+    currentEntry.scrollOffset = latest.alternate
+        ? 0
+        : requestedScroll.clamp(0, latest.history);
+    currentEntry._setFrame(latest, scroll: currentEntry.scrollOffset);
     if (idx == _activeIndex) {
       notifyListeners();
     }

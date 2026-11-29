@@ -306,6 +306,52 @@ void main() {
       expect(tabCall.args['unicode'], isFalse);
     });
 
+    test('启动期间变化的终端网格应用到新 PTY', () async {
+      final bridge = _FakeTerminalBridge()..createGate = Completer<void>();
+      final ctrl = OxTerminalController(bridge: bridge);
+      addTearDown(bridge.dispose);
+      addTearDown(ctrl.dispose);
+
+      await ctrl.updateViewportGrid(34, 82);
+      final opening = ctrl.createNewSession();
+      final pendingId = ctrl.activeSession!.id;
+      await ctrl.updateViewportGrid(26, 82);
+      await ctrl.updateViewportGrid(14, 71);
+      expect(bridge.calls.map((call) => call.method), ['createSession']);
+
+      bridge.createGate!.complete();
+      expect(await opening, isNotNull);
+      final resize = bridge.calls.singleWhere((call) => call.method == 'resize');
+      expect(resize.args, {
+        'sessionId': pendingId,
+        'rows': 14,
+        'columns': 71,
+      });
+    });
+
+    test('旧会话的尺寸回执仅影响发起调整的终端', () async {
+      final bridge = _FakeTerminalBridge();
+      final ctrl = OxTerminalController(bridge: bridge);
+      addTearDown(bridge.dispose);
+      addTearDown(ctrl.dispose);
+      final first = (await ctrl.createNewSession())!;
+      final second = (await ctrl.createNewSession())!;
+      final delayed = Completer<void>();
+      bridge.resizeGate = delayed;
+      final resizing = ctrl.updateViewportGrid(12, 48);
+      expect(bridge.calls.last.args['sessionId'], second.id);
+
+      bridge.resizeGate = null;
+      ctrl.switchSession(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(bridge.calls.last.method, 'getFrame');
+      expect(bridge.calls.last.args['sessionId'], first.id);
+      final completedCalls = bridge.calls.length;
+      delayed.complete();
+      await resizing;
+      expect(bridge.calls.length, completedCalls);
+    });
+
     test('离开历史屏幕时保留连续输入顺序，锁定修饰键可立即解除', () async {
       final bridge = _FakeTerminalBridge();
       final ctrl = OxTerminalController(bridge: bridge);

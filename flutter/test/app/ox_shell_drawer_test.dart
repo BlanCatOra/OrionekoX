@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_v4_drawer.dart';
+import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/main.dart';
 
@@ -171,6 +172,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(drawer, findsNothing);
     expect(router.tab, OxMainTab.chat);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('手机导航将分区和操作放在下沿，重复进入终端保留当前页', (tester) async {
+    const viewport = Size(390, 844);
+    final router = await _mountShell(tester, viewport);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+
+    final terminal = find.descendant(of: drawer, matching: find.text('终端'));
+    final newChat = find.descendant(of: drawer, matching: find.text('新建对话'));
+    final close = find.byWidgetPredicate(
+      (widget) => widget is OxIconButton && widget.semanticLabel == '关闭导航',
+    );
+    expect(tester.getSize(drawer).width, 362);
+    expect(tester.getCenter(terminal).dy, greaterThan(viewport.height * 0.60));
+    expect(
+      tester.getCenter(newChat).dy,
+      closeTo(tester.getCenter(close).dy, 1),
+    );
+    expect(
+      tester.getBottomLeft(search).dy,
+      lessThan(tester.getTopLeft(newChat).dy),
+    );
+
+    await tester.tap(terminal);
+    await tester.pumpAndSettle();
+    final first = router.activeSubEntry;
+    expect(first?.subRoute, OxSubRouteId.terminal);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    await tester.tap(terminal);
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry, same(first));
+    expect(drawer, findsNothing);
+
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    final input = find.descendant(
+      of: search,
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
