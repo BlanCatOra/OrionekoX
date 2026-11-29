@@ -714,6 +714,7 @@ enum OxChatInputSource {
 enum _TerminalStopState {
   confirming('本机已停止接收，正在确认电脑是否收到停止请求'),
   accepted('电脑已收到停止请求'),
+  alreadyFinished('电脑上的原回复已结束'),
   unconfirmed('本机已停止接收，电脑未确认停止'),
   beforeSubmit('已停止本机发送');
 
@@ -2229,6 +2230,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       receipt.owner,
       receipt.sources,
       includeSessionSummaries: recall,
+      followLayerChanges: true,
       unavailable: (record, sourceAvailable) {
         if (OxCoreMemory.hasSource(record, sourceAvailable)) return null;
         return record.dreaming != null ? '整理来源不可用' : '来源不可用';
@@ -2296,13 +2298,16 @@ class OxChatRuntimeController extends ChangeNotifier {
     bool showPausedBody = true,
     bool includeSessionSummaries = false,
     bool requireVerifiedOrigin = false,
+    bool followLayerChanges = false,
   }) {
     final Map<(OxMemoryLayer, String), OxMemoryRecord> records;
+    final List<OxMemoryRecord> saved;
     try {
+      saved = providers.memoryStore.readCurrentRecords(owner);
       records = {
         if (includeSessionSummaries)
           for (final r in providers.memorySessionSummaries(owner)) (r.layer, r.id): r,
-        for (final r in providers.memoryStore.readCurrentRecords(owner))
+        for (final r in saved)
           if (r.agentId == owner) (r.layer, r.id): r,
       };
     } on OxMemoryStorageException {
@@ -2319,7 +2324,6 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final sourceAvailable = memorySourceCheck(owner, records.values);
     return sources.map<OxMemoryReceiptRow>((source) {
-      final record = records[(source.layer, source.id)];
       OxMemoryReceiptRow blocked(String reason) => (
         source: source,
         state: reason,
@@ -2327,16 +2331,27 @@ class OxChatRuntimeController extends ChangeNotifier {
         sent: null,
         sentUnavailable: null,
       );
+      final originalLayer = records[(source.layer, source.id)];
+      final follow =
+          followLayerChanges &&
+          source.layer.isLongTerm && source.sourceDigest != null;
+      final matched = follow ? source.locateHistorical(owner, saved) : null;
+      if (follow && matched == null && originalLayer != null) {
+        return blocked('发送时版本无法从记忆库核对。');
+      }
+      final record = matched?.record ?? originalLayer;
       if (record == null) return blocked('已删除或移出 ${source.layer.key}');
       final reason = unavailable(record, sourceAvailable);
       if (reason != null) return blocked(reason);
       if (record.recallPaused && !showPausedBody) {
         return blocked('已暂停召回');
       }
-      final version = source.versionIn(record);
+      final version = matched?.version ?? source.versionIn(record);
       final sameVersion = version?.number == record.version;
       final state = record.recallPaused
           ? '已暂停召回'
+          : source.layer != record.layer
+          ? '已移至 ${record.layer.key}'
           : sameVersion
           ? '发送时版本'
           : '已编辑';
@@ -7041,15 +7056,18 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     reply._terminalStop = switch (result) {
       OxHarnessStopResult.accepted => _TerminalStopState.accepted,
+      OxHarnessStopResult.alreadyFinished => _TerminalStopState.alreadyFinished,
       OxHarnessStopResult.notSubmitted => _TerminalStopState.beforeSubmit,
       OxHarnessStopResult.unconfirmed => _TerminalStopState.unconfirmed,
     };
-    final finished = result != OxHarnessStopResult.unconfirmed && replay != null;
-    if (finished) _discardParkedTerminalReplay(session);
+    final discard = replay != null &&
+        (result == OxHarnessStopResult.accepted ||
+            result == OxHarnessStopResult.notSubmitted);
+    if (discard) _discardParkedTerminalReplay(session);
     final saved = _persistSafely();
     _dirtyHarnessTerminal = !saved;
     _notifySafely();
-    if (finished && saved && config != null) {
+    if (discard && saved && config != null) {
       await _invalidateReplay(config, replay);
     }
   }

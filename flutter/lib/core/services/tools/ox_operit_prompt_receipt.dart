@@ -10,18 +10,28 @@ typedef OxOperitPromptHook = ({
   OxOperitPromptFamily family,
 });
 
-/// 首次请求实际使用的预处理回调和最终消息差异。
+typedef OxOperitPromptToolCatalog = ({List<String> sent, List<String> removed});
+
+/// 首次请求实际使用的预处理回调、消息变更和工具清单。
 class OxOperitPromptReceipt {
   OxOperitPromptReceipt(
     Iterable<OxOperitPromptHook> hooks,
     this.changes, {
     this.tools,
+    OxOperitPromptToolCatalog? toolCatalog,
     this.planModeFingerprint,
-  }) : hooks = List.unmodifiable(hooks);
+  }) : hooks = List.unmodifiable(hooks),
+       toolCatalog = toolCatalog == null
+           ? null
+           : (
+               sent: List.unmodifiable(toolCatalog.sent),
+               removed: List.unmodifiable(toolCatalog.removed),
+             );
 
   final List<OxOperitPromptHook> hooks;
   final OxOperitPromptChanges changes;
   final OxOperitToolPromptChanges? tools;
+  final OxOperitPromptToolCatalog? toolCatalog;
   final String? planModeFingerprint;
   static final _fingerprint = RegExp(r'^[a-f0-9]{64}$');
 
@@ -42,6 +52,8 @@ class OxOperitPromptReceipt {
     'added': changes.added,
     'reordered': changes.reordered,
     'planMode': ?planModeFingerprint,
+    if (toolCatalog case final catalog?)
+      'toolCatalog': {'sent': catalog.sent, 'removed': catalog.removed},
     if (tools case final tools?)
       'tools': {
         'kept': tools.kept,
@@ -54,14 +66,15 @@ class OxOperitPromptReceipt {
 
   static OxOperitPromptReceipt? read(Object? value) {
     if (value
-        case {
-          'hooks': List rows,
-          'kept': int kept,
-          'rewritten': int rewritten,
-          'removed': int removed,
-          'added': int added,
-          'reordered': bool reordered,
-        }
+        case final Map raw &&
+            {
+              'hooks': List rows,
+              'kept': int kept,
+              'rewritten': int rewritten,
+              'removed': int removed,
+              'added': int added,
+              'reordered': bool reordered,
+            }
         when rows.isNotEmpty &&
             kept >= 0 &&
             rewritten >= 0 &&
@@ -106,12 +119,13 @@ class OxOperitPromptReceipt {
           added: added,
           reordered: reordered,
         ),
-        planModeFingerprint: switch ((value as Map)['planMode']) {
+        toolCatalog: _readToolCatalog(raw['toolCatalog']),
+        planModeFingerprint: switch (raw['planMode']) {
           final String fingerprint when _fingerprint.hasMatch(fingerprint) =>
             fingerprint,
           _ => null,
         },
-        tools: switch (value['tools']) {
+        tools: switch (raw['tools']) {
           {
             'kept': final int kept,
             'rewritten': final int rewritten,
@@ -130,6 +144,16 @@ class OxOperitPromptReceipt {
           _ => null,
         },
       );
+    }
+    return null;
+  }
+
+  static OxOperitPromptToolCatalog? _readToolCatalog(Object? value) {
+    if (value case {'sent': List sent, 'removed': List removed}
+        when sent
+            .followedBy(removed)
+            .every((name) => name is String && name.isNotEmpty)) {
+      return (sent: sent.cast<String>(), removed: removed.cast<String>());
     }
     return null;
   }

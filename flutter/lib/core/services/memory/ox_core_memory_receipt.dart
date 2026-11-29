@@ -125,14 +125,8 @@ class OxCoreMemorySource {
   static String fingerprint(String content) =>
       sha256.convert(utf8.encode(content)).toString();
 
-  static String fingerprintSource(OxMemoryVersion version) => fingerprint(
-    jsonEncode([
-      version.sourceSession,
-      version.sourceTurnId,
-      if (version.dreaming case final provenance?) provenance.toJson(),
-      if (version.sourceMessageDigest.isNotEmpty) version.sourceMessageDigest,
-    ]),
-  );
+  static String fingerprintSource(OxMemoryVersion version) =>
+      version.sourceFingerprint;
 
   bool matches(OxMemoryRecord record) =>
       record.id == id &&
@@ -140,8 +134,11 @@ class OxCoreMemorySource {
       record.version == version &&
       fingerprint(record.content) == digest;
 
-  OxMemoryVersion? versionIn(OxMemoryRecord record) {
-    if (record.id != id || record.layer != layer) return null;
+  OxMemoryVersion? versionIn(OxMemoryRecord record) =>
+      record.layer == layer ? _bodyVersionIn(record) : null;
+
+  OxMemoryVersion? _bodyVersionIn(OxMemoryRecord record) {
+    if (record.id != id) return null;
     final candidate = record.version == version
         ? record.currentVersion
         : record.history.where((row) => row.number == version).singleOrNull;
@@ -156,6 +153,27 @@ class OxCoreMemorySource {
     return version != null && sourceDigest == fingerprintSource(version)
         ? version
         : null;
+  }
+
+  /// 手动回读回执。旧层级必须有实际迁移记录，多个匹配时须重新核对。
+  ({OxMemoryRecord record, OxMemoryVersion version})? locateHistorical(
+    String owner,
+    Iterable<OxMemoryRecord> records,
+  ) {
+    if (owner.isEmpty || sourceDigest == null) return null;
+    ({OxMemoryRecord record, OxMemoryVersion version})? match;
+    for (final record in records) {
+      if (record.agentId != owner) continue;
+      final candidate = _bodyVersionIn(record);
+      if (candidate == null ||
+          sourceDigest != candidate.sourceFingerprint ||
+          !record.heldVersion(layer, candidate)) {
+        continue;
+      }
+      if (match != null) return null;
+      match = (record: record, version: candidate);
+    }
+    return match;
   }
 
   String? sentText(OxMemoryVersion verified) {

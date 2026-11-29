@@ -7,11 +7,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_shell.dart';
+import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 class _HttpBinding extends AutomatedTestWidgetsFlutterBinding {
   @override
@@ -84,12 +87,16 @@ void main() {
     }
   });
 
-  testWidgets('从本轮记忆检索打开原层级的原文，返回调用和草稿', (tester) async {
+  testWidgets('从本轮记忆检索核对迁移前的原文，返回调用和草稿', (tester) async {
     tester.view.physicalSize = const Size(390, 850);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final router = OxRouter();
-    final providers = OxAppProviders()
+    final root = Directory.systemTemp.createTempSync('ox-tool-memory-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final persistence = OxPersistenceService(filePath: '${root.path}/state.json');
+    final providers = OxAppProviders(persistence: persistence)
+      ..restoreFromDisk()
       ..updateMotion(const OxMotionConfig(reduceMotion: true))
       ..ensureBuiltinTools();
     addTearDown(router.dispose);
@@ -112,6 +119,30 @@ void main() {
     record(owner, OxMemoryLayer.l1, first);
     record(owner, OxMemoryLayer.l2, second);
     record('other', OxMemoryLayer.l1, other);
+    final archive = Platform.environment['OX_BGE_TEST_ZIP'];
+    final recallPath = '${File(providers.memoryStore.markdownPath!).parent.path}/recall';
+    if (archive != null) {
+      await tester.runAsync(() => OxBgePackage(recallPath).install(archivePath: archive));
+      providers.setEmbeddingModel(OxBgePackage.model);
+    }
+
+    void verifyVectorLayers(Set<String> layers) {
+      if (archive == null) return;
+      final db = sqlite3.open('$recallPath/embeddings.sqlite', mode: OpenMode.readOnly);
+      try {
+        final rows = db.select(
+          'SELECT v.layer, length(v.vec) AS bytes FROM builds b JOIN vectors v '
+          'ON v.agent=b.agent AND v.model=b.model AND v.dim=b.dim AND v.gen=b.active '
+          'WHERE b.agent=? AND v.id=?',
+          [owner, id],
+        );
+        expect(rows.map((row) => row['layer']).toSet(), layers);
+        expect(rows.map((row) => row['bytes']).toSet(), {512 * 4});
+      } finally {
+        db.close();
+      }
+    }
+
     await tester.pumpWidget(
       MaterialApp(
         home: OxShell(router: router, providers: providers),
@@ -174,6 +205,7 @@ void main() {
       }
     });
     expect(requests, hasLength(2));
+    verifyVectorLayers({'L1', 'L2'});
     final reply = runtime.messages.last;
     final trace = reply.toolChain.single;
     expect(trace.memorySources!.records.toSet(), {
@@ -243,10 +275,10 @@ void main() {
         .recordsForLink(owner, id: id, layer: 'L2')
         .single;
     const edited = '周二画册改放资料室';
-    providers.memoryStore.saveNote(
+    final revised = providers.memoryStore.saveNote(
       opened.copyWith(content: edited),
       replacing: opened,
-    );
+    ).saved;
     await tap(sources);
     expect(find.text(second), findsOneWidget);
     expect(find.text(edited), findsNothing);
@@ -257,11 +289,48 @@ void main() {
     expect(find.text(edited), findsNothing);
     expect(router.activeSubEntry?.subRoute, OxSubRouteId.chatToolLogs);
     await back();
-    providers.memoryStore.remove(owner, id, OxMemoryLayer.l2);
-    record(owner, OxMemoryLayer.l3, '周二画册已移往三楼');
+    final writer = OxMemoryStore.withStateFile(persistence.filePath, () => {});
+    addTearDown(writer.dispose);
+    final moved = writer.saveNote(
+      revised.copyWith(layer: OxMemoryLayer.l3),
+      replacing: revised,
+    ).saved;
+    expect(writer.search(owner, '周二画册').map((hit) => hit.layer).toSet(), {
+      'L1', 'L3',
+    });
+    await tester.runAsync(() async {
+      final result = await providers.toolExecutor.execute(
+        callId: 'after-move',
+        toolName: 'memory_search',
+        arguments: {'query': '周二画册'},
+        context: (agentId: owner, sessionId: runtime.activeSessionId),
+      );
+      expect(result.ok, isTrue);
+      expect(result.memorySources?.records.toSet(), {
+        (id: id, layer: 'L1'), (id: id, layer: 'L3'),
+      });
+    });
+    verifyVectorLayers({'L1', 'L3'});
+    await tap(sources);
+    expect(find.text(second), findsOneWidget);
+    await tap(find.text(second));
+    expect(find.text('调用时原文'), findsOneWidget);
+    expect(find.text(second), findsOneWidget);
+    expect(find.text(edited), findsNothing);
+    await back();
+
+    writer.upsert(opened);
+    await tap(sources);
+    expect(find.text('调用时版本无法核对'), findsOneWidget);
+    expect(find.text(second), findsNothing);
+    await back();
+    writer.remove(owner, id, opened.layer);
+
+    writer.remove(owner, id, moved.layer);
+    writer.upsert(opened.copyWith(layer: OxMemoryLayer.l3));
     await tap(sources);
     expect(find.text('这条记忆已不在原层级'), findsOneWidget);
-    expect(find.text('周二画册已移往三楼'), findsNothing);
+    expect(find.text(second), findsNothing);
     expect(find.text(first), findsOneWidget);
     const summary = '周二画册摘要已修订';
     record(owner, OxMemoryLayer.l1, summary);

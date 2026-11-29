@@ -1173,6 +1173,61 @@ void main() {
       expect(tester.takeException(), isNull);
     }, skip: !opensslAvailable());
 
+    test('电脑已结束原回复时保留提交编号，冷启后接收原结果', () async {
+      await pair();
+      final reply = await submit(headers: false);
+      final lookup = '$sessionPath/turn-requests/$requestId';
+      final post = sourceRequest!;
+      final routes = <String>[];
+      sourceRequest = (req) async {
+        if (req.uri.path != lookup) return post(req);
+        routes.add('${req.method} ${req.uri}');
+        expect(req.headers.value(HttpHeaders.authorizationHeader), 'Bearer $primaryToken');
+        if (req.method == 'DELETE') {
+          req.response.statusCode = HttpStatus.conflict;
+          req.response.write(jsonEncode({'ok': false, 'code': 'turn_already_finished'}));
+        } else {
+          expect(req.method, 'GET');
+          await streamTurn(req.response, int.parse(req.uri.queryParameters['after']!));
+        }
+        await req.response.close();
+        return true;
+      };
+      approved.complete();
+
+      chat.stopStream();
+
+      await waitFor('收到原轮次已结束回执', () => !reply.waitingForTerminalStop);
+      expect(reply.terminalStopLabel, '电脑上的原回复已结束');
+      expect(chat.parkedTerminalReplyFor(reply), isNotNull);
+      expect(alternateCalls, isEmpty);
+      expect(await chat.sendMessageWithActiveConfig('A new question'), isFalse);
+      expect(chat.currentDraft, draft);
+      await persistence.flush(throwOnError: true);
+      chat.dispose();
+      providers.dispose();
+      await open();
+
+      final restored = chat.messages.last;
+      expect(restored.id, reply.id);
+      expect(restored.terminalStopLabel, reply.terminalStopLabel);
+      await chat.resumeParkedTerminalReply(chat.parkedTerminalReplyFor(restored)!,
+        chat.terminalReconnectTarget(owner)!, call: OxHarnessCall());
+      await waitFor('已收到原提交的最终回复', () => chat.messages.last.deliveryState == 'sent');
+      expect(routes, ['DELETE $lookup', 'GET $lookup?after=0']);
+      expect(alternateCalls, isEmpty);
+      expect(submissions, [question]);
+      expect(backupSubmissions, isEmpty);
+      expect(chat.messages.last.id, reply.id);
+      expect(chat.messages.last.turnId, reply.turnId);
+      expect(chat.messages.last.text, fullText);
+      expect(chat.messages.last.toolChain.single.callId, 'read-1');
+      expect(chat.messages.last.terminalStopLabel, isNull);
+      expect(chat.hasParkedTerminalReply, isFalse);
+      expect(chat.errorForSession(owner), isNull);
+      expect(chat.currentDraft, draft);
+    }, skip: !opensslAvailable());
+
     test('地址签名或项目错配时保留原备用设置', () async {
       final target = chat.terminalReconnectTarget(owner)!;
       Future<void> save() => chat.pairTerminalReplayRoute(target,

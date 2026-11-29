@@ -331,7 +331,7 @@ extension OxDreamingStore on OxMemoryStore {
       dreaming: provenance,
     );
     final moved = opened.layer == OxMemoryLayer.l3
-        ? OxMemoryStore._fitCoreBudget(rows, index)
+        ? OxMemoryStore._fitCoreBudget(rows, index, previous: opened)
         : const <OxMemoryRecord>[];
     _setAgentRecords(
       owner,
@@ -510,7 +510,7 @@ extension OxDreamingStore on OxMemoryStore {
           ),
         );
         moved = previous.layer == OxMemoryLayer.l3
-            ? OxMemoryStore._fitCoreBudget(next, index)
+            ? OxMemoryStore._fitCoreBudget(next, index, previous: records[index])
             : const [];
         changed = next[index];
       }

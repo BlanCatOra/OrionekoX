@@ -358,20 +358,39 @@ void main() {
     await tester.ensureVisible(entry);
     await tester.tap(entry);
     await tester.pumpAndSettle();
-    expect(find.text('L3 · paper · v1 · 发送时版本'), findsOneWidget);
+    expect(find.text('L3 · 常驻核心'), findsOneWidget);
+    expect(find.text('记录 paper'), findsOneWidget);
+    expect(find.text('发送时 v1'), findsOneWidget);
+    expect(find.text('当前 v1'), findsOneWidget);
     expect(find.text(preference.content), findsOneWidget);
     cold.memoryStore.upsert(preference.copyWith(content: '纸张选择象牙色'));
     cold.notifyMemoryChanged();
     await tester.pumpAndSettle();
-    expect(find.text('L3 · paper · v1 · 已编辑 · 当前 v2'), findsOneWidget);
+    expect(find.text('已编辑'), findsOneWidget);
+    expect(find.text('当前 v2'), findsOneWidget);
     expect(find.text('纸张选择象牙色'), findsOneWidget);
     expect(find.text(preference.content), findsNothing);
+    final edited = cold.memoryStore
+        .recordsForLink(preference.agentId, id: preference.id, layer: 'L3')
+        .single;
+    cold.memoryStore.saveNote(
+      edited.copyWith(layer: OxMemoryLayer.l2),
+      replacing: edited,
+    );
+    cold.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('已移至 L2'), findsOneWidget);
+    final sentVersion = find.text('查看发送时版本');
+    await tester.ensureVisible(sentVersion);
+    await tester.tap(sentVersion);
+    await tester.pumpAndSettle();
+    expect(find.text(preference.content), findsOneWidget);
     final reviewed = cold.memoryStore.previewDeletion(l0);
     expect(reviewed.related.single.id, preference.id);
     cold.memoryStore.deleteReviewed(reviewed, includeRelated: true);
     cold.notifyMemoryChanged();
     await tester.pumpAndSettle();
-    expect(find.text('L3 · paper · v1 · 已删除或移出 L3'), findsOneWidget);
+    expect(find.text('已删除或移出 L3'), findsOneWidget);
     expect(find.text('纸张选择象牙色'), findsNothing);
     final coldRuntime = tester
         .widget<ChatWorkbenchPage>(

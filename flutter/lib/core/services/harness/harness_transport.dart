@@ -1942,15 +1942,20 @@ class OxHarnessTransport {
             identical(route, config) ? binding : route.memoryBinding, current,
           ),
         );
-        if (_retryableTurnStatus(response.statusCode)) {
+        final status = response.statusCode;
+        if (_retryableTurnStatus(status)) {
           return _StopRouteResult.unavailable;
         }
-        if (response.statusCode != HttpStatus.ok) return _StopRouteResult.rejected;
+        if (status != HttpStatus.ok && status != HttpStatus.conflict) {
+          return _StopRouteResult.rejected;
+        }
         final body = await _readAll(
           response, timeout, maxBytes: 4096, strict: true,
         );
-        return switch (jsonDecode(body)) {
-          {'ok': true} => _StopRouteResult.accepted,
+        return switch ((status, jsonDecode(body))) {
+          (HttpStatus.ok, {'ok': true}) => _StopRouteResult.accepted,
+          (HttpStatus.conflict, {'ok': false, 'code': 'turn_already_finished'}) =>
+            _StopRouteResult.alreadyFinished,
           _ => _StopRouteResult.rejected,
         };
       }
@@ -1980,9 +1985,11 @@ class OxHarnessTransport {
         return OxHarnessStopResult.unconfirmed;
       }
     }
-    return result == _StopRouteResult.accepted
-        ? OxHarnessStopResult.accepted
-        : OxHarnessStopResult.unconfirmed;
+    return switch (result) {
+      _StopRouteResult.accepted => OxHarnessStopResult.accepted,
+      _StopRouteResult.alreadyFinished => OxHarnessStopResult.alreadyFinished,
+      _ => OxHarnessStopResult.unconfirmed,
+    };
   }
 
   /// 查询上下文。
@@ -2603,7 +2610,7 @@ class _HarnessReplayRouteUnavailable extends _HarnessReplayDisconnected {
   const _HarnessReplayRouteUnavailable(super.message);
 }
 
-enum _StopRouteResult { accepted, rejected, unavailable }
+enum _StopRouteResult { accepted, alreadyFinished, rejected, unavailable }
 
 /// 单轮发送与续收的连接选择。本机游标和提交编号归属原连接。
 class _TerminalReplayRouting {

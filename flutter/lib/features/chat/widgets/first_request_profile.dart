@@ -99,10 +99,13 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
               ].join(' · '),
               style: t.typography.body,
             ),
+          if (operit.planModeFingerprint != null)
+            Text('计划提示已发送', style: t.typography.bodyMuted),
           Text(
             [
               '保留 ${operit.changes.kept}',
-              if (operit.changes.rewritten > 0) '改写 ${operit.changes.rewritten}',
+              if (operit.changes.rewritten > 0)
+                '改写 ${operit.changes.rewritten}',
               if (operit.changes.removed > 0) '移除 ${operit.changes.removed}',
               if (operit.changes.added > 0) '新增 ${operit.changes.added}',
               if (operit.changes.reordered) '顺序已调整',
@@ -120,6 +123,19 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
               ].join(' · '),
               style: t.typography.bodyMuted,
             ),
+          if (operit.toolCatalog case final catalog?) ...[
+            Text(
+              catalog.sent.isEmpty
+                  ? '无工具声明'
+                  : '已发送工具 · ${catalog.sent.join('、')}',
+              style: t.typography.body,
+            ),
+            if (catalog.removed.isNotEmpty)
+              Text(
+                '已移除工具 · ${catalog.removed.join('、')}',
+                style: t.typography.bodyMuted,
+              ),
+          ],
         ],
       ],
     );

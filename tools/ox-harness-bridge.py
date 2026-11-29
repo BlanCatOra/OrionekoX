@@ -4650,6 +4650,7 @@ class TurnReplay:
         self.link_live_view = False
         self.watchers = 0
         self.detached_at = time.monotonic()
+        self.finishing = False
         self.finished_at = None
         self.cancelled = False
         self.keep_running = keep_running
@@ -4689,13 +4690,24 @@ class TurnReplay:
             with self.changed:
                 self.watchers -= 1
 
-    def check_running(self):
+    def request_stop(self):
+        with self.changed:
+            # Once a terminal event is selected, only a prior stop can be acknowledged.
+            if self.finishing:
+                return self.cancelled
+            self.cancelled = True
+            self.changed.notify_all()
+            return True
+
+    def check_running(self, *, finishing=False):
         with self.changed:
             if self.cancelled or (
                 not self.keep_running and not self.listeners
                 and time.monotonic() - self.detached_at >= self.disconnect_grace
             ):
                 raise ClientDisconnected
+            if finishing:
+                self.finishing = True
 
     def publish(self, event):
         with self.changed:
@@ -5287,8 +5299,9 @@ class Bridge:
                 options["gui_scope"] = replay.gui_approval
             with closing(self.run_turn(sess, body, on_idle=replay.check_running, **options)) as events:
                 for event in events:
-                    replay.check_running()
-                    if event["type"] in ("done", "error"):
+                    finishing = event["type"] in ("done", "error")
+                    replay.check_running(finishing=finishing)
+                    if finishing:
                         terminal = event
                         break
                     if (sync and not text_overflow and event["type"] in ("text", "delta")
@@ -5313,12 +5326,17 @@ class Bridge:
         except Exception as exc:
             terminal["message"] = f"{type(exc).__name__}: {exc}"
         finally:
+            with replay.changed:
+                replay.finishing = True
+                stopped = replay.cancelled
+            if stopped:
+                terminal = {"type": "error", "session_id": sess.id, "message": "turn stopped"}
             if sync:
                 if terminal["type"] == "done":
                     answer = terminal.get("text") or text_buffer.decode()
                     status = "overflow" if not answer and text_overflow else "completed"
                 else:
-                    status = "stopped" if replay.cancelled else "interrupted" if interrupted else "failed"
+                    status = "stopped" if stopped else "interrupted" if interrupted else "failed"
                     answer = ""
                 try:
                     self.continuations.finish(sess.id, replay.id, status, answer)
@@ -7343,10 +7361,10 @@ class Handler(BaseHTTPRequestHandler):
             replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests")
             if replay is None:
                 self.send_json(404, {"ok": False, "error": "turn not found"})
-                return
-            with replay.changed:
-                replay.cancelled = True
-            self.send_json(200, {"ok": True})
+            elif replay.request_stop():
+                self.send_json(200, {"ok": True})
+            else:
+                self.send_json(409, {"ok": False, "code": "turn_already_finished"})
             return
         sid = self.path_id()
         if not sid:
@@ -7523,9 +7541,7 @@ class BridgeHTTPServer(ThreadingHTTPServer):
         with bridge.replay_lock:
             replays = tuple(bridge.replays.values())
         for replay in replays:
-            with replay.changed:
-                replay.cancelled = True
-                replay.changed.notify_all()
+            replay.request_stop()
         with bridge.permission_lock:
             for decision in bridge.pending_permissions.values():
                 decision["event"].set()

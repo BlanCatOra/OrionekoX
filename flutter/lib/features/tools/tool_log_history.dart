@@ -213,27 +213,38 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
           _ownsSources(traces[at]);
     }
 
-    bool refresh() {
+    List<OxMemoryRecord>? readRecords() {
       try {
-        providers.memoryStore.readCurrentRecords(sources.agent);
-        return true;
+        return providers.memoryStore.readCurrentRecords(sources.agent);
       } on OxMemoryStorageException {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法读取记忆库')));
-        return false;
+        return null;
       }
     }
 
-    if (!refresh()) return;
-    OxMemoryRecord? locate(OxMemoryToolRef ref) => providers.memoryStore
-        .recordsForLink(sources.agent, id: ref.id, layer: ref.layer)
-        .singleOrNull ?? (ref.layer == 'L1'
-            ? providers.memorySessionSummary(sources.agent, ref.id)
-            : null);
-    Widget sourceTile(BuildContext sheet, OxMemoryToolRef ref) {
-      final record = locate(ref);
+    ({OxMemoryRecord? record, OxMemoryVersion? version}) locate(
+      OxMemoryToolRef ref,
+      List<OxMemoryRecord> saved,
+    ) {
+      final direct = saved
+          .where((row) => row.id == ref.id && row.layer.key == ref.layer)
+          .singleOrNull;
+      final summary = direct == null && ref.layer == 'L1'
+          ? providers.memorySessionSummary(sources.agent, ref.id)
+          : null;
+      final match = sources.versionOf(ref)?.locateHistorical(
+        sources.agent,
+        summary == null ? saved : [summary],
+      );
+      return (record: match?.record ?? direct ?? summary, version: match?.version);
+    }
+
+    Widget sourceTile(
+      BuildContext sheet,
+      OxMemoryToolRef ref,
+      List<OxMemoryRecord> saved,
+    ) {
+      final (:record, :version) = locate(ref, saved);
       final source = sources.versionOf(ref);
-      final version = record == null ? null : sources.versionIn(ref, record);
       final body = source == null ? record?.content : version?.content;
       final title = body != null
           ? body.trim().characters.take(48).join()
@@ -242,6 +253,8 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
           : '调用时版本无法核对';
       final detail = source == null
           ? '调用时版本未记录'
+          : version != null && record!.layer.key != ref.layer
+          ? '第 ${source.version} 版 · 已移至 ${record.layer.key}'
           : version != null && version.number == record?.version
           ? '第 ${source.version} 版 · 查看当前记忆'
           : '第 ${source.version} 版 · 调用时版本';
@@ -260,17 +273,25 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
         listenable: Listenable.merge([runtime, providers]),
         builder: (context, _) {
           if (!current()) return const Text('这次调用已不可用');
+          final saved = readRecords();
+          if (saved == null) return const Text('无法读取记忆库');
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final ref in sources.records) sourceTile(context, ref),
+              for (final ref in sources.records) sourceTile(context, ref, saved),
             ],
           );
         },
       ),
     );
-    if (ref == null || !mounted || !current() || !refresh()) return;
-    final record = locate(ref);
+    if (ref == null || !mounted || !current()) return;
+    final saved = readRecords();
+    if (saved == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('无法读取记忆库')));
+      return;
+    }
+    final (:record, :version) = locate(ref, saved);
     if (record == null) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -280,13 +301,12 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
     }
     final source = sources.versionOf(ref);
     if (source != null) {
-      final version = sources.versionIn(ref, record);
       if (version == null) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('调用时版本无法核对')));
         return;
       }
-      if (version.number != record.version) {
+      if (version.number != record.version || record.layer != source.layer) {
         await MemoryDiffPage.showRecord(
           context,
           providers,

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/memory/ox_memory_markdown_file.dart';
@@ -175,6 +177,73 @@ void main() {
     expect(restored.sourceTurnId, before.sourceTurnId);
     expect(restored.sourceMessageDigest, before.sourceMessageDigest);
     expect(restored.history.last, revised.currentVersion);
+  });
+
+  test('跨层历史随 Markdown 和备份往返，按当时的层级与来源核对', () async {
+    final store = open('moved').memoryStore;
+    store.upsert(leaf);
+    final original = OxCoreMemorySource.capture(leaf);
+    final moved = store.saveNote(
+      leaf.copyWith(layer: OxMemoryLayer.l3, content: fresh),
+      replacing: leaf,
+    ).saved;
+    final afterMove = OxCoreMemorySource.capture(moved);
+    final wrongLayer = OxCoreMemorySource.capture(moved.copyWith(layer: leaf.layer));
+    final wrongSource = OxCoreMemorySource.capture(leaf.copyWith(sourceTurnId: 'other'));
+    final reopened = open('moved').memoryStore;
+    final reloaded = reopened.readCurrentRecords('library').single;
+    expect(reloaded.toJson(), moved.toJson());
+    expect(original.locateHistorical('library', [reloaded])?.version.content, leaf.content);
+    expect(original.locateHistorical('portable', [reloaded]), isNull);
+    expect(wrongLayer.locateHistorical('library', [reloaded]), isNull);
+    expect(wrongSource.locateHistorical('library', [reloaded]), isNull);
+
+    final markdown = open('moved-markdown').memoryStore;
+    markdown.rebuildFromMarkdown('library', store.exportMarkdown('library'));
+    expect(markdown.readCurrentRecords('library').single.toJson(), reloaded.toJson());
+    final backup = open('moved-backup');
+    await backup.importBackupJson(jsonEncode({
+      'format': 'orionekox.backup',
+      'version': 1,
+      'data': {OxMemoryStore.backupKey: store.backupSnapshot()},
+    }));
+    final imported = backup.memoryStore.readCurrentRecords('library').single;
+    expect(imported.toJson(), reloaded.toJson());
+    final movedBack = backup.memoryStore.saveNote(
+      imported.copyWith(layer: OxMemoryLayer.l2),
+      replacing: imported,
+    ).saved;
+    expect(movedBack.version, moved.version);
+    expect(afterMove.locateHistorical('library', [movedBack])?.version.content, fresh);
+    expect(original.locateHistorical('library', [movedBack])?.version.content, leaf.content);
+  });
+
+  test('应用常驻预算只记录实际保存过的层级', () {
+    final store = open('budget-move').memoryStore;
+    final core = leaf.copyWith(layer: OxMemoryLayer.l3, updatedAt: '2000-01-01');
+    final receipt = OxCoreMemorySource.capture(core);
+    store.saveNote(core);
+    for (var i = 1; i <= OxCoreMemory.maxEntries; i++) {
+      store.saveNote(core.copyWith(
+        id: 'core-$i',
+        content: '纸本登记第 $i 项',
+        updatedAt: '2026-03-01',
+      ));
+    }
+    final demoted = store.recordsForLink('library', id: core.id, layer: 'L2').single;
+    expect(receipt.locateHistorical('library', [demoted])?.version.content, core.content);
+    final oversized = demoted.copyWith(content: '目录' * OxCoreMemory.maxTokens);
+    final saved = store.saveNote(
+      oversized.copyWith(layer: OxMemoryLayer.l3),
+      replacing: demoted,
+    ).saved;
+    expect(saved.layer, OxMemoryLayer.l2);
+    expect(saved.layerChanges, demoted.layerChanges);
+    expect(
+      OxCoreMemorySource.capture(saved.copyWith(layer: OxMemoryLayer.l3))
+          .locateHistorical('library', [saved]),
+      isNull,
+    );
   });
 
   test('Markdown 临时文件发布前重新核对磁盘正文，保留较新的提交', () {

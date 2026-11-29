@@ -18,6 +18,8 @@ enum OxMemoryLayer {
   final String key;
   final String label;
 
+  bool get isLongTerm => this == l2 || this == l3;
+
   static OxMemoryLayer fromKey(String? key) {
     for (final l in OxMemoryLayer.values) {
       if (l.key == key) return l;
@@ -137,6 +139,13 @@ typedef OxMemoryVersion = ({
   OxDreamingProvenance? dreaming,
 });
 
+typedef OxMemoryLayerChange = ({
+  OxMemoryLayer from,
+  int previousVersion,
+  int nextVersion,
+  String sourceDigest,
+});
+
 extension OxMemoryVersionJson on OxMemoryVersion {
   Map<String, dynamic> toJson() => {
     'version': number,
@@ -151,6 +160,15 @@ extension OxMemoryVersionJson on OxMemoryVersion {
 }
 
 extension OxMemoryVersionComparison on OxMemoryVersion {
+  String get sourceFingerprint => OxMemoryRecord.digestSourceMessage(
+    jsonEncode([
+      sourceSession,
+      sourceTurnId,
+      if (dreaming case final provenance?) provenance.toJson(),
+      if (sourceMessageDigest.isNotEmpty) sourceMessageDigest,
+    ]),
+  );
+
   bool sameBodyAndReviewedSource(OxMemoryVersion other) =>
       content == other.content &&
       dreaming == other.dreaming &&
@@ -228,6 +246,7 @@ class OxMemoryRecord {
     this.recallPaused = false,
     this.section,
     this.history = const [],
+    this.layerChanges = const [],
     this.javaSource,
     this.dreaming,
   });
@@ -308,6 +327,9 @@ class OxMemoryRecord {
 
   final List<OxMemoryVersion> history;
 
+  /// 每次实际跨层保存时，记录离开旧层和进入新层的版本。
+  final List<OxMemoryLayerChange> layerChanges;
+
   final OxJavaMemorySource? javaSource;
   final OxDreamingProvenance? dreaming;
 
@@ -329,7 +351,7 @@ class OxMemoryRecord {
     return imported > current ? imported : current;
   }
 
-  bool get isLongTerm => layer == OxMemoryLayer.l2 || layer == OxMemoryLayer.l3;
+  bool get isLongTerm => layer.isLongTerm;
 
   OxMemoryVersion get currentVersion => (
     number: version,
@@ -340,6 +362,31 @@ class OxMemoryRecord {
     updatedAt: updatedAt,
     dreaming: dreaming,
   );
+
+  bool heldVersion(OxMemoryLayer requested, OxMemoryVersion snapshot) {
+    var firstVersion = 1;
+    for (final change in layerChanges) {
+      if (change.from == requested &&
+          snapshot.number >= firstVersion &&
+          (snapshot.number < change.previousVersion ||
+              (snapshot.number == change.previousVersion &&
+                  snapshot.sourceFingerprint == change.sourceDigest))) {
+        return true;
+      }
+      firstVersion = change.nextVersion;
+    }
+    return layer == requested && snapshot.number >= firstVersion;
+  }
+
+  List<List<Object>> get layerChangesJson => [
+    for (final change in layerChanges)
+      [
+        change.from.key,
+        change.previousVersion,
+        change.nextVersion,
+        change.sourceDigest,
+      ],
+  ];
 
   OxMemoryRecord copyWith({
     String? id,
@@ -353,6 +400,7 @@ class OxMemoryRecord {
     bool? recallPaused,
     OxMemorySection? section,
     List<OxMemoryVersion>? history,
+    List<OxMemoryLayerChange>? layerChanges,
     OxJavaMemorySource? javaSource,
     OxDreamingProvenance? dreaming,
     bool clearDreaming = false,
@@ -374,6 +422,9 @@ class OxMemoryRecord {
       recallPaused: recallPaused ?? this.recallPaused,
       section: section ?? this.section,
       history: history == null ? this.history : List.unmodifiable(history),
+      layerChanges: layerChanges == null
+          ? this.layerChanges
+          : List.unmodifiable(layerChanges),
       javaSource: javaSource ?? this.javaSource,
       dreaming: clearDreaming
           ? null
@@ -394,6 +445,7 @@ class OxMemoryRecord {
     if (recallPaused) 'recallPaused': true,
     if (section case final value?) 'section': value.key,
     if (history.isNotEmpty) 'history': history.map((v) => v.toJson()).toList(),
+    if (layerChanges.isNotEmpty) 'layerChanges': layerChangesJson,
     if (javaSource != null) 'javaSource': javaSource!.toJson(),
     if (dreaming != null) 'dreaming': dreaming!.toJson(),
   };
@@ -436,10 +488,41 @@ class OxMemoryRecord {
     return List.unmodifiable(versions);
   }
 
+  static List<OxMemoryLayerChange> decodeLayerChanges(
+    Object? raw,
+    OxMemoryLayer layer,
+  ) {
+    if (raw == null) return const [];
+    const invalid = FormatException('记忆层级变更记录格式不完整。');
+    if (raw is! List || !layer.isLongTerm) throw invalid;
+    final changes = <OxMemoryLayerChange>[];
+    for (final entry in raw) {
+      if (entry case [String key, int from, int to, String digest]
+          when (key == 'L2' || key == 'L3') &&
+              key != changes.lastOrNull?.from.key &&
+              from >= (changes.lastOrNull?.nextVersion ?? 1) &&
+              (to == from || to == from + 1) &&
+              digest.length == 64 &&
+              _messageDigestFormat.hasMatch(digest)) {
+        changes.add((
+          from: OxMemoryLayer.fromKey(key),
+          previousVersion: from,
+          nextVersion: to,
+          sourceDigest: digest,
+        ));
+      } else {
+        throw invalid;
+      }
+    }
+    if (changes.lastOrNull?.from == layer) throw invalid;
+    return List.unmodifiable(changes);
+  }
+
   static OxMemoryRecord fromJson(Map<String, dynamic> json) {
+    final layer = OxMemoryLayer.fromKey(json['layer']?.toString());
     return OxMemoryRecord(
       id: json['id']?.toString() ?? '',
-      layer: OxMemoryLayer.fromKey(json['layer']?.toString()),
+      layer: layer,
       content: json['content']?.toString() ?? '',
       sourceSession: json['sourceSession']?.toString() ?? '',
       sourceTurnId: json['sourceTurnId']?.toString() ?? '',
@@ -449,6 +532,7 @@ class OxMemoryRecord {
       recallPaused: json['recallPaused'] == true,
       section: OxMemorySection.read(json['section']),
       history: decodeHistory(json['history']),
+      layerChanges: decodeLayerChanges(json['layerChanges'], layer),
       javaSource: OxJavaMemorySource.decode(json['javaSource']),
       dreaming: OxDreamingProvenance.decode(json['dreaming']),
     );

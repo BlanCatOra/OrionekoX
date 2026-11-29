@@ -503,6 +503,13 @@ class OxOperitPromptPipeline {
               rewrittenFrom!,
             ).changes,
             tools: composedTools?.changes,
+            toolCatalog: (
+              sent: (composedTools?.declarations ?? tools)
+                  .map(OxOperitToolPrompt.nameOf)
+                  .whereType<String>()
+                  .toList(),
+              removed: composedTools?.removedNames ?? const [],
+            ),
             planModeFingerprint:
                 addedPlan != null && history.systemPrompt.contains(addedPlan)
                 ? plan?.requestFingerprint

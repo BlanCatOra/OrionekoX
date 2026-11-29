@@ -2209,6 +2209,53 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
         self.assertEqual((events[-1]["type"], events[-1]["message"]), ("error", "turn stopped"))
         self.assertNotIn("text", [event["type"] for event in events])
         self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+        self.assertEqual(self.request("DELETE", lookup), (200, {"ok": True}))
+
+    def test_late_stop_preserves_turn_during_cleanup_and_after_completion(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/turns"
+        request_id = "6" * 32
+        lookup = f"/v1/sessions/{sid}/turn-requests/{request_id}"
+        cleaning_up = threading.Event()
+        release = threading.Event()
+
+        def run_turn(sess, _body, **_options):
+            try:
+                yield {"type": "done", "session_id": sess.id, "text": "The original answer"}
+            finally:
+                cleaning_up.set()
+                release.wait(timeout=5)
+
+        def expect_finished(target):
+            with self.assertRaises(urllib.error.HTTPError) as refused:
+                self.request("DELETE", target)
+            with refused.exception as response:
+                self.assertEqual(response.code, 409)
+                self.assertEqual(json.load(response), {"ok": False, "code": "turn_already_finished"})
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        with closing(conn), mock.patch.object(self.bridge, "run_turn", side_effect=run_turn) as worker:
+            try:
+                conn.request("POST", path, json.dumps({"text": "Continue", "resume_event_stream": True}), {
+                    "Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                    "X-Ox-Turn-Request-Id": request_id,
+                })
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    turn = response.getheader("X-Ox-Turn-Id")
+                self.assertTrue(cleaning_up.wait(timeout=5))
+                expect_finished(f"{path}/{turn}")
+            finally:
+                release.set()
+
+            status, replay = self.request("GET", lookup + "?after=0", raw=True)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(replay), {
+                "type": "done", "session_id": sid, "text": "The original answer", "event_seq": 1,
+            })
+            expect_finished(lookup)
+            self.assertEqual(self.request("GET", f"{path}/{turn}?after=0", raw=True), (200, replay))
+            self.assertEqual(worker.call_count, 1)
 
     def test_terminal_chat_shares_one_reply_and_resumes_without_resending_history(self):
         cli = [sys.executable, str(ROOT / "ox-harness-bridge.py")]

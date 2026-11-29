@@ -1015,7 +1015,7 @@ class OxHarnessCall {
   }
 }
 
-enum OxHarnessStopResult { notSubmitted, accepted, unconfirmed }
+enum OxHarnessStopResult { notSubmitted, accepted, alreadyFinished, unconfirmed }
 
 /// 一轮请求的句柄。
 class OxHarnessTurnHandle {
@@ -1033,7 +1033,7 @@ class OxHarnessTurnHandle {
 
   void cancel() => _call.cancel();
 
-  /// 停止本机接收，并等候 Host 是否收到停止请求的回执。
+  /// 停止本机接收，并等待 Host 的停止回执。
   Future<OxHarnessStopResult> stopWithReceipt() async {
     cancel();
     await done;

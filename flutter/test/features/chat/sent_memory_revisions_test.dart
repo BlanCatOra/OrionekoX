@@ -207,6 +207,19 @@ void main() {
     runtime.switchSession(replySession);
     store.restoreVersion(edited, 1);
     store.restoreVersion(editedCore, 1);
+    OxMemoryRecord move(OxMemoryRecord original, OxMemoryLayer layer) {
+      final current = store
+          .recordsForLink(agent.id, id: original.id, layer: original.layer.key)
+          .single;
+      return store
+          .saveNote(current.copyWith(layer: layer), replacing: current)
+          .saved;
+    }
+
+    final promoted = move(original, OxMemoryLayer.l3);
+    move(core, OxMemoryLayer.l2);
+    final markdown = File(store.markdownPath!).readAsStringSync();
+    expect(markdown, contains('- LayerChanges:'));
     providers.persistNow();
     await providers.flushPersistence(throwOnError: true);
     final savedState = state.readAsStringSync();
@@ -240,11 +253,15 @@ void main() {
     expect(row.sent?.origin?.session, sourceSession);
     expect(row.sent?.origin?.turn, 'catalog-correction');
     expect(row.current?.version, 3);
+    expect(row.current?.layer, OxMemoryLayer.l3);
+    expect(row.state, '已移至 L3');
     expect(row.current?.content, original.content);
     expect(coreRow.source.version, 2);
     expect(coreRow.sent?.text, editedCore.content);
     expect(coreRow.current?.content, core.content);
     expect(coreRow.current?.version, 3);
+    expect(coreRow.current?.layer, OxMemoryLayer.l2);
+    expect(coreRow.state, '已移至 L2');
 
     runtime.switchSession(sourceSession);
     runtime.deleteMessage('catalog-correction');
@@ -269,7 +286,7 @@ void main() {
     providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
     providers.upsertAgent(agent);
 
-    store.remove(agent.id, original.id, original.layer);
+    store.remove(agent.id, promoted.id, promoted.layer);
     store.upsert(original.copyWith(agentId: 'other-agent'));
     final removed = runtime.inspectFirstRecallMemory(restored)!.single;
     expect(removed.state, '已删除或移出 L2');

@@ -77,6 +77,9 @@ abstract final class OxMemoryMarkdownCodec {
           '- History: ${jsonEncode(record.history.map((v) => v.toJson()).toList())}',
         );
       }
+      if (record.layerChanges.isNotEmpty) {
+        output.writeln('- LayerChanges: ${jsonEncode(record.layerChangesJson)}');
+      }
       output.writeln('- Layer: ${record.layer.key}');
       output.writeln();
       for (final line in record.content.split('\n')) {
@@ -173,6 +176,7 @@ abstract final class OxMemoryMarkdownCodec {
     var recallPaused = false;
     OxMemorySection? section;
     List<OxMemoryVersion> history = const [];
+    Object? layerChanges;
     OxJavaMemorySource? javaSource;
     OxDreamingProvenance? dreaming;
     var layer = OxMemoryLayer.l1;
@@ -193,6 +197,7 @@ abstract final class OxMemoryMarkdownCodec {
           recallPaused: recallPaused,
           section: section,
           history: history,
+          layerChanges: OxMemoryRecord.decodeLayerChanges(layerChanges, layer),
           javaSource: javaSource,
           dreaming: dreaming,
         ),
@@ -241,6 +246,7 @@ abstract final class OxMemoryMarkdownCodec {
         recallPaused = false;
         section = null;
         history = const [];
+        layerChanges = null;
         javaSource = null;
         dreaming = null;
         layer = OxMemoryLayer.l1;
@@ -294,6 +300,8 @@ abstract final class OxMemoryMarkdownCodec {
           if (versioned) {
             history = OxMemoryRecord.decodeHistory(jsonDecode(rawValue));
           }
+        case 'LayerChanges':
+          if (versioned) layerChanges = jsonDecode(rawValue);
         case 'Layer':
           layer = OxMemoryLayer.fromKey(value);
           hasLayer = layer.key == value;

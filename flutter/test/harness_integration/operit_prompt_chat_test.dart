@@ -22,6 +22,7 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_operit_typescript.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -30,6 +31,7 @@ import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/message_detail_page.dart';
 import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
@@ -922,6 +924,112 @@ void main() {
       expect(system(f.bodies.last), isNot(contains(plan)));
       expect(tools(f.bodies.last), ordinaryTools);
     }, _Loopback()),
+    skip: !Platform.isLinux || linuxWorker == null || planArchive == null,
+  );
+
+  testWidgets(
+    '原版计划工具名单与首次回环请求一致，冷恢复后仍可查看',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final sample = (await tester.runAsync(
+        () => HttpOverrides.runWithHttpOverrides(() async {
+          final f = await _Chat.open(worker: linuxWorker!);
+          f.app.ensureBuiltinTools();
+          final installed = await f.installArchive(File(planArchive!));
+          for (final hook in OxOperitPlanSession.requiredHooks) {
+            f.grants.setEnabled(
+              'a',
+              installed,
+              hook.id,
+              family: hook.family,
+              enabled: true,
+            );
+          }
+          final pipeline = f.app.operitPromptPipeline!;
+          OxOperitPlanSession plan() =>
+              pipeline.captureAuthorization('a', f.session).plan!;
+          List<String> tools(_Json body) => [
+            for (final declaration in _rows(body, 'tools'))
+              (declaration['function'] as _Json)['name'] as String,
+          ];
+
+          expect(await f.send('阅读参考资料'), isTrue);
+          final ordinary = tools(f.bodies.single);
+          final ordinaryReceipt = f.chat.messages.last.firstOperitPrompt!;
+          expect(ordinaryReceipt.toolCatalog?.sent, ordinary);
+          expect(ordinaryReceipt.toolCatalog?.removed, isEmpty);
+          expect(ordinaryReceipt.planModeFingerprint, isNull);
+
+          plan().setEnabled(true);
+          expect(await f.send('安排资料整理'), isTrue);
+          final body = f.bodies.last;
+          final sent = tools(body);
+          final removed = ordinary.where((name) => !sent.contains(name)).toList();
+          expect(sent, contains('workspace_read'));
+          expect(removed, unorderedEquals(['workspace_write', 'shell_exec']));
+          expect(
+            _rows(body, 'messages')
+                .where((row) => row['role'] == 'system')
+                .map((row) => row['content'])
+                .join('\n'),
+            contains('当前处于计划模式。'),
+          );
+          final reply = f.chat.messages.last;
+          plan().setEnabled(false);
+
+          final reopened = OxAppProviders(
+            persistence: OxPersistenceService(
+              filePath: f.app.persistence!.filePath,
+            ),
+          );
+          await reopened.restoreFromDiskAsync();
+          final cold = OxChatRuntimeController(
+            appProviders: reopened,
+            seedInitialDemo: false,
+          );
+          addTearDown(() {
+            cold.dispose();
+            reopened.dispose();
+          });
+          expect(cold.activeSessionId, f.session);
+          final receipt = cold.messages.last.firstOperitPrompt!;
+          expect(receipt.toolCatalog?.sent, sent);
+          expect(receipt.toolCatalog?.removed, removed);
+          final stored = receipt.toJson();
+          expect(jsonEncode(stored), isNot(contains('当前处于计划模式。')));
+          final restoredLegacy = OxOperitPromptReceipt.read(
+            stored..remove('toolCatalog'),
+          )!;
+          expect(restoredLegacy.tools, receipt.tools);
+          expect(restoredLegacy.toolCatalog, isNull);
+          return (runtime: cold, id: reply.id, sent: sent, removed: removed);
+        }, _Loopback()),
+      ))!;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(1.5),
+            ),
+            child: child!,
+          ),
+          home: MessageDetailPage(runtime: sample.runtime, messageId: sample.id),
+        ),
+      );
+      final section = find.text('首次请求提示词配置');
+      await tester.ensureVisible(section);
+      await tester.tap(section);
+      await tester.pumpAndSettle();
+      expect(find.text('已发送工具 · ${sample.sent.join('、')}'), findsOneWidget);
+      expect(find.text('已移除工具 · ${sample.removed.join('、')}'), findsOneWidget);
+      expect(find.text('计划提示已发送'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
     skip: !Platform.isLinux || linuxWorker == null || planArchive == null,
   );
 

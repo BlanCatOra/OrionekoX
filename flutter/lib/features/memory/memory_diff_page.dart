@@ -67,32 +67,40 @@ class MemoryDiffPage extends StatefulWidget {
           final store = providers.memoryStore;
           final OxDreamingUpdateReview? update;
           final OxMemoryRecord? current;
+          final OxMemoryVersion? toolVersion;
           try {
-            if (toolSource != null) store.readCurrentRecords(record.agentId);
             update = dreamingUpdate == null
                 ? null
                 : store.reviewDreamingUpdate(record.agentId, dreamingUpdate);
-            current = dreamingUpdate != null
-                ? update?.record
-                : store
-                      .recordsForLink(
-                        record.agentId,
-                        id: record.id,
-                        layer: record.layer.key,
-                      )
-                      .singleOrNull;
+            if (toolSource != null) {
+              final verified = toolSource.locateHistorical(
+                record.agentId,
+                store.readCurrentRecords(record.agentId),
+              );
+              if (verified == null) return const Text('调用时版本无法核对。');
+              current = verified.record;
+              toolVersion = verified.version;
+            } else {
+              toolVersion = null;
+              current = dreamingUpdate != null
+                  ? update?.record
+                  : store
+                        .recordsForLink(
+                          record.agentId,
+                          id: record.id,
+                          layer: record.layer.key,
+                        )
+                        .singleOrNull;
+            }
           } on OxMemoryStorageException catch (error) {
             return Text(error.message);
           }
           if (current == null) return const Text('这条记忆当前不可用。');
-          final toolVersion = toolSource?.versionWithSourceIn(current);
-          if (toolSource != null && toolVersion == null) {
-            return const Text('调用时版本无法核对。');
-          }
           return _MemoryVersions(
             providers: providers,
             runtime: runtime,
             record: current,
+            toolSource: toolSource,
             toolVersion: toolVersion,
             libraryScoped: scoped,
             dreamingUpdate: update,
@@ -205,6 +213,7 @@ class _MemoryVersions extends StatefulWidget {
     this.dreamingUpdate,
     this.active,
     this.chatSource,
+    this.toolSource,
     this.toolVersion,
   }) : super(key: ValueKey((record.agentId, record.layer, record.id)));
 
@@ -217,6 +226,7 @@ class _MemoryVersions extends StatefulWidget {
   final OxDreamingUpdateReview? dreamingUpdate;
   final bool Function()? active;
   final OxDreamingChatSource? Function()? chatSource;
+  final OxCoreMemorySource? toolSource;
   final OxMemoryVersion? toolVersion;
 
   @override
@@ -288,13 +298,19 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
                 return null;
               }
               try {
-                final record = providers.memoryStore
-                    .readCurrentRecords(owner)
-                    .where(
-                      (row) => row.id == opened.id && row.layer == opened.layer,
-                    )
-                    .singleOrNull;
+                final rows = providers.memoryStore.readCurrentRecords(owner);
+                final tool = widget.toolSource;
+                final match = tool?.locateHistorical(owner, rows);
+                final record = tool != null
+                    ? match?.record
+                    : rows
+                          .where(
+                            (row) =>
+                                row.id == opened.id && row.layer == opened.layer,
+                          )
+                          .singleOrNull;
                 if (record == null ||
+                    (tool != null && match?.version != version) ||
                     record.sourceDeleted ||
                     (record.javaSource != null &&
                         version.sourceMessageDigest.isEmpty) ||
@@ -389,12 +405,13 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
     final t = OxThemeScope.of(context);
     final record = widget.record;
     if (widget.toolVersion case final version?) {
+      final layer = widget.toolSource?.layer ?? record.layer;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '${record.layer.key} · 第 ${version.number} 版',
+            '${layer.key} · 第 ${version.number} 版',
             style: t.typography.cardTitle,
           ),
           SizedBox(height: t.spacing.sm),

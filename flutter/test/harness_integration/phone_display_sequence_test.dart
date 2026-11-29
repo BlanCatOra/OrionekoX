@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +19,36 @@ const _tap = {'action': 'tap', 'x': .42, 'y': .6};
 const _next = {'action': 'tap', 'x': .42, 'y': .8};
 final _before = Uint8List.fromList([255, 216, 7, 16, 96, 255, 217]);
 final _after = Uint8List.fromList([255, 216, 11, 24, 120, 255, 217]);
+
+Future<Uint8List> _scene({
+  bool headerChanged = false,
+  bool targetChanged = false,
+}) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  canvas.drawColor(const ui.Color(0xfff0e7d7), ui.BlendMode.src);
+  if (headerChanged) {
+    canvas.drawRect(
+      const ui.Rect.fromLTWH(0, 0, 48, 12),
+      ui.Paint()..color = const ui.Color(0xff6544c5),
+    );
+  }
+  if (targetChanged) {
+    canvas.drawRect(
+      const ui.Rect.fromLTWH(24, 30, 1, 1),
+      ui.Paint()..color = const ui.Color(0xffb43c2f),
+    );
+  }
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(48, 48);
+  try {
+    final encoded = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+    return Uint8List.sublistView(encoded);
+  } finally {
+    image.dispose();
+    picture.dispose();
+  }
+}
 
 class _Loopback extends HttpOverrides {}
 
@@ -165,6 +196,37 @@ void main() {
     expect(result.error, contains('副屏控制权已变更'));
     expect(display.inputs, hasLength(1));
     expect(result.image, isNull);
+  });
+
+  test('观察区域外变化复用画面，区域内单像素变化返回完整新图', () async {
+    final display = _Display();
+    display.image = await _scene();
+    final reference = await display.view();
+    final watch = {
+      'action': 'view',
+      'view_id': reference,
+      'watch_region': {'left': .25, 'top': .5, 'right': .75, 'bottom': .9},
+    };
+    display.image = await _scene(headerChanged: true);
+    final unchanged = await display.call(watch);
+    expect(unchanged.ok, isTrue);
+    expect(unchanged.output, contains('观察区域未变化'));
+    expect(unchanged.image, isNull);
+
+    display.image = await _scene(headerChanged: true, targetChanged: true);
+    final changed = await display.call(watch);
+    expect(changed.ok, isTrue);
+    expect(changed.output.split('view_id: ').last, isNot(reference));
+    expect(changed.image?.bytes, display.image);
+
+    final stale = await display.call(watch);
+    expect(stale.image?.bytes, display.image);
+    final invalid = await display.call({
+      ...watch,
+      'watch_region': {'left': .25, 'top': .9, 'right': .75, 'bottom': .5},
+    });
+    expect(invalid.error, contains('正宽高'));
+    expect(invalid.image, isNull);
   });
 
   test('停止本轮只取消进行中的原生步骤', () async {

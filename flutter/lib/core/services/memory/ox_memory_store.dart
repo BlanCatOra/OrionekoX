@@ -80,6 +80,7 @@ class OxMemoryStore {
     'recallPaused',
     'section',
     'history',
+    'layerChanges',
     'javaSource',
     'dreaming',
   };
@@ -245,25 +246,31 @@ class OxMemoryStore {
     final index = records.indexWhere(
       (r) => r.id == record.id && r.layer == previousLayer,
     );
+    final previous = index < 0 ? null : records[index];
     if (replacing != null) {
-      _verifyOpenedRecord(index < 0 ? null : records[index], replacing);
+      _verifyOpenedRecord(previous, replacing);
     }
     final moving = previousLayer != record.layer;
     if (moving &&
         records.any((r) => r.id == record.id && r.layer == record.layer)) {
       throw OxMemoryStorageException('${record.layer.key} 已有同一标识的记忆。请选择其他层级。');
     }
-    if (index >= 0) {
-      record = _recordAfterEdit(records[index], record);
+    if (previous != null) {
+      record = _recordAfterEdit(previous, record);
       records[index] = record;
     } else {
-      records.add(record.copyWith(history: const []));
+      records.add(record.copyWith(history: const [], layerChanges: const []));
     }
     final position = index >= 0 ? index : records.length - 1;
     final movedToLongTerm = applyCoreBudget && record.layer == OxMemoryLayer.l3
-        ? _fitCoreBudget(records, position)
+        ? _fitCoreBudget(records, position, previous: previous)
         : const <OxMemoryRecord>[];
-    final saved = records[position];
+    var saved = records[position];
+    if (previous != null &&
+        previous.layer != saved.layer &&
+        !movedToLongTerm.contains(saved)) {
+      saved = records[position] = _recordAfterMove(previous, saved);
+    }
     _setAgentRecords(
       record.agentId,
       records,
@@ -289,13 +296,35 @@ class OxMemoryStore {
       section: draft.section ?? previous.section,
       recallPaused: previous.recallPaused,
       history: [...previous.history, if (keepVersion) previous.currentVersion],
+      layerChanges: previous.layerChanges,
+    );
+  }
+
+  static OxMemoryRecord _recordAfterMove(
+    OxMemoryRecord? previous,
+    OxMemoryRecord moved,
+  ) {
+    if (previous == null || previous.layer == moved.layer) return moved;
+    return moved.copyWith(
+      layerChanges: [
+        if (previous.isLongTerm && moved.isLongTerm) ...[
+          ...previous.layerChanges,
+          (
+            from: previous.layer,
+            previousVersion: previous.version,
+            nextVersion: moved.version,
+            sourceDigest: previous.currentVersion.sourceFingerprint,
+          ),
+        ],
+      ],
     );
   }
 
   static List<OxMemoryRecord> _fitCoreBudget(
     List<OxMemoryRecord> records,
-    int updated,
-  ) {
+    int updated, {
+    required OxMemoryRecord? previous,
+  }) {
     final core = <(int, int)>[
       for (final (index, row) in records.indexed)
         if (row.layer == OxMemoryLayer.l3 && !row.sourceDeleted)
@@ -326,7 +355,10 @@ class OxMemoryStore {
       }
       final note = records[index];
       if (!longTermIds.add(note.id)) continue;
-      final longTerm = note.copyWith(layer: OxMemoryLayer.l2);
+      final longTerm = _recordAfterMove(
+        index == updated ? previous : note,
+        note.copyWith(layer: OxMemoryLayer.l2),
+      );
       records[index] = longTerm;
       demoted.add(longTerm);
       count--;
@@ -552,12 +584,10 @@ class OxMemoryStore {
       (first.javaSource == null
           ? second.javaSource == null
           : first.javaSource!.sameSource(second.javaSource)) &&
-      _sameHistory(first.history, second.history);
+      _sameList(first.history, second.history) &&
+      _sameList(first.layerChanges, second.layerChanges);
 
-  static bool _sameHistory(
-    List<OxMemoryVersion> first,
-    List<OxMemoryVersion> second,
-  ) {
+  static bool _sameList<T>(List<T> first, List<T> second) {
     if (identical(first, second)) return true;
     if (first.length != second.length) return false;
     for (var i = 0; i < first.length; i++) {
@@ -1056,6 +1086,7 @@ class OxMemoryStore {
           }
           complete = false;
           fields.remove('history');
+          fields.remove('layerChanges');
           fields.remove('javaSource');
           fields.remove('dreaming');
           fields.remove('sourceMessageDigest');
@@ -1069,6 +1100,7 @@ class OxMemoryStore {
             item.entries.any(
               (field) =>
                   field.key != 'history' &&
+                  field.key != 'layerChanges' &&
                   field.key != 'javaSource' &&
                   field.key != 'dreaming' &&
                   field.key != 'recallPaused' &&
