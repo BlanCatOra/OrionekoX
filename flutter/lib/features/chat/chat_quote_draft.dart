@@ -106,8 +106,9 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
     if (message == null) return null;
     final String excerpt;
     if (draft.excerpt case final selected?) {
-      if (OxHarnessDigest.sha256Hex(message.text) != draft.sourceDigest)
+      if (OxHarnessDigest.sha256Hex(message.text) != draft.sourceDigest) {
         return null;
+      }
       excerpt = selected;
     } else {
       final prefix = _visibleQuoteText(message).characters

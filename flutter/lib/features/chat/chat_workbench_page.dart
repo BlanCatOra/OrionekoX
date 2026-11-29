@@ -2250,6 +2250,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     icon: Icons.more_horiz_rounded,
                     label: '更多',
                     onTap: () => _openMessageActionsSheet(m),
+                    iconOnly: true,
                   ),
                 ],
               ),

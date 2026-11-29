@@ -8,11 +8,13 @@ class OxMessageQuickAction {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.iconOnly = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+  final bool iconOnly;
 }
 
 /// 助手消息底部微交互工具栏。
@@ -39,6 +41,7 @@ class OxMessageActionBar extends StatelessWidget {
   });
 
   final String textToCopy;
+
   /// 已分段显示的回答在用户点击时读取。
   final ValueGetter<String>? readTextToCopy;
   final String timestampLabel;
@@ -65,12 +68,14 @@ class OxMessageActionBar extends StatelessWidget {
     final iconSize = (actionFontSize * 1.18).clamp(13.5, 18.0);
 
     return Wrap(
-      spacing: 6,
+      spacing: 4,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         OxCopyFeedbackButton(
-          onCopy: () => Clipboard.setData(ClipboardData(text: readTextToCopy?.call() ?? textToCopy)),
+          onCopy: () => Clipboard.setData(
+            ClipboardData(text: readTextToCopy?.call() ?? textToCopy),
+          ),
           semanticLabel: copyLabel,
           copiedLabel: copiedLabel,
           badgeBackgroundColor: badgeBackgroundColor,
@@ -133,34 +138,46 @@ class OxMessageActionBar extends StatelessWidget {
               enabled: action.onTap != null,
               label: action.label,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 36),
+                constraints: const BoxConstraints(minHeight: 36, minWidth: 36),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
                     vertical: 6,
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        action.icon,
-                        size: iconSize,
-                        color: action.onTap == null
-                            ? foregroundColor.withValues(alpha: 0.52)
-                            : foregroundColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        action.label,
-                        style: labelStyle.copyWith(
-                          fontSize: actionFontSize,
-                          color: action.onTap == null
-                              ? foregroundColor.withValues(alpha: 0.52)
-                              : foregroundColor,
+                  child: action.iconOnly
+                      ? Tooltip(
+                          message: action.label,
+                          excludeFromSemantics: true,
+                          child: Icon(
+                            action.icon,
+                            size: iconSize,
+                            color: action.onTap == null
+                                ? foregroundColor.withValues(alpha: 0.52)
+                                : foregroundColor,
+                          ),
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              action.icon,
+                              size: iconSize,
+                              color: action.onTap == null
+                                  ? foregroundColor.withValues(alpha: 0.52)
+                                  : foregroundColor,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              action.label,
+                              style: labelStyle.copyWith(
+                                fontSize: actionFontSize,
+                                color: action.onTap == null
+                                    ? foregroundColor.withValues(alpha: 0.52)
+                                    : foregroundColor,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ),
@@ -168,7 +185,10 @@ class OxMessageActionBar extends StatelessWidget {
         if (statusLabel case final status? when status.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            child: Text(status, style: labelStyle.copyWith(color: foregroundColor)),
+            child: Text(
+              status,
+              style: labelStyle.copyWith(color: foregroundColor),
+            ),
           ),
         if (timestampLabel.isNotEmpty ||
             (metaLabel != null && metaLabel!.isNotEmpty))

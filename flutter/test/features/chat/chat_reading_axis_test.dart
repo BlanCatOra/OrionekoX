@@ -280,7 +280,7 @@ void main() {
     await _openChat(tester, chat, providers, size: const Size(390, 844));
 
     for (var attempt = 0; attempt < 2; attempt++) {
-      await tester.tap(find.text('更多'));
+      await tester.tap(find.bySemanticsLabel('更多'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Markdown 预览'));
       await tester.pumpAndSettle();

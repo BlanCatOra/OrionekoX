@@ -110,10 +110,10 @@ class OxProfileDelivery {
               ],
         [
           text,
-          if (loreFrame != null) loreFrame.text,
+          ?loreFrame?.text,
         ].where((s) => s.isNotEmpty).join('\n\n'),
         notes,
-        [if (loreFrame != null) loreFrame],
+        [?loreFrame],
         characterBookSources: characterBookSources,
         corePlacement: placement(system),
         profileReceipt: OxPromptProfileReceipt.unmatched(
@@ -411,7 +411,7 @@ class OxProfileDelivery {
         sawConversation = sawConversation || f.role != 'system';
       }
     }
-    final last = [...at('before_user'), if (loreFrame != null) loreFrame];
+    final last = [...at('before_user'), ?loreFrame];
     Map<String, dynamic>? coreMessage;
     final recallMessages =
         Map<Map<String, dynamic>, List<OxRecallSpan>>.identity();
