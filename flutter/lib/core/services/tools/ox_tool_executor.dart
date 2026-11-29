@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
+import '../attachments/ox_workspace_store.dart';
 import 'ox_ask_user_question.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'ox_workspace_publish.dart';
 
 /// 发起工具调用的会话归属，由应用提供。
 typedef OxToolContext = ({String agentId, String sessionId});
@@ -16,6 +19,8 @@ typedef OxToolContext = ({String agentId, String sessionId});
 /// API 对话提供的消息校验值、服务商调用标识和此前写入回执。
 typedef OxChatToolInvocation = ({
   String turnId,
+  String messageId,
+  String callId,
   String sourceMessageDigest,
   String? replayId,
   Iterable<OxMemoryToolSources> previousWrites,
@@ -96,6 +101,7 @@ class OxToolExecutionResult {
     this.traceOutput,
     this.memorySources,
     this.image,
+    this.workspaceArtifact,
     this.error = '',
     this.deniedReason = '',
     this.needsConfirmation = false,
@@ -117,6 +123,7 @@ class OxToolExecutionResult {
   final String? traceOutput;
   final OxMemoryToolSources? memorySources;
   final OxToolImage? image;
+  final OxWorkspaceArtifactLink? workspaceArtifact;
 
   /// 失败原因（失败时）。
   final String error;
@@ -362,6 +369,9 @@ class OxToolExecutor {
                 image: null,
               );
         if (cancellation != null || interactive != null) checkCurrent();
+        final artifact = spec.source == OxToolSource.builtin && toolName == OxWorkspacePublish.name
+            ? OxWorkspaceArtifactLink.read(jsonDecode(out.text))
+            : null;
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
@@ -369,8 +379,9 @@ class OxToolExecutor {
           output: out.text,
           memorySources: spec.source == OxToolSource.builtin ? out.memorySources : null,
           image: spec.source == OxToolSource.builtin ? out.image : null,
+          workspaceArtifact: artifact,
           userQuestionOutcome: userQuestionOutcome,
-          traceOutput: userQuestionOutcome?.label ?? out.image?.traceSummary ??
+          traceOutput: artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??
               (linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null),
         );
       } on _ToolAuthorizationChanged catch (e) {

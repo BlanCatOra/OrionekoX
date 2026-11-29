@@ -48,6 +48,7 @@ import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_user_question_card.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_chat/ox_chat.dart';
 import 'package:ox_glass/ox_glass.dart'
     show OxPaperNoiseOverlay, OxRefractiveBackdrop, OxGlassScope;
@@ -1622,6 +1623,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       final message = messages[index - 1];
       final previous = index > 1 ? messages[index - 2] : null;
       final sameSender = previous?.isUser == message.isUser &&
+          previous?.inputSource != OxChatInputSource.workflow &&
           previous?.cardGreeting?.agentId == message.cardGreeting?.agentId &&
           previous?.sourceAuthorLabel == message.sourceAuthorLabel &&
           (message.isUser || previous?.modelLabel == message.modelLabel);
@@ -1773,6 +1775,40 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final isDark = t.brightness == Brightness.dark;
     final selected = _runtime.selectedIds.contains(m.id);
     final isHighlighted = _runtime.highlightedMessageId == m.id;
+    if (m.isUser && m.inputSource == OxChatInputSource.workflow) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: OxCard(
+          padding: EdgeInsets.symmetric(
+            horizontal: t.spacing.sm,
+            vertical: t.spacing.xs,
+          ),
+          highlighted: selected || isHighlighted,
+          onLongPress: () => _openMessageActionsSheet(m),
+          onTap: _runtime.multiSelect
+              ? () => _runtime.toggleSelect(m.id)
+              : () => OxSheet.show<void>(
+                  context,
+                  title: '工作流任务',
+                  bodyHandlesScroll: true,
+                  child: OxExcerptReader(
+                    text: m.text,
+                    style: t.typography.body,
+                    searchLabel: '查找执行指令',
+                  ),
+                ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.bolt_outlined, size: 18, color: c.brandPrimary),
+              SizedBox(width: t.spacing.xs),
+              Text('工作流任务', style: t.typography.label),
+              const Icon(Icons.chevron_right_rounded, size: 16),
+            ],
+          ),
+        ),
+      );
+    }
     final showAvatars = widget.providers.showChatAvatars && showSenderHeader;
     final showTimestamps = widget.providers.showChatTimestamps;
     final bubbleStyle = widget.providers.chatBubbleStyle;
@@ -1962,6 +1998,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
 
     final versions = _runtime.versionsForReply(m);
+    final artifacts = <String, OxWorkspaceArtifactLink>{
+      for (final trace in m.toolChain)
+        if (trace.workspaceArtifact case final link?
+            when trace.resolvedOutcome == OxToolCallOutcome.success)
+          link.id: link,
+    };
     final metaTokens = <String>[
       if (widget.providers.showChatTokenStats && m.hasLatency)
         m.formatLatency(fractionDigits: 1),
@@ -2153,6 +2195,34 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               SizedBox(height: t.spacing.sm),
               _buildReplyStatus(t, m, parkedTerminalReply)!,
             ],
+            for (final link in artifacts.values)
+              OxFadeSlideIn(
+                key: ValueKey(('artifact', link.id)),
+                child: Padding(
+                  padding: EdgeInsets.only(top: t.spacing.sm),
+                  child: OxCard(
+                    padding: EdgeInsets.zero,
+                    child: OxListTile(
+                      title: link.path,
+                      leading: Icon(
+                        Icons.auto_stories_outlined,
+                        size: 20,
+                        color: c.brandPrimary,
+                      ),
+                      showChevron: true,
+                      showDivider: false,
+                      onTap: _runtime.multiSelect || !widget.chatVisible
+                          ? null
+                          : () => showOxWorkspaceArtifact(
+                              context,
+                              providers: widget.providers,
+                              path: link.path,
+                              publicationId: link.id,
+                            ),
+                    ),
+                  ),
+                ),
+              ),
             if (hasReply && isStreaming && !_runtime.multiSelect)
               OxButton(
                 label: 'Markdown 预览',

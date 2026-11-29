@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
@@ -15,6 +16,7 @@ import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 
 /// OrionekoX 内置本机工具集合与 `OX.md` 能力清单生成器。
 ///
@@ -23,6 +25,7 @@ abstract final class OxBuiltinTools {
   static const List<OxToolSpec> specs = <OxToolSpec>[
     OxAskUserQuestion.spec,
     OxAssessmentChat.catalogTool,
+    OxWorkspacePublish.spec,
     OxToolSpec(
       name: 'memory_search',
       description: '搜索当前 Agent 的记忆。用结果的 id 和 layer 分页核对原文。',
@@ -250,6 +253,11 @@ abstract final class OxBuiltinTools {
     required void Function() onMutated,
     void Function()? onMemoryMutated,
     OxInteractiveLocalToolHandler? askAssessment,
+    Future<OxWorkspaceFile> Function(
+      OxWorkspaceFile file, {
+      OxWorkspaceFile? expected,
+      void Function()? checkCurrent,
+    })? saveWorkspace,
   }) {
     executor.registerInteractiveLocalHandler(OxAskUserQuestion.name, (
       arguments, owner, requestUserAnswers, checkCurrent,
@@ -600,13 +608,40 @@ abstract final class OxBuiltinTools {
       return match.first.content;
     });
 
-    executor.registerHandler('workspace_write', (args) async {
+    executor.registerCancellableLocalHandler('workspace_write', (args, _, _, checkCurrent, _) async {
       final requested = args['path']?.toString() ?? '';
       final path = workspaceStore.byPath(requested)?.path ?? requested.trim();
       final content = args['content']?.toString() ?? '';
-      if (path.isEmpty) return '错误：path 不能为空。';
-      final existing = workspaceStore.files.where((f) => f.path == path);
-      if (existing.isNotEmpty) {
+      if (path.isEmpty) return (text: '错误：path 不能为空。', memorySources: null, image: null);
+      final existing = workspaceStore.byPath(path);
+      if (existing != null && existing.isArtifact && saveWorkspace != null) {
+        if (args['content'] is! String) {
+          throw const OxToolExecutionError('请提供要保存的完整正文。');
+        }
+        try {
+          OxWorkspaceDocuments.validateVersion(existing.name, content, bom: existing.utf8Bom);
+          await saveWorkspace(
+            existing.copyWith(
+              content: content,
+              previousVersion: existing.content,
+              previousUtf8Bom: existing.utf8Bom,
+              hasPreviousVersion: true,
+              origin: OxWorkspaceOrigin.agentModified,
+              selectedExcerpt: '',
+            ),
+            expected: existing,
+            checkCurrent: checkCurrent,
+          );
+        } on OxWorkspaceConflict {
+          throw const OxToolExecutionError('作品已有更新，请重新读取当前版本。');
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on FileSystemException {
+          throw const OxToolExecutionError('作品未保存，请检查文件权限与存储空间。');
+        }
+        return (text: '已保存作品的当前版本。', memorySources: null, image: null);
+      }
+      if (existing != null) {
         workspaceStore.updateContent(path, content);
       } else {
         workspaceStore.upsert(
@@ -618,7 +653,7 @@ abstract final class OxBuiltinTools {
         );
       }
       onMutated();
-      return '已写入工作区文件 $path（${content.length} 字符）。';
+      return (text: '已写入工作区文件 $path（${content.length} 字符）。', memorySources: null, image: null);
     });
 
     executor.registerHandler('shell_exec', (args) async {

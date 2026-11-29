@@ -4,8 +4,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 void main() {
@@ -84,6 +86,114 @@ void main() {
       })}\n\n',
     );
   }
+
+  test('审批后发布真实作品，重复调用沿用回执，修改作品保留身份', () async {
+    const name = 'Field notes.md';
+    const markdown = '# Field notes\n\nThe observation is complete.';
+    final bodies = <Map<String, dynamic>>[];
+    final h = await createHarness((request, index, body) async {
+      bodies.add(body);
+      request.response.headers.contentType = ContentType(
+        'text', 'event-stream', charset: 'utf-8',
+      );
+      if (index < 3) {
+        writeSseDelta(request.response, {
+          'tool_calls': [
+            {
+              'index': 0,
+              'id': 'publish-edition',
+              'type': 'function',
+              'function': {
+                'name': OxWorkspacePublish.name,
+                'arguments': jsonEncode({'name': name, 'content': markdown}),
+              },
+            },
+          ],
+        });
+      } else {
+        writeSseDelta(request.response, {'content': '作品已经存入工作区。'});
+      }
+      request.response.write('data: [DONE]\n\n');
+      await request.response.close();
+    });
+    h.providers.ensureBuiltinTools();
+    await h.providers.saveWorkspaceFile(const OxWorkspaceFile(path: name, content: 'Existing'));
+    expect(await h.runtime.sendMessageWithActiveConfig('请发布观察笔记'), isTrue);
+    final reply = h.runtime.messages.last;
+    final first = h.runtime.approvalFor(reply.id)!;
+    expect(first.tool?.callId, 'publish-edition');
+    expect(h.providers.workspaceStore.files, hasLength(1));
+
+    final second = Completer<OxChatApproval>();
+    final finished = Completer<void>();
+    void check() {
+      final pending = h.runtime.approvalFor(reply.id);
+      if (reply.toolChain.length == 2 && pending != null && !second.isCompleted) {
+        second.complete(pending);
+      }
+      if (reply.deliveryState == 'sent' &&
+          reply.approvalStatus != OxApprovalStatus.pending &&
+          !finished.isCompleted) {
+        finished.complete();
+      }
+    }
+    h.runtime.addListener(check);
+    try {
+      first.decide(OxApprovalStatus.approved);
+      final replay = await second.future.timeout(const Duration(seconds: 5));
+      final saved = h.providers.workspaceStore.files.singleWhere((file) => file.isArtifact);
+      final publication = saved.publication!;
+      expect(saved.path, 'Field notes (2).md');
+      expect(saved.artifactSource?.agentId, 'agent_a');
+      expect(saved.artifactSource?.sessionId, h.runtime.activeSessionId);
+      expect(saved.artifactSource?.messageId, reply.id);
+      expect(saved.content, markdown);
+      expect(publication.publishedAtMs, greaterThan(0));
+      replay.decide(OxApprovalStatus.approved);
+      await finished.future.timeout(const Duration(seconds: 5));
+      expect(bodies, hasLength(3));
+      expect(h.providers.workspaceStore.files, hasLength(2));
+      expect(reply.toolChain.map((trace) => trace.workspaceArtifact?.id), [
+        publication.id, publication.id,
+      ]);
+      for (final trace in reply.toolChain) {
+        expect(jsonDecode(trace.argsSummary), {'name': saved.path});
+      }
+      for (final request in bodies.skip(1)) {
+        final outcome = (request['messages'] as List).last as Map;
+        expect(outcome['tool_call_id'], 'publish-edition');
+        expect(jsonDecode(outcome['content'] as String), {'id': publication.id, 'path': saved.path});
+      }
+      final copy = OxChatMessage.fromJson(reply.toJson());
+      expect(copy.toolChain.first.workspaceArtifact?.id, publication.id);
+      expect(OxToolCallTrace.fromJson(
+        reply.toolChain.first.toJson(), allowLocalSources: false,
+      ).workspaceArtifact, isNull);
+
+      final edited = await h.providers.toolExecutor.execute(
+        callId: 'save-edition',
+        toolName: 'workspace_write',
+        confirmed: true,
+        context: (agentId: 'agent_a', sessionId: h.runtime.activeSessionId),
+        arguments: {'path': saved.path, 'content': '$markdown\nSecond reading.'},
+      );
+      expect(edited.ok, isTrue);
+      final state = h.providers.persistence!.loadSync()['workspaceStore'] as Map<String, dynamic>;
+      final reopened = OxWorkspaceStore()..restore(state);
+      addTearDown(reopened.dispose);
+      final revised = reopened.byPath(saved.path)!;
+      expect(revised.publication?.id, publication.id);
+      expect(revised.publication?.publishedAtMs, publication.publishedAtMs);
+      expect(revised.previousVersion, markdown);
+      expect(revised.content, endsWith('Second reading.'));
+      final fork = await h.providers.saveWorkspaceFile(revised, expected: revised, newCopy: true);
+      expect(fork.isArtifact, isTrue);
+      expect(fork.publication, isNull);
+      expect(reopened.byPath(name)?.content, 'Existing');
+    } finally {
+      h.runtime.removeListener(check);
+    }
+  });
 
   group('Agent 工具归属', () {
     const toolName = 'catalog_lookup';

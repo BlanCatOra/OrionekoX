@@ -29,6 +29,7 @@ import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
@@ -1303,12 +1304,44 @@ class OxAppProviders extends ChangeNotifier {
         if (!_disposed) notifyListeners();
       },
       onMemoryMutated: notifyMemoryChanged,
+      saveWorkspace: saveWorkspaceFile,
       askAssessment: (arguments, _, ask, checkCurrent) =>
           OxAssessmentChat.ask(assessmentStore, arguments, ask, checkCurrent),
     );
     toolExecutor.registerHandler(
       OxAssessmentChat.catalogTool.name,
       (arguments) => OxAssessmentChat.read(assessmentStore, arguments),
+    );
+    toolExecutor.registerCancellableLocalHandler(
+      OxWorkspacePublish.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        if (owner == null || invocation == null) {
+          throw const OxToolExecutionError('请在所属的对话中发布作品。');
+        }
+        try {
+          final candidate = OxWorkspacePublish.prepare(
+            arguments,
+            agentId: owner.agentId,
+            sessionId: owner.sessionId,
+            messageId: invocation.messageId,
+            turnId: invocation.turnId,
+            sourceMessageDigest: invocation.sourceMessageDigest,
+            callId: invocation.replayId ?? invocation.callId,
+          );
+          final file = await saveWorkspaceFile(
+            candidate,
+            newCopy: true,
+            reuseArtifactSource: true,
+            checkCurrent: checkCurrent,
+          );
+          final link = OxWorkspaceArtifactLink(id: file.publication!.id, path: file.path);
+          return (text: jsonEncode(link.toJson()), memorySources: null, image: null);
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on FileSystemException {
+          throw const OxToolExecutionError('作品未保存，请检查文件权限与存储空间。');
+        }
+      },
     );
     if (OxPhoneDisplayTools.isAndroid) {
       const spec = OxPhoneDisplayTools.spec;
@@ -1484,21 +1517,47 @@ class OxAppProviders extends ChangeNotifier {
     OxWorkspaceFile? expected,
     bool newCopy = false,
     bool reuseArtifactSource = false,
+    void Function()? checkCurrent,
   }) => _enqueueConfirmedMutation(() async {
+    checkCurrent?.call();
+    final publication = file.publication;
     if (reuseArtifactSource && file.artifactSource != null) {
       final existing = workspaceStore.files.where(
-        (candidate) => candidate.status.usable &&
-            candidate.artifactSource == file.artifactSource,
+        (candidate) => publication == null
+            ? candidate.status.usable && candidate.artifactSource == file.artifactSource
+            : candidate.publication?.id == publication.id,
       ).firstOrNull;
-      if (existing != null) return existing;
+      if (existing != null) {
+        if (!existing.status.usable) throw const FormatException('此作品当前不可用。');
+        if (publication != null &&
+            (existing.publication!.versionDigest != publication.versionDigest ||
+                existing.sourceName != file.sourceName)) {
+          throw const FormatException('这次发布已有回执，请使用新的调用创建另一份作品。');
+        }
+        return existing;
+      }
     }
     late OxWorkspaceFile next;
     Map<String, dynamic> stage() {
       if (_disposed) throw StateError('工作区已关闭');
+      checkCurrent?.call();
       if (!newCopy && !identical(workspaceStore.byPath(file.path), expected)) {
         throw const OxWorkspaceConflict();
       }
-      next = newCopy ? file.copyWith(path: workspaceStore.availablePath(file.path)) : file;
+      next = file;
+      if (newCopy) {
+        next = file.copyWith(
+          path: workspaceStore.availablePath(file.path),
+          clearPublication: !reuseArtifactSource,
+          publication: publication != null && reuseArtifactSource
+              ? OxWorkspacePublication(
+                  id: publication.id,
+                  publishedAtMs: DateTime.now().millisecondsSinceEpoch,
+                  versionDigest: publication.versionDigest,
+                )
+              : null,
+        );
+      }
       return workspaceStore.toJson(replacing: next);
     }
 

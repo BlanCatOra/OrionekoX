@@ -6,6 +6,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -67,7 +68,7 @@ void main() {
       await tester.tap(target);
       await tester.pumpAndSettle();
     }
-    expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, sent);
+    expect(tester.widget<OxExcerptReader>(find.byType(OxExcerptReader)).text, sent);
   });
 
   testWidgets('未传依赖时徽章显示未知而非假数字', (tester) async {

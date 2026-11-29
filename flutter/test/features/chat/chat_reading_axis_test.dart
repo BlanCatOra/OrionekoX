@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
@@ -325,6 +326,27 @@ void main() {
     await tester.tap(read);
     await tester.pumpAndSettle();
     expect(_reply('# 观察简报'), findsOneWidget);
+  });
+
+  testWidgets('工作流指令保留来源入口，点击查看原文', (tester) async {
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    final chat = _session(providers);
+    const prompt = '检查新发布的观察记录。';
+    chat.messages
+      ..add(OxChatMessage(
+        id: 'workflow',
+        isUser: true,
+        text: prompt,
+        inputSource: OxChatInputSource.workflow,
+      ))
+      ..add(_assistant('notification', '阅读记录已保存。'));
+    await _openChat(tester, chat, providers, size: const Size(390, 844));
+    expect(find.text(prompt), findsNothing);
+    expect(_reply('阅读记录已保存。'), findsOneWidget);
+    await tester.tap(find.text('工作流任务'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxExcerptReader>(find.byType(OxExcerptReader)).text, prompt);
   });
 
   testWidgets('宽窗大字号下短回复和短草稿保持居中输入轴', (tester) async {

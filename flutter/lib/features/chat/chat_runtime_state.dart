@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/agents/ox_prompt_profile_receipt.dart';
 import 'package:orionekox/core/services/attachments/ox_image_mime.dart';
 import 'package:orionekox/core/services/attachments/ox_attachment_bytes.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals, setEquals;
@@ -52,6 +53,7 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:ox_chat/ox_chat.dart' show OxEditorialMarkdown, OxPlanQuestionnaire;
 
 export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
@@ -444,6 +446,7 @@ class OxToolCallTrace {
     this.callId = '',
     this.mcpLabel = '',
     this.memorySources,
+    this.workspaceArtifact,
     this.operitHooks = const [],
     this.isError = false,
     this.outcome,
@@ -453,6 +456,7 @@ class OxToolCallTrace {
   final String toolName;
   final String mcpLabel;
   final OxMemoryToolSources? memorySources;
+  final OxWorkspaceArtifactLink? workspaceArtifact;
   final List<OxOperitToolHookReceipt> operitHooks;
   final String argsSummary;
   final String outputSummary;
@@ -486,6 +490,7 @@ class OxToolCallTrace {
 
   OxToolCallTrace copyWith({
     OxMemoryToolSources? memorySources,
+    OxWorkspaceArtifactLink? workspaceArtifact,
     List<OxOperitToolHookReceipt>? operitHooks,
     String? argsSummary,
     String? outputSummary,
@@ -499,6 +504,7 @@ class OxToolCallTrace {
       toolName: toolName,
       mcpLabel: mcpLabel,
       memorySources: memorySources ?? this.memorySources,
+      workspaceArtifact: workspaceArtifact ?? this.workspaceArtifact,
       operitHooks: operitHooks ?? this.operitHooks,
       argsSummary: argsSummary ?? this.argsSummary,
       outputSummary: outputSummary ?? this.outputSummary,
@@ -515,6 +521,7 @@ class OxToolCallTrace {
     'toolName': toolName,
     if (mcpLabel.isNotEmpty) 'mcpLabel': mcpLabel,
     if (memorySources != null) 'localMemorySources': memorySources!.toJson(),
+    if (workspaceArtifact != null) 'localWorkspaceArtifact': workspaceArtifact!.toJson(),
     if (operitHooks.isNotEmpty)
       'localOperitToolHooks': [for (final hook in operitHooks) hook.toJson()],
     'argsSummary': argsSummary,
@@ -552,6 +559,13 @@ class OxToolCallTrace {
               (name == 'memory_search' || name == 'memory_add') &&
               (json['mcpLabel'] == null || json['mcpLabel'] == '')
           ? OxMemoryToolSources.restore(json['localMemorySources'])
+          : null,
+      workspaceArtifact: allowLocalSources &&
+              name == OxWorkspacePublish.name &&
+              (json['mcpLabel'] == null || json['mcpLabel'] == '') &&
+              (outcome == OxToolCallOutcome.success ||
+                  (outcome == null && json['success'] == true && json['isError'] != true))
+          ? OxWorkspaceArtifactLink.read(json['localWorkspaceArtifact'])
           : null,
       operitHooks: allowLocalSources
           ? OxOperitToolHookReceipt.read(json['localOperitToolHooks'])
@@ -6515,6 +6529,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             ));
           }
         }
+        if (result.workspaceArtifact != null) _persistSafely();
         entry.lifecycle?.finish(
           success: result.ok,
           output: result.ok ? userQuestionOutcome?.label ?? result.output : null,
@@ -7185,6 +7200,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     final replayId = entry.replayId;
     final memoryWrite =
         spec.source == OxToolSource.builtin && spec.name == 'memory_add';
+    final publishesArtifact =
+        spec.source == OxToolSource.builtin && spec.name == OxWorkspacePublish.name;
     final previousWrites = <OxMemoryToolSources>[
       if (memoryWrite && replayId != null)
         for (final message in messagesOf(context.sessionId))
@@ -7204,9 +7221,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
-        chatInvocation: memoryWrite
+        chatInvocation: memoryWrite || publishesArtifact
             ? (
                 turnId: reply.turnId,
+                messageId: reply.id,
+                callId: trace.callId,
                 sourceMessageDigest: sourceMessageDigest,
                 replayId: replayId,
                 previousWrites: previousWrites,
@@ -7252,6 +7271,10 @@ class OxChatRuntimeController extends ChangeNotifier {
                         : OxToolCallOutcome.failed)));
     reply.toolChain[traceIndex] = old.copyWith(
       memorySources: r.memorySources,
+      workspaceArtifact: r.workspaceArtifact,
+      argsSummary: r.workspaceArtifact == null
+          ? null
+          : jsonEncode({'name': r.workspaceArtifact!.path}),
       durationMs: outcome == OxToolCallOutcome.denied ? 0 : durationMs,
       outputSummary: r.needsConfirmation ? '' : (r.traceOutput ?? (r.ok ? r.output : r.error)),
       success: r.ok,

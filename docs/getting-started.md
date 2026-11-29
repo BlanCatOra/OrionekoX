@@ -42,6 +42,7 @@ Android 的 Ox Linux 入口提供「现在安装」和「稍后到设置安装�
 - 在「Agent」选择或新建角色，然后修改名称、人设和模型。 [提示词配置](prompt-profiles.md) · [角色卡](character-cards.md)
 - API Agent 可在应用工作区新建或导入资料。CLI Agent 在 Harness 连接中选择它执行命令的工作目录。
 - 对话完成后，在回复的「更多 → Markdown 预览」中点「保存为作品」。之后从「文件工作区 → 作品」打开排版、编辑版本或保存到文件。
+- 支持工具调用的 API Agent 可用 `workspace_publish` 保存完整文档。确认发布后，在回复中点开作品。Agent 的「作品库」显示该 Agent 保存在共享工作区的作品。Markdown、静态 HTML 和 CSV 支持排版预览。
 - 在「默认权限等级」确认工具访问范围。后续可从「权限与系统通道」调整。
 
 <img src="../flutter/assets/tutorial/android-profile-workspace.png" width="280" alt="首次配置中的人物资料、Agent、工作区和默认权限">

@@ -1,5 +1,40 @@
 part of 'ox_editorial_markdown.dart';
 
+/// 将 HTML 正文排版为 Flutter 文本和分隔线。
+class OxStaticHtmlPreview extends StatelessWidget {
+  const OxStaticHtmlPreview({
+    super.key,
+    required this.source,
+    required this.theme,
+    required this.fallback,
+  });
+
+  static const maxSourceUnits = 32 * 1024;
+
+  final String source;
+  final OxEditorialMarkdownTheme theme;
+  final Widget fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    if (source.length > maxSourceUnits) return fallback;
+    final body = _parseHtmlBody(source);
+    if (body == null) return fallback;
+    return _HtmlPreview(theme, compact: false).build(body) ?? fallback;
+  }
+}
+
+html_dom.Element? _parseHtmlBody(String source) {
+  try {
+    final document = html_parser.parse(source);
+    return document.documentElement?.children
+        .where((element) => element.localName == 'body')
+        .firstOrNull;
+  } on FormatException {
+    return null;
+  }
+}
+
 class _HtmlFencePreview extends StatefulWidget {
   const _HtmlFencePreview({
     required this.source,
@@ -34,15 +69,7 @@ class _HtmlFencePreviewState extends State<_HtmlFencePreview> {
   }
 
   void _parse() {
-    _body = null;
-    try {
-      final document = html_parser.parse(widget.source);
-      _body = document.documentElement?.children
-          .where((element) => element.localName == 'body')
-          .firstOrNull;
-    } on FormatException {
-      // 保留原有源码视图。
-    }
+    _body = _parseHtmlBody(widget.source);
   }
 
   @override
@@ -61,7 +88,10 @@ class _HtmlFencePreviewState extends State<_HtmlFencePreview> {
 
 /// 只将 HTML 文档中的可读结构映射为 Flutter 文本与分隔线。
 class _HtmlPreview {
-  _HtmlPreview(this.theme);
+  _HtmlPreview(this.theme, {this.compact = true})
+    : _maxBlocks = compact ? 8 : 128,
+      _remainingNodes = compact ? 256 : 4096,
+      _remainingText = compact ? 1200 : OxStaticHtmlPreview.maxSourceUnits;
 
   static const _blockTags = {
     'article',
@@ -125,13 +155,13 @@ class _HtmlPreview {
   };
   static final _htmlSpaces = RegExp(r'[ \t\n\f\r]+');
   static final _heading = RegExp(r'^h([1-6])$');
-  static const _maxBlocks = 8;
-
   final OxEditorialMarkdownTheme theme;
+  final bool compact;
+  final int _maxBlocks;
   final _blocks = <Widget>[];
   final _runs = <TextSpan>[];
-  var _remainingNodes = 256;
-  var _remainingText = 1200;
+  int _remainingNodes;
+  int _remainingText;
   var _spacePending = false;
   var _truncated = false;
 
@@ -140,7 +170,9 @@ class _HtmlPreview {
     _flush();
     if (_blocks.isEmpty) return null;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      padding: compact
+          ? const EdgeInsets.fromLTRB(12, 10, 12, 8)
+          : EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -294,8 +326,8 @@ class _HtmlPreview {
     final body = Text.rich(
       TextSpan(children: List.of(_runs)),
       style: theme.bodyStyle,
-      maxLines: 3,
-      overflow: TextOverflow.ellipsis,
+      maxLines: compact ? 3 : null,
+      overflow: compact ? TextOverflow.ellipsis : null,
     );
     _blocks.add(
       heading == null

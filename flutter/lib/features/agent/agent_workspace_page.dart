@@ -15,6 +15,7 @@ import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:orionekox/features/workspace/agent_artifacts_page.dart';
 
 enum _AgentTab { list, stats }
 
@@ -514,6 +515,17 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 size: OxButtonSize.compact,
                 onPressed: () => _openQuizForAgent(agent),
               ),
+              if (widget.providers case final providers?)
+                OxButton(
+                  label: '作品库',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () => showOxAgentArtifacts(
+                    context,
+                    providers: providers,
+                    agentId: agent.id,
+                  ),
+                ),
               if (widget.providers case final providers?)
                 OxButton(
                   label: '切句规则',

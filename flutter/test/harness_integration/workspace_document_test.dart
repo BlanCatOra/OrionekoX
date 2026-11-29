@@ -9,11 +9,13 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 
 class _DelayedDisk extends OxPersistenceService {
   _DelayedDisk(String path) : super(filePath: path);
   Completer<void>? waiting;
+  Completer<void>? entered;
   bool failNext = false;
 
   @override
@@ -22,6 +24,7 @@ class _DelayedDisk extends OxPersistenceService {
     required Map<String, dynamic> Function() workspaceAtCommit,
     required void Function() publish,
   }) async {
+    entered?.complete();
     await waiting?.future;
     if (failNext) {
       failNext = false;
@@ -40,6 +43,44 @@ void main() {
   const channel = MethodChannel('orionekox/file_picker');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  test('撤销发布后，排队中的确认写入不会增加作品', () async {
+    final dir = await Directory.systemTemp.createTemp('ox_artifact_cancel_');
+    addTearDown(() => dir.delete(recursive: true));
+    final disk = _DelayedDisk(dir.uri.resolve('state.json').toFilePath());
+    final providers = OxAppProviders(persistence: disk)
+      ..upsertAgent(const OxAgentSummary(id: 'catalog', name: '目录'))
+      ..ensureBuiltinTools();
+    addTearDown(providers.dispose);
+    var active = true;
+    disk.entered = Completer<void>();
+    disk.waiting = Completer<void>();
+    final pending = providers.toolExecutor.execute(
+      callId: 'write',
+      toolName: OxWorkspacePublish.name,
+      arguments: {'name': 'Catalog.md', 'content': '# Catalog'},
+      context: (agentId: 'catalog', sessionId: 'session'),
+      chatInvocation: (
+        turnId: 'question',
+        messageId: 'reply',
+        callId: 'write',
+        sourceMessageDigest: 'prompt',
+        replayId: 'write',
+        previousWrites: const [],
+      ),
+      confirmed: true,
+      ownsCall: () => active,
+    );
+    await disk.entered!.future.timeout(const Duration(seconds: 5));
+    active = false;
+    disk.waiting!.complete();
+    final result = await pending.timeout(const Duration(seconds: 5));
+    expect(result.denied, isTrue);
+    expect(result.workspaceArtifact, isNull);
+    expect(providers.workspaceStore.files, isEmpty);
+    final saved = disk.loadSync()['workspaceStore'] as Map?;
+    expect(saved?['files'] ?? const [], isEmpty);
+  });
 
   test(
     'UTF-8 retains BOM, mixed endings, trailing whitespace and zero bytes',

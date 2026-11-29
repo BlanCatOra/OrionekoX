@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart'
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_match_navigation.dart';
@@ -17,12 +18,24 @@ import 'package:ox_chat/ox_chat.dart';
 
 import 'phone_display_captures_sheet.dart';
 
+part 'workspace_artifact_preview.dart';
+part 'workspace_csv_table.dart';
+
 enum _VersionView { current, previous, diff }
 
 class WorkspacePage extends StatefulWidget {
-  const WorkspacePage({super.key, this.providers, this.searchHit});
+  const WorkspacePage({super.key, this.providers, this.searchHit})
+    : _initialArtifact = null;
+
+  const WorkspacePage._editArtifact({
+    required OxAppProviders this.providers,
+    required _WorkspaceArtifactTarget target,
+  }) : searchHit = null,
+      _initialArtifact = target;
+
   final OxWorkspaceSearchHit? searchHit;
   final OxAppProviders? providers;
+  final _WorkspaceArtifactTarget? _initialArtifact;
 
   @override
   State<WorkspacePage> createState() => _WorkspacePageState();
@@ -35,6 +48,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   final _editor = TextEditingController();
   String? _selectedPath;
   OxWorkspaceSearchHit? _focus;
+  _WorkspaceArtifactTarget? _focusedArtifact;
   bool _fromBeginning = false;
   OxTextMatches _matches = OxTextMatches.empty;
   RegExp? _queryPattern;
@@ -56,10 +70,21 @@ class _WorkspacePageState extends State<WorkspacePage> {
   @override
   void initState() {
     super.initState();
-    _focus = widget.searchHit;
-    _selectedPath = _focus?.file.path;
-    _indexMatches();
+    _setInitialFocus();
     widget.providers?.workspaceStore.addListener(_changed);
+  }
+
+  void _setInitialFocus() {
+    _focus = widget.searchHit;
+    _focusedArtifact = widget._initialArtifact;
+    _selectedPath = _focus?.file.path ?? _focusedArtifact?.initial.path;
+    _indexMatches();
+    final target = _focusedArtifact;
+    if (target == null) return;
+    final file = target.read(widget.providers!.workspaceStore);
+    if (file != null && file.status.usable && file.displayKind.isText) {
+      _startEditing(file, previous: target.previous);
+    }
   }
 
   void _indexMatches() {
@@ -96,10 +121,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
       _error = null;
     }
     if (!identical(oldWidget.searchHit, widget.searchHit) ||
+        !identical(oldWidget._initialArtifact, widget._initialArtifact) ||
         !identical(oldWidget.providers, widget.providers)) {
-      _focus = widget.searchHit;
-      _selectedPath = _focus?.file.path;
-      _indexMatches();
+      _setInitialFocus();
     }
   }
 
@@ -119,6 +143,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   bool get _canPick =>
       widget.providers != null && OxWorkspaceDocuments.supported;
   bool get _dirty => _editBase != null && _editor.text != _editSource;
+  bool get _hasFocus => _focus != null || _focusedArtifact != null;
 
   Future<bool> _discard() async =>
       !_dirty ||
@@ -130,15 +155,22 @@ class _WorkspacePageState extends State<WorkspacePage> {
         destructive: true,
       );
 
-  Future<void> _select(String path) async {
-    if (_busy || path == _selectedPath && _editBase == null) return;
+  Future<void> _select(OxWorkspaceFile file) async {
+    if (_busy) return;
+    final read = _artifactsOnly &&
+        file.isArtifact &&
+        file.status.usable &&
+        file.displayKind.isText;
+    if (!read && file.path == _selectedPath && _editBase == null) return;
     if (!await _discard() || !mounted) return;
-    setState(() => _display(path));
+    setState(() => _display(file.path));
+    if (read) await _readArtifact(file);
   }
 
   void _display(String? path) {
     _selectedPath = path;
     _focus = null;
+    if (path != _focusedArtifact?.initial.path) _focusedArtifact = null;
     _view = _VersionView.current;
     _editBase = null;
     _error = null;
@@ -201,16 +233,13 @@ class _WorkspacePageState extends State<WorkspacePage> {
     if (_active(owner)) setState(() => _display(saved.path));
   });
 
-  void _edit(OxWorkspaceFile file) {
-    final previous = _view == _VersionView.previous;
-    setState(() {
-      _selectedPath = file.path;
-      _editBase = file;
-      _editSource = previous ? file.previousVersion : file.content;
-      _editBom = previous ? file.previousUtf8Bom : file.utf8Bom;
-      _editor.text = _editSource;
-      _error = null;
-    });
+  void _startEditing(OxWorkspaceFile file, {required bool previous}) {
+    _selectedPath = file.path;
+    _editBase = file;
+    _editSource = previous ? file.previousVersion : file.content;
+    _editBom = previous ? file.previousUtf8Bom : file.utf8Bom;
+    _editor.text = _editSource;
+    _error = null;
   }
 
   Future<void> _saveEdit({bool asCopy = false}) => _action((owner) async {
@@ -231,7 +260,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
       expected: base,
       newCopy: asCopy,
     );
-    if (_active(owner)) setState(() => _display(saved.path));
+    if (_active(owner)) {
+      setState(() {
+        if (_focusedArtifact != null && saved.path == base.path) {
+          _focusedArtifact = _WorkspaceArtifactTarget(saved, previous: false);
+        }
+        _display(saved.path);
+      });
+    }
   });
 
   Future<void> _export(OxWorkspaceFile file) => _action((owner) async {
@@ -246,19 +282,15 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
   });
 
-  String _detectLanguage(String path) {
-    final lower = path.toLowerCase();
-    if (lower.endsWith('.dart')) return 'dart';
-    if (lower.endsWith('.py')) return 'python';
-    if (lower.endsWith('.json')) return 'json';
-    if (lower.endsWith('.sh') || lower.endsWith('.bash')) return 'bash';
-    if (lower.endsWith('.sql')) return 'sql';
-    if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'ts';
-    if (lower.endsWith('.js') || lower.endsWith('.jsx')) return 'js';
-    if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'yaml';
-    if (lower.endsWith('.md')) return 'markdown';
-    return 'text';
-  }
+  Future<void> _readArtifact(OxWorkspaceFile file, {bool previous = false}) =>
+      showOxWorkspaceArtifact(
+        context,
+        providers: widget.providers!,
+        path: file.path,
+        publicationId: file.publication?.id,
+        expectedSource: file.artifactSource,
+        previous: previous,
+      );
 
   IconData _icon(OxWorkspaceFileKind kind) => switch (kind) {
     OxWorkspaceFileKind.code => Icons.code_rounded,
@@ -283,17 +315,18 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final files = _artifactsOnly && hasArtifacts
         ? allFiles.where((file) => file.isArtifact).toList(growable: false)
         : allFiles;
-    final file =
-        _editBase ??
-        store?.byPath(_selectedPath ?? '') ??
-        (_focus == null ? files.firstOrNull : null);
+    final target = _focusedArtifact;
+    final selected = target != null && store != null
+        ? target.read(store)
+        : store?.byPath(_selectedPath ?? '');
+    final file = _editBase ?? selected ?? (_hasFocus ? null : files.firstOrNull);
     final importing = OxButton(
       label: '导入文本',
       icon: Icons.file_open_outlined,
       size: OxButtonSize.compact,
       onPressed: !_busy && _canPick ? _import : null,
     );
-    return OxPageScaffold(
+    final page = OxPageScaffold(
       title: '文件工作区',
       trailing: files.isNotEmpty && _canPick ? importing : null,
       children: [
@@ -310,14 +343,17 @@ class _WorkspacePageState extends State<WorkspacePage> {
           ),
           SizedBox(height: t.spacing.md),
         ],
-        if (_focus != null) ...[
+        if (_hasFocus) ...[
           if (file == null)
-            Text('这个工作区文件已移除。', style: t.typography.bodyMuted)
+            Text(
+              target?.removedLabel ?? '这个工作区文件已移除。',
+              style: t.typography.bodyMuted,
+            )
           else
             _panel(file, t),
           SizedBox(height: t.spacing.md),
         ],
-        if (files.isEmpty && _editBase == null && _focus == null)
+        if (files.isEmpty && _editBase == null && !_hasFocus)
           OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -368,7 +404,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                         : item.status.label,
                     selected: file?.path == item.path,
                     showDivider: !identical(item, files.last),
-                    onTap: () => _select(item.path),
+                    onTap: () => _select(item),
                   ),
               ],
             ),
@@ -381,11 +417,20 @@ class _WorkspacePageState extends State<WorkspacePage> {
             style: t.typography.body.copyWith(color: t.colors.danger),
           ),
         ],
-        if (_focus == null && file != null) ...[
+        if (!_hasFocus && file != null) ...[
           SizedBox(height: t.spacing.md),
           _panel(file, t),
         ],
       ],
+    );
+    if (widget._initialArtifact == null) return page;
+    return ValueListenableBuilder(
+      valueListenable: _editor,
+      child: page,
+      builder: (_, _, child) => OxUnsavedChangesGuard(
+        hasUnsavedChanges: _dirty,
+        child: child!,
+      ),
     );
   }
 
@@ -500,7 +545,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
         : null;
     final partial =
         region != null && (region.start > 0 || region.end < content.length);
-    final lang = _detectLanguage(file.name);
+    final lang = _workspaceLanguage(file.name);
     return OxCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -555,7 +600,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     : '编辑副本',
                 icon: Icons.edit_outlined,
                 size: OxButtonSize.compact,
-                onPressed: _busy ? null : () => _edit(file),
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _startEditing(file, previous: previous)),
               ),
               if (!diff && file.isArtifact)
                 OxButton(
@@ -563,16 +610,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   icon: Icons.auto_stories_outlined,
                   tone: OxButtonTone.secondary,
                   size: OxButtonSize.compact,
-                  onPressed: _busy ? null : () => showOxLiveMarkdown(
-                    context,
-                    title: file.name,
-                    listenable: widget.providers!.workspaceStore,
-                    readSnapshot: () => OxLiveMarkdownSnapshot(
-                      text: content,
-                      status: OxLiveMarkdownStatus.done,
-                      statusLabel: previous ? '上一版本' : '当前版本',
-                    ),
-                  ),
+                  onPressed: _busy
+                      ? null
+                      : () => _readArtifact(file, previous: previous),
                 ),
               if (partial)
                 OxButton(
@@ -674,6 +714,27 @@ class _WorkspacePageState extends State<WorkspacePage> {
       ],
     );
   }
+}
+
+String _workspaceExtension(String name) {
+  final dot = name.lastIndexOf('.');
+  return dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+}
+
+String _workspaceLanguage(String name) {
+  return switch (_workspaceExtension(name)) {
+    'dart' => 'dart',
+    'py' => 'python',
+    'json' => 'json',
+    'sh' || 'bash' => 'bash',
+    'sql' => 'sql',
+    'ts' || 'tsx' => 'ts',
+    'js' || 'jsx' => 'js',
+    'yaml' || 'yml' => 'yaml',
+    'md' || 'markdown' || 'mdown' || 'mkd' => 'markdown',
+    'html' || 'htm' => 'html',
+    _ => 'text',
+  };
 }
 
 class _WorkspaceFileText extends StatefulWidget {

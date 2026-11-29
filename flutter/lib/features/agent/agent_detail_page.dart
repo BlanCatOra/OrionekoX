@@ -16,6 +16,7 @@ import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:orionekox/features/workspace/agent_artifacts_page.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 class AgentDetailPage extends StatefulWidget {
@@ -382,6 +383,21 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   ),
                 ),
               ),
+              if (providers != null && targetAgent != null)
+                OxListTile(
+                  leading: Icon(
+                    Icons.collections_bookmark_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
+                  title: '作品库',
+                  showChevron: true,
+                  onTap: () => showOxAgentArtifacts(
+                    context,
+                    providers: providers!,
+                    agentId: targetAgent.id,
+                  ),
+                ),
               if (targetAgent?.characterBook case final book?)
                 CharacterBookTile(
                   book: book,

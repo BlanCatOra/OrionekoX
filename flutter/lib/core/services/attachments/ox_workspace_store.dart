@@ -89,6 +89,59 @@ typedef OxWorkspaceArtifactSource = ({
   String digest,
 });
 
+/// Agent 首次发布作品时的身份与版本。工作区编辑沿用这份记录。
+class OxWorkspacePublication {
+  const OxWorkspacePublication({
+    required this.id,
+    required this.publishedAtMs,
+    required this.versionDigest,
+  });
+
+  final String id;
+  final int publishedAtMs;
+  final String versionDigest;
+
+  static final _digest = RegExp(r'^[0-9a-f]{64}$');
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'publishedAtMs': publishedAtMs,
+    'versionDigest': versionDigest,
+  };
+
+  static OxWorkspacePublication? read(Object? raw) {
+    if (raw case {
+      'id': final String id,
+      'publishedAtMs': final int time,
+      'versionDigest': final String version,
+    } when _digest.hasMatch(id) &&
+        time > 0 && time <= 8640000000000000 && _digest.hasMatch(version)) {
+      return OxWorkspacePublication(id: id, publishedAtMs: time, versionDigest: version);
+    }
+    return null;
+  }
+}
+
+/// 对话回执只保留作品身份。正文由工作区读取。
+class OxWorkspaceArtifactLink {
+  const OxWorkspaceArtifactLink({required this.id, required this.path});
+
+  final String id;
+  final String path;
+
+  Map<String, Object> toJson() => {'id': id, 'path': path};
+
+  static OxWorkspaceArtifactLink? read(Object? raw) {
+    if (raw case {'id': final String id, 'path': final String path}
+        when OxWorkspacePublication._digest.hasMatch(id) && path.isNotEmpty &&
+            !RegExp(r'[\x00-\x1f\x7f/\\]').hasMatch(path) &&
+            path != '.' && path != '..') {
+      return OxWorkspaceArtifactLink(id: id, path: path);
+    }
+    return null;
+  }
+}
+
 /// 一个工作区文件。
 class OxWorkspaceFile {
   const OxWorkspaceFile({
@@ -105,6 +158,7 @@ class OxWorkspaceFile {
     this.hasSavedPrevious = false,
     this.isArtifact = false,
     this.artifactSource,
+    this.publication,
   });
 
   final String path;
@@ -118,6 +172,7 @@ class OxWorkspaceFile {
   final bool hasSavedPrevious;
   final bool isArtifact;
   final OxWorkspaceArtifactSource? artifactSource;
+  final OxWorkspacePublication? publication;
   bool get hasPreviousVersion => hasSavedPrevious || previousVersion.isNotEmpty;
   String get name => sourceName ?? path.split('/').last;
 
@@ -150,6 +205,8 @@ class OxWorkspaceFile {
     bool? hasPreviousVersion,
     bool? isArtifact,
     OxWorkspaceArtifactSource? artifactSource,
+    OxWorkspacePublication? publication,
+    bool clearPublication = false,
   }) {
     return OxWorkspaceFile(
       path: path ?? this.path,
@@ -165,6 +222,7 @@ class OxWorkspaceFile {
       hasSavedPrevious: hasPreviousVersion ?? hasSavedPrevious,
       isArtifact: isArtifact ?? this.isArtifact,
       artifactSource: artifactSource ?? this.artifactSource,
+      publication: clearPublication ? null : publication ?? this.publication,
     );
   }
 
@@ -181,6 +239,7 @@ class OxWorkspaceFile {
         if (previousUtf8Bom) 'previousUtf8Bom': true,
         if (hasPreviousVersion) 'hasPreviousVersion': true,
         if (isArtifact) 'artifact': true,
+        if (publication != null) 'publication': publication!.toJson(),
         if (artifactSource case final source?)
           'artifactSource': {
             'agentId': source.agentId,
@@ -225,6 +284,7 @@ class OxWorkspaceFile {
       hasSavedPrevious: json['hasPreviousVersion'] == true,
       isArtifact: isArtifact,
       artifactSource: source,
+      publication: source == null ? null : OxWorkspacePublication.read(json['publication']),
     );
   }
 }
