@@ -96,31 +96,51 @@ class OxVaultRuntime {
         executor.shutdown()
     }
 
+    /** 验证旧版密文，缺少密钥或解封失败的槽位返回 null。 */
+    internal fun unwrapLegacyCredentials(values: Map<String, String>, result: MethodChannel.Result) {
+        submit(result, reportFailure = { _, _ ->
+            result.error("LEGACY_VAULT_UNAVAILABLE", "旧版凭据读取服务不可用。", null)
+        }) {
+            val key = if (values.values.any(::isWrapped)) {
+                try {
+                    existingSecretKey(openKeyStore())
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
+            values.mapValues { (_, value) ->
+                if (key == null || !isWrapped(value)) null else {
+                    try {
+                        unwrapRaw(value, key)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+        }
+    }
+
     private fun submit(
         result: MethodChannel.Result,
-        task: () -> Map<String, Any>,
+        reportFailure: (String, Throwable) -> Unit = { code, cause ->
+            val message = if (code == "VAULT_EXCEPTION") {
+                "${cause.javaClass.simpleName}: ${cause.message ?: "unknown"}"
+            } else {
+                cause.message ?: cause.javaClass.simpleName
+            }
+            result.success(mapOf("ok" to false, "code" to code, "error" to message))
+        },
+        task: () -> Map<String, Any?>,
     ) {
         try {
             executor.execute {
-                val payload = try {
-                    synchronized(vaultLock) { task() }
-                } catch (t: Throwable) {
-                    mapOf(
-                        "ok" to false,
-                        "code" to "VAULT_EXCEPTION",
-                        "error" to "${t.javaClass.simpleName}: ${t.message ?: "unknown"}",
-                    )
+                val outcome = runCatching { synchronized(vaultLock) { task() } }
+                mainHandler.post {
+                    outcome.fold(result::success) { reportFailure("VAULT_EXCEPTION", it) }
                 }
-                mainHandler.post { result.success(payload) }
             }
         } catch (t: Throwable) {
-            result.success(
-                mapOf(
-                    "ok" to false,
-                    "code" to "VAULT_REJECTED",
-                    "error" to (t.message ?: t.javaClass.simpleName),
-                ),
-            )
+            reportFailure("VAULT_REJECTED", t)
         }
     }
 
@@ -267,13 +287,13 @@ class OxVaultRuntime {
         return mapOf("ok" to true, "entries" to out)
     }
 
+    private fun openKeyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+
+    private fun existingSecretKey(keyStore: KeyStore): SecretKey? =
+        (keyStore.getEntry(KS_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+
     private fun getOrCreateSecretKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
-        keyStore.load(null)
-        val existing = keyStore.getEntry(KS_ALIAS, null)
-        if (existing is KeyStore.SecretKeyEntry) {
-            return existing.secretKey
-        }
+        existingSecretKey(openKeyStore())?.let { return it }
         val generator = KeyGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_AES,
             ANDROID_KEYSTORE,

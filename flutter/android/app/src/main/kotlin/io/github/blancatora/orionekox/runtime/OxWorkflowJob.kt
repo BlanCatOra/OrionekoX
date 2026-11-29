@@ -98,11 +98,14 @@ class OxWorkflowJob : JobService() {
 
             init {
                 if (vault != null) {
-                    MethodChannel(engine.dartExecutor.binaryMessenger, OxVaultRuntime.CHANNEL)
+                    val messenger = engine.dartExecutor.binaryMessenger
+                    MethodChannel(messenger, OxVaultRuntime.CHANNEL)
                         .setMethodCallHandler(vault::handle)
-                    MethodChannel(engine.dartExecutor.binaryMessenger, "orionekox/storage")
+                    OxLegacyUserData.attach(context, messenger, vault)
+                    MethodChannel(messenger, "orionekox/storage")
                         .setMethodCallHandler { call, result ->
                             when (call.method) {
+                                "getFilesDir" -> result.success(context.filesDir.absolutePath)
                                 "getAgentDiaryDirectory" -> result.success(OxAgentDiaryHost.directory(context))
                                 "getAgentAccountsDirectory" -> result.success(
                                     context.noBackupFilesDir.resolve("agent-accounts").absolutePath
@@ -150,19 +153,8 @@ class OxWorkflowJob : JobService() {
                 }
             }
 
-            private fun legacyPolicy(): Map<String, *> {
-                val values = context.getSharedPreferences("orioneko_config", Context.MODE_PRIVATE).all
-                return values.filterKeys { it.startsWith("ox.autowake.") }
-                    .mapKeys { it.key.removePrefix("ox.autowake.") }
-                    .filter { (key, value) ->
-                        when (key) {
-                            "enabled", "allow_chat" -> value is Boolean
-                            "quiet_start", "quiet_end", "daily_cap", "min_interval_h", "unanswered_limit" -> value is Int
-                            else -> (key.startsWith("sent.") && value is String) ||
-                                (key.startsWith("unanswered.") && value is Int)
-                        }
-                    }
-            }
+            private fun legacyPolicy(): Map<String, Any> =
+                runCatching { OxLegacyUserData.readWorkflowPolicy(context) }.getOrDefault(emptyMap())
 
             fun deliverOpen() {
                 if (!attached || !ready) return

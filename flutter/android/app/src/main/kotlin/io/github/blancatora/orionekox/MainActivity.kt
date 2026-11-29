@@ -29,6 +29,7 @@ import io.github.blancatora.orionekox.runtime.OxDreamingJob
 import io.github.blancatora.orionekox.runtime.OxDeviceDiscoveryRuntime
 import io.github.blancatora.orionekox.runtime.OxIncomingShares
 import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
+import io.github.blancatora.orionekox.runtime.OxLegacyUserData
 import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
 import io.github.blancatora.orionekox.runtime.OxVoiceAudio
 import io.github.blancatora.orionekox.runtime.OxVaultRuntime
@@ -179,7 +180,7 @@ class MainActivity : FlutterActivity() {
                         getSharedPreferences("ox_workflows", Context.MODE_PRIVATE).all["items"] as? String
                     )
                     "getLegacyChatSplitMode" -> result.success(
-                        getSharedPreferences("orioneko_config", Context.MODE_PRIVATE).all["chat_split_mode"] as? String
+                        runCatching { OxLegacyUserData.readChatSplitMode(applicationContext) }.getOrNull()
                     )
                     else -> result.notImplemented()
                 }
@@ -270,6 +271,7 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             vault.handle(call, result)
         }
+        OxLegacyUserData.attach(applicationContext, messenger, vault)
 
         // 显示刷新率调节通道（支持 60 / 90 / 120 / 144 / 165 Hz 或自动）。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/display")
