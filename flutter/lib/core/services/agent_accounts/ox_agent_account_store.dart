@@ -114,6 +114,68 @@ class OxAgentAccountStore extends ChangeNotifier {
     });
   }
 
+  Future<List<OxAgentAccountActivity>> activityForDay(
+    String agentId, {
+    required int startMs,
+    required int endMs,
+  }) async {
+    _checkId(agentId);
+    _checkActive();
+    if (endMs <= startMs) return const [];
+    final db = await _database();
+    _checkActive();
+    return _sql(
+      () => List<OxAgentAccountActivity>.unmodifiable(
+        db
+            .select(
+              '''
+              SELECT * FROM account_activity
+              WHERE agent_id=? AND at_ms>=? AND at_ms<?
+              ORDER BY at_ms DESC, id DESC
+              ''',
+              [agentId, startMs, endMs],
+            )
+            .map(_readActivity),
+      ),
+    );
+  }
+
+  Future<OxAgentAccountActivityDetail?> activityById(
+    String agentId,
+    int id,
+  ) async {
+    _checkId(agentId);
+    final db = await _database();
+    _checkActive();
+    return _sql(
+      () => _transaction(db, () {
+        final row = db.select(
+          'SELECT * FROM account_activity WHERE agent_id=? AND id=?',
+          [agentId, id],
+        ).firstOrNull;
+        if (row == null) return null;
+        final activity = _readActivity(row);
+        final draftId = activity.draftId;
+        if (draftId == null) return (activity: activity, draft: null);
+        final draft = db
+            .select(
+              '''
+          SELECT id, agent_id, account_id, account_label, visibility, state,
+            created_at_ms, attempt, detail, remote_id
+          FROM account_drafts
+          WHERE agent_id=? AND id=? AND account_id=? AND ciphertext IS NOT NULL
+          ''',
+              [agentId, draftId, row['account_id']],
+            )
+            .firstOrNull;
+        return (
+          activity: activity,
+          draft: draft == null ? null : _draft(draft, hasContent: true),
+        );
+      }, write: false),
+    );
+  }
+
   Future<List<OxAgentAccount>> listAccounts(String agentId) async {
     _checkId(agentId);
     final db = await _database();
@@ -707,22 +769,23 @@ class OxAgentAccountStore extends ChangeNotifier {
       row['origin'] == account.origin.toString() &&
       row['account_remote_id'] == account.identity.remoteId;
 
-  static OxAgentAccountDraft _draft(Row row) => OxAgentAccountDraft(
-    id: row['id'] as String,
-    agentId: row['agent_id'] as String,
-    accountId: row['account_id'] as String,
-    accountLabel: row['account_label'] as String,
-    visibility: OxAgentPostVisibility.values.byName(
-      row['visibility'] as String,
-    ),
-    state: row['ciphertext'] == null
-        ? OxAgentDraftState.discarded
-        : OxAgentDraftState.values.byName(row['state'] as String),
-    createdAtMs: row['created_at_ms'] as int,
-    attempt: row['attempt'] as int,
-    detail: row['detail'] as String?,
-    remoteId: row['remote_id'] as String?,
-  );
+  static OxAgentAccountDraft _draft(Row row, {bool? hasContent}) =>
+      OxAgentAccountDraft(
+        id: row['id'] as String,
+        agentId: row['agent_id'] as String,
+        accountId: row['account_id'] as String,
+        accountLabel: row['account_label'] as String,
+        visibility: OxAgentPostVisibility.values.byName(
+          row['visibility'] as String,
+        ),
+        state: (hasContent ?? row['ciphertext'] != null)
+            ? OxAgentDraftState.values.byName(row['state'] as String)
+            : OxAgentDraftState.discarded,
+        createdAtMs: row['created_at_ms'] as int,
+        attempt: row['attempt'] as int,
+        detail: row['detail'] as String?,
+        remoteId: row['remote_id'] as String?,
+      );
 
   static bool _sameDraftAttempt(OxAgentAccountDraft a, OxAgentAccountDraft b) =>
       a.agentId == b.agentId &&
@@ -839,6 +902,7 @@ class OxAgentAccountStore extends ChangeNotifier {
         detail: row['detail'] as String?,
         remoteId: row['remote_id'] as String?,
         sessionId: row['session_id'] as String?,
+        draftId: row['draft_id'] as String?,
       );
 
   // 令牌修订号标识当前密文。暂停与授权变更只更新账号修订号。

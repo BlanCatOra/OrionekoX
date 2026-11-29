@@ -42,6 +42,25 @@ class OxAgentDiaryReceipt {
   final bool removed;
 }
 
+@immutable
+class OxAgentDiaryEntryStamp {
+  const OxAgentDiaryEntryStamp({required this.id, required this.createdAtMs});
+
+  final String id;
+  final int createdAtMs;
+}
+
+@immutable
+class OxAgentDiaryDayPreview {
+  const OxAgentDiaryDayPreview._({
+    required this.isProtected,
+    required this.entries,
+  });
+
+  final bool isProtected;
+  final List<OxAgentDiaryEntryStamp> entries;
+}
+
 typedef _Protection = ({bool enabled, int revision});
 
 /// 一次日记预览的读取与删除权限。关闭页面时调用 [close]。
@@ -56,8 +75,12 @@ class OxAgentDiaryAccess {
   bool get isOpen => _store._isOpen(this);
   bool get isProtected => _protection.enabled;
 
-  Future<List<OxAgentDiaryEntry>> list({int limit = 40}) =>
-      _store._list(this, limit);
+  /// 按时间倒序读取日记，可按条目标识或日界缩小范围。
+  Future<List<OxAgentDiaryEntry>> list({
+    int limit = 40,
+    String? entryId,
+    ({int startMs, int endMs})? day,
+  }) => _store._list(this, limit: limit, entryId: entryId, day: day);
 
   Future<void> remove(String id) => _store._remove(this, id);
 
@@ -97,6 +120,44 @@ class OxAgentDiaryStore extends ChangeNotifier {
     final db = await _database();
     _checkActive();
     return _sql(() => _protection(db, agentId).enabled);
+  }
+
+  /// 读取 `[startMs, endMs)` 内的日记标识与时间。锁定时仅返回保护状态。
+  Future<OxAgentDiaryDayPreview> dayPreview(
+    String agentId, {
+    required int startMs,
+    required int endMs,
+  }) async {
+    _checkId(agentId);
+    final db = await _database();
+    _checkActive();
+    return _sql(
+      () => _transaction(db, () {
+        if (_protection(db, agentId).enabled) {
+          return const OxAgentDiaryDayPreview._(isProtected: true, entries: []);
+        }
+        final rows = db.select(
+          '''
+          SELECT entry_id, created_at_ms FROM diary_entries
+          WHERE agent_id=? AND ciphertext IS NOT NULL
+            AND created_at_ms>=? AND created_at_ms<?
+          ORDER BY created_at_ms DESC, rowid DESC
+          ''',
+          [agentId, startMs, endMs],
+        );
+        return OxAgentDiaryDayPreview._(
+          isProtected: false,
+          entries: List<OxAgentDiaryEntryStamp>.unmodifiable(
+            rows.map(
+              (row) => OxAgentDiaryEntryStamp(
+                id: row['entry_id'] as String,
+                createdAtMs: row['created_at_ms'] as int,
+              ),
+            ),
+          ),
+        );
+      }, write: false),
+    );
   }
 
   Future<bool> supportsLock() async {
@@ -212,10 +273,13 @@ class OxAgentDiaryStore extends ChangeNotifier {
   }
 
   Future<List<OxAgentDiaryEntry>> _list(
-    OxAgentDiaryAccess access,
-    int limit,
-  ) async {
+    OxAgentDiaryAccess access, {
+    required int limit,
+    String? entryId,
+    ({int startMs, int endMs})? day,
+  }) async {
     if (limit < 0) throw const OxAgentDiaryException('日记数量必须大于或等于零。');
+    if (entryId != null) _checkId(entryId);
     final agentId = access._agentId;
     final rows = _duringAccess(
       access,
@@ -223,9 +287,16 @@ class OxAgentDiaryStore extends ChangeNotifier {
         '''
       SELECT entry_id, created_at_ms, ciphertext FROM diary_entries
       WHERE agent_id=? AND ciphertext IS NOT NULL
+      ${entryId == null ? '' : 'AND entry_id=?'}
+      ${day == null ? '' : 'AND created_at_ms>=? AND created_at_ms<?'}
       ORDER BY created_at_ms DESC, rowid DESC LIMIT ?
     ''',
-        [agentId, limit],
+        [
+          agentId,
+          ?entryId,
+          if (day != null) ...[day.startMs, day.endMs],
+          limit,
+        ],
       ),
     );
     if (rows.isEmpty) return const [];

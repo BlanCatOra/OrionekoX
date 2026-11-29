@@ -24,6 +24,33 @@ class OxAgentAccountsService extends ChangeNotifier implements OxAgentAccounts {
     return _store.dashboard(agentId);
   }
 
+  Future<List<OxAgentAccountActivity>> activityForDay(
+    String agentId, {
+    required int startMs,
+    required int endMs,
+  }) async {
+    _requireAgent(agentId);
+    final activity = await _store.activityForDay(
+      agentId,
+      startMs: startMs,
+      endMs: endMs,
+    );
+    _requireAgent(agentId);
+    return activity;
+  }
+
+  Future<OxAgentAccountActivityDetail?> activityById(
+    String agentId,
+    String activityId,
+  ) async {
+    _requireAgent(agentId);
+    final id = int.tryParse(activityId, radix: 10);
+    if (id == null || id.toString() != activityId) return null;
+    final activity = await _store.activityById(agentId, id);
+    _requireAgent(agentId);
+    return activity;
+  }
+
   @override
   Future<OxAgentAccount> connect({
     required String agentId,

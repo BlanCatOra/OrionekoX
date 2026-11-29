@@ -3678,12 +3678,16 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return AgentWorkspacePage(
           providers: widget.providers,
           runtime: _chatRuntime,
+          workflows: _workflows,
+          openWorkflowChat: _openReplyTask,
         );
       case OxSubRouteId.agentDetail:
         return AgentDetailPage(
           providers: widget.providers,
           agentId: entry.targetId ?? widget.providers.currentAgentId,
           runtime: _chatRuntime,
+          workflows: _workflows,
+          openWorkflowChat: _openReplyTask,
         );
       case OxSubRouteId.agentPersona:
         return PersonaEditorPage(

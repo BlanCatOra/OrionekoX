@@ -5,10 +5,12 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
+import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/agent/character_card_page.dart';
@@ -16,6 +18,7 @@ import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/integrations/workflow_runtime.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/workspace/agent_artifacts_page.dart';
 
@@ -26,10 +29,14 @@ class AgentWorkspacePage extends StatefulWidget {
     super.key,
     this.providers,
     this.runtime,
+    this.workflows,
+    this.openWorkflowChat,
   });
 
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
+  final OxWorkflowRuntime? workflows;
+  final void Function(OxChatTaskRef)? openWorkflowChat;
 
   @override
   State<AgentWorkspacePage> createState() => _AgentWorkspacePageState();
@@ -505,6 +512,19 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
             spacing: sp.xs,
             runSpacing: sp.xs,
             children: [
+              if (widget.providers case final providers?)
+                OxButton(
+                  label: '个人空间',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () => showOxAgentToday(
+                    context,
+                    providers: providers,
+                    agentId: agent.id,
+                    workflows: widget.workflows,
+                    openChat: widget.openWorkflowChat,
+                  ),
+                ),
               OxButton(
                 label: '编辑与人设',
                 tone: OxButtonTone.secondary,

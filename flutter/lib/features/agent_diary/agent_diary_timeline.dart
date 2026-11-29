@@ -49,6 +49,7 @@ class _DiaryCover extends StatelessWidget {
 SliverChildBuilderDelegate _diaryTimeline({
   required List<OxAgentDiaryEntry> entries,
   required int limit,
+  required String? expandedEntryId,
   required bool busy,
   required String? error,
   required Future<void> Function(String id) onRemove,
@@ -87,6 +88,7 @@ SliverChildBuilderDelegate _diaryTimeline({
         key: ValueKey(entry.id),
         entry: entry,
         date: date,
+        initiallyExpanded: entry.id == expandedEntryId,
         startsDay:
             i == 0 ||
             !DateUtils.isSameDay(
@@ -112,6 +114,7 @@ class _DiaryTimelineEntry extends StatefulWidget {
     required this.entry,
     required this.date,
     required this.startsDay,
+    required this.initiallyExpanded,
     required this.busy,
     required this.onRemove,
   });
@@ -119,6 +122,7 @@ class _DiaryTimelineEntry extends StatefulWidget {
   final OxAgentDiaryEntry entry;
   final DateTime date;
   final bool startsDay;
+  final bool initiallyExpanded;
   final bool busy;
   final Future<void> Function(String id) onRemove;
 
@@ -127,7 +131,7 @@ class _DiaryTimelineEntry extends StatefulWidget {
 }
 
 class _DiaryTimelineEntryState extends State<_DiaryTimelineEntry> {
-  bool _expanded = false;
+  late bool _expanded = widget.initiallyExpanded;
   bool _confirming = false;
 
   @override

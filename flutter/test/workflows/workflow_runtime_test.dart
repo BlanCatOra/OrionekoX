@@ -130,6 +130,134 @@ void main() {
       .map((m) => m['content'])
       .join();
 
+  test('今日优先显示所属 Agent 已开始的运行，再显示最早等待的运行', () {
+    final now = DateTime.now();
+    final waiting = store.enqueue(rule('待核对书目').id);
+    final active = store.enqueue(rule('核对馆藏').id);
+    expect(store.claim(active.id), isTrue);
+    chat.createSession('图书室', agentId: 'ox');
+    final otherRule = runtime.save(
+      name: '归还图书',
+      agent: 'ox',
+      session: chat.activeSessionId,
+      prompt: '检查归还记录。',
+      trigger: OxWorkflowTrigger.manual,
+    );
+    final other = store.enqueue(otherRule.id);
+
+    final current = runtime.todayOverview('desk', now: now).current!;
+    expect(current.id, active.id);
+    expect(current.name, '核对馆藏');
+    expect(current.status, OxWorkflowStatus.running);
+    store.awaitingApproval(active.id, true);
+    expect(
+      runtime.todayOverview('desk', now: now).current?.status,
+      OxWorkflowStatus.approval,
+    );
+    store.finish(active.id, OxWorkflowStatus.succeeded);
+    expect(runtime.todayOverview('desk', now: now).current?.id, waiting.id);
+    store.finish(waiting.id, OxWorkflowStatus.cancelled);
+    expect(runtime.todayOverview('desk', now: now).current, isNull);
+    expect(runtime.todayOverview('ox', now: now).current?.id, other.id);
+    expect(runtime.todayOverview('unknown', now: now).current, isNull);
+    expect(requests, isEmpty);
+  });
+
+  test('今日仅采用授权与归属有效的已登记时间，保留调度器实际顺延', () {
+    const policy = OxWorkflowPolicy(enabled: true, intervalHours: 0);
+    store.savePolicy(policy);
+    final wall = DateTime.now();
+    final quiet = DateTime(wall.year, wall.month, wall.day + 1, 23, 10);
+    final review = quiet.subtract(const Duration(hours: 1));
+    final morning = DateTime(quiet.year, quiet.month, quiet.day + 1, 8);
+    OxWorkflowRule periodic(
+      String name, {
+      String agent = 'desk',
+      String? session,
+      bool enabled = true,
+    }) => store.save(
+      name: name,
+      agent: agent,
+      session: session ?? owner,
+      prompt: '整理书目编号。',
+      trigger: OxWorkflowTrigger.interval,
+      minutes: 15,
+      enabled: enabled,
+    );
+
+    final deferred = periodic('整理书目');
+    expect(store.collectDue(quiet), isEmpty);
+    expect(store.history(deferred.id).single.status, OxWorkflowStatus.skipped);
+    expect(store.rule(deferred.id)!.nextMs, morning.millisecondsSinceEpoch);
+
+    chat.createSession('图书室', agentId: 'ox');
+    final otherSession = chat.activeSessionId;
+    final other = periodic('归还图书', agent: 'ox', session: otherSession);
+    final detached = periodic('待重新绑定', session: otherSession);
+    final paused = periodic('待恢复', enabled: false);
+    final missed = periodic('到期书目');
+    final blocked = periodic('夜间检查');
+    final db = sqlite3.open('${app.persistence!.filePath}.workflows.sqlite3');
+    try {
+      for (final (rule, due) in [
+        (other, review),
+        (detached, review),
+        (paused, review),
+        (missed, review.subtract(const Duration(minutes: 15))),
+        (blocked, quiet),
+      ]) {
+        db.execute('UPDATE workflow_rule SET next_ms=? WHERE id=?', [
+          due.millisecondsSinceEpoch,
+          rule.id,
+        ]);
+      }
+    } finally {
+      db.close();
+    }
+
+    final next = runtime.todayOverview('desk', now: review.toUtc()).next!;
+    expect(next.id, deferred.id);
+    expect(next.name, '整理书目');
+    expect(next.scheduledAt, morning);
+    expect(runtime.todayOverview('ox', now: review).next?.id, other.id);
+    expect(runtime.todayOverview('desk', now: morning).next?.id, deferred.id);
+    expect(store.history(null), hasLength(1));
+    expect(store.rule(blocked.id)!.nextMs, quiet.millisecondsSinceEpoch);
+    store.savePolicy(const OxWorkflowPolicy(enabled: true, allowChat: false));
+    expect(runtime.todayOverview('desk', now: review).next, isNull);
+    store.savePolicy(policy);
+    final profile = app.activeAgentById('desk')!;
+    app.upsertAgent(profile.copyWith(archived: true));
+    expect(runtime.todayOverview('desk', now: review).next, isNull);
+    expect(requests, isEmpty);
+  });
+
+  test('今日检查日期范围末端的排程时仍适用免打扰', () {
+    final now = DateTime.now();
+    const latestMs = 8640000000000000;
+    final timed = store.save(
+      name: '长期书目',
+      agent: 'desk',
+      session: owner,
+      prompt: '复核图书目录。',
+      trigger: OxWorkflowTrigger.interval,
+      minutes: (latestMs - now.millisecondsSinceEpoch) ~/ 60000 - 1,
+    );
+    final due = DateTime.fromMillisecondsSinceEpoch(timed.nextMs!);
+    store.savePolicy(
+      OxWorkflowPolicy(
+        enabled: true,
+        quietStart: due.hour,
+        quietEnd: (due.hour + 2) % 24,
+      ),
+    );
+    expect(runtime.todayOverview('desk', now: now).next, isNull);
+    store.savePolicy(
+      const OxWorkflowPolicy(enabled: true, quietStart: 0, quietEnd: 0),
+    );
+    expect(runtime.todayOverview('desk', now: now).next?.scheduledAt, due);
+  });
+
   test('运行归入原会话，保留两边草稿、历史来源和长结果', () async {
     final body = List.filled(350, '索引条目。\n').join();
     answer = (r, _) => response(r, {'content': body});

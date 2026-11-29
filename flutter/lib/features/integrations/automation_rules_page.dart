@@ -13,9 +13,50 @@ import 'package:orionekox/features/integrations/workflow_runtime.dart';
 import 'workflow_policy_sheet.dart';
 
 class AutomationRulesPage extends StatelessWidget {
-  const AutomationRulesPage({super.key, required this.runtime, this.openChat});
+  const AutomationRulesPage({super.key, required this.runtime, this.openChat})
+    : _focus = null;
+
+  const AutomationRulesPage._focused(
+    this._focus, {
+    required this.runtime,
+    required this.openChat,
+  });
+
   final void Function(OxChatTaskRef)? openChat;
   final OxWorkflowRuntime runtime;
+  final ({String agentId, String id, bool isRun})? _focus;
+
+  static Future<void> showRunDetails(
+    BuildContext context, {
+    required OxWorkflowRuntime runtime,
+    required String agentId,
+    required String runId,
+    void Function(OxChatTaskRef)? openChat,
+  }) => OxSheet.show<void>(
+    context,
+    title: '运行记录',
+    child: AutomationRulesPage._focused(
+      (agentId: agentId, id: runId, isRun: true),
+      runtime: runtime,
+      openChat: openChat,
+    ),
+  );
+
+  static Future<void> showRuleDetails(
+    BuildContext context, {
+    required OxWorkflowRuntime runtime,
+    required String agentId,
+    required String ruleId,
+    void Function(OxChatTaskRef)? openChat,
+  }) => OxSheet.show<void>(
+    context,
+    title: '自动化规则',
+    child: AutomationRulesPage._focused(
+      (agentId: agentId, id: ruleId, isRun: false),
+      runtime: runtime,
+      openChat: openChat,
+    ),
+  );
 
   String _owner(String agent, String? session) {
     final name =
@@ -269,66 +310,11 @@ class AutomationRulesPage extends StatelessWidget {
                     child: SelectableText('旧版最近一次结果预览\n${rule.legacyPreview}'),
                   ),
                 for (final run in runs)
-                  Material(
-                    type: MaterialType.transparency,
-                    child: ExpansionTile(
-                      key: PageStorageKey(run.id),
-                      initiallyExpanded: run.id == runs.first.id,
-                      title: Text(
-                        rule == null
-                            ? '${run.name} · ${run.status.label}'
-                            : run.status.label,
-                      ),
-                      subtitle: Text(
-                        _time(run.endedMs ?? run.startedMs ?? run.createdMs),
-                      ),
-                      childrenPadding: const EdgeInsets.all(12),
-                      expandedAlignment: Alignment.centerLeft,
-                      expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          run.session == null
-                              ? '旧版会话未记录'
-                              : _owner(run.agent, run.session),
-                        ),
-                        Text(switch (run.trigger) {
-                          'manual' => '手动运行',
-                          'startup' => '启动触发',
-                          'daily' => '每日定时',
-                          'interval' => '间隔定时',
-                          'artifactPublished' => '作品发布触发',
-                          _ => '旧版记录',
-                        }),
-                        if (run.publication case final event?)
-                          Text(
-                            '作品「${event.name}」 · ${_time(event.publishedAtMs)}',
-                          ),
-                        if (run.prompt != null) SelectableText(run.prompt!),
-                        if (run.detail.isNotEmpty) SelectableText(run.detail),
-                        if (run.notice.isNotEmpty) Text(run.notice),
-                        if (run.result != null && run.result!.isNotEmpty)
-                          SelectableText(run.result!),
-                        if (run.status == OxWorkflowStatus.approval)
-                          const Text('请在所属会话中处理工具审批。'),
-                        if ((openChat == null ? null : runtime.chatTarget(run))
-                            case final task?)
-                          OxButton(
-                            label: '查看所属会话',
-                            tone: OxButtonTone.ghost,
-                            onPressed: () {
-                              Navigator.of(ctx).pop();
-                              openChat!(task);
-                            },
-                          ),
-                        if (run.status.active)
-                          OxButton(
-                            label: '取消运行',
-                            tone: OxButtonTone.secondary,
-                            onPressed: () =>
-                                _action(ctx, () => runtime.cancel(run.id)),
-                          ),
-                      ],
-                    ),
+                  _runRecord(
+                    ctx,
+                    run,
+                    showName: rule == null,
+                    expanded: run.id == runs.first.id,
                   ),
                 if (page.length > limit)
                   OxButton(
@@ -343,6 +329,62 @@ class AutomationRulesPage extends StatelessWidget {
       ),
     );
   }
+
+  Widget _runRecord(
+    BuildContext context,
+    OxWorkflowRun run, {
+    required bool showName,
+    required bool expanded,
+  }) => Material(
+    type: MaterialType.transparency,
+    child: ExpansionTile(
+      key: PageStorageKey(run.id),
+      initiallyExpanded: expanded,
+      title: Text(
+        showName ? '${run.name} · ${run.status.label}' : run.status.label,
+      ),
+      subtitle: Text(_time(run.endedMs ?? run.startedMs ?? run.createdMs)),
+      childrenPadding: const EdgeInsets.all(12),
+      expandedAlignment: Alignment.centerLeft,
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(run.session == null ? '旧版会话未记录' : _owner(run.agent, run.session)),
+        Text(switch (run.trigger) {
+          'manual' => '手动运行',
+          'startup' => '启动触发',
+          'daily' => '每日定时',
+          'interval' => '间隔定时',
+          'artifactPublished' => '作品发布触发',
+          _ => '旧版记录',
+        }),
+        if (run.publication case final event?)
+          Text('作品「${event.name}」 · ${_time(event.publishedAtMs)}'),
+        if (run.prompt != null) SelectableText(run.prompt!),
+        if (run.detail.isNotEmpty) SelectableText(run.detail),
+        if (run.notice.isNotEmpty) Text(run.notice),
+        if (run.result != null && run.result!.isNotEmpty)
+          SelectableText(run.result!),
+        if (run.status == OxWorkflowStatus.approval)
+          const Text('请在所属会话中处理工具审批。'),
+        if ((openChat == null ? null : runtime.chatTarget(run))
+            case final task?)
+          OxButton(
+            label: '查看所属会话',
+            tone: OxButtonTone.ghost,
+            onPressed: () {
+              Navigator.of(context).pop();
+              openChat!(task);
+            },
+          ),
+        if (run.status.active)
+          OxButton(
+            label: '取消运行',
+            tone: OxButtonTone.secondary,
+            onPressed: () => _action(context, () => runtime.cancel(run.id)),
+          ),
+      ],
+    ),
+  );
 
   Future<void> _ruleActions(BuildContext context, OxWorkflowRule rule) async {
     final action = await OxSheet.show<String>(
@@ -530,7 +572,12 @@ class AutomationRulesPage extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: runtime,
     builder: (ctx, _) {
-      final rules = runtime.store.rules();
+      if (_focus case final focus? when focus.isRun) {
+        final run = runtime.store.run(focus.id);
+        return run == null || run.agent != focus.agentId
+            ? const Text('运行记录不可用。')
+            : _runRecord(ctx, run, showName: true, expanded: true);
+      }
       final open = <String, OxWorkflowRun>{};
       for (final run in runtime.store.openRuns()) {
         if (run.status != OxWorkflowStatus.queued ||
@@ -539,6 +586,13 @@ class AutomationRulesPage extends StatelessWidget {
         }
       }
       final latest = runtime.store.latestStatuses();
+      if (_focus case final focus?) {
+        final rule = runtime.store.rule(focus.id);
+        return rule == null || rule.agent != focus.agentId
+            ? const Text('规则不可用。')
+            : _ruleCard(ctx, rule, open[rule.id], latest[rule.id]);
+      }
+      final rules = runtime.store.rules();
       return OxPageScaffold(
         title: '自动化规则',
         trailing: OxButton(

@@ -209,7 +209,7 @@ extension OxWorkflowPublications on OxWorkflowStore {
   ) {
     final event = run.publication;
     if (event == null || _authorizationDenied(run, now) != null) return null;
-    final pause = _frequencyPause(run, now);
+    final pause = _frequencyPause(run.agent, now, policy);
     if (pause == null) return null;
     return (
       reason: pause.reason,

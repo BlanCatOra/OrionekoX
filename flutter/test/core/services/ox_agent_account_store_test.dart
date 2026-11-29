@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_store.dart';
+import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -29,13 +30,15 @@ void main() {
     vault = _Vault();
   });
 
+  OxAgentAccountStore createStore() => OxAgentAccountStore(
+    null,
+    vault: vault,
+    resolveDirectory: () async => path,
+    now: () => clock,
+  );
+
   OxAgentAccountStore open() {
-    final store = OxAgentAccountStore(
-      null,
-      vault: vault,
-      resolveDirectory: () async => path,
-      now: () => clock,
-    );
+    final store = createStore();
     addTearDown(store.dispose);
     return store;
   }
@@ -137,6 +140,69 @@ void main() {
     if (Platform.isLinux) {
       expect((await Directory(path).stat()).mode & 0x1ff, 0x1c0);
     }
+  });
+
+  test('按日期和 Agent 读取活动，按 ID 查找原记录和仍可查看的草稿', () async {
+    final store = createStore();
+    final accounts = OxAgentAccountsService(
+      store,
+      isAgentActive: (id) => id == 'agent-a' || id == 'agent-b',
+    );
+    addTearDown(accounts.dispose);
+    final first = await connect(store);
+    final second = await connect(store, agentId: 'agent-b');
+    final start = clock.add(const Duration(days: 1));
+    final end = start.add(const Duration(days: 1));
+    clock = start;
+    final saved = await draft(store, first);
+    await draft(store, second);
+    await store.recordHome(
+      first,
+      actor: OxAgentAccountActor.agent,
+      sessionId: 'session-1',
+      result: OxAgentAccountResult.succeeded,
+      detail: 'read_count=2',
+    );
+    clock = end.subtract(const Duration(milliseconds: 1));
+    await store.recordHome(
+      first,
+      actor: OxAgentAccountActor.agent,
+      sessionId: 'session-1',
+      result: OxAgentAccountResult.rejected,
+    );
+    clock = end;
+    await store.setPaused(first, true);
+    final unwrapCalls = vault.unwrapCalls;
+
+    final activity = await accounts.activityForDay(
+      first.agentId,
+      startMs: start.millisecondsSinceEpoch,
+      endMs: end.millisecondsSinceEpoch,
+    );
+    expect(activity.map((entry) => (entry.action, entry.atMs)), [
+      (OxAgentAccountAction.home, end.millisecondsSinceEpoch - 1),
+      (OxAgentAccountAction.home, start.millisecondsSinceEpoch),
+      (OxAgentAccountAction.draft, start.millisecondsSinceEpoch),
+    ]);
+    expect(activity[1].id, greaterThan(activity[2].id));
+    expect(activity[1].detail, '返回 2 条帖子。');
+    final draftId = activity.last.id.toString();
+    final detail = await accounts.activityById(first.agentId, draftId);
+    expect(detail?.activity.id, activity.last.id);
+    expect(detail?.draft?.id, saved.id);
+    expect(detail?.draft?.accountId, first.id);
+    expect(await accounts.activityById(second.agentId, draftId), isNull);
+    expect(await accounts.activityById(first.agentId, 'missing'), isNull);
+    await expectLater(
+      accounts.activityById('agent-removed', draftId),
+      rejected,
+    );
+
+    await store.discardDraft(saved);
+    final historical = await accounts.activityById(first.agentId, draftId);
+    expect(historical?.activity.id, activity.last.id);
+    expect(historical?.draft, isNull);
+    expect(vault.unwrapCalls, unwrapCalls);
   });
 
   test('更新令牌保留原身份和暂停状态，移除清除密文并保留旧草稿', () async {
@@ -532,6 +598,7 @@ void main() {
 }
 
 class _Vault extends SyntheticKeyedVault {
+  int unwrapCalls = 0;
   Completer<void>? unwrapStarted;
   Completer<void>? unwrapGate;
 
@@ -539,6 +606,7 @@ class _Vault extends SyntheticKeyedVault {
   Future<Map<String, OxUnwrapItem>> unwrapBatch(
     Map<String, String> entries,
   ) async {
+    unwrapCalls++;
     unwrapStarted?.complete();
     unwrapStarted = null;
     final gate = unwrapGate;

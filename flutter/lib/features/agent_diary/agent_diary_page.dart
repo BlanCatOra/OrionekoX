@@ -14,14 +14,22 @@ import 'package:ox_chat/ox_chat.dart';
 
 part 'agent_diary_timeline.dart';
 
+/// 打开日记。传入 [entryId] 时展开对应条目，否则按 [day] 限定本地日期。
 Future<void> showOxAgentDiary(
   BuildContext context, {
   required OxAppProviders providers,
   required String agentId,
+  String? entryId,
+  DateTime? day,
 }) async {
   await Navigator.of(context).push<void>(
     _DiaryPageRoute(
-      builder: (_) => AgentDiaryPage(providers: providers, agentId: agentId),
+      builder: (_) => AgentDiaryPage(
+        providers: providers,
+        agentId: agentId,
+        entryId: entryId,
+        day: day,
+      ),
       motionConfig: OxMotionScope.of(context),
     ),
   );
@@ -39,24 +47,38 @@ class AgentDiaryPage extends StatelessWidget {
     super.key,
     required this.providers,
     required this.agentId,
+    this.entryId,
+    this.day,
   });
 
   final OxAppProviders providers;
   final String agentId;
+  final String? entryId;
+  final DateTime? day;
 
   @override
   Widget build(BuildContext context) => _DiaryBook(
-    key: ValueKey((providers, agentId)),
+    key: ValueKey((providers, agentId, entryId, day)),
     providers: providers,
     agentId: agentId,
+    entryId: entryId,
+    day: day,
   );
 }
 
 class _DiaryBook extends StatefulWidget {
-  const _DiaryBook({super.key, required this.providers, required this.agentId});
+  const _DiaryBook({
+    super.key,
+    required this.providers,
+    required this.agentId,
+    required this.entryId,
+    required this.day,
+  });
 
   final OxAppProviders providers;
   final String agentId;
+  final String? entryId;
+  final DateTime? day;
 
   @override
   State<_DiaryBook> createState() => _DiaryBookState();
@@ -77,6 +99,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
 
   int _generation = 0;
   int _limit = _pageSize;
+  bool _showAll = false;
   bool _busy = false;
   bool _refreshPending = false;
   bool _awaitingCredential = false;
@@ -85,6 +108,9 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
   OxAgentDiaryAccess? _access;
   List<OxAgentDiaryEntry>? _entries;
   String? _error;
+
+  String? get _entryId => _showAll ? null : widget.entryId;
+  DateTime? get _day => _showAll || _entryId != null ? null : widget.day;
 
   bool _isCurrent(int generation) =>
       mounted &&
@@ -321,10 +347,29 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
     final access = _access;
     if (!_canRead(generation) || access == null || !access.isOpen) return;
     _refreshPending = false;
-    final entries = await access.list(limit: _limit + 1);
+    final day = _day?.toLocal();
+    final entries = await access.list(
+      limit: _limit + 1,
+      entryId: _entryId,
+      day: day == null
+          ? null
+          : (
+              startMs: DateUtils.dateOnly(day).millisecondsSinceEpoch,
+              endMs: DateUtils.addDaysToDate(day, 1).millisecondsSinceEpoch,
+            ),
+    );
     if (_canRead(generation) && access.isOpen) {
       setState(() => _entries = entries);
     }
+  }
+
+  void _showAllEntries() {
+    setState(() {
+      _showAll = true;
+      _limit = _pageSize;
+      _entries = null;
+    });
+    _refresh();
   }
 
   Future<void> _changeLock() async {
@@ -412,6 +457,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
         ? '关闭日记锁'
         : '启用日记锁';
     final entries = canRead && _access?.isOpen == true ? _entries : null;
+    final focused = _entryId != null || _day != null;
     return PopScope<void>(
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) return;
@@ -425,19 +471,32 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
         title: agent == null ? '日记' : '${agent.name}的日记',
         trailing: lock == null
             ? null
-            : OxIconButton(
-                icon: lock.enabled
-                    ? Icons.lock_outline_rounded
-                    : Icons.lock_open_outlined,
-                semanticLabel: lockAction,
-                tooltip: lockAction,
-                onPressed: lock.available && !_busy ? _changeLock : null,
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (focused && entries != null)
+                    OxIconButton(
+                      icon: Icons.view_list_outlined,
+                      semanticLabel: '查看全部日记',
+                      tooltip: '查看全部日记',
+                      onPressed: _busy ? null : _showAllEntries,
+                    ),
+                  OxIconButton(
+                    icon: lock.enabled
+                        ? Icons.lock_outline_rounded
+                        : Icons.lock_open_outlined,
+                    semanticLabel: lockAction,
+                    tooltip: lockAction,
+                    onPressed: lock.available && !_busy ? _changeLock : null,
+                  ),
+                ],
               ),
         listDelegate: entries == null || entries.isEmpty
             ? null
             : _diaryTimeline(
                 entries: entries,
                 limit: _limit,
+                expandedEntryId: _entryId,
                 busy: _busy,
                 error: _error,
                 onRemove: _remove,
@@ -451,9 +510,13 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
             _closedPage()
           else if (entries.isEmpty)
             _DiaryCover(
-              title: '暂无日记',
+              title: _entryId != null
+                  ? '这条日记已不可用'
+                  : _day != null
+                  ? '当天暂无日记'
+                  : '暂无日记',
               icon: Icons.auto_stories_outlined,
-              description: _error ?? 'Agent 写下的日记会出现在这里。',
+              description: _error ?? (focused ? null : 'Agent 写下的日记会出现在这里。'),
               action: _error == null
                   ? null
                   : OxButton(label: '重试', onPressed: _refresh),

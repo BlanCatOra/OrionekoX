@@ -4,12 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
+import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:orionekox/features/agent/device_usage_page.dart';
 import 'package:orionekox/features/agent/standalone_book_sheet.dart';
@@ -18,6 +20,7 @@ import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/integrations/workflow_runtime.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/workspace/agent_artifacts_page.dart';
 import 'package:ox_glass/ox_glass.dart';
@@ -28,6 +31,8 @@ class AgentDetailPage extends StatefulWidget {
     this.providers,
     this.agentId,
     this.runtime,
+    this.workflows,
+    this.openWorkflowChat,
   });
 
   /// 共享状态；为空时不显示需要读写配置的入口。
@@ -38,6 +43,8 @@ class AgentDetailPage extends StatefulWidget {
 
   /// 聊天运行时；传入后统计真实会话与消息数。
   final OxChatRuntimeController? runtime;
+  final OxWorkflowRuntime? workflows;
+  final void Function(OxChatTaskRef)? openWorkflowChat;
 
   @override
   State<AgentDetailPage> createState() => _AgentDetailPageState();
@@ -296,6 +303,23 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
           ),
         ),
         if (targetAgent != null) ...[
+          SizedBox(height: sp.md),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: '个人空间',
+              leading: const Icon(Icons.calendar_today_outlined, size: 19),
+              showDivider: false,
+              showChevron: true,
+              onTap: () => showOxAgentToday(
+                context,
+                providers: providers!,
+                agentId: targetAgent.id,
+                workflows: widget.workflows,
+                openChat: widget.openWorkflowChat,
+              ),
+            ),
+          ),
           SizedBox(height: sp.md),
           OxCard(
             child: Column(

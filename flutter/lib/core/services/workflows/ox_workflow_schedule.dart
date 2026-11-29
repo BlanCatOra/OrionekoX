@@ -43,6 +43,9 @@ class OxWorkflowPolicy {
 }
 
 extension OxWorkflowScheduling on OxWorkflowStore {
+  static const _enabledBound = 'deleted=0 AND enabled=1 AND session IS NOT NULL';
+  static const _timedTriggers = "trigger IN ('daily','interval')";
+
   OxWorkflowPolicy get policy {
     final rows = _db.select(
       "SELECT value FROM workflow_schedule_meta WHERE key='policy'",
@@ -122,14 +125,62 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     if (!p.enabled || !p.allowChat) return null;
     return _db
             .select(
-              "SELECT MIN(next_ms) AS due FROM workflow_rule WHERE deleted=0 AND enabled=1 AND session IS NOT NULL AND trigger IN ('daily','interval')",
+              'SELECT MIN(next_ms) AS due FROM workflow_rule WHERE $_enabledBound AND $_timedTriggers',
             )
             .single['due']
         as int?;
   }
 
+  /// 优先显示已开始的运行，其次显示最早入队且归属有效的运行。
+  OxWorkflowRun? currentRunForAgent(
+    String agent, {
+    required Set<String> sessions,
+    required DateTime now,
+  }) {
+    for (final row in _db.select(
+      '''
+      SELECT * FROM workflow_run WHERE agent=? AND status IN ${OxWorkflowStore._open}
+      ORDER BY status='queued',rowid''',
+      [agent],
+    )) {
+      final run = OxWorkflowRun._(row);
+      if (!sessions.contains(run.session)) continue;
+      if (run.status != OxWorkflowStatus.queued ||
+          run.trigger == OxWorkflowTrigger.manual.name ||
+          _authorizationDenied(run, now) == null) {
+        return run;
+      }
+    }
+    return null;
+  }
+
+  /// 以实际登记的到期时间检查该 Agent 目前获准执行的定时规则。
+  OxWorkflowRule? nextScheduledRuleForAgent(
+    String agent, {
+    required Set<String> sessions,
+    required DateTime now,
+  }) {
+    final p = policy;
+    if (!p.enabled || !p.allowChat) return null;
+    for (final row in _db.select(
+      '''
+      SELECT * FROM workflow_rule WHERE $_enabledBound AND $_timedTriggers
+        AND agent=? AND next_ms>=?
+      ORDER BY next_ms,rowid''',
+      [agent, now.millisecondsSinceEpoch],
+    )) {
+      if (!sessions.contains(row['session'])) continue;
+      final due = DateTime.fromMillisecondsSinceEpoch(row['next_ms'] as int);
+      if (!p.quiet(due.hour) && _frequencyLimit(agent, due, p) == null) {
+        return OxWorkflowRule._(row);
+      }
+    }
+    return null;
+  }
+
   String? _denied(OxWorkflowRun run, DateTime now) =>
-      _authorizationDenied(run, now) ?? _frequencyPause(run, now)?.reason;
+      _authorizationDenied(run, now) ??
+      _frequencyPause(run.agent, now, policy)?.reason;
 
   String? _authorizationDenied(OxWorkflowRun run, DateTime now) {
     final p = policy;
@@ -153,16 +204,24 @@ extension OxWorkflowScheduling on OxWorkflowStore {
   }
 
   ({String reason, int? reconsiderMs})? _frequencyPause(
-    OxWorkflowRun run,
+    String agent,
     DateTime now,
+    OxWorkflowPolicy p,
   ) {
-    final p = policy;
     if (p.quiet(now.hour)) {
       return (reason: '处于免打扰时段。', reconsiderMs: _quietEnd(now, p.quietEnd));
     }
+    return _frequencyLimit(agent, now, p);
+  }
+
+  ({String reason, int? reconsiderMs})? _frequencyLimit(
+    String agent,
+    DateTime now,
+    OxWorkflowPolicy p,
+  ) {
     final unanswered = _db.select(
       'SELECT count FROM workflow_unanswered WHERE agent=?',
-      [run.agent],
+      [agent],
     );
     if (unanswered.isNotEmpty &&
         (unanswered.single['count'] as int) >= p.unansweredLimit) {
@@ -171,7 +230,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     final start = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
     final stats = _db.select(
       'SELECT MAX(ts) AS last, count(CASE WHEN ts>=? THEN 1 END) AS today FROM workflow_sent WHERE agent=?',
-      [start, run.agent],
+      [start, agent],
     ).single;
     if ((stats['today'] as int) >= p.dailyCap) {
       return (
@@ -235,8 +294,8 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     if (!p.enabled || !p.allowChat) return <String>[];
     final due = _db.select(
       '''
-      SELECT * FROM workflow_rule WHERE deleted=0 AND enabled=1 AND session IS NOT NULL
-        AND ((trigger IN ('daily','interval') AND next_ms<=?) OR (trigger='startup' AND ? IS NOT NULL))
+      SELECT * FROM workflow_rule WHERE $_enabledBound
+        AND (($_timedTriggers AND next_ms<=?) OR (trigger='startup' AND ? IS NOT NULL))
       ORDER BY next_ms,rowid''',
       [ms, startup],
     );

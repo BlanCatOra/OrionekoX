@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
+import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+part 'agent_account_activity.dart';
 part 'agent_account_settings.dart';
 part 'agent_draft_page.dart';
 
@@ -302,56 +304,6 @@ class _AccountEmptyRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     return OxCard(child: Text(label, style: t.typography.bodyMuted));
-  }
-}
-
-class _ActivityCard extends StatelessWidget {
-  const _ActivityCard({required this.entry});
-
-  final OxAgentAccountActivity entry;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final (status, tone) = switch (entry.result) {
-      OxAgentAccountResult.succeeded => ('成功', OxBadgeTone.success),
-      OxAgentAccountResult.rejected => ('未完成', OxBadgeTone.danger),
-      OxAgentAccountResult.uncertain => ('结果未确认', OxBadgeTone.warning),
-    };
-    return OxCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: t.spacing.sm,
-            runSpacing: t.spacing.xs,
-            children: [
-              Text(entry.action.label, style: t.typography.cardTitle),
-              OxBadge(label: status, tone: tone),
-            ],
-          ),
-          SizedBox(height: t.spacing.xs),
-          Text(
-            '${entry.actor.label} · ${entry.accountLabel}',
-            style: t.typography.body,
-          ),
-          Text(
-            _activityTime(context, entry.atMs),
-            style: t.typography.bodyMuted,
-          ),
-          if (entry.detail case final detail?
-              when detail.trim().isNotEmpty) ...[
-            SizedBox(height: t.spacing.sm),
-            Text(detail, style: t.typography.body),
-          ],
-          if (entry.remoteId case final remoteId?) ...[
-            SizedBox(height: t.spacing.sm),
-            SelectableText('远端帖子 ID $remoteId', style: t.typography.bodyMuted),
-          ],
-        ],
-      ),
-    );
   }
 }
 

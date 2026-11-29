@@ -137,6 +137,83 @@ void main() {
     expect(await (await reopened.open('agent-b'))!.list(), hasLength(1));
   });
 
+  test('按给定日界读取当前 Agent 所有未删除日记的时间点', () async {
+    final diary = store();
+    final startMs = DateTime.utc(2026, 3, 8, 5).millisecondsSinceEpoch;
+    final endMs = startMs + const Duration(hours: 23).inMilliseconds;
+    final fixtures = [
+      ('agent-a', 'before', startMs - 1),
+      ('agent-a', 'first', startMs),
+      for (var i = 1; i <= 41; i++) ('agent-a', 'entry-$i', startMs + i),
+      ('agent-a', 'tied-first', endMs - 1),
+      ('agent-a', 'tied-second', endMs - 1),
+      ('agent-a', 'after', endMs),
+      ('agent-a', 'removed', startMs + 5),
+      ('agent-b', 'other', startMs),
+    ];
+    for (final (agentId, id, _) in fixtures) {
+      await append(diary, agentId, id);
+    }
+    final access = (await diary.open('agent-a'))!;
+    await access.remove('removed');
+    access.close();
+
+    final db = sqlite3.open('$diaryPath/diary.sqlite3');
+    try {
+      for (final (agentId, id, time) in fixtures) {
+        db.execute(
+          'UPDATE diary_entries SET created_at_ms=? WHERE agent_id=? AND entry_id=?',
+          [time, agentId, id],
+        );
+      }
+    } finally {
+      db.close();
+    }
+    vault.failUnwrap = true;
+
+    final preview = await diary.dayPreview(
+      'agent-a',
+      startMs: startMs,
+      endMs: endMs,
+    );
+    expect(preview.isProtected, isFalse);
+    expect(preview.entries.map((entry) => (entry.id, entry.createdAtMs)), [
+      ('tied-second', endMs - 1),
+      ('tied-first', endMs - 1),
+      for (var i = 41; i >= 1; i--) ('entry-$i', startMs + i),
+      ('first', startMs),
+    ]);
+    expect(vault.unwrapRequests, 0);
+  });
+
+  test('日记已锁定时仅返回保护状态，已有预览授权也不读取时间点', () async {
+    var authRequests = 0;
+    final diary = store(
+      authenticate: () async {
+        authRequests++;
+        return true;
+      },
+    );
+    final entry = await append(diary, 'agent-a', 'entry');
+    expect(await diary.setProtected('agent-a', true), isTrue);
+    final access = (await diary.open('agent-a'))!;
+    expect(access.isOpen, isTrue);
+    vault.failUnwrap = true;
+
+    for (final agentId in ['agent-a', 'agent-b']) {
+      final preview = await diary.dayPreview(
+        agentId,
+        startMs: entry.createdAtMs,
+        endMs: entry.createdAtMs + 1,
+      );
+      expect(preview.isProtected, agentId == 'agent-a');
+      expect(preview.entries, isEmpty);
+    }
+    expect(authRequests, 2);
+    expect(vault.unwrapRequests, 0);
+    access.close();
+  });
+
   test('锁的双向切换均需授权，成功后仅撤销当前 Agent 的访问', () async {
     var confirm = false;
     var prompts = 0;
@@ -357,6 +434,7 @@ void main() {
 
 class _DiaryVault extends SyntheticKeyedVault {
   bool returnPlaintext = false;
+  int unwrapRequests = 0;
   Completer<void>? _unwrapGate;
   late Completer<void> unwrapStarted;
 
@@ -378,6 +456,7 @@ class _DiaryVault extends SyntheticKeyedVault {
   Future<Map<String, OxUnwrapItem>> unwrapBatch(
     Map<String, String> entries,
   ) async {
+    unwrapRequests++;
     final result = await super.unwrapBatch(entries);
     final gate = _unwrapGate;
     if (gate != null) {

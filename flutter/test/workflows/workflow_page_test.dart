@@ -9,6 +9,114 @@ import 'package:orionekox/features/integrations/automation_rules_page.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
 
 void main() {
+  testWidgets('详情面板按 Agent 和标识打开指定运行与规则', (tester) async {
+    final app = OxAppProviders();
+    const agent = OxAgentSummary(id: 'reader', name: '读者');
+    app.upsertAgent(agent);
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    )..createSession('书目', agentId: agent.id);
+    final store = OxWorkflowStore.open(null);
+    final runtime = OxWorkflowRuntime(store, chat);
+    addTearDown(() {
+      runtime.dispose();
+      chat.dispose();
+      app.dispose();
+    });
+    final rule = runtime.save(
+      name: '图书归还',
+      agent: agent.id,
+      session: chat.activeSessionId,
+      prompt: '核对图书归还记录。',
+      trigger: OxWorkflowTrigger.interval,
+      minutes: 15,
+    );
+    final run = store.enqueue(rule.id);
+    store.finish(run.id, OxWorkflowStatus.succeeded, text: '归还记录已核对。');
+    final newer = store.enqueue(rule.id);
+    store.finish(newer.id, OxWorkflowStatus.failed, text: '最新运行回执。');
+    runtime.save(
+      name: '借阅统计',
+      agent: agent.id,
+      session: chat.activeSessionId,
+      prompt: '整理图书借阅统计。',
+      trigger: OxWorkflowTrigger.manual,
+    );
+
+    final innerNavigator = GlobalKey<NavigatorState>();
+    final outerNavigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: outerNavigator,
+        home: OxThemeHost(
+          controller: app.themeController,
+          child: Navigator(
+            key: innerNavigator,
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (context) => Material(
+                child: Column(
+                  children: [
+                    OxButton(
+                      label: '查看指定运行',
+                      onPressed: () => AutomationRulesPage.showRunDetails(
+                        context,
+                        runtime: runtime,
+                        agentId: agent.id,
+                        runId: run.id,
+                      ),
+                    ),
+                    OxButton(
+                      label: '查看指定规则',
+                      onPressed: () => AutomationRulesPage.showRuleDetails(
+                        context,
+                        runtime: runtime,
+                        agentId: agent.id,
+                        ruleId: rule.id,
+                      ),
+                    ),
+                    OxButton(
+                      label: '查看其他 Agent 的运行',
+                      onPressed: () => AutomationRulesPage.showRunDetails(
+                        context,
+                        runtime: runtime,
+                        agentId: 'ox',
+                        runId: run.id,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('查看指定运行'));
+    await tester.pumpAndSettle();
+    expect(innerNavigator.currentState!.canPop(), isTrue);
+    expect(outerNavigator.currentState!.canPop(), isFalse);
+    expect(find.text('图书归还 · 已完成'), findsOneWidget);
+    expect(find.text('归还记录已核对。'), findsOneWidget);
+    expect(find.text('最新运行回执。'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('查看指定规则'));
+    await tester.pumpAndSettle();
+    expect(find.text('图书归还'), findsOneWidget);
+    expect(find.text('每 15 分钟'), findsOneWidget);
+    expect(find.text('借阅统计'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('查看其他 Agent 的运行'));
+    await tester.pumpAndSettle();
+    expect(find.text('运行记录不可用。'), findsOneWidget);
+    expect(find.text('归还记录已核对。'), findsNothing);
+  });
+
   testWidgets('原会话删除后可以选择另一会话，归档期间禁止运行', (tester) async {
     final app = OxAppProviders();
     final owner = OxAgentSummary(id: 'reader', name: '读者');

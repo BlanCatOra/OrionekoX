@@ -139,6 +139,7 @@ class OxAgentAccountActivity {
     this.detail,
     this.remoteId,
     this.sessionId,
+    this.draftId,
   });
 
   final int id;
@@ -150,7 +151,13 @@ class OxAgentAccountActivity {
   final String? detail;
   final String? remoteId;
   final String? sessionId;
+  final String? draftId;
 }
+
+typedef OxAgentAccountActivityDetail = ({
+  OxAgentAccountActivity activity,
+  OxAgentAccountDraft? draft,
+});
 
 typedef OxAgentAccountsDashboard = ({
   List<OxAgentAccount> accounts,

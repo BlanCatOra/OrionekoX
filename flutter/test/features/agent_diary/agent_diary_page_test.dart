@@ -119,6 +119,21 @@ void main() {
   AgentDiaryPage book(OxAgentSummary agent) =>
       AgentDiaryPage(providers: providers, agentId: agent.id);
 
+  Widget launcher({String? entryId, DateTime? day}) => Scaffold(
+    body: Builder(
+      builder: (context) => OxButton(
+        label: '打开日记',
+        onPressed: () => showOxAgentDiary(
+          context,
+          providers: providers,
+          agentId: _north.id,
+          entryId: entryId,
+          day: day,
+        ),
+      ),
+    ),
+  );
+
   Finder action(String label) => find.byWidgetPredicate(
     (widget) => widget is OxIconButton && widget.semanticLabel == label,
   );
@@ -171,6 +186,81 @@ void main() {
     final otherBook = (await store.open(_north.id))!;
     expect((await otherBook.list()).single.title, _northTitle);
     otherBook.close();
+  });
+
+  testWidgets('精确跳转在解锁后展开首批之外的日记，并可切回完整分页', (tester) async {
+    final receipt = await append(_north);
+    for (var i = 1; i <= 41; i++) {
+      await store.append(
+        agentId: _north.id,
+        id: 'recent-$i',
+        title: '近期札记 $i',
+        markdown: _markdown,
+      );
+    }
+    await store.setProtected(_north.id, true);
+    authRequests = 0;
+    final date = DateTime.fromMillisecondsSinceEpoch(receipt.createdAtMs);
+    final previousDay = DateTime(date.year, date.month, date.day - 1);
+    await mount(tester, launcher(entryId: receipt.id, day: previousDay));
+
+    await tap(tester, find.text('打开日记'));
+    final route = ModalRoute.of(tester.element(find.byType(AgentDiaryPage)))!;
+    expect(route.allowSnapshotting, isFalse);
+    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text(_northTitle), findsNothing);
+    expect(dateLabel(receipt), findsNothing);
+    expect(screenRequests.single.enabled, isTrue);
+    expect(authRequests, 0);
+    expect(vault.reads, 0);
+
+    await tap(tester, find.text('解锁日记'));
+    expect(authRequests, 1);
+    expect(vault.readSizes, [1]);
+    expect(find.text(_northTitle), findsOneWidget);
+    expect(find.text('近期札记 41'), findsNothing);
+    expect(
+      tester.widget<OxEditorialMarkdown>(find.byType(OxEditorialMarkdown)).text,
+      _markdown,
+    );
+
+    await tap(tester, action('查看全部日记'));
+    expect(authRequests, 1);
+    expect(vault.readSizes, [1, 41]);
+    expect(find.text('近期札记 41'), findsOneWidget);
+    expect(find.text(_northTitle), findsNothing);
+    final loadMore = find.text('加载更早的日记');
+    await tester.scrollUntilVisible(loadMore, 400);
+    await tap(tester, loadMore);
+    await tester.scrollUntilVisible(find.text(_northTitle), 160);
+    expect(find.text(_northTitle), findsOneWidget);
+    expect(vault.readSizes, [1, 41, 42]);
+  });
+
+  testWidgets('指定日期的受保护日记在验证后按日期读取', (tester) async {
+    final receipt = await append(_north);
+    await store.setProtected(_north.id, true);
+    authRequests = 0;
+    final date = DateTime.fromMillisecondsSinceEpoch(receipt.createdAtMs);
+    await mount(
+      tester,
+      launcher(day: DateTime(date.year, date.month, date.day - 1)),
+    );
+
+    await tap(tester, find.text('打开日记'));
+    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('当天暂无日记'), findsNothing);
+    expect(action('查看全部日记'), findsNothing);
+    expect(vault.reads, 0);
+    await tap(tester, find.text('解锁日记'));
+    expect(authRequests, 1);
+    expect(find.text('当天暂无日记'), findsOneWidget);
+    expect(vault.reads, 0);
+
+    await tap(tester, action('查看全部日记'));
+    expect(find.text(_northTitle), findsOneWidget);
+    expect(vault.reads, 1);
+    expect(authRequests, 1);
   });
 
   testWidgets('取消设备验证后不读取日记，完成验证后等前台恢复', (tester) async {
@@ -370,13 +460,15 @@ class _DiaryProviders extends OxAppProviders {
 
 class _GateVault extends SyntheticKeyedVault {
   Completer<void>? readGate;
-  int reads = 0;
+  final readSizes = <int>[];
+
+  int get reads => readSizes.length;
 
   @override
   Future<Map<String, OxUnwrapItem>> unwrapBatch(
     Map<String, String> entries,
   ) async {
-    reads++;
+    readSizes.add(entries.length);
     await readGate?.future;
     return super.unwrapBatch(entries);
   }

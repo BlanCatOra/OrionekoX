@@ -27,11 +27,13 @@ class _AgentDraftPage extends StatefulWidget {
     required this.accounts,
     required this.draft,
     required this.ownsPage,
+    this.readOnly = false,
   });
 
   final OxAgentAccounts accounts;
   final OxAgentAccountDraft draft;
   final bool Function() ownsPage;
+  final bool readOnly;
 
   @override
   State<_AgentDraftPage> createState() => _AgentDraftPageState();
@@ -196,8 +198,8 @@ class _AgentDraftPageState extends State<_AgentDraftPage> {
     final account = review.account;
     final draft = review.draft;
     final state = _sending ? OxAgentDraftState.sending : draft.state;
-    final showPublish = _canPublish(review);
-    final showDiscard = _canDiscard(draft);
+    final showPublish = !widget.readOnly && _canPublish(review);
+    final showDiscard = !widget.readOnly && _canDiscard(draft);
     final blockReason = switch (account) {
       null => '发布账号已移除。',
       OxAgentAccount(paused: true) => '恢复账号后可发布此草稿。',
@@ -222,7 +224,8 @@ class _AgentDraftPageState extends State<_AgentDraftPage> {
       ),
       SizedBox(height: sp.md),
       _DraftOutcome(draft: draft, state: state),
-      if (blockReason != null &&
+      if (!widget.readOnly &&
+          blockReason != null &&
           (account == null ||
               state == OxAgentDraftState.pending ||
               state == OxAgentDraftState.failed)) ...[

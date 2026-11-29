@@ -458,7 +458,7 @@ class OxWorkflowStore {
         _skip(row, now, reason);
         return false;
       }
-      final pause = _frequencyPause(row, now);
+      final pause = _frequencyPause(row.agent, now, policy);
       if (pause != null) {
         if (row.publication == null) {
           _skip(row, now, pause.reason);

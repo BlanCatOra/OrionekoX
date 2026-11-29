@@ -1,0 +1,466 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
+import 'package:orionekox/core/services/agents/ox_agent_day_timeline.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
+import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
+import 'package:orionekox/features/integrations/automation_rules_page.dart';
+import 'package:orionekox/features/integrations/workflow_runtime.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
+
+Future<void> showOxAgentToday(
+  BuildContext context, {
+  required OxAppProviders providers,
+  required String agentId,
+  OxWorkflowRuntime? workflows,
+  void Function(OxChatTaskRef)? openChat,
+}) async {
+  await oxPushPage<void>(
+    context,
+    AgentTodayPage(
+      providers: providers,
+      agentId: agentId,
+      workflows: workflows,
+      openChat: openChat,
+    ),
+  );
+}
+
+class AgentTodayPage extends StatefulWidget {
+  const AgentTodayPage({
+    super.key,
+    required this.providers,
+    required this.agentId,
+    this.workflows,
+    this.openChat,
+    this.clock,
+  });
+
+  final OxAppProviders providers;
+  final String agentId;
+  final OxWorkflowRuntime? workflows;
+  final void Function(OxChatTaskRef)? openChat;
+  final DateTime Function()? clock;
+
+  @override
+  State<AgentTodayPage> createState() => _AgentTodayPageState();
+}
+
+class _AgentTodayPageState extends State<AgentTodayPage>
+    with WidgetsBindingObserver {
+  final _scroll = ScrollController();
+  late Listenable _sources;
+  late DateTime _day;
+  late DateTime _today;
+  OxAgentSummary? _agent;
+  OxAgentDayTimeline? _timeline;
+  Timer? _midnight;
+  int _request = 0;
+  bool _clockActive = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(covariant AgentTodayPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.providers != widget.providers ||
+        oldWidget.agentId != widget.agentId ||
+        oldWidget.workflows != widget.workflows ||
+        oldWidget.clock != widget.clock) {
+      _unbind(oldWidget);
+      _bind();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _clockActive = state == AppLifecycleState.resumed;
+    if (_clockActive) {
+      _checkDate();
+    } else {
+      _midnight?.cancel();
+    }
+  }
+
+  DateTime _now() => (widget.clock?.call() ?? DateTime.now()).toLocal();
+
+  void _bind() {
+    final providers = widget.providers;
+    _agent = providers.activeAgentById(widget.agentId);
+    _today = DateUtils.dateOnly(_now());
+    _day = _today;
+    _sources = Listenable.merge([
+      providers.workspaceStore,
+      providers.agentDiaryStore,
+      providers.agentAccounts,
+    ])..addListener(_onSourceChanged);
+    providers.addListener(_onAgentChanged);
+    widget.workflows?.addListener(_onWorkflowChanged);
+    _scheduleMidnight();
+    unawaited(_read());
+  }
+
+  void _unbind(AgentTodayPage bound) {
+    _sources.removeListener(_onSourceChanged);
+    bound.providers.removeListener(_onAgentChanged);
+    bound.workflows?.removeListener(_onWorkflowChanged);
+    _midnight?.cancel();
+    _request++;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _unbind(widget);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onSourceChanged() => unawaited(_read());
+
+  void _onAgentChanged() {
+    final next = widget.providers.activeAgentById(widget.agentId);
+    if (identical(next, _agent)) return;
+    setState(() => _agent = next);
+    unawaited(_read());
+  }
+
+  void _onWorkflowChanged() {
+    if (_day == _today && _agent != null) setState(() {});
+  }
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    if (!_clockActive) return;
+    final now = _now();
+    final nextDay = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(nextDay.difference(now), _checkDate);
+  }
+
+  void _checkDate() {
+    final today = DateUtils.dateOnly(_now());
+    setState(() {
+      if (_day == _today || _day.isAfter(today)) _day = today;
+      _today = today;
+    });
+    _scheduleMidnight();
+    unawaited(_read());
+  }
+
+  Future<void> _read() async {
+    final request = ++_request;
+    final day = _day;
+    final providers = widget.providers;
+    setState(() => _timeline = null);
+    if (_agent == null) return;
+    final timeline = await OxAgentDayTimeline.read(
+      agentId: widget.agentId,
+      day: day,
+      workspace: providers.workspaceStore,
+      diary: providers.agentDiaryStore,
+      accounts: providers.agentAccounts,
+    );
+    if (!mounted || request != _request) return;
+    setState(() => _timeline = timeline);
+  }
+
+  void _goTo(DateTime date) {
+    final day = DateUtils.dateOnly(date.toLocal());
+    if (day == _day || day.isAfter(_today)) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() => _day = day);
+    unawaited(_read());
+  }
+
+  Future<void> _pickDay() async {
+    final result = await showDatePicker(
+      context: context,
+      initialDate: _day,
+      firstDate: DateTime(1970),
+      lastDate: _today,
+      currentDate: _today,
+      helpText: '选择日期',
+      cancelText: '取消',
+      confirmText: '查看',
+    );
+    if (mounted && result != null) _goTo(result);
+  }
+
+  String _time(BuildContext context, DateTime date) =>
+      MaterialLocalizations.of(context).formatTimeOfDay(
+        TimeOfDay.fromDateTime(date.toLocal()),
+        alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+      );
+
+  String _date(DateTime date) =>
+      '${date.year == _today.year ? '' : '${date.year}年'}${date.month}月${date.day}日';
+
+  Future<void> _openDiary(BuildContext context, {String? entryId}) =>
+      showOxAgentDiary(
+        context,
+        providers: widget.providers,
+        agentId: widget.agentId,
+        entryId: entryId,
+        day: _day,
+      );
+
+  void _openWorkflowChat(OxChatTaskRef task) {
+    final openChat = widget.openChat;
+    if (openChat == null || !mounted) return;
+    if (Navigator.canPop(context)) Navigator.pop(context);
+    openChat(task);
+  }
+
+  Widget _openEvent(BuildContext context, OxAgentDayEvent event) {
+    final time = _time(
+      context,
+      DateTime.fromMillisecondsSinceEpoch(event.atMs),
+    );
+    return switch (event) {
+      OxAgentDayArtifact(:final file, :final publication) => OxListTile(
+        title: file.path,
+        subtitle: '$time · ${file.status.usable ? '发布作品' : file.status.label}',
+        leading: const Icon(Icons.description_outlined, size: 19),
+        showChevron: true,
+        onTap: () => showOxWorkspaceArtifact(
+          context,
+          providers: widget.providers,
+          path: file.path,
+          publicationId: publication.id,
+          expectedSource: file.artifactSource,
+        ),
+      ),
+      OxAgentDayDiary(:final stamp) => OxListTile(
+        title: '写了一篇日记',
+        subtitle: time,
+        leading: const Icon(Icons.book_outlined, size: 19),
+        showChevron: true,
+        onTap: () => _openDiary(context, entryId: stamp.id),
+      ),
+      OxAgentDayCommunity(:final activity) => OxListTile(
+        title: oxAgentAccountActivityTitle(activity),
+        subtitle:
+            '$time · ${oxAgentAccountActivitySubtitle(activity)}'
+            '${activity.result == OxAgentAccountResult.succeeded ? '' : ' · ${oxAgentAccountActivityStatus(activity.result).$1}'}',
+        leading: const Icon(Icons.public_outlined, size: 19),
+        showChevron: true,
+        onTap: () => showOxAgentAccountActivity(
+          context,
+          accounts: widget.providers.agentAccounts,
+          agentId: widget.agentId,
+          activityId: activity.id.toString(),
+        ),
+      ),
+    };
+  }
+
+  Widget? _upcoming(BuildContext context) {
+    final runtime = widget.workflows;
+    if (runtime == null || _day != _today) return null;
+    final overview = runtime.todayOverview(widget.agentId, now: _now());
+    if (overview.current == null && overview.next == null) return null;
+    return OxCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          if (overview.current case final run?)
+            OxListTile(
+              title: run.name,
+              subtitle: run.status.label,
+              leading: const Icon(Icons.play_circle_outline, size: 19),
+              showDivider: overview.next != null,
+              showChevron: true,
+              onTap: () => AutomationRulesPage.showRunDetails(
+                context,
+                runtime: runtime,
+                agentId: widget.agentId,
+                runId: run.id,
+                openChat: widget.openChat == null ? null : _openWorkflowChat,
+              ),
+            ),
+          if (overview.next case final next?)
+            OxListTile(
+              title: next.name,
+              subtitle:
+                  '${_date(next.scheduledAt.toLocal())} '
+                  '${_time(context, next.scheduledAt)} · 已安排',
+              leading: const Icon(Icons.schedule_rounded, size: 19),
+              showDivider: false,
+              showChevron: true,
+              onTap: () => AutomationRulesPage.showRuleDetails(
+                context,
+                runtime: runtime,
+                agentId: widget.agentId,
+                ruleId: next.id,
+                openChat: widget.openChat == null ? null : _openWorkflowChat,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dateHeader(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final weekday = const [
+      '周一',
+      '周二',
+      '周三',
+      '周四',
+      '周五',
+      '周六',
+      '周日',
+    ][_day.weekday - 1];
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: OxFadeSlideIn(
+                  key: ValueKey(_day),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _day == _today ? '今天' : _date(_day),
+                        style: t.typography.display,
+                      ),
+                      Text(
+                        _day == _today ? '${_date(_day)} · $weekday' : weekday,
+                        style: t.typography.label,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              OxIconButton(
+                icon: Icons.calendar_month_outlined,
+                semanticLabel: '选择日期',
+                tooltip: '选择日期',
+                onPressed: _pickDay,
+              ),
+            ],
+          ),
+          SizedBox(height: t.spacing.sm),
+          Row(
+            children: [
+              OxIconButton(
+                icon: Icons.chevron_left_rounded,
+                semanticLabel: '前一天',
+                tooltip: '前一天',
+                onPressed: _day.isAfter(DateTime(1970))
+                    ? () => _goTo(DateUtils.addDaysToDate(_day, -1))
+                    : null,
+              ),
+              Expanded(
+                child: Center(
+                  child: _day == _today
+                      ? null
+                      : OxButton(
+                          label: '回到今天',
+                          tone: OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
+                          onPressed: () => _goTo(_today),
+                        ),
+                ),
+              ),
+              OxIconButton(
+                icon: Icons.chevron_right_rounded,
+                semanticLabel: '后一天',
+                tooltip: '后一天',
+                onPressed: _day == _today
+                    ? null
+                    : () => _goTo(DateUtils.addDaysToDate(_day, 1)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final agent = _agent;
+    if (agent == null) {
+      return const OxPageScaffold(
+        title: '个人空间',
+        children: [Text('Agent 资料已不可用。')],
+      );
+    }
+    final t = OxThemeScope.of(context);
+    final timeline = _timeline;
+    final upcoming = _upcoming(context);
+    final rows = <Widget>[
+      _dateHeader(context),
+      ?upcoming,
+      if (timeline == null)
+        const LinearProgressIndicator(semanticsLabel: '正在读取活动'),
+      if (timeline != null) ...[
+        if (timeline.events.isNotEmpty) const OxSectionHeader(title: '活动'),
+        if (timeline.diaryProtected)
+          OxListTile(
+            title: '日记已加锁',
+            leading: const Icon(Icons.lock_outline, size: 19),
+            showDivider: false,
+            showChevron: true,
+            onTap: () => _openDiary(context),
+          ),
+        if (!timeline.diaryAvailable || !timeline.communityAvailable)
+          Text(
+            [
+              if (!timeline.diaryAvailable) '日记暂不可读取',
+              if (!timeline.communityAvailable) '社区活动暂不可读取',
+            ].join(' · '),
+            style: t.typography.bodyMuted,
+          ),
+        if (timeline.events.isEmpty &&
+            timeline.diaryAvailable &&
+            timeline.communityAvailable &&
+            !timeline.diaryProtected)
+          Text('这一天暂无活动', style: t.typography.bodyMuted),
+      ],
+    ];
+    final events = timeline?.events ?? const <OxAgentDayEvent>[];
+    return OxPageScaffold(
+      title: '个人空间',
+      subtitle: agent.name,
+      showSubtitle: true,
+      onRefresh: _read,
+      scrollController: _scroll,
+      listDelegate: SliverChildBuilderDelegate((context, index) {
+        final content = index < rows.length
+            ? Padding(
+                padding: EdgeInsets.only(bottom: t.spacing.sm),
+                child: rows[index],
+              )
+            : OxFadeSlideIn(
+                key: ObjectKey(events[index - rows.length]),
+                delayMs: ((index - rows.length) * 25).clamp(0, 125),
+                child: _openEvent(context, events[index - rows.length]),
+              );
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: content,
+          ),
+        );
+      }, childCount: rows.length + events.length),
+    );
+  }
+}

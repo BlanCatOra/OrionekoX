@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
+import 'package:orionekox/core/services/agent_accounts/ox_agent_account_store.dart';
+import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
@@ -272,6 +274,46 @@ void main() {
     expect(find.text('工作流未获授权。'), findsNothing);
   });
 
+  testWidgets('活动详情使用原记录，草稿按需查看，失效后显示空状态', (tester) async {
+    service.seedDraft();
+    service.addActivity(OxAgentAccountActor.agent, OxAgentAccountAction.draft);
+    final accounts = _ActivityAccounts(service);
+    addTearDown(accounts.dispose);
+    final entry = service.activity.single;
+    await _mount(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => OxButton(
+            label: '打开活动',
+            onPressed: () => showOxAgentAccountActivity(
+              context,
+              accounts: accounts,
+              agentId: _agentId,
+              activityId: entry.id.toString(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _tap(tester, '打开活动');
+    expect(find.text('活动详情'), findsOneWidget);
+    expect(find.text('保存发帖草稿'), findsOneWidget);
+    expect(accounts.draftReads, 0);
+
+    await _tap(tester, '查看草稿');
+    expect(accounts.draftReads, 1);
+    expect(find.text(_body), findsOneWidget);
+    expect(find.text('发布帖子'), findsNothing);
+    expect(find.text('丢弃草稿'), findsNothing);
+
+    accounts.clearActivity();
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('找不到这条活动'), findsOneWidget);
+    expect(find.text('查看草稿'), findsNothing);
+  });
+
   testWidgets('切换 Agent 后，旧页面迟到的账号数据不会覆盖当前结果', (tester) async {
     final north = Completer<OxAgentAccountsDashboard>();
     service.dashboardGates[_agentId] = north.future;
@@ -443,6 +485,37 @@ typedef _ConnectionAttempt = ({
   bool workflow,
   OxAgentAccount? replace,
 });
+
+class _ActivityAccounts extends OxAgentAccountsService {
+  _ActivityAccounts(this.fixture)
+    : super(OxAgentAccountStore(null), isAgentActive: (id) => id == _agentId);
+
+  final _FakeAccounts fixture;
+  int draftReads = 0;
+
+  @override
+  Future<OxAgentAccountActivityDetail?> activityById(
+    String agentId,
+    String activityId,
+  ) async {
+    final entry = fixture.activity.firstOrNull;
+    if (entry == null || agentId != _agentId || activityId != '${entry.id}') {
+      return null;
+    }
+    return (activity: entry, draft: fixture.drafts.single);
+  }
+
+  @override
+  Future<OxAgentDraftReview> reviewDraft(String agentId, String draftId) {
+    draftReads++;
+    return fixture.reviewDraft(agentId, draftId);
+  }
+
+  void clearActivity() {
+    fixture.activity.clear();
+    notifyListeners();
+  }
+}
 
 class _FakeAccounts extends ChangeNotifier implements OxAgentAccounts {
   final bound = <OxAgentAccount>[];

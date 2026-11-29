@@ -14,6 +14,35 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 part 'workflow_automation.dart';
 part 'workflow_publication.dart';
 
+class OxWorkflowTodayOverview {
+  const OxWorkflowTodayOverview({this.current, this.next});
+
+  final OxWorkflowTodayRun? current;
+  final OxWorkflowTodaySchedule? next;
+}
+
+class OxWorkflowTodayRun {
+  const OxWorkflowTodayRun({
+    required this.id,
+    required this.name,
+    required this.status,
+  });
+
+  final String id, name;
+  final OxWorkflowStatus status;
+}
+
+class OxWorkflowTodaySchedule {
+  const OxWorkflowTodaySchedule({
+    required this.id,
+    required this.name,
+    required this.scheduledAt,
+  });
+
+  final String id, name;
+  final DateTime scheduledAt;
+}
+
 class OxWorkflowRuntime extends ChangeNotifier {
   OxWorkflowRuntime(
     this.store,
@@ -39,6 +68,46 @@ class OxWorkflowRuntime extends ChangeNotifier {
   final _detached = <({String agent, String session})>{};
   final _unavailable = <String>{};
   Timer? _targetRetry;
+
+  OxWorkflowTodayOverview todayOverview(
+    String agentId, {
+    required DateTime now,
+  }) {
+    if (chat.appProviders?.activeAgentById(agentId) == null) {
+      return const OxWorkflowTodayOverview();
+    }
+    final sessions = {
+      for (final session in chat.sessions)
+        if (session.agentId == agentId) session.id,
+    };
+    if (sessions.isEmpty) return const OxWorkflowTodayOverview();
+    final current = store.currentRunForAgent(
+      agentId,
+      sessions: sessions,
+      now: now,
+    );
+    final next = store.nextScheduledRuleForAgent(
+      agentId,
+      sessions: sessions,
+      now: now,
+    );
+    return OxWorkflowTodayOverview(
+      current: current == null
+          ? null
+          : OxWorkflowTodayRun(
+              id: current.id,
+              name: current.name,
+              status: current.status,
+            ),
+      next: next == null
+          ? null
+          : OxWorkflowTodaySchedule(
+              id: next.id,
+              name: next.name,
+              scheduledAt: DateTime.fromMillisecondsSinceEpoch(next.nextMs!),
+            ),
+    );
+  }
 
   bool _acquire() {
     if (_ownsRunner) return true;
