@@ -2356,7 +2356,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             : null);
     if (label == null) return null;
     final status = Text(label, style: t.typography.bodyMuted);
-    final action = message.terminalWaitEnded ? null : _emptyReplyRecovery(message);
+    final action = message.terminalWaitEnded || message.hostTurnInterrupted
+        ? null
+        : _emptyReplyRecovery(message);
     return KeyedSubtree(
       key: ValueKey(label),
       child: action == null
@@ -2371,7 +2373,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   String? _replyEndLabel(OxChatMessage message) {
     if (message.terminalWaitEnded) return '已结束本机等待';
     if (message.terminalStopLabel case final label?) return label;
-    if (_runtime.activeSession.usesDesktopSettings &&
+    if ((message.hostTurnInterrupted || _runtime.activeSession.usesDesktopSettings) &&
         message.deliveryState == 'interrupted' &&
         message.harnessError.isNotEmpty) {
       return message.harnessError;

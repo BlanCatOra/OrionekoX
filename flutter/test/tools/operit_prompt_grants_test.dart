@@ -45,6 +45,8 @@ void main() {
   List<String> history = [];
   List<String> input = [];
   List<String> summary = [];
+  List<String> estimateHistory = [];
+  List<String> estimateFinalize = [];
 
   File archive(String name, int version) {
     final archive = Archive()
@@ -101,6 +103,8 @@ void main() {
     history = [];
     input = [];
     summary = [];
+    estimateHistory = [];
+    estimateFinalize = [];
     gate = null;
     discoveryFails = false;
     final messenger =
@@ -122,6 +126,8 @@ void main() {
       if (call.method == 'discoverToolCompose') return jsonEncode(toolComposition);
       if (call.method == 'discoverInput') return jsonEncode(input);
       if (call.method == 'discoverSummary') return jsonEncode(summary);
+      if (call.method == 'discoverEstimateHistory') return jsonEncode(estimateHistory);
+      if (call.method == 'discoverEstimateFinalize') return jsonEncode(estimateFinalize);
       expect(call.method, 'discoverFinalize');
       expect(call.arguments['source'], script);
       expect(call.arguments['entry'], 'main.js');
@@ -241,6 +247,8 @@ void main() {
       OxOperitPromptFamily.input,
       OxOperitPromptFamily.toolCompose,
       OxOperitPromptFamily.summary,
+      OxOperitPromptFamily.estimateHistory,
+      OxOperitPromptFamily.estimateFinalize,
     ]) {
       grants.setEnabled('ink', installed, hookA, family: family, enabled: true);
     }
@@ -249,6 +257,11 @@ void main() {
       for (final grant in reopened.forAgent('ink')) grant.family: grant,
     };
     expect(all.keys, unorderedEquals(OxOperitPromptFamily.values.where((family) => family.isPrompt)));
+    expect(reopened.forEstimate('ink').map((grant) => grant.family), [
+      OxOperitPromptFamily.estimateFinalize,
+      OxOperitPromptFamily.estimateHistory,
+    ]);
+    expect(reopened.forChat('ink').every((grant) => grant.family.isChatPrompt), isTrue);
     expect(all[OxOperitPromptFamily.finalize]!.token, 'original-token');
     expect(reopened.isCurrent(old), isTrue);
     final historyGrant = all[OxOperitPromptFamily.history]!;
@@ -353,6 +366,8 @@ void main() {
     history = [hookA];
     input = [hookA];
     summary = [hookA];
+    estimateHistory = [hookA];
+    estimateFinalize = [hookA];
     await showPackage(tester);
     await until(tester, () => toggle(hookA).evaluate().isNotEmpty);
     expect(find.textContaining('所选 Agent 发给 API 的提示词、对话或工具声明'), findsOneWidget);
@@ -365,7 +380,17 @@ void main() {
     final historyToggle = toggle(hookA, family: OxOperitPromptFamily.history);
     final inputToggle = toggle(hookA, family: OxOperitPromptFamily.input);
     final summaryToggle = toggle(hookA, family: OxOperitPromptFamily.summary);
+    final estimateHistoryToggle = toggle(
+      hookA,
+      family: OxOperitPromptFamily.estimateHistory,
+    );
+    final estimateFinalizeToggle = toggle(
+      hookA,
+      family: OxOperitPromptFamily.estimateFinalize,
+    );
     await tap(tester, summaryToggle);
+    await tap(tester, estimateHistoryToggle);
+    await tap(tester, estimateFinalizeToggle);
     expect(tester.widget<OxSwitch>(toggle(hookA)).value, isFalse);
     expect(find.text('试跑预处理'), findsNothing);
     await tap(tester, composeToggle);
@@ -380,6 +405,8 @@ void main() {
       unorderedEquals(OxOperitPromptFamily.values.where((family) => family.isPrompt)),
     );
     await tap(tester, summaryToggle);
+    await tap(tester, estimateHistoryToggle);
+    await tap(tester, estimateFinalizeToggle);
     await tap(tester, inputToggle);
     await tap(tester, composeToggle);
     await tap(tester, toolComposeToggle);

@@ -1,12 +1,12 @@
+const _historyStages = ['before_prepare_history', 'after_prepare_history'];
+const _finalizeStages = ['before_finalize_prompt', 'before_send_to_model'];
+
 enum OxOperitPromptFamily {
   input('输入处理', 'discoverInput', 'runInput', [
     'before_process',
     'after_process',
   ]),
-  history('历史处理', 'discoverHistory', 'runHistory', [
-    'before_prepare_history',
-    'after_prepare_history',
-  ]),
+  history('历史处理', 'discoverHistory', 'runHistory', _historyStages),
   compose('系统提示词组合', 'discoverCompose', 'runCompose', [
     'before_compose_system_prompt',
     'compose_system_prompt_sections',
@@ -15,15 +15,24 @@ enum OxOperitPromptFamily {
   toolCompose('工具提示词组合', 'discoverToolCompose', 'runToolCompose', [
     'filter_tool_call_tools',
   ]),
-  finalize('发送前处理', 'discoverFinalize', 'runFinalize', [
-    'before_finalize_prompt',
-    'before_send_to_model',
-  ]),
+  finalize('发送前处理', 'discoverFinalize', 'runFinalize', _finalizeStages),
   summary('摘要生成', 'discoverSummary', 'runSummary', [
     'before_prepare_summary_prompt',
     'before_send_to_model',
     'after_generate_summary',
   ]),
+  estimateHistory(
+    '估算历史',
+    'discoverEstimateHistory',
+    'runEstimateHistory',
+    _historyStages,
+  ),
+  estimateFinalize(
+    '估算提示词',
+    'discoverEstimateFinalize',
+    'runEstimateFinalize',
+    _finalizeStages,
+  ),
   toolLifecycle('工具调用生命周期', 'discoverToolLifecycle', 'runToolLifecycle', []);
 
   const OxOperitPromptFamily(
@@ -36,7 +45,8 @@ enum OxOperitPromptFamily {
   final String label, discoverMethod, runMethod;
   final List<String> stages;
   bool get isPrompt => this != toolLifecycle;
-  bool get isChatPrompt => isPrompt && this != summary;
+  bool get isEstimate => this == estimateHistory || this == estimateFinalize;
+  bool get isChatPrompt => isPrompt && this != summary && !isEstimate;
 }
 
 typedef OxOperitPromptHookId = ({OxOperitPromptFamily family, String id});

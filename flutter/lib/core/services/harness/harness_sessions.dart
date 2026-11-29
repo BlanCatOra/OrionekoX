@@ -1162,14 +1162,25 @@ class OxHarnessSessions {
     await _store.write(record);
   });
 
+  /// 移除续收编号，保留已提交的输入游标。
+  ///
+  /// 收到主机的中断回执时，[interruptedNative] 取该轮已收到的原生会话标识。
   Future<void> forgetReplay(
     OxHarnessConnectionConfig config,
-    OxHarnessReplay replay,
-  ) => _withRecord(replay.owner, config, (record) async {
+    OxHarnessReplay replay, {
+    String? interruptedNative,
+  }) => _withRecord(replay.owner, config, (record) async {
     if (record.matchesReplay(replay)) {
-      record.pending!
+      final pending = record.pending!;
+      pending
         ..remove('replayTurn')
         ..remove('replayRequest');
+      if (interruptedNative != null) {
+        pending.remove('generated');
+        if (record.nativeSession.isEmpty && interruptedNative.isNotEmpty) {
+          record.nativeSession = interruptedNative;
+        }
+      }
       await _store.write(record);
     }
   });

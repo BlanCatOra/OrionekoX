@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_estimate.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -24,6 +25,9 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   int _viewRevision = 0;
   int _visibleMessages = 30;
   (String, String, String?)? _owner;
+  OxOperitPromptEstimate? _estimate;
+  OxOperitEstimateResult? _estimateResult;
+  String? _estimateError;
 
   (String, String, String?)? get _currentOwner {
     final rt = widget.runtime;
@@ -43,22 +47,34 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     super.initState();
     _keepRecent = widget.runtime?.appProviders?.compactKeepRecent ?? 4;
     _owner = _currentOwner;
-    widget.runtime?.addListener(_onChanged);
-    widget.runtime?.appProviders?.addListener(_onChanged);
+    _addListeners(widget.runtime);
   }
 
   @override
   void didUpdateWidget(ContextGovernancePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.runtime == widget.runtime) return;
-    oldWidget.runtime?.removeListener(_onChanged);
-    oldWidget.runtime?.appProviders?.removeListener(_onChanged);
-    widget.runtime?.addListener(_onChanged);
-    widget.runtime?.appProviders?.addListener(_onChanged);
+    _removeListeners(oldWidget.runtime);
+    _addListeners(widget.runtime);
     _resetView();
   }
 
+  void _addListeners(OxChatRuntimeController? runtime) {
+    final providers = runtime?.appProviders;
+    runtime?.addListener(_onChanged);
+    providers?.addListener(_onChanged);
+    providers?.operitPromptPipeline?.grants.addListener(_onChanged);
+  }
+
+  void _removeListeners(OxChatRuntimeController? runtime) {
+    final providers = runtime?.appProviders;
+    runtime?.removeListener(_onChanged);
+    providers?.removeListener(_onChanged);
+    providers?.operitPromptPipeline?.grants.removeListener(_onChanged);
+  }
+
   void _resetView() {
+    _clearEstimate();
     _owner = _currentOwner;
     _viewRevision++;
     _refreshing = false;
@@ -70,19 +86,64 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
 
   @override
   void dispose() {
-    widget.runtime?.removeListener(_onChanged);
-    widget.runtime?.appProviders?.removeListener(_onChanged);
+    _clearEstimate();
+    _removeListeners(widget.runtime);
     super.dispose();
   }
 
   void _onChanged() {
-    if (mounted)
-      setState(() {
-        if (_owner != _currentOwner) _resetView();
-      });
+    if (!mounted) return;
+    setState(() {
+      if (_owner != _currentOwner) {
+        _resetView();
+      } else if (_estimate?.isCurrent == false) {
+        _clearEstimate();
+      }
+    });
   }
 
   bool get _usesHarness => widget.runtime?.activeAgentUsesHarness ?? false;
+
+  void _clearEstimate() {
+    _estimate?.cancel();
+    _estimate = null;
+    _estimateResult = null;
+    _estimateError = null;
+  }
+
+  Future<void> _updateEstimate() async {
+    final OxOperitPromptEstimate? run;
+    try {
+      run = widget.runtime?.startLocalContextEstimate();
+    } on Exception {
+      setState(() => _estimateError = 'Operit 估算未完成，请重试。');
+      return;
+    }
+    if (run == null) return;
+    setState(() {
+      _clearEstimate();
+      _estimate = run;
+    });
+    try {
+      final result = await run.calculate();
+      if (!mounted || !identical(_estimate, run)) return;
+      final current = run.isCurrent;
+      setState(() {
+        if (current) {
+          _estimateResult = result;
+        } else {
+          _clearEstimate();
+        }
+      });
+    } on Exception {
+      if (!mounted || !identical(_estimate, run)) return;
+      final current = run.isCurrent;
+      setState(() {
+        _clearEstimate();
+        if (current) _estimateError = 'Operit 估算未完成，请重试。';
+      });
+    }
+  }
 
   int _estimateTokens(String text) {
     if (text.isEmpty) return 0;
@@ -106,8 +167,9 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             : '刷新失败：${res.message}';
       });
     } finally {
-      if (mounted && revision == _viewRevision)
+      if (mounted && revision == _viewRevision) {
         setState(() => _refreshing = false);
+      }
     }
   }
 
@@ -132,8 +194,9 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         OxToast.show(context, res.message);
       }
     } finally {
-      if (mounted && revision == _viewRevision)
+      if (mounted && revision == _viewRevision) {
         setState(() => _compacting = false);
+      }
     }
   }
 
@@ -147,6 +210,8 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     final messages = rt?.messages ?? const [];
     final historyChars = messages.fold<int>(0, (s, m) => s + m.text.length);
     final historyTokens = (historyChars / 2.2).ceil();
+    final canEstimate = rt?.hasOperitLocalContextEstimate ?? false;
+    final estimating = _estimate != null && _estimateResult == null;
     final attachmentCount = messages.fold<int>(
       0,
       (s, m) => s + m.attachments.length,
@@ -166,7 +231,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     final budget = hasTokens ? tokenLimit : charLimit;
     final unit = hasTokens ? 'tok' : '字符';
     final tokenSummary = !_usesHarness
-        ? '~$historyTokens tok'
+        ? '~${_estimateResult?.tokens ?? historyTokens} tok'
         : switch ((used, budget)) {
             (final int u, final int b) => '$u / $b $unit',
             (final int u, null) => '$u $unit',
@@ -199,7 +264,11 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                 children: [
                   Expanded(
                     child: Text(
-                      _usesHarness ? '当前会话占用' : '聊天正文估算',
+                      _usesHarness
+                          ? '当前会话占用'
+                          : _estimateResult != null
+                          ? '上下文估算（Operit）'
+                          : '聊天正文估算',
                       style: t.typography.sectionTitle,
                     ),
                   ),
@@ -269,6 +338,22 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                   liveCtx == null ? '尚未查询上下文' : '主机未返回上下文用量',
                   style: t.typography.bodyMuted,
                 ),
+              ],
+              if (canEstimate) ...[
+                SizedBox(height: sp.sm),
+                OxButton(
+                  label: estimating ? '取消估算' : '更新估算',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: estimating
+                      ? () => setState(_clearEstimate)
+                      : _updateEstimate,
+                ),
+                if ((_estimateResult?.failed ?? 0) > 0 || _estimateError != null)
+                  Text(
+                    _estimateError ?? '部分 Operit 回调未完成。',
+                    style: t.typography.bodyMuted,
+                  ),
               ],
               if (_usesHarness) ...[
                 SizedBox(height: sp.md),

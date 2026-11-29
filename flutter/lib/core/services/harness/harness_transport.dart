@@ -1685,9 +1685,9 @@ class OxHarnessTransport {
             response = resumed.response;
             acceptRoute(resumed.route);
           } else {
+            await _checkReplayInterrupted(resumed.response, timeout, call);
             final failure = OxHarnessException(
               switch (status) {
-                HttpStatus.gone => _interruptedTurnMessage,
                 HttpStatus.notFound || HttpStatus.conflict =>
                   '远端轮次或早期事件已过期，无法续接。',
                 _ => '无法续接原远端轮次（HTTP $status）。',
@@ -1747,7 +1747,6 @@ class OxHarnessTransport {
   static const _reconnectWindow = Duration(seconds: 30);
   static const _reconnectTimeout = Duration(seconds: 4);
   static const _replayHeartbeatTimeout = Duration(seconds: 8);
-  static const _interruptedTurnMessage = '主机未保存原回复的完成事件。已接收的内容已保留。';
   static const _backupAuthorizationRejected = _HarnessReplayDisconnected(
     '备用连接的设备授权已失效。请在「更换电脑连接」中重新配对备用地址。',
   );
@@ -1837,9 +1836,7 @@ class OxHarnessTransport {
           routing?.connected(resumed.route);
           return (client: client, response: response, route: resumed.route);
         }
-        if (response.statusCode == HttpStatus.gone) {
-          throw const OxHarnessException(_interruptedTurnMessage);
-        }
+        await _checkReplayInterrupted(response, timeout, call);
         if (!_retryableTurnStatus(response.statusCode)) {
           if (reportFailure) {
             final status = response.statusCode;
@@ -1875,6 +1872,28 @@ class OxHarnessTransport {
       throw const _HarnessReplayDisconnected('暂时无法向主机确认原提交。原消息已保留。');
     }
     return null;
+  }
+
+  Future<void> _checkReplayInterrupted(
+    HttpClientResponse response,
+    Duration timeout,
+    OxHarnessCall call,
+  ) async {
+    if (response.statusCode != HttpStatus.gone) return;
+    try {
+      final body = await _readAll(
+        response,
+        timeout,
+        call: call,
+        maxBytes: 4096,
+        strict: true,
+      );
+      if (jsonDecode(body) case {'ok': false, 'code': 'turn_interrupted'}) {
+        throw const OxHarnessTurnInterruptedException();
+      }
+    } on FormatException {
+      // 网关也可能返回 HTTP 410。按普通 HTTP 错误上报。
+    }
   }
 
   Future<({HttpClientResponse response, OxHarnessConnectionConfig route})> _getReplay(
@@ -1953,7 +1972,9 @@ class OxHarnessTransport {
         if (_retryableTurnStatus(status)) {
           return _StopRouteResult.unavailable;
         }
-        if (status != HttpStatus.ok && status != HttpStatus.conflict) {
+        if (status != HttpStatus.ok &&
+            status != HttpStatus.conflict &&
+            status != HttpStatus.gone) {
           return _StopRouteResult.rejected;
         }
         final body = await _readAll(
@@ -1963,6 +1984,8 @@ class OxHarnessTransport {
           (HttpStatus.ok, {'ok': true}) => _StopRouteResult.accepted,
           (HttpStatus.conflict, {'ok': false, 'code': 'turn_already_finished'}) =>
             _StopRouteResult.alreadyFinished,
+          (HttpStatus.gone, {'ok': false, 'code': 'turn_interrupted'}) =>
+            _StopRouteResult.interrupted,
           _ => _StopRouteResult.rejected,
         };
       }
@@ -1995,6 +2018,7 @@ class OxHarnessTransport {
     return switch (result) {
       _StopRouteResult.accepted => OxHarnessStopResult.accepted,
       _StopRouteResult.alreadyFinished => OxHarnessStopResult.alreadyFinished,
+      _StopRouteResult.interrupted => OxHarnessStopResult.interrupted,
       _ => OxHarnessStopResult.unconfirmed,
     };
   }
@@ -2576,6 +2600,10 @@ class OxHarnessTransport {
   }
 
   static void _reportTurnError(OxHarnessTurnCallbacks callbacks, Object error) {
+    if (error is OxHarnessTurnInterruptedException) {
+      (callbacks.onReplayInterrupted ?? callbacks.onError)(error.message);
+      return;
+    }
     final disconnected = error is _HarnessReplayDisconnected ||
         error is SocketException || error is HttpException ||
         error is TlsException || error is TimeoutException;
@@ -2617,7 +2645,13 @@ class _HarnessReplayRouteUnavailable extends _HarnessReplayDisconnected {
   const _HarnessReplayRouteUnavailable(super.message);
 }
 
-enum _StopRouteResult { accepted, alreadyFinished, rejected, unavailable }
+enum _StopRouteResult {
+  accepted,
+  alreadyFinished,
+  interrupted,
+  rejected,
+  unavailable,
+}
 
 /// 单轮发送与续收的连接选择。本机游标和提交编号归属原连接。
 class _TerminalReplayRouting {

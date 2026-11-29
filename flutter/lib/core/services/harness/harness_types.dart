@@ -22,6 +22,12 @@ class OxHarnessCancelledException extends OxHarnessException {
   OxHarnessCancelledException() : super('Harness 请求已取消');
 }
 
+/// 主机已受理轮次，但没有保存完成事件。
+class OxHarnessTurnInterruptedException extends OxHarnessException {
+  const OxHarnessTurnInterruptedException()
+    : super('主机未保存原回复的完成事件。已接收的内容已保留。');
+}
+
 /// Harness 连接的实际能力状态。
 ///
 /// 与「后端理论上支持什么」的静态声明分开记录：这里只认本次握手真实返回的
@@ -837,6 +843,7 @@ class OxHarnessTurnCallbacks {
     this.onResponseOrigin,
     this.onPermissionSender,
     this.onReplayDisconnected,
+    this.onReplayInterrupted,
     this.onSubmissionChanged,
     this.onReplayConfirmed,
     this.onSequence,
@@ -891,6 +898,9 @@ class OxHarnessTurnCallbacks {
 
   /// 传输中断后仍可用已保存的回执查询原轮次。未指定时使用 [onError]。
   final void Function(String message)? onReplayDisconnected;
+
+  /// 主机明确返回原轮次已中断。未指定时使用 [onError]。
+  final void Function(String message)? onReplayInterrupted;
 
   /// 发出正文前保存待确认的提交编号。无回放标识的响应传入 null。
   final void Function(
@@ -1015,7 +1025,13 @@ class OxHarnessCall {
   }
 }
 
-enum OxHarnessStopResult { notSubmitted, accepted, alreadyFinished, unconfirmed }
+enum OxHarnessStopResult {
+  notSubmitted,
+  accepted,
+  alreadyFinished,
+  interrupted,
+  unconfirmed,
+}
 
 /// 一轮请求的句柄。
 class OxHarnessTurnHandle {

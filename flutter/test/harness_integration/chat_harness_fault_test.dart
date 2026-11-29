@@ -45,6 +45,8 @@ class _FaultBridge {
   bool holdPostHeaders = false;
   bool truncateLookup = false;
   bool holdReplayedPrefix = false;
+  bool interruptReplay = false;
+  String? partialNative;
   final prefixStarted = Completer<void>();
   final finishPrefix = Completer<void>();
   int turnPosts = 0;
@@ -142,6 +144,10 @@ class _FaultBridge {
       replayCursors.add(resumedAfter);
       if (lookup == null) canonicalCursors.add(resumedAfter);
       if (!resumeRequested.isCompleted) resumeRequested.complete();
+      if (interruptReplay) {
+        _json(request, HttpStatus.gone, {'ok': false, 'code': 'turn_interrupted'});
+        return;
+      }
       if (replayStatuses.isNotEmpty) {
         _json(request, replayStatuses.removeAt(0), {'ok': false});
         return;
@@ -232,15 +238,24 @@ class _FaultBridge {
 
       if (resumeEvents) {
         request.response.headers.set('x-ox-turn-id', turnId);
+        var sequence = 0;
+        if (partialNative case final native?) {
+          request.response.writeln(jsonEncode({
+            'session_id': sessionId,
+            'event_seq': ++sequence,
+            'type': 'session',
+            'native_session': native,
+          }));
+        }
         request.response.writeln(jsonEncode({
           'session_id': sessionId,
-          'event_seq': 1,
+          'event_seq': ++sequence,
           'type': 'text',
           'text': '首段',
         }));
         request.response.writeln(jsonEncode({
           'session_id': sessionId,
-          'event_seq': 2,
+          'event_seq': ++sequence,
           'type': 'tool_call',
           'id': 'call1',
           'name': 'read',
@@ -791,6 +806,38 @@ void main() {
         expect(readDisk()['chatHarnessReplay'], isNull);
       });
 
+      test('原提交已中断时冷启结束续收并保留空回复及草稿', () async {
+        final bridge = await setUpBridge();
+        addTearDown(bridge.close);
+        final requestId = await submitBeforeHeaders(bridge);
+        final owner = runtime.activeSessionId;
+        final replyId = runtime.messages.last.id;
+        bridge.resolveTurnRequest = true;
+        bridge.interruptReplay = true;
+        restartChat();
+        await waitForChat(() => runtime.messages.last.hostTurnInterrupted);
+
+        expect(runtime.messages.first.text, question);
+        expect(runtime.messages.last.id, replyId);
+        expect(runtime.messages.last.deliveryState, 'interrupted');
+        expect(runtime.messages.last.text, isEmpty);
+        expect(runtime.currentDraft, draft);
+        expect(runtime.activeSessionId, owner);
+        expect(runtime.hasSavedHarnessTurn, isFalse);
+        expect(readDisk()['chatHarnessReplay'], isNull);
+        expect(bridge.turnLookupIds, [requestId]);
+        expect(bridge.canonicalCursors, isEmpty);
+        expect(bridge.turnPosts, 1);
+
+        runtime.saveDraft('');
+        runtime.flushDraftNow();
+        restartChat();
+        expect(runtime.messages.last.hostTurnInterrupted, isTrue);
+        expect(runtime.retryableFailedMessage, isNull);
+        expect(await runtime.resendFailedMessage(), isFalse);
+        expect(bridge.turnPosts, 1);
+      });
+
       for (final (status, reason) in [
         (404, '主机未找到原提交'),
         (401, '主机拒绝核对原提交'),
@@ -925,6 +972,69 @@ void main() {
       expect(runtime.lastErrorMessage, contains('已过期'));
       expect(bridge.turnPosts, 1);
       expect(bridge.replayCursors, [2]);
+    });
+
+    test('Host 确认原轮次中断后，在原生会话中发送新消息', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge
+        ..resumeEvents = true
+        ..holdStream = true
+        ..interruptReplay = true
+        ..partialNative = 'n1';
+      final owner = runtime.activeSessionId;
+      final config = providers.resolveHarnessConfig(providers.activeAgentById('h')!);
+      expect(await runtime.sendMessageWithActiveConfig('初次输入'), isTrue);
+      await waitForChat(() => runtime.messages.last.toolChain.isNotEmpty);
+      final reply = runtime.messages.last;
+      final input = runtime.messages.first;
+      final marker = readDisk()['chatHarnessReplay'] as Map;
+      runtime.saveDraft('下一条输入');
+      runtime.flushDraftNow();
+      bridge.release.complete();
+      await waitForChat(() => reply.hostTurnInterrupted);
+
+      expect(runtime.phase, OxStreamPhase.idle);
+      expect(runtime.messages, [input, reply]);
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.text, '首段');
+      expect(reply.nativeSession, 'n1');
+      expect(reply.toolChain.single.resolvedOutcome, OxToolCallOutcome.unconfirmed);
+      expect(reply.harnessEvents.single['event_seq'], 3);
+      expect(runtime.currentDraft, '下一条输入');
+      expect(runtime.hasSavedHarnessTurn, isFalse);
+      expect(readDisk()['chatHarnessReplay'], isNull);
+      expect(bridge.turnPosts, 1);
+      expect(bridge.canonicalCursors, [3]);
+
+      bridge.resumeEvents = false;
+      expect(await runtime.sendMessageWithActiveConfig(runtime.currentDraft), isTrue);
+      await waitForDelivery('sent');
+      final record = await providers.harnessService.sessions.read(owner, config);
+      expect(record.bridge, marker['bridge']);
+      expect(record.nativeSession, 'n1');
+      expect(bridge._counter, 1);
+      expect(runtime.messages.map((m) => m.text), ['初次输入', '首段', '下一条输入', '首段']);
+      expect(runtime.messages.last.nativeSession, 'n1');
+      final next = jsonDecode(bridge.turnPrompts.last.split('\n').last) as Map;
+      expect(next['current_user'], '下一条输入');
+      expect(next['recovery_notice'], isNotEmpty);
+      expect(next['history'], [{'role': 'assistant', 'content': '首段'}]);
+    });
+
+    test('仅有 HTTP 410 的响应按普通错误处理', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge
+        ..resumeEvents = true
+        ..replayStatuses.add(HttpStatus.gone);
+      expect(await runtime.sendMessageWithActiveConfig('读取示例'), isTrue);
+      await waitForDelivery('failed');
+
+      expect(runtime.messages.last.hostTurnInterrupted, isFalse);
+      expect(runtime.messages.last.text, '首段');
+      expect(runtime.lastErrorMessage, contains('HTTP 410'));
+      expect(bridge.turnPosts, 1);
     });
 
     test('等待重连时仍能停止原远端轮次', () async {

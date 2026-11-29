@@ -85,21 +85,49 @@ class OxOperitPromptGrants extends ChangeNotifier {
     String agentId, {
     bool? prompt,
     OxOperitPromptFamily? family,
-  }) {
+  }) => _currentInstallations(
+    _read(
+      family != null
+          ? 'agent=? AND family=?'
+          : switch (prompt) {
+              true => 'agent=? AND family!=?',
+              false => 'agent=? AND family=?',
+              null => 'agent=?',
+            },
+      [
+        agentId,
+        if (family != null || prompt != null)
+          (family ?? OxOperitPromptFamily.toolLifecycle).name,
+      ],
+    ),
+  );
+
+  List<OxOperitPromptGrant> forChat(String agentId) =>
+      _forFamilies(agentId, (family) => family.isChatPrompt);
+
+  List<OxOperitPromptGrant> forEstimate(String agentId) =>
+      _forFamilies(agentId, (family) => family.isEstimate);
+
+  List<OxOperitPromptGrant> _forFamilies(
+    String agentId,
+    bool Function(OxOperitPromptFamily) includes,
+  ) {
+    final families = OxOperitPromptFamily.values.where(includes).toList();
+    final parameters = List.filled(families.length, '?').join(',');
+    return _currentInstallations(
+      _read('agent=? AND family IN ($parameters)', [
+        agentId,
+        for (final family in families) family.name,
+      ]),
+    );
+  }
+
+  List<OxOperitPromptGrant> _currentInstallations(
+    List<OxOperitPromptGrant> candidates,
+  ) {
     final installed = <String, OxInstalledOperitPackage?>{};
     return [
-      for (final grant in _read(
-        family != null ? 'agent=? AND family=?' : switch (prompt) {
-          true => 'agent=? AND family!=?',
-          false => 'agent=? AND family=?',
-          null => 'agent=?',
-        },
-        [
-          agentId,
-          if (family != null || prompt != null)
-            (family ?? OxOperitPromptFamily.toolLifecycle).name,
-        ],
-      ))
+      for (final grant in candidates)
         if (grant._matches(
           installed.putIfAbsent(
             grant.packageKey,

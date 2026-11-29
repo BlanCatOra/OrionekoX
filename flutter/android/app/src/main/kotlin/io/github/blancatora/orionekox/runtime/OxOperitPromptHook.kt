@@ -8,6 +8,8 @@ internal enum class OxOperitPromptHook(private val registration: String) {
     HISTORY("registerPromptHistoryHook"),
     INPUT("registerPromptInputHook"),
     SUMMARY("registerSummaryGenerateHook"),
+    ESTIMATE_HISTORY("registerPromptEstimateHistoryHook"),
+    ESTIMATE_FINALIZE("registerPromptEstimateFinalizeHook"),
     TOOL_LIFECYCLE("registerToolLifecycleHook");
 
     fun script(

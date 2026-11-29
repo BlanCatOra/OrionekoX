@@ -336,6 +336,10 @@ int main(int argc, char **argv) {
                                 !strcmp(argv[1], "--run-tool-compose") ||
                                 !strcmp(argv[1], "--discover-history") ||
                                 !strcmp(argv[1], "--run-history") ||
+                                !strcmp(argv[1], "--discover-estimate-history") ||
+                                !strcmp(argv[1], "--run-estimate-history") ||
+                                !strcmp(argv[1], "--discover-estimate-finalize") ||
+                                !strcmp(argv[1], "--run-estimate-finalize") ||
                                 !strcmp(argv[1], "--discover-input") ||
                                 !strcmp(argv[1], "--run-input") ||
                                 !strcmp(argv[1], "--discover-summary") ||

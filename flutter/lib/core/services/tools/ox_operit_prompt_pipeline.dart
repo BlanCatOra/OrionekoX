@@ -51,7 +51,7 @@ class OxOperitPromptPipeline {
   final OxOperitPromptRunner runner;
 
   OxOperitTurnAuthorization captureAuthorization(String agentId, String sessionId) {
-    final authorized = grants.forAgent(agentId, prompt: true);
+    final authorized = grants.forChat(agentId);
     return (
       agentId: agentId,
       sessionId: sessionId,

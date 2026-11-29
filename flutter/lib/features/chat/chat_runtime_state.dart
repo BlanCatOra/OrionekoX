@@ -40,6 +40,7 @@ import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_estimate.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_summary.dart';
@@ -914,6 +915,8 @@ class OxChatMessage {
 
   String harnessMemoryNotice = '';
   String harnessError = '';
+  bool _hostTurnInterrupted = false;
+  bool get hostTurnInterrupted => _hostTurnInterrupted;
   bool _terminalWaitEnded = false;
   bool get terminalWaitEnded => _terminalWaitEnded;
   _TerminalStopState? _terminalStop;
@@ -1077,6 +1080,7 @@ class OxChatMessage {
       'firstOperitPrompt': receipt.toJson(),
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
+    if (hostTurnInterrupted) 'hostTurnInterrupted': true,
     if (terminalWaitEnded) 'terminalWaitEnded': true,
     if (_terminalStop case final stop?) 'terminalStop': stop.name,
     if (_providerEnd case final end?) 'providerEnd': end.name,
@@ -1234,6 +1238,8 @@ class OxChatMessage {
     }
     if (harness) {
       if (json['harnessError'] case final String error) message.harnessError = error;
+      message._hostTurnInterrupted =
+          rawDelivery == 'interrupted' && json['hostTurnInterrupted'] == true;
       message._terminalWaitEnded =
           message.deliveryState == 'interrupted' && json['terminalWaitEnded'] == true;
       if (message.deliveryState == 'interrupted') {
@@ -1741,8 +1747,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         _setSessionError(
           entry.key,
           last.harnessError,
-          userMessageId: last.deliveryState == 'interrupted' &&
-                  OxHarnessTerminalPreview.isTerminalOwner(entry.key)
+          userMessageId: last.hostTurnInterrupted ||
+                  (last.deliveryState == 'interrupted' &&
+                      OxHarnessTerminalPreview.isTerminalOwner(entry.key))
               ? null
               : last.turnId,
         );
@@ -4078,7 +4085,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (visible) notifyListeners();
     }
 
-    void failed(String message) {
+    void failed(String message, {bool hostInterrupted = false}) {
       if (!isCurrent()) return;
       _failHarnessTurn(
         originSessionId,
@@ -4088,6 +4095,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         attachmentOwner: (agentId, config.binding),
         interrupted: prior != null && (_harnessReplay?.requestId != null ||
             OxHarnessTerminalPreview.isTerminalOwner(originSessionId)),
+        hostInterrupted: hostInterrupted,
       );
     }
 
@@ -4432,6 +4440,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         changed();
       },
       onError: failed,
+      onReplayInterrupted: (message) => failed(message, hostInterrupted: true),
       onReplayDisconnected: (message) {
         if (!isCurrent()) return;
         if (_parkTerminalReplay(message: message)) {
@@ -4582,10 +4591,15 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   Future<void> _invalidateReplay(
     OxHarnessConnectionConfig config,
-    OxHarnessReplay replay,
-  ) async {
+    OxHarnessReplay replay, {
+    String? interruptedNative,
+  }) async {
     try {
-      await _harnessService.sessions.forgetReplay(config, replay);
+      await _harnessService.sessions.forgetReplay(
+        config,
+        replay,
+        interruptedNative: interruptedNative,
+      );
     } on Exception {
       if (!_disposed && _dirtyHarnessTerminal) checkpointActiveReply();
     }
@@ -4747,6 +4761,71 @@ class OxChatRuntimeController extends ChangeNotifier {
     final key = _currentContextKey;
     if (key == null) return null;
     return _harnessContexts[key];
+  }
+
+  String? get _localEstimateAgentId {
+    final providers = _appProviders;
+    final session = activeSession;
+    if (_disposed || providers == null || session.usesDesktopSettings) return null;
+    final agent = providers.activeAgentById(session.agentId);
+    return agent == null || providers.agentUsesHarness(agent) ? null : agent.id;
+  }
+
+  bool get hasOperitLocalContextEstimate {
+    final agentId = _localEstimateAgentId;
+    if (agentId == null) return false;
+    try {
+      return _appProviders?.operitPromptPipeline?.grants
+              .forEstimate(agentId)
+              .isNotEmpty ??
+          false;
+    } on Exception {
+      return false;
+    }
+  }
+
+  List<OxOperitEstimateTurn> _localEstimateHistory() => [
+    for (final row in messages)
+      if (row.isModelHistory &&
+          row._activitySource == null &&
+          !row.inputSource.isBackground &&
+          row.deliveryState == 'sent' &&
+          row.text.isNotEmpty)
+        (
+          kind: row.isLocalSummary
+              ? 'SUMMARY'
+              : row.isUser
+              ? 'USER'
+              : 'ASSISTANT',
+          content: row.text,
+        ),
+  ];
+
+  /// 将当前会话正文复制到本机估算回调。
+  OxOperitPromptEstimate? startLocalContextEstimate() {
+    final agentId = _localEstimateAgentId;
+    final pipeline = _appProviders?.operitPromptPipeline;
+    if (agentId == null || pipeline == null) return null;
+    final grants = pipeline.grants.forEstimate(agentId);
+    if (grants.isEmpty) return null;
+    final session = activeSession;
+    final revision = sessionSelectionRevision;
+    final model = activeEffectiveModel;
+    final history = _localEstimateHistory();
+    return OxOperitPromptEstimate(
+      pipeline: pipeline,
+      grants: grants,
+      agentId: agentId,
+      sessionId: session.id,
+      model: model,
+      history: history,
+      sourceIsCurrent: () =>
+          revision == sessionSelectionRevision &&
+          identical(session, activeSession) &&
+          _localEstimateAgentId == agentId &&
+          activeEffectiveModel == model &&
+          listEquals(history, _localEstimateHistory()),
+    );
   }
 
   /// 最近一次后端状态文本，供状态胶囊显示。
@@ -5031,28 +5110,44 @@ class OxChatRuntimeController extends ChangeNotifier {
     Object? operation,
     (String, String)? attachmentOwner,
     bool interrupted = false,
+    bool hostInterrupted = false,
   }) {
     if (operation != null && !identical(_activeOperationToken, operation)) {
       return;
     }
     if (reply.deliveryState != 'streaming') return;
-    final terminalReplay = _harnessReplay?.owner == sessionId &&
+    final replay = _harnessReplay, replayConfig = _replayConfig;
+    final terminalReplay = replay?.owner == sessionId &&
         OxHarnessTerminalPreview.isTerminalOwner(sessionId);
-    reply.deliveryState = interrupted || terminalReplay ? 'interrupted' : 'failed';
-    if (_harnessReplay != null) reply.harnessError = message;
+    reply.deliveryState = interrupted || terminalReplay || hostInterrupted
+        ? 'interrupted'
+        : 'failed';
+    reply._hostTurnInterrupted = hostInterrupted;
+    if (replay != null || hostInterrupted) reply.harnessError = message;
     reply._closePendingToolResults();
-    if (reply.text.isEmpty && !terminalReplay) reply.text = message;
+    if (reply.text.isEmpty && !terminalReplay && !hostInterrupted) {
+      reply.text = message;
+    }
     _setSessionError(sessionId, message,
-      userMessageId: terminalReplay ? null : reply.turnId,
+      userMessageId: terminalReplay || hostInterrupted ? null : reply.turnId,
       attachmentOwner: attachmentOwner,
     );
-    if (terminalReplay) _forgetReplay(invalidate: true);
+    if (terminalReplay && !hostInterrupted) _forgetReplay(invalidate: true);
     if (operation != null) {
       _releaseOperation(operation);
     } else {
       _clearHarnessTurn(reqToken);
     }
-    _dirtyHarnessTerminal = !_persistSafely();
+    final saved = _persistSafely();
+    _dirtyHarnessTerminal = !saved;
+    if (hostInterrupted && saved && replay != null && replayConfig != null) {
+      _forgetFinishedWatch((replay.owner, replay.reply));
+      unawaited(_invalidateReplay(
+        replayConfig,
+        replay,
+        interruptedNative: reply.nativeSession,
+      ));
+    }
     notifyListeners();
   }
 
@@ -7065,18 +7160,30 @@ class OxChatRuntimeController extends ChangeNotifier {
     reply._terminalStop = switch (result) {
       OxHarnessStopResult.accepted => _TerminalStopState.accepted,
       OxHarnessStopResult.alreadyFinished => _TerminalStopState.alreadyFinished,
+      OxHarnessStopResult.interrupted => null,
       OxHarnessStopResult.notSubmitted => _TerminalStopState.beforeSubmit,
       OxHarnessStopResult.unconfirmed => _TerminalStopState.unconfirmed,
     };
+    final interrupted = result == OxHarnessStopResult.interrupted;
     final discard = replay != null &&
         (result == OxHarnessStopResult.accepted ||
-            result == OxHarnessStopResult.notSubmitted);
+            result == OxHarnessStopResult.notSubmitted ||
+            interrupted);
     if (discard) _discardParkedTerminalReplay(session);
+    if (interrupted) {
+      reply._hostTurnInterrupted = true;
+      reply.harnessError = const OxHarnessTurnInterruptedException().message;
+      _setSessionError(session.id, reply.harnessError);
+    }
     final saved = _persistSafely();
     _dirtyHarnessTerminal = !saved;
     _notifySafely();
     if (discard && saved && config != null) {
-      await _invalidateReplay(config, replay);
+      await _invalidateReplay(
+        config,
+        replay,
+        interruptedNative: interrupted ? reply.nativeSession : null,
+      );
     }
   }
 

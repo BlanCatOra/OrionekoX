@@ -61,6 +61,10 @@ class OxOperitScriptRuntime(private val context: Context) {
             "runInput" -> OxOperitScriptService.RUN_INPUT
             "discoverSummary" -> OxOperitScriptService.DISCOVER_SUMMARY
             "runSummary" -> OxOperitScriptService.RUN_SUMMARY
+            "discoverEstimateHistory" -> OxOperitScriptService.DISCOVER_ESTIMATE_HISTORY
+            "runEstimateHistory" -> OxOperitScriptService.RUN_ESTIMATE_HISTORY
+            "discoverEstimateFinalize" -> OxOperitScriptService.DISCOVER_ESTIMATE_FINALIZE
+            "runEstimateFinalize" -> OxOperitScriptService.RUN_ESTIMATE_FINALIZE
             "discoverToolLifecycle" -> OxOperitScriptService.DISCOVER_TOOL_LIFECYCLE
             "runToolLifecycle" -> OxOperitScriptService.RUN_TOOL_LIFECYCLE
             "runToolLifecycleNotification" -> OxOperitScriptService.RUN_TOOL_LIFECYCLE_NOTIFICATION
@@ -156,10 +160,11 @@ class OxOperitScriptRuntime(private val context: Context) {
         createRequest: (CallFiles?) -> Bundle,
     ) {
         val isCompiler = action == OxOperitScriptService.COMPILE_TYPESCRIPT
-        val serviceClass = if (action == OxOperitScriptService.RUN_TOOL_LIFECYCLE_NOTIFICATION) {
-            OxOperitNotificationService::class.java
-        } else {
-            OxOperitScriptService::class.java
+        val serviceClass = when {
+            action == OxOperitScriptService.RUN_TOOL_LIFECYCLE_NOTIFICATION ->
+                OxOperitNotificationService::class.java
+            OxOperitScriptService.isEstimateAction(action) -> OxOperitEstimateService::class.java
+            else -> OxOperitScriptService::class.java
         }
         val failureCode = if (isCompiler) "OPERIT_COMPILE_FAILED" else "OPERIT_RUN_FAILED"
         val timeoutError = if (isCompiler) "Operit TypeScript 编译超时" else "Operit 脚本执行超时"

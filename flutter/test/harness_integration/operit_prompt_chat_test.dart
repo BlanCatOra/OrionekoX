@@ -35,6 +35,7 @@ import 'package:orionekox/features/chat/message_detail_page.dart';
 import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
+import 'package:orionekox/features/context_governance/context_governance_page.dart';
 import 'package:orionekox/features/tools/chat_plugin_menu.dart';
 import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
 import 'package:ox_chat/ox_chat.dart' show OxMessageActionBar, OxPlanQuestionnaire;
@@ -147,6 +148,7 @@ class _Chat {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   FutureOr<Object?> Function(_Json event) onHook = (event) => null;
   late _Json Function(_Json body) response;
+  _Json? responseUsage;
   Future<void>? responseEnd;
   int responseStatus = HttpStatus.ok;
 
@@ -182,6 +184,7 @@ class _Chat {
         charset: 'utf-8',
       );
       final frame = jsonEncode({
+        'usage': ?sample.responseUsage,
         'choices': [
           {
             'delta': delta,
@@ -333,6 +336,206 @@ void main() {
   final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
   final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
   final planArchive = Platform.environment['OX_TEST_OPERIT_PLAN_TOOLPKG'];
+
+  Future<void> pumpEstimatePage(WidgetTester tester, _Chat fixture) =>
+      tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: fixture.app.themeController,
+            child: ContextGovernancePage(runtime: fixture.chat),
+          ),
+        ),
+      );
+
+  Future<void> waitForEstimate(
+    WidgetTester tester,
+    bool Function() ready,
+  ) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (!ready() && DateTime.now().isBefore(deadline)) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(ready(), isTrue);
+  }
+
+  testWidgets('上下文面板使用独立的 QuickJS 估算，发送原文并显示服务商实际用量', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final f = (await tester.runAsync(
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        final f = await _Chat.open(worker: linuxWorker!);
+        f.response = (_) => {'content': '原始目录回信'};
+        f.responseUsage = {'prompt_tokens': 73, 'completion_tokens': 12};
+        expect(await f.send('目录编号 A-17'), isTrue);
+        f.chat.createSession('旁册', agentId: 'b');
+        f.chat.messages.add(
+          OxChatMessage(id: 'separate', isUser: true, text: '旁册专属条目'),
+        );
+        f.chat.switchSession(f.session);
+        f.chat.saveDraft('未提交的草稿');
+        final archive = Archive()
+          ..addFile(ArchiveFile.string(
+            'manifest.json',
+            '{"toolpkg_id":"window","version":"1","main":"main.js"}',
+          ))
+          ..addFile(ArchiveFile.string('main.js', r'''
+exports.registerToolPkg = () => {
+  ToolPkg.registerPromptFinalizeHook({id: 'window', function(e) {
+    const p = e.eventPayload;
+    return p.stage === 'before_send_to_model' ? p.processedInput + ' / 正式标记' : null;
+  }});
+  ToolPkg.registerPromptEstimateHistoryHook({id: 'window', async function(e) {
+    await Promise.resolve();
+    const p = e.eventPayload;
+    if (e.event !== p.stage || e.pluginId !== 'window' ||
+        p.promptFunctionType !== 'CHAT' || p.useEnglish ||
+        getLang() !== 'zh-CN' || p.metadata.providerModel !== 'catalog' ||
+        /旁册专属条目|未提交的草稿/.test(JSON.stringify(p))) throw new Error('history scope');
+    if (p.stage === 'before_prepare_history' && !p.preparedHistory.length &&
+        p.chatHistory[0]?.kind === 'USER' && p.chatHistory[0].content === '目录编号 A-17' &&
+        p.chatHistory[1]?.kind === 'ASSISTANT' && p.chatHistory[1].content === '原始目录回信') {
+      return [null, {kind: 'summary', content: '新版摘要'}, {kind: 'unsupported'}];
+    }
+    if (p.stage === 'after_prepare_history' && p.preparedHistory[0]?.kind === 'SUMMARY' &&
+        p.preparedHistory.length === 1) {
+      return {
+        preparedHistory: [...p.preparedHistory, {kind: 'ASSISTANT', content: '核对目录'}],
+        metadata: {prepared: true},
+      };
+    }
+    throw new Error('history order');
+  }});
+  ToolPkg.registerPromptEstimateFinalizeHook({id: 'window', function(e) {
+    const p = e.eventPayload;
+    if (!p.metadata.prepared || p.preparedHistory[1]?.content !== '核对目录') {
+      throw new Error('prepared data');
+    }
+    if (p.stage === 'before_finalize_prompt') {
+      return {
+        systemPrompt: '估算用系统说明',
+        toolPrompt: '估算工具说明',
+        availableTools: [false, {name: 'preview'}],
+        metadata: {finalized: true},
+      };
+    }
+    if (p.metadata.finalized && p.systemPrompt === '估算用系统说明' &&
+        p.toolPrompt === '估算工具说明' && p.availableTools[0]?.name === 'preview') {
+      return '新的待计文字';
+    }
+    throw new Error('finalize order');
+  }});
+};
+'''));
+        f.installed = await f.installArchive(
+          File('${f.root.path}/window.toolpkg')..writeAsBytesSync(ZipEncoder().encode(archive)),
+        );
+        final pipeline = f.app.operitPromptPipeline!;
+        final hooks = await pipeline.runner.discover(f.installed);
+        expect(hooks, [
+          (family: OxOperitPromptFamily.finalize, id: 'window'),
+          (family: OxOperitPromptFamily.estimateHistory, id: 'window'),
+          (family: OxOperitPromptFamily.estimateFinalize, id: 'window'),
+        ]);
+        for (final hook in hooks) {
+          pipeline.grants.setEnabled(
+            'a', f.installed, hook.id, enabled: true, family: hook.family,
+          );
+        }
+        return f;
+      }, _Loopback()),
+    ))!;
+    await pumpEstimatePage(tester, f);
+    expect(find.text('聊天正文估算'), findsOneWidget);
+    expect(find.text('最近回复累计输入 73 tok'), findsOneWidget);
+    await tester.tap(find.text('更新估算'));
+    final adjusted = find.text('上下文估算（Operit）');
+    await waitForEstimate(tester, () => adjusted.evaluate().isNotEmpty);
+    const adjustedText = '新版摘要核对目录估算用系统说明估算工具说明{"name":"preview"}新的待计文字';
+    expect(find.text('~${(adjustedText.length / 2.2).ceil()} tok'), findsOneWidget);
+    expect(find.text('部分 Operit 回调未完成。'), findsNothing);
+    expect(find.text('最近回复累计输入 73 tok'), findsOneWidget);
+    expect(f.bodies, hasLength(1));
+    expect(f.chat.messages.map((row) => row.text), ['目录编号 A-17', '原始目录回信']);
+    expect(f.chat.currentDraft, '未提交的草稿');
+    expect(f.chat.messages.last.inputTokens, 73);
+
+    final grants = f.app.operitPromptPipeline!.grants;
+    grants.setEnabled(
+      'a', f.installed, 'window', enabled: false,
+      family: OxOperitPromptFamily.estimateHistory,
+    );
+    await tester.pump();
+    expect(adjusted, findsNothing);
+    expect(find.text('聊天正文估算'), findsOneWidget);
+    expect(find.text('更新估算'), findsOneWidget);
+    expect(await tester.runAsync(
+      () => HttpOverrides.runWithHttpOverrides(() => f.send('录入复核'), _Loopback()),
+    ), isTrue);
+    expect(f.bodies, hasLength(2));
+    expect(_userTexts(f.bodies.last), ['目录编号 A-17', '录入复核 / 正式标记']);
+    expect(f.chat.messages.last.firstOperitPrompt!.hooks.single.family, OxOperitPromptFamily.finalize);
+    expect(f.chat.messages.where((row) => row.isUser).last.text, '录入复核');
+  }, skip: !Platform.isLinux || linuxWorker == null);
+
+  testWidgets('取消、撤销授权和切换会话会结束当前估算', (tester) async {
+    final f = (await tester.runAsync(_Chat.open))!;
+    const family = OxOperitPromptFamily.estimateFinalize;
+    final grants = f.app.operitPromptPipeline!.grants;
+    void authorize(bool enabled) =>
+        grants.setEnabled('a', f.installed, _hook, enabled: enabled, family: family);
+    authorize(true);
+    f.chat.messages.add(OxChatMessage(id: 'source', isUser: true, text: '估算测试正文'));
+    late Completer<void> gate;
+    final calls = <String>[];
+    final cancelled = <String>[];
+    f.messenger.setMockMethodCallHandler(_scripts, (call) async {
+      final arguments = call.arguments as Map;
+      final id = arguments['requestId'] as String;
+      if (call.method == 'cancelHook') {
+        cancelled.add(id);
+        return null;
+      }
+      expect(call.method, family.runMethod);
+      calls.add(id);
+      await gate.future;
+      return jsonEncode('已经失效的回调结果');
+    });
+    await pumpEstimatePage(tester, f);
+    for (var attempt = 0; attempt < 3; attempt++) {
+      gate = Completer<void>();
+      await tester.tap(find.text('更新估算'));
+      await waitForEstimate(tester, () => calls.length == attempt + 1);
+      switch (attempt) {
+        case 0:
+          await tester.tap(find.text('取消估算'));
+        case 1:
+          authorize(false);
+        case 2:
+          f.chat.createSession('第二会话', agentId: 'b');
+      }
+      await waitForEstimate(tester, () => cancelled.length == attempt + 1);
+      expect(cancelled.last, calls.last);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('聊天正文估算'), findsOneWidget);
+      expect(find.text('上下文估算（Operit）'), findsNothing);
+      expect(find.text('取消估算'), findsNothing);
+      if (attempt == 1) {
+        expect(find.text('更新估算'), findsNothing);
+        authorize(true);
+        await tester.pump();
+      }
+    }
+    f.chat.switchSession(f.session);
+    await tester.pumpAndSettle();
+    expect(find.text('更新估算'), findsOneWidget);
+    expect(find.text('上下文估算（Operit）'), findsNothing);
+    expect(f.chat.messages.single.text, '估算测试正文');
+    expect(f.bodies, isEmpty);
+  });
 
   Future<OxInstalledOperitPackage> summaryPackage(_Chat fixture) async {
     final archive = Archive()
@@ -1734,6 +1937,7 @@ exports.registerToolPkg = () => {
         (family: OxOperitPromptFamily.history, id: 'z-check'),
         (family: OxOperitPromptFamily.compose, id: 'a-trim'),
         (family: OxOperitPromptFamily.finalize, id: 'a-trim'),
+        (family: OxOperitPromptFamily.estimateHistory, id: 'estimate'),
       ]);
       for (final hook in hooks.reversed) {
         f.grants.setEnabled(
@@ -1825,7 +2029,7 @@ exports.registerToolPkg = () => {
       final receipt = restored.firstOperitPrompt!;
       expect(
         receipt.hooks.map((hook) => (family: hook.family, id: hook.hookId)),
-        hooks,
+        hooks.where((hook) => hook.family.isChatPrompt),
       );
       expect(receipt.changes, (
         kept: 0,

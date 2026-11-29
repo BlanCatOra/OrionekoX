@@ -44,6 +44,7 @@ open class OxOperitScriptService : Service() {
             action != DISCOVER_HISTORY && action != RUN_HISTORY &&
             action != DISCOVER_INPUT && action != RUN_INPUT &&
             action != DISCOVER_SUMMARY && action != RUN_SUMMARY &&
+            !isEstimateAction(action) &&
             action != DISCOVER_TOOL_LIFECYCLE && action != RUN_TOOL_LIFECYCLE &&
             action != RUN_TOOL_LIFECYCLE_NOTIFICATION &&
             !OxOperitInputMenu.isMenu(action)) return@Handler false
@@ -172,6 +173,8 @@ open class OxOperitScriptService : Service() {
                             DISCOVER_HISTORY, RUN_HISTORY -> OxOperitPromptHook.HISTORY
                             DISCOVER_INPUT, RUN_INPUT -> OxOperitPromptHook.INPUT
                             DISCOVER_SUMMARY, RUN_SUMMARY -> OxOperitPromptHook.SUMMARY
+                            DISCOVER_ESTIMATE_HISTORY, RUN_ESTIMATE_HISTORY -> OxOperitPromptHook.ESTIMATE_HISTORY
+                            DISCOVER_ESTIMATE_FINALIZE, RUN_ESTIMATE_FINALIZE -> OxOperitPromptHook.ESTIMATE_FINALIZE
                             DISCOVER_TOOL_LIFECYCLE, RUN_TOOL_LIFECYCLE, RUN_TOOL_LIFECYCLE_NOTIFICATION ->
                                 OxOperitPromptHook.TOOL_LIFECYCLE
                             else -> OxOperitPromptHook.FINALIZE
@@ -183,6 +186,7 @@ open class OxOperitScriptService : Service() {
                                     action == DISCOVER_COMPOSE || action == DISCOVER_HISTORY ||
                                     action == DISCOVER_TOOL_COMPOSE ||
                                     action == DISCOVER_INPUT || action == DISCOVER_SUMMARY ||
+                                    action == DISCOVER_ESTIMATE_HISTORY || action == DISCOVER_ESTIMATE_FINALIZE ||
                                     action == DISCOVER_TOOL_LIFECYCLE,
                                 planPrompt = planPrompt,
                                 languageTag = languageTag,
@@ -266,10 +270,20 @@ open class OxOperitScriptService : Service() {
         const val RUN_TOOL_COMPOSE = 18
         const val DISCOVER_SUMMARY = 19
         const val RUN_SUMMARY = 20
+        const val DISCOVER_ESTIMATE_HISTORY = 21
+        const val RUN_ESTIMATE_HISTORY = 22
+        const val DISCOVER_ESTIMATE_FINALIZE = 23
+        const val RUN_ESTIMATE_FINALIZE = 24
         const val MAX_SOURCE = 96 * 1024
         const val MAX_JSON = 24 * 1024
         private const val EXECUTION_TIMEOUT = 1_500L
         private val TOOL_NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+        internal fun isEstimateAction(action: Int): Boolean = when (action) {
+            DISCOVER_ESTIMATE_HISTORY, RUN_ESTIMATE_HISTORY,
+            DISCOVER_ESTIMATE_FINALIZE, RUN_ESTIMATE_FINALIZE -> true
+            else -> false
+        }
 
         private val BOOTSTRAP = """
             globalThis.__oxInvoke = (function () {
@@ -354,3 +368,5 @@ open class OxOperitScriptService : Service() {
 
 /** 观察通知使用单独的隔离服务，工具执行和同步拦截可继续进行。 */
 class OxOperitNotificationService : OxOperitScriptService()
+
+class OxOperitEstimateService : OxOperitScriptService()

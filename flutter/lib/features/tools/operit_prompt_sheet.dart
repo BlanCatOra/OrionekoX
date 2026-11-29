@@ -248,6 +248,11 @@ class _PromptSettingsState extends State<_PromptSettings> {
             '启用摘要生成后，手动压缩本地 API 会话时，回调可读取待压缩的会话文字，并交给当前模型生成摘要。',
             style: t.typography.bodyMuted,
           ),
+        if (hooks.any((hook) => hook.family.isEstimate))
+          Text(
+            '启用估算回调后，可在本地 API 会话的「上下文压缩」中更新估算。回调使用当前会话正文的副本。',
+            style: t.typography.bodyMuted,
+          ),
         SizedBox(height: t.spacing.md),
         if (agents.isEmpty || owner == null)
           Text(

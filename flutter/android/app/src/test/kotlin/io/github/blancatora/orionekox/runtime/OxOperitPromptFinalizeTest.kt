@@ -107,6 +107,22 @@ class OxOperitPromptFinalizeTest {
         )
     }
 
+    @Test fun estimateCallbacksUseTheirOwnRegistries() {
+        for ((hook, id, stage) in listOf(
+            Triple(OxOperitPromptHook.ESTIMATE_HISTORY, "estimate-history", "before_prepare_history"),
+            Triple(OxOperitPromptHook.ESTIMATE_FINALIZE, "estimate", "before_send_to_model"),
+        )) {
+            assertEquals("""["$id"]""", evaluate(hook.script(entry, source, true)))
+            assertEquals(
+                """["$stage","只读","undefined","undefined"]""",
+                evaluate(
+                    hook.script(entry, source, false),
+                    """{"hookId":"$id","eventPayload":{"stage":"$stage"}}""",
+                ),
+            )
+        }
+    }
+
     @Test fun composeDispatchesOnlyItsOwnRegistryInQuickJs() {
         assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
             System.getProperty("com.dokar.quickjs.library.path") != null)

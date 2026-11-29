@@ -107,6 +107,8 @@
       : operation.endsWith('-tool-lifecycle') ? 'registerToolLifecycleHook'
       : operation.endsWith('-tool-compose') ? 'registerToolPromptComposeHook'
       : operation.endsWith('-compose') ? 'registerSystemPromptComposeHook'
+      : operation.endsWith('-estimate-history') ? 'registerPromptEstimateHistoryHook'
+      : operation.endsWith('-estimate-finalize') ? 'registerPromptEstimateFinalizeHook'
       : operation.endsWith('-history') ? 'registerPromptHistoryHook'
       : operation.endsWith('-input') ? 'registerPromptInputHook'
       : operation.endsWith('-summary') ? 'registerSummaryGenerateHook'

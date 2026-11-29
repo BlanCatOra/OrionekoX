@@ -57,6 +57,8 @@ void main() {
       expect(args['languageTag'], 'en');
       if (call.method == 'discoverCompose' ||
           call.method == 'discoverHistory' ||
+          call.method == 'discoverEstimateHistory' ||
+          call.method == 'discoverEstimateFinalize' ||
           call.method == 'discoverInput') {
         return '[]';
       }

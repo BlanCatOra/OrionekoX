@@ -302,6 +302,7 @@ void main() {
           'registerPromptInputHook', 'registerPromptHistoryHook',
           'registerSystemPromptComposeHook', 'registerToolPromptComposeHook',
           'registerPromptFinalizeHook', 'registerSummaryGenerateHook',
+          'registerPromptEstimateHistoryHook', 'registerPromptEstimateFinalizeHook',
         ]) {
           ToolPkg[register]({id: 'localized', function: checkLanguage});
         }

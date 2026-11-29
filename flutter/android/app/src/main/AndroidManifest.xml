@@ -52,6 +52,11 @@
             android:isolatedProcess="true"
             android:process=":operit_notifications" />
         <service
+            android:name=".runtime.OxOperitEstimateService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":operit_estimate" />
+        <service
             android:name=".runtime.assistant.OxAssistantVoiceService"
             android:enabled="@bool/ox_assistant_voice_service_enabled"
             android:exported="true"

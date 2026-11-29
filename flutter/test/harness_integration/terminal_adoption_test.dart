@@ -1228,6 +1228,61 @@ void main() {
       expect(chat.currentDraft, draft);
     }, skip: !opensslAvailable());
 
+    for (final headers in [true, false]) {
+      test('停止时 Host 确认原${headers ? '轮次' : '提交'}已中断，允许发送新消息', () async {
+        await pair();
+        final reply = await submit(headers: headers);
+        final stopPath = headers ? replayPath : '$sessionPath/turn-requests/$requestId';
+        final post = sourceRequest!;
+        final methods = <String>[];
+        sourceRequest = (req) async {
+          if (req.uri.path != stopPath) return post(req);
+          methods.add(req.method);
+          expect(req.headers.value(HttpHeaders.authorizationHeader), 'Bearer $primaryToken');
+          req.response.statusCode = HttpStatus.gone;
+          req.response.write(jsonEncode({'ok': false, 'code': 'turn_interrupted'}));
+          await req.response.close();
+          return true;
+        };
+
+        chat.stopStream();
+        await waitFor('确认原回复已中断', () => reply.hostTurnInterrupted);
+        expect(methods, ['DELETE']);
+        expect(submissions, [question]);
+        expect(alternateCalls, isEmpty);
+        expect(backupSubmissions, isEmpty);
+        expect(chat.messages.last, same(reply));
+        expect(reply.deliveryState, 'interrupted');
+        expect(reply.text, headers ? partialText : '');
+        expect(chat.hasParkedTerminalReply, isFalse);
+        expect(chat.hasSavedHarnessTurn, isFalse);
+        expect(chat.harnessApprovalFor(reply.id), isNull);
+        expect(chat.currentDraft, draft);
+        expect(persistence.loadSync()['chatHarnessReplay'], isNull);
+
+        sourceRequest = (req) async {
+          if (req.uri.path != '$sessionPath/turns') return false;
+          expect(req.method, 'POST');
+          expect(req.headers.value(HttpHeaders.authorizationHeader), 'Bearer $primaryToken');
+          final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+          submissions.add(body['text'] as String);
+          expect(body['terminal_receipt'], 'a' * 64);
+          req.response.writeln(jsonEncode({
+            'type': 'done', 'text': 'Next section', 'native_session': 'pi-test-session',
+          }));
+          await req.response.close();
+          return true;
+        };
+        expect(await chat.sendMessageWithActiveConfig(chat.currentDraft), isTrue);
+        await waitFor('新轮次已完成', () => chat.messages.last.deliveryState == 'sent');
+        expect(submissions, [question, draft]);
+        expect(chat.activeSessionId, owner);
+        expect(chat.messages.last.nativeSession, 'pi-test-session');
+        expect(reply.hostTurnInterrupted, isTrue);
+        expect(chat.currentDraft, isEmpty);
+      }, skip: !opensslAvailable());
+    }
+
     test('地址签名或项目错配时保留原备用设置', () async {
       final target = chat.terminalReconnectTarget(owner)!;
       Future<void> save() => chat.pairTerminalReplayRoute(target,

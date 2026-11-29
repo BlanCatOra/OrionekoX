@@ -81,6 +81,10 @@ class OxOperitLinuxTrial {
       'runInput' => '--run-input',
       'discoverSummary' => '--discover-summary',
       'runSummary' => '--run-summary',
+      'discoverEstimateHistory' => '--discover-estimate-history',
+      'runEstimateHistory' => '--run-estimate-history',
+      'discoverEstimateFinalize' => '--discover-estimate-finalize',
+      'runEstimateFinalize' => '--run-estimate-finalize',
       'discoverToolLifecycle' => '--discover-tool-lifecycle',
       'runToolLifecycle' || 'runToolLifecycleNotification' =>
         '--run-tool-lifecycle',
