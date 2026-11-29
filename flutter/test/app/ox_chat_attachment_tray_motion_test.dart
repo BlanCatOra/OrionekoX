@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:ox_glass/ox_glass.dart' show OxRefractiveBackdrop;
 
 void main() {
   Future<void> openChat(
@@ -72,6 +73,14 @@ void main() {
       final opening = outline(tester);
       expect(opening.width, inExclusiveRange(0.0, 65.0));
       expect(opening.center.dx, closeTo(tester.getCenter(close()).dx, 8));
+      final backdrop = tester.getRect(
+        find.descendant(
+          of: find.byType(OxAnchoredReveal),
+          matching: find.byType(OxRefractiveBackdrop),
+        ),
+      );
+      expect(backdrop.topLeft, opening.topLeft);
+      expect(backdrop.size, opening.size);
       expect(find.semantics.byLabel('相册图片'), findsNothing);
       expect(image.hitTestable(), findsNothing);
       await tester.pumpAndSettle();

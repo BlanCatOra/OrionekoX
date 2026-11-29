@@ -15,6 +15,7 @@ class OxAnchoredReveal extends StatelessWidget {
     this.originColor,
     this.border = BorderSide.none,
     this.interactive = true,
+    this.backdropBuilder,
     required this.child,
   });
 
@@ -31,6 +32,14 @@ class OxAnchoredReveal extends StatelessWidget {
 
   /// 面板完整展开后允许操作，收起时立即禁用。
   final bool interactive;
+
+  /// 在当前轮廓的实际位置和尺寸内绘制背景，位于填充色与内容下方。
+  final Widget Function(
+    BuildContext context,
+    BorderRadius borderRadius,
+    double progress,
+  )?
+  backdropBuilder;
   final Widget child;
 
   @override
@@ -47,26 +56,65 @@ class OxAnchoredReveal extends StatelessWidget {
           originDiameter: originDiameter,
           borderRadius: borderRadius,
         );
-        return ClipRRect(
-          clipper: clipper,
-          child: ColoredBox(
-            color: Color.lerp(originColor ?? color, color, fraction)!,
-            child: CustomPaint(
-              foregroundPainter: _AnchoredRevealBorder(clipper, border),
-              child: ExcludeSemantics(
-                excluding: !canInteract,
-                child: ExcludeFocus(
-                  excluding: !canInteract,
-                  child: IgnorePointer(
-                    ignoring: !canInteract,
-                    child: Opacity(
-                      opacity: const Interval(0.36, 0.88).transform(fraction),
-                      child: child,
-                    ),
-                  ),
+        final content = ColoredBox(
+          color: Color.lerp(originColor ?? color, color, fraction)!,
+          child: ExcludeSemantics(
+            excluding: !canInteract,
+            child: ExcludeFocus(
+              excluding: !canInteract,
+              child: IgnorePointer(
+                ignoring: !canInteract,
+                child: Opacity(
+                  opacity: const Interval(0.36, 0.88).transform(fraction),
+                  child: child,
                 ),
               ),
             ),
+          ),
+        );
+        final backdrop = backdropBuilder;
+        return ClipRRect(
+          clipper: clipper,
+          child: CustomPaint(
+            foregroundPainter: _AnchoredRevealBorder(clipper, border),
+            child: backdrop == null
+                ? content
+                : Stack(
+                    fit: StackFit.passthrough,
+                    children: [
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final shape = clipper.getClip(
+                                constraints.biggest,
+                              );
+                              if (shape.isEmpty) return const SizedBox.shrink();
+                              final corners = shape.scaleRadii();
+                              return Stack(
+                                children: [
+                                  Positioned.fromRect(
+                                    rect: corners.outerRect,
+                                    child: backdrop(
+                                      context,
+                                      BorderRadius.only(
+                                        topLeft: corners.tlRadius,
+                                        topRight: corners.trRadius,
+                                        bottomLeft: corners.blRadius,
+                                        bottomRight: corners.brRadius,
+                                      ),
+                                      fraction,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      content,
+                    ],
+                  ),
           ),
         );
       },

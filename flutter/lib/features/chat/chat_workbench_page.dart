@@ -2592,6 +2592,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  bool _usesComposerGlass(OxThemeTokens t) =>
+      OxGlassScope.allowsBlur(context) &&
+      t.glass.blurSigma > 0 &&
+      !widget.providers.highContrast &&
+      !MediaQuery.highContrastOf(context);
+
   Widget _buildFloatingComposerWrap(OxThemeTokens t, double readingWidth) {
     final c = t.colors;
     final isLight = t.brightness == Brightness.light;
@@ -2602,10 +2608,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final assistantBlock = _assistantInputBlockReason;
     const hint = '输入消息…';
 
-    final liveGlass = OxGlassScope.allowsBlur(context) &&
-        t.glass.blurSigma > 0 &&
-        !widget.providers.highContrast &&
-        !MediaQuery.highContrastOf(context);
+    final liveGlass = _usesComposerGlass(t);
     final capsuleBg = liveGlass
         ? c.glassTint.withValues(alpha: c.glassTint.a * (isLight ? 0.80 : 0.86))
         : c.glassFallback.withAlpha(255);
@@ -2979,58 +2982,74 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     final open = _attachmentTrayOpen;
-    return ColoredBox(
-      color: t.colors.canvas.withValues(alpha: 0.96),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: keyboard),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            t.spacing.pageHorizontal,
-            0,
-            t.spacing.pageHorizontal,
-            safeBottom,
-          ),
-          child: Align(
-            alignment: Alignment.topCenter,
-            heightFactor: 1,
-            child: OxCollapsible(
-              expanded: open || _keyboardHandoff != null,
-              animateExpansion: !_replacingKeyboard,
-              transitionBuilder: (context, progress, child) => SizedBox(
-                width: double.infinity,
-                height: _accessoryHeight,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final width = constraints.maxWidth;
-                      final composerInset =
-                          math.max(0.0, (width - readingWidth) / 2);
-                      final leading = composerInset +
-                          _composerSidePadding +
-                          _composerBorderWidth +
-                          _attachmentControlSize / 2;
-                      final rtl = Directionality.of(context) == TextDirection.rtl;
-                      return OxAnchoredReveal(
-                        progress: progress,
-                        originX: rtl ? width - leading : leading,
-                        originDiameter: _attachmentControlDiameter,
-                        borderRadius: t.radius.cardBorderRadius,
-                        color: t.colors.surface,
-                        originColor: t.colors.surfaceSubtle,
-                        border: BorderSide(
-                          color: t.colors.borderSubtle,
-                          width: _attachmentPanelBorderWidth,
-                        ),
-                        interactive: open,
-                        child: child,
-                      );
-                    },
-                  ),
+    final c = t.colors;
+    final useGlass = _usesComposerGlass(t);
+    final light = t.brightness == Brightness.light;
+    final tint = c.glassTint.withValues(
+      alpha: c.glassTint.a * (light ? 0.86 : 0.90),
+    );
+    final blur = math.min(t.glass.blurSigma, light ? 9.0 : 11.0);
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: keyboard),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          t.spacing.pageHorizontal,
+          0,
+          t.spacing.pageHorizontal,
+          safeBottom,
+        ),
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: 1,
+          child: OxCollapsible(
+            expanded: open || _keyboardHandoff != null,
+            animateExpansion: !_replacingKeyboard,
+            transitionBuilder: (context, progress, child) => SizedBox(
+              width: double.infinity,
+              height: _accessoryHeight,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    final composerInset = math.max(
+                      0.0,
+                      (width - readingWidth) / 2,
+                    );
+                    final leading =
+                        composerInset +
+                        _composerSidePadding +
+                        _composerBorderWidth +
+                        _attachmentControlSize / 2;
+                    final rtl = Directionality.of(context) == TextDirection.rtl;
+                    return OxAnchoredReveal(
+                      progress: progress,
+                      originX: rtl ? width - leading : leading,
+                      originDiameter: _attachmentControlDiameter,
+                      borderRadius: t.radius.cardBorderRadius,
+                      color: useGlass ? tint : c.glassFallback.withAlpha(255),
+                      originColor: useGlass ? c.glassTint : c.surfaceSubtle,
+                      border: BorderSide(
+                        color: useGlass ? c.glassBorder : c.borderStrong,
+                        width: _attachmentPanelBorderWidth,
+                      ),
+                      interactive: open,
+                      backdropBuilder: useGlass
+                          ? (_, corners, fraction) =>
+                                OxRefractiveBackdrop.corners(
+                                  borderRadius: corners,
+                                  blurSigma: blur * fraction,
+                                  strength: fraction,
+                                  child: const SizedBox.expand(),
+                                )
+                          : null,
+                      child: child,
+                    );
+                  },
                 ),
               ),
-              child: _buildAttachmentTrayPanel(t),
             ),
+            child: _buildAttachmentTrayPanel(t),
           ),
         ),
       ),
