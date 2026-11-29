@@ -12,7 +12,7 @@ import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:ox_glass/ox_glass.dart'
-    show OxFrostedSheetSurface, OxGlassScope;
+    show OxFrostedSheetSurface, OxGlassReveal, OxGlassScope;
 
 /// 在弹层与对话框子树内持有 [TextEditingController] 生命周期。
 ///
@@ -82,7 +82,7 @@ Widget _wrapModalGlass({
     final c = t.colors;
     final useGlass = OxGlassScope.allowsBlur(context) && t.glass.blurSigma > 0;
     return OxFrostedSheetSurface(
-      tintColor: c.glassTint,
+      tintColor: c.glassTint.withValues(alpha: c.glassTint.a * 0.94),
       fallbackColor: c.surfaceElevated,
       borderColor: useGlass ? c.glassBorder : c.borderStrong,
       highlightColor: c.glassHighlight,
@@ -162,14 +162,13 @@ class _OxDialogRoute<T> extends PopupRoute<T> {
       child: child,
       builder: (_, modalChild) {
         final p = curved.value.clamp(0.0, 1.0);
-        final alpha = (p * 1.4).clamp(0.0, 1.0);
         final scale = 0.96 + 0.04 * p;
         final dy = 8.0 * (1.0 - p);
-        return Opacity(
-          opacity: alpha,
-          child: Transform.translate(
-            offset: Offset(0, dy),
-            child: Transform.scale(scale: scale, child: modalChild),
+        return Transform.translate(
+          offset: Offset(0, dy),
+          child: Transform.scale(
+            scale: scale,
+            child: OxGlassReveal(progress: p, child: modalChild!),
           ),
         );
       },

@@ -96,7 +96,6 @@ class OxOperitToolPrompt {
           'chatId': sessionId,
           'functionType': 'CHAT',
           'promptFunctionType': 'CHAT',
-          'useEnglish': false,
           'chatHistory': const [],
           'preparedHistory': const [],
           'toolPrompt': _toolPrompt,

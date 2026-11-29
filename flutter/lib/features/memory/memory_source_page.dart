@@ -163,11 +163,15 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         (record.sourceSession.isEmpty || record.sourceTurnId.isEmpty)) {
       return null;
     }
-    return source;
+    return matchesMemoryMessageSource(source, record.sourceMessageDigest)
+        ? source
+        : null;
   }
 
   OxMemoryRecord? _original(OxMemoryStore store, OxMemoryRecord record) {
-    if (record.sourceDeleted) return null;
+    if (record.sourceDeleted || record.sourceMessageDigest.isNotEmpty) {
+      return null;
+    }
     final source = store.sourceOf(record.agentId, record);
     return source?.sourceDeleted == true || source?.hasImportedSource == true
         ? null
@@ -274,7 +278,10 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final sourceBody = chat != null && !chat.archived && summary == null
         ? chat.message.visibleTextAt(DateTime.now().millisecondsSinceEpoch)
         : original?.content;
-    final excerpt = identical(original, record) && sourceBody == record?.content
+    final fromCorrection = record?.sourceMessageDigest.isNotEmpty == true;
+    final excerpt =
+        (identical(original, record) || fromCorrection) &&
+            sourceBody == record?.content
         ? null
         : sourceBody;
 
@@ -331,11 +338,11 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                   '旧版来源 · ${source.agent}/${source.file}',
                   '原标识 · ${source.publicId}',
                   '来源通道 · ${source.channel.isEmpty ? '未知' : source.channel}',
-                  if (record.sourceTurnId.isNotEmpty)
+                  if (record.hasImportedSource && record.sourceTurnId.isNotEmpty)
                     '旧版轮次 · ${record.sourceTurnId}',
                   if (source.sourceDeleted)
                     memorySourceDeletedLabel
-                  else if (record.sourceTurnId.isNotEmpty)
+                  else if (record.hasImportedSource && record.sourceTurnId.isNotEmpty)
                     '旧版对话原文未随记忆导入',
                   if (source.metadata['version'] == null) '旧版没有记录版本号',
                 ].join('\n'),
@@ -490,6 +497,8 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                     Text(
                       record.sourceDeleted
                           ? memorySourceDeletedLabel
+                          : fromCorrection && widget.runtime != null
+                          ? '当前原文无法与校订时核对，记忆暂不参与召回。'
                           : record.sourceTurnId.isNotEmpty || original != null
                           ? '关联消息当前不可用。'
                           : '这条记忆没有关联到具体消息。',

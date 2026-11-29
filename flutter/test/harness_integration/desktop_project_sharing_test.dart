@@ -45,7 +45,7 @@ Path(sys.argv[sys.argv.index('--token-file') + 1]).write_text('fixture-owner-tok
 print(json.dumps({'port': 12345}), flush=True)
 device = {'id': 'oxd_0000000000000001', 'name': '阅读设备'}
 devices = [device]
-active = last = None
+active = last = lan = None
 for line in sys.stdin:
     req = json.loads(line)
     action = req['action']
@@ -59,18 +59,26 @@ for line in sys.stdin:
             active = last = target.read_text()
         else:
             result = {'ok': False, 'code': 'tailscale_not_connected'}
-    elif action == 'share_stop':
+    elif action == 'share_start':
+        lan = f"http://{req['address']}:{req['port']}"
+    elif action in {'share_stop', 'share_stop_tailscale'}:
         active = None
-    elif action == 'pair_issue' and active:
+        if action == 'share_stop':
+            lan = None
+    elif action == 'pair_issue_tailscale' and active:
         result.update(code='483176', expiresInSeconds=300)
+    elif action == 'pair_issue_lan' and lan:
+        result.update(code='512546', expiresInSeconds=300)
     elif action == 'devices_list':
         result.update(devices=devices)
     elif action == 'device_revoke' and req['deviceId'] == device['id']:
         devices = []
     elif action != 'share_status':
         result = {'ok': False, 'code': 'invalid_request'}
-    if result['ok'] and action in {'share_start_tailscale', 'share_stop', 'share_status'}:
-        result.update(endpoint=active, lastEndpoint='$_lan', lastTailscaleEndpoint=last)
+    if result['ok'] and action in {'share_start', 'share_start_tailscale', 'share_stop', 'share_stop_tailscale', 'share_status'}:
+        result.update(endpoint=lan or active, lastEndpoint='$_lan', lastTailscaleEndpoint=last)
+        if lan and active:
+            result['tailscaleEndpoint'] = active
     print(json.dumps(dict(result, id=req['id'])), flush=True)
 ''');
     host = OxDesktopHarnessHost(
@@ -89,7 +97,7 @@ for line in sys.stdin:
   });
 
   testWidgets(
-    '从手机连接以 HTTPS 地址开始共享，配对邀请保留端口与项目路径',
+    '项目同时显示两条共享地址，按选中路线生成邀请和停止共享',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 640);
@@ -193,6 +201,25 @@ for line in sys.stdin:
       expect(copied, _https);
       expect(tester.takeException(), isNull);
 
+      await tester.runAsync(
+        () => host.startSharing(project.path, '127.0.0.2', port: 18765),
+      );
+      await tap('刷新');
+      await waitFor(enabledButton('刷新'));
+      await tap('局域网');
+      await waitFor(find.text(_lan));
+      expect(find.text('483176'), findsNothing);
+      await tap('生成配对码');
+      await waitFor(find.text('512546'));
+      await tap('复制配对邀请');
+      expect(parseOxHarnessPairingInvite(copied!), (
+        endpoint: _lan,
+        code: '512546',
+      ));
+      await tap('Tailscale HTTPS');
+      expect(find.text(_https), findsOneWidget);
+      expect(find.text('512546'), findsNothing);
+
       tester.view.physicalSize = const Size(1000, 560);
       await tester.pumpAndSettle();
       await tap('移除');
@@ -207,7 +234,9 @@ for line in sys.stdin:
       expect(find.text('483176'), findsNothing);
       expect(find.text('复制配对邀请'), findsNothing);
       await tap('局域网');
-      expect(find.text('网络地址'), findsOneWidget);
+      expect(find.text(_lan), findsOneWidget);
+      expect(enabledButton('停止共享'), findsOneWidget);
+      expect(find.text('512546'), findsOneWidget);
       await tap('Tailscale HTTPS');
       expect(find.text(_https), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -222,8 +251,14 @@ for line in sys.stdin:
         'oxd_0000000000000001',
       );
       expect(
-        sent().where((row) => row['action'] == 'share_stop'),
+        sent().where((row) => row['action'] == 'share_stop_tailscale'),
         hasLength(1),
+      );
+      expect(
+        sent()
+            .map((row) => row['action'] as String)
+            .where((action) => action.startsWith('pair_issue_')),
+        ['pair_issue_tailscale', 'pair_issue_lan'],
       );
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -258,11 +293,11 @@ for line in sys.stdin:
       Uri.parse(defaultPort),
     );
     await host.stopSharing(project.path);
-    expect(await host.shareStatus(project.path), (
-      endpoint: null,
-      lastEndpoint: Uri.parse(_lan),
-      lastTailscaleEndpoint: Uri.parse(defaultPort),
-    ));
+    final stopped = await host.shareStatus(project.path);
+    expect(stopped.lanEndpoint, isNull);
+    expect(stopped.tailscaleEndpoint, isNull);
+    expect(stopped.lastEndpoint, Uri.parse(_lan));
+    expect(stopped.lastTailscaleEndpoint, Uri.parse(defaultPort));
     final another = await Directory('${root.path}/another').create();
     expect(
       (await host.shareStatus(another.path)).lastTailscaleEndpoint,

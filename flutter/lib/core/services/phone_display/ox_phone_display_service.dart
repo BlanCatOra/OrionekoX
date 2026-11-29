@@ -5,6 +5,7 @@ enum OxPhoneDisplayConnection { unavailable, permission, connecting, ready }
 enum OxPhoneDisplayOwner { user, agent }
 
 typedef OxPhoneDisplayContacts = ({Offset first, Offset second});
+typedef OxPhoneDisplayConversation = ({String agentId, String sessionId});
 
 enum OxPhoneDisplayKey {
   left('左方向键'),
@@ -56,6 +57,7 @@ class OxPhoneDisplaySession {
     required this.controlEpoch,
     required this.label,
     this.agentId,
+    this.chatSessionId,
     this.component,
     this.ownerEpoch,
     this.openedApps = const [],
@@ -73,6 +75,7 @@ class OxPhoneDisplaySession {
   final int controlEpoch;
   final String label;
   final String? agentId;
+  final String? chatSessionId;
   final String? component;
   final int? ownerEpoch;
   final List<OxPhoneDisplayApp> openedApps;
@@ -82,6 +85,11 @@ class OxPhoneDisplaySession {
   final bool hasForegroundApp;
 
   bool get landscape => width > height;
+
+  bool isGrantedTo(OxPhoneDisplayConversation conversation) =>
+      owner == OxPhoneDisplayOwner.agent &&
+      agentId == conversation.agentId &&
+      chatSessionId == conversation.sessionId;
 
   factory OxPhoneDisplaySession._fromPlatform(Object? value) {
     if (value
@@ -114,6 +122,7 @@ class OxPhoneDisplaySession {
         controlEpoch: controlEpoch,
         label: label,
         agentId: agentId,
+        chatSessionId: value['chatSessionId'] as String?,
         component: value['component'] as String?,
         ownerEpoch: value['ownerEpoch'] as int?,
         openedApps: List.unmodifiable(
@@ -210,10 +219,10 @@ class OxPhoneDisplayService {
     String sessionId,
     OxPhoneDisplayOwner owner, {
     required int controlEpoch,
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     bool allowAppSwitch = false,
   }) => _readStatus('setOwner', {
-    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    ..._sessionArguments(sessionId, conversation, controlEpoch: controlEpoch),
     'owner': owner.name,
     if (allowAppSwitch) 'allowAppSwitch': true,
   });
@@ -238,12 +247,16 @@ class OxPhoneDisplayService {
   Future<OxPhoneDisplayStatus> switchOpenedApp(
     String sessionId, {
     required int controlEpoch,
-    required String agentId,
+    required OxPhoneDisplayConversation conversation,
     required String appId,
     int? operationId,
   }) => _readStatus('switchApp', {
-    ..._sessionArguments(sessionId, agentId,
-      controlEpoch: controlEpoch, operationId: operationId),
+    ..._sessionArguments(
+      sessionId,
+      conversation,
+      controlEpoch: controlEpoch,
+      operationId: operationId,
+    ),
     'appId': appId,
   });
 
@@ -272,7 +285,7 @@ class OxPhoneDisplayService {
 
   Future<Uint8List?> capture(
     String sessionId, {
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
@@ -280,7 +293,7 @@ class OxPhoneDisplayService {
     'capture',
     _sessionArguments(
       sessionId,
-      agentId,
+      conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
@@ -291,14 +304,14 @@ class OxPhoneDisplayService {
     String sessionId, {
     required double x,
     required double y,
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
   }) => channel.invokeMethod<void>('tap', {
     ..._sessionArguments(
       sessionId,
-      agentId,
+      conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
@@ -312,13 +325,13 @@ class OxPhoneDisplayService {
     required double x,
     required double y,
     required int controlEpoch,
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     int? foregroundEpoch,
     int? operationId,
   }) => channel.invokeMethod<void>('longPress', {
     ..._sessionArguments(
       sessionId,
-      agentId,
+      conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
@@ -333,14 +346,14 @@ class OxPhoneDisplayService {
     required double y,
     required double toX,
     required double toY,
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
   }) => channel.invokeMethod<void>('swipe', {
     ..._sessionArguments(
       sessionId,
-      agentId,
+      conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
@@ -356,13 +369,13 @@ class OxPhoneDisplayService {
     required OxPhoneDisplayContacts from,
     required OxPhoneDisplayContacts to,
     required int controlEpoch,
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     int? foregroundEpoch,
     int? operationId,
   }) => channel.invokeMethod<void>('pinch', {
     ..._sessionArguments(
       sessionId,
-      agentId,
+      conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
@@ -373,7 +386,7 @@ class OxPhoneDisplayService {
 
   Future<void> pressBack(
     String sessionId, {
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
@@ -381,7 +394,7 @@ class OxPhoneDisplayService {
     'pressBack',
     _sessionArguments(
       sessionId,
-      agentId,
+      conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
@@ -392,13 +405,13 @@ class OxPhoneDisplayService {
     String sessionId, {
     required OxPhoneDisplayKey key,
     required int controlEpoch,
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     int? foregroundEpoch,
     int? operationId,
   }) => channel.invokeMethod<void>('pressKey', {
     ..._sessionArguments(
       sessionId,
-      agentId,
+      conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
@@ -410,7 +423,7 @@ class OxPhoneDisplayService {
     String sessionId, {
     required String text,
     required int controlEpoch,
-    String? agentId,
+    OxPhoneDisplayConversation? conversation,
     int? foregroundEpoch,
     int? operationId,
   }) {
@@ -420,7 +433,7 @@ class OxPhoneDisplayService {
     return channel.invokeMethod<void>('typeText', {
       ..._sessionArguments(
         sessionId,
-        agentId,
+        conversation,
         controlEpoch: controlEpoch,
         foregroundEpoch: foregroundEpoch,
         operationId: operationId,
@@ -431,14 +444,20 @@ class OxPhoneDisplayService {
 
   Future<void> cancelOperation(
     String sessionId, {
-    required String agentId,
+    required OxPhoneDisplayConversation conversation,
     required int controlEpoch,
     required int operationId,
   }) async {
     try {
-      await channel.invokeMethod<void>('cancelOperation', _sessionArguments(
-        sessionId, agentId, controlEpoch: controlEpoch, operationId: operationId,
-      ));
+      await channel.invokeMethod<void>(
+        'cancelOperation',
+        _sessionArguments(
+          sessionId,
+          conversation,
+          controlEpoch: controlEpoch,
+          operationId: operationId,
+        ),
+      );
     } on PlatformException {
       // 授权或连接已失效时，副屏服务会结束旧操作。
     } on MissingPluginException {
@@ -459,13 +478,16 @@ class OxPhoneDisplayService {
 
   Map<String, Object?> _sessionArguments(
     String sessionId,
-    String? agentId, {
+    OxPhoneDisplayConversation? conversation, {
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
   }) => {
     'sessionId': sessionId,
-    'agentId': ?agentId,
+    if (conversation != null) ...{
+      'agentId': conversation.agentId,
+      'chatSessionId': conversation.sessionId,
+    },
     'controlEpoch': ?controlEpoch,
     'foregroundEpoch': ?foregroundEpoch,
     'operationId': ?operationId,

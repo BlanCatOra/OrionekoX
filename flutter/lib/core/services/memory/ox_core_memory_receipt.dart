@@ -116,6 +116,7 @@ class OxCoreMemorySource {
       version.sourceSession,
       version.sourceTurnId,
       if (version.dreaming case final provenance?) provenance.toJson(),
+      if (version.sourceMessageDigest.isNotEmpty) version.sourceMessageDigest,
     ]),
   );
 

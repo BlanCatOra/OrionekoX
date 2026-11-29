@@ -57,7 +57,13 @@ internal object OxOperitCommonJs {
                 }
               }
     """.trimIndent()
-    fun registration(entry: String, source: String, methodName: String, hostApi: String = ""): String {
+    fun registration(
+        entry: String,
+        source: String,
+        methodName: String,
+        hostApi: String = "",
+        languageTag: String? = null,
+    ): String {
         val method = JSONObject.quote(methodName)
         return """
           ${OxOperitCommonJs.loader}
@@ -115,6 +121,7 @@ internal object OxOperitCommonJs {
           globalThis.console = Object.freeze({log: ignore, info: ignore, warn: ignore, error: ignore, debug: ignore});
           const readEnv = globalThis.__oxReadEnv;
           globalThis.getEnv = key => typeof key === 'string' ? readEnv(key) : '';
+          globalThis.getLang = () => ${JSONObject.quote(languageTag ?: "und")};
           const readEvent = globalThis.__oxFinalizeEvent;
           $hostApi
           const main = load(${JSONObject.quote(entry)}, ${JSONObject.quote(source)}).exports;

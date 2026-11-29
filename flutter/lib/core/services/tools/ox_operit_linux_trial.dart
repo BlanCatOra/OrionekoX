@@ -63,7 +63,7 @@ class OxOperitLinuxTrial {
     required void Function() checkCurrent,
     required Future<Uint8List?> Function(String name, int remaining) readModule,
     bool planPrompt = false,
-    String? menuLocale,
+    String? languageTag,
   }) => _run(
     operation: switch (method) {
       'discoverFinalize' => '--discover-finalize',
@@ -91,7 +91,7 @@ class OxOperitLinuxTrial {
     entry: entry,
     readModule: readModule,
     planPrompt: planPrompt,
-    menuLocale: menuLocale,
+    languageTag: languageTag,
   );
 
   Future<String> transpile({
@@ -121,7 +121,7 @@ class OxOperitLinuxTrial {
     String? fileName,
     bool inspectOnly = false,
     bool planPrompt = false,
-    String? menuLocale,
+    String? languageTag,
   }) async {
     if (_cancelled) throw const FormatException('Operit 工具运行已取消');
     if (_started || !Platform.isLinux) {
@@ -215,7 +215,7 @@ class OxOperitLinuxTrial {
                 if (environment.isNotEmpty) 'environment': environment,
                 'entry': ?entry,
                 if (planPrompt) 'planPrompt': true,
-                'menuLocale': ?menuLocale,
+                'languageTag': ?languageTag,
               }),
       );
       await process.stdin.flush();

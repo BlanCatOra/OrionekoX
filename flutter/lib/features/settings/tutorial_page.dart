@@ -228,8 +228,8 @@ const _lessons = <_Lesson>[
       ),
       (
         icon: Icons.touch_app_outlined,
-        action: '交给 Agent',
-        detail: '点「交给 Agent」后回到 API 对话。Agent 可按需读取画面，并进行点按、滑动和返回。',
+        action: '授权当前对话',
+        detail: '从 API 聊天的「更多操作」打开手机副屏并授权。回到同一对话后，Agent 可读取画面并操作。',
       ),
       (
         icon: Icons.pan_tool_alt_outlined,

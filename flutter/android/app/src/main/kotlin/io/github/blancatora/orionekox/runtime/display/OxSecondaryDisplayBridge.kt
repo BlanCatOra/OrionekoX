@@ -510,7 +510,7 @@ internal class OxSecondaryDisplayBridge(
         session.requireStableDisplay()
         val actor = call.optionalActor()
         val control = session.control
-        control.requireMatch(actor, call.controlEpoch() ?: -1)
+        control.requireMatch(actor?.agentId, call.controlEpoch() ?: -1, actor?.chatSessionId)
         if (!session.switchAppAvailable) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "当前设备无法切换副屏应用。")
         }
@@ -534,7 +534,7 @@ internal class OxSecondaryDisplayBridge(
         updateDisplay(
             session, session.width, session.height, result,
             operation = trackOperation(call, session, actor, control.epoch),
-            apply = { epoch, surface -> session.service.switchApp(session.id, actor, epoch, component, surface) },
+            apply = { epoch, surface -> session.service.switchApp(session.id, actor?.agentId, epoch, component, surface) },
             onSuccess = { applied ->
                 session.openedApps[component] = label
                 updateForeground(session, applied.displayForeground(), notify = false)
@@ -557,7 +557,7 @@ internal class OxSecondaryDisplayBridge(
             val updated = runCatching {
                 if (active !== session || !hasPermission()) throw expired()
                 requireSecondaryDisplayUnlocked(context)
-                session.control.requireMatch(control.agentId, control.epoch)
+                session.control.requireMatch(control.agentId, control.epoch, control.chatSessionId)
                 val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
                 val applied = try {
                     operation?.requireCurrent()
@@ -601,7 +601,7 @@ internal class OxSecondaryDisplayBridge(
 
     private fun changeOwner(
         session: Session,
-        actor: String?,
+        actor: OxSecondaryDisplayActor?,
         result: MethodChannel.Result? = null,
         allowAppSwitch: Boolean = false,
     ) {
@@ -650,7 +650,7 @@ internal class OxSecondaryDisplayBridge(
             val epoch = call.controlEpoch() ?: control.epoch.takeIf {
                 call.argument<Any>("controlEpoch") == null && actor == null && !typing && !keyPress && !longPress && !pinch
             }
-            control.requireMatch(actor, epoch ?: -1)
+            control.requireMatch(actor?.agentId, epoch ?: -1, actor?.chatSessionId)
         }
         val touch = call.method == "tap" || call.method == "swipe" || longPress
         val swipe = call.method == "swipe"
@@ -673,7 +673,7 @@ internal class OxSecondaryDisplayBridge(
             if (userPreview) {
                 if (session.control.epoch != control.epoch) throw ownerChanged()
             } else {
-                session.control.requireMatch(actor, control.epoch)
+                session.control.requireMatch(actor?.agentId, control.epoch, actor?.chatSessionId)
             }
         }
         actions.execute {
@@ -692,14 +692,15 @@ internal class OxSecondaryDisplayBridge(
                 } else {
                     val inputSequence = operation?.beginInput() ?: 0L
                     val inputStarted = System.nanoTime()
+                    val agentId = actor?.agentId
                     try {
                         when (call.method) {
-                            "typeText" -> session.service.typeText(session.id, actor, control.epoch, foregroundEpoch, inputSequence, requireNotNull(text))
-                            "pressKey" -> session.service.pressKey(session.id, actor, control.epoch, foregroundEpoch, inputSequence, requireNotNull(key))
-                            "pressBack" -> session.service.pressBack(session.id, actor, control.epoch, foregroundEpoch, inputSequence)
-                            "longPress" -> session.service.longPress(session.id, actor, control.epoch, foregroundEpoch, inputSequence, x, y, pressTimeout)
-                            "pinch" -> session.service.pinch(session.id, actor, control.epoch, foregroundEpoch, inputSequence, requireNotNull(from), requireNotNull(to))
-                            else -> session.service.touch(session.id, actor, control.epoch, foregroundEpoch, inputSequence, x, y, toX, toY, swipe)
+                            "typeText" -> session.service.typeText(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, requireNotNull(text))
+                            "pressKey" -> session.service.pressKey(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, requireNotNull(key))
+                            "pressBack" -> session.service.pressBack(session.id, agentId, control.epoch, foregroundEpoch, inputSequence)
+                            "longPress" -> session.service.longPress(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, x, y, pressTimeout)
+                            "pinch" -> session.service.pinch(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, requireNotNull(from), requireNotNull(to))
+                            else -> session.service.touch(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, x, y, toX, toY, swipe)
                         }.requireDisplaySuccess()
                     } finally {
                         session.inputApplied(inputStarted)
@@ -730,7 +731,7 @@ internal class OxSecondaryDisplayBridge(
     }
 
     private fun trackOperation(
-        call: MethodCall, session: Session, actor: String?, controlEpoch: Long,
+        call: MethodCall, session: Session, actor: OxSecondaryDisplayActor?, controlEpoch: Long,
     ): AgentOperation? {
         val id = call.operationId() ?: return null
         if (actor == null || session.agentOperations.containsKey(id)) {
@@ -745,7 +746,7 @@ internal class OxSecondaryDisplayBridge(
         val session = active
         val operation = call.operationId()?.let { session?.agentOperations?.get(it) }
         if (session == null || session.id != call.required("sessionId") || operation == null ||
-            operation.agentId != call.optionalActor() || operation.controlEpoch != call.controlEpoch()
+            operation.actor != call.optionalActor() || operation.controlEpoch != call.controlEpoch()
         ) {
             result.success(null)
             return
@@ -758,7 +759,7 @@ internal class OxSecondaryDisplayBridge(
             val cancelled = runCatching {
                 if (active === session && hasPermission()) {
                     session.service.cancelInput(
-                        session.id, operation.agentId, operation.controlEpoch, operation.sequence,
+                        session.id, operation.actor.agentId, operation.controlEpoch, operation.sequence,
                     ).requireDisplaySuccess()
                 }
             }
@@ -847,12 +848,14 @@ internal class OxSecondaryDisplayBridge(
         else -> OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏操作标识无效。")
     }
 
-    private fun MethodCall.optionalActor(): String? {
-        val actor = argument<String>("agentId") ?: return null
-        if (actor.isBlank() || actor.length > 256) {
-            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏控制者无效。")
+    private fun MethodCall.optionalActor(): OxSecondaryDisplayActor? {
+        val agent = argument<String>("agentId")
+        val conversation = argument<String>("chatSessionId")
+        if (agent == null && conversation == null) return null
+        if (agent.isNullOrBlank() || agent.length > 256 || conversation.isNullOrBlank() || conversation.length > 256) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏授权缺少有效的 Agent 或对话标识。")
         }
-        return actor
+        return OxSecondaryDisplayActor(agent, conversation)
     }
 
     private fun MethodCall.coordinate(key: String): Float = coordinate(argument<Any>(key))
@@ -883,7 +886,7 @@ internal class OxSecondaryDisplayBridge(
     }
 
     private class AgentOperation(
-        val id: Long, val sequence: Long, val agentId: String, val controlEpoch: Long,
+        val id: Long, val sequence: Long, val actor: OxSecondaryDisplayActor, val controlEpoch: Long,
     ) {
         @Volatile var cancelled = false
             private set
@@ -939,6 +942,7 @@ internal class OxSecondaryDisplayBridge(
             "height" to height,
             "owner" to if (control.agentId == null) "user" else "agent",
             "agentId" to control.agentId,
+            "chatSessionId" to control.chatSessionId,
             "controlEpoch" to control.epoch,
             "ownerEpoch" to control.ownerEpoch,
             "agentCanSwitchApps" to control.canSwitchApps,

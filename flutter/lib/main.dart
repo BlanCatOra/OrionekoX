@@ -187,7 +187,11 @@ class _OxAppState extends State<OxApp> {
     try {
       await navigator.push(
         OxSwipeBackRoute<void>(
-          builder: (_) => OxPhoneDisplayPage(providers: _providers),
+          builder: (preview) =>
+              _shellKey.currentState?.buildPhoneDisplayPage(
+                dismissPreview: () => Navigator.of(preview).pop(),
+              ) ??
+              OxPhoneDisplayPage(providers: _providers),
         ),
       );
     } finally {

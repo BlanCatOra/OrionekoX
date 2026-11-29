@@ -109,7 +109,7 @@ import 'package:orionekox/features/tools/chat_plugin_menu.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
-import 'package:ox_glass/ox_glass.dart' show OxFrostedSheetSurface;
+import 'package:ox_glass/ox_glass.dart' show OxFrostedSheetSurface, OxGlassReveal;
 
 class OxShell extends StatefulWidget {
   const OxShell({
@@ -1110,6 +1110,37 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     _selectDestination(OxV4NavDestination.chat);
   }
+
+  Widget buildPhoneDisplayPage({VoidCallback? dismissPreview}) =>
+      OxPhoneDisplayPage(
+        providers: widget.providers,
+        chat: _chatRuntime,
+        onOpenConversation: (conversation) {
+          final valid = _chatRuntime.sessions.any(
+            (session) =>
+                session.id == conversation.sessionId &&
+                session.agentId == conversation.agentId,
+          );
+          if (!valid ||
+              widget.providers.activeAgentById(conversation.agentId) == null) {
+            OxToast.show(context, '授权对话已不可用。');
+            return;
+          }
+          if (_popGuardCtrl.hasGuards) {
+            OxToast.show(context, '请先完成当前操作，再打开授权对话。');
+            return;
+          }
+          final active = _chatRuntime.activeSessionId;
+          if (active != conversation.sessionId &&
+              (_chatPageKey.currentState?.visibleDraft(active)?.length ?? 0) >
+                  OxChatRuntimeController.maxDraftChars) {
+            OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
+            return;
+          }
+          _selectChatSession(conversation.sessionId);
+          dismissPreview?.call();
+        },
+      );
 
   void _selectAgent(String agentId) {
     widget.providers.setAgent(agentId);
@@ -2377,6 +2408,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }, icon: Icons.tune_rounded),
+        if (OxPhoneDisplayPage.handoffRestriction(
+              widget.providers,
+              _chatRuntime.activeSession,
+            ) == null)
+          _popoverMenuItem(
+            t,
+            '手机副屏',
+            '',
+            itemFg,
+            () => widget.router.pushSubRoute(OxSubRouteId.phoneDisplay),
+            icon: Icons.smartphone_rounded,
+          ),
         FutureBuilder<List<OxInstalledOperitPackage>>(
           future: _chatMenuPackages,
           builder: (_, snapshot) {
@@ -2509,7 +2552,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     return OxFrostedSheetSurface(
       borderRadius: radius,
       borderColor: menuBorder,
-      tintColor: c.glassTint,
+      tintColor: c.glassTint.withValues(alpha: c.glassTint.a * 0.94),
       fallbackColor: menuBg,
       highlightColor: c.glassHighlight,
       shadowColor: c.shadowColor,
@@ -2542,7 +2585,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final media = MediaQuery.of(context);
     final rawP = _moreMenuCtrl.value;
     final clampedP = rawP.clamp(0.0, 1.0);
-    final menuAlpha = (clampedP * 1.25).clamp(0.0, 1.0);
     final menuScale = (0.94 + 0.06 * rawP).clamp(0.94, 1.01);
 
     return Positioned.fill(
@@ -2571,13 +2613,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 explicitChildNodes: true,
                 label: '更多操作',
                 onDismiss: _moreMenuOpen ? _closeMoreMenu : null,
-                child: Opacity(
-                  opacity: menuAlpha,
-                  child: Transform.translate(
-                    offset: Offset(0, -6 * (1 - clampedP)),
-                    child: Transform.scale(
-                      alignment: Alignment.topRight,
-                      scale: menuScale,
+                child: Transform.translate(
+                  offset: Offset(0, -6 * (1 - clampedP)),
+                  child: Transform.scale(
+                    alignment: Alignment.topRight,
+                    scale: menuScale,
+                    child: OxGlassReveal(
+                      progress: clampedP,
                       child: menu,
                     ),
                   ),
@@ -3622,7 +3664,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.permissions:
         return PermissionsPage(providers: widget.providers);
       case OxSubRouteId.phoneDisplay:
-        return OxPhoneDisplayPage(providers: widget.providers);
+        return buildPhoneDisplayPage();
       case OxSubRouteId.credentials:
         return CredentialsPage(providers: widget.providers);
       case OxSubRouteId.dangerZone:

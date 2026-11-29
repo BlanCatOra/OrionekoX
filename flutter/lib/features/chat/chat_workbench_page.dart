@@ -3850,20 +3850,37 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Future<void> _saveMessageAsMemory(
     ({String agentId, String sessionId, String title}) origin,
-    OxChatMessage message,
-  ) async {
+    OxChatMessage message, {
+    String? correctionText,
+  }) async {
     final providers = widget.providers;
+    final runtime = _runtime;
     String? validate() {
       if (!mounted ||
-          _runtime.activeSessionId != origin.sessionId ||
+          !identical(widget.providers, providers) ||
+          !identical(_runtime, runtime) ||
+          runtime.activeSessionId != origin.sessionId ||
           providers.currentAgentId != origin.agentId ||
           providers.activeAgentById(origin.agentId) == null ||
-          !_runtime.sessions.any(
+          !runtime.sessions.any(
             (s) => s.id == origin.sessionId && s.agentId == origin.agentId,
           )) {
         return '来源会话或 Agent 已变更。请重新打开消息。';
       }
-      if (!_runtime
+      if (correctionText != null) {
+        final current = runtime.locateMessageForReading(
+          agentId: origin.agentId,
+          sessionId: origin.sessionId,
+          messageId: message.id,
+        )?.message;
+        if (current == null) return '来源消息已删除或不可用。';
+        final shown = current.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
+        if (current.deliveryState != 'sent' ||
+            current.text != correctionText ||
+            shown != correctionText) {
+          return '来源消息已更改。请重新打开消息核对。';
+        }
+      } else if (!runtime
           .messagesOf(origin.sessionId)
           .any((row) => row.id == message.id)) {
         return '来源消息已删除。';
@@ -3876,18 +3893,31 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       OxToast.show(context, issue);
       return;
     }
-    final visible = message.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
+    final visible =
+        correctionText ??
+        message.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
     if (visible.trim().isEmpty) return;
+    final source = (
+      sessionId: origin.sessionId,
+      messageId: message.id,
+      title: origin.title,
+      content: visible,
+    );
+    if (correctionText != null) {
+      await showMessageMemoryRevision(
+        context,
+        providers: providers,
+        agentId: origin.agentId,
+        source: source,
+        validate: validate,
+      );
+      return;
+    }
     final saved = await showMemoryEditor(
       context,
       providers: providers,
       agentId: origin.agentId,
-      source: (
-        sessionId: origin.sessionId,
-        messageId: message.id,
-        title: origin.title,
-        content: visible,
-      ),
+      source: source,
       validate: validate,
     );
     if (mounted && saved) {
@@ -3926,6 +3956,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
     final visible = m.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
     final canRead = visible.trim().isNotEmpty;
+    final hasAgent = widget.providers.activeAgentById(origin.agentId) != null;
+    final canReviseMemory =
+        canRead &&
+        hasAgent &&
+        m.deliveryState == 'sent' &&
+        m.isModelHistory &&
+        !m.isLocalSummary &&
+        visible == m.text;
     unawaited(HapticFeedback.mediumImpact());
     final t = OxThemeScope.of(context);
     final c = t.colors;
@@ -3967,8 +4005,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               _setPendingQuote(m);
             },
           ),
-          if (canRead &&
-              widget.providers.activeAgentById(origin.agentId) != null)
+          if (canRead && hasAgent)
             OxListTile(
               leading: Icon(
                 Icons.bookmark_add_outlined,
@@ -3979,6 +4016,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               onTap: () {
                 Navigator.of(context).pop();
                 _saveMessageAsMemory(origin, m);
+              },
+            ),
+          if (canReviseMemory)
+            OxListTile(
+              leading: Icon(
+                Icons.edit_note_rounded,
+                size: 18,
+                color: c.contentPrimary,
+              ),
+              title: '用消息校订记忆',
+              onTap: () {
+                Navigator.of(context).pop();
+                _saveMessageAsMemory(origin, m, correctionText: visible);
               },
             ),
           OxListTile(

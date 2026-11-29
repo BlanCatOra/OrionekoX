@@ -73,7 +73,9 @@ final class OxDreamingUpdateReview {
     final before = previous;
     if (before == null) return '上一版当前不可用。';
     if (!evidence.verifiesVersion(before, owner: record.agentId)) {
-      return '上一版的整理来源当前不可用。请核对来源。';
+      return before.dreaming != null
+          ? '上一版的整理来源当前不可用。请核对来源。'
+          : '上一版的来源消息当前无法核对。';
     }
     return null;
   }
@@ -318,6 +320,7 @@ extension OxDreamingStore on OxMemoryStore {
       content: content,
       sourceSession: primary.session,
       sourceTurnId: primary.turn,
+      sourceMessageDigest: '',
       updatedAt: DateTime.now().toUtc().toIso8601String(),
       history: [...opened.history, opened.currentVersion],
       dreaming: provenance,
@@ -496,6 +499,7 @@ extension OxDreamingStore on OxMemoryStore {
             content: content,
             sourceSession: source.session,
             sourceTurnId: source.turn,
+            sourceMessageDigest: '',
             updatedAt: at,
             dreaming: provenance,
           ),

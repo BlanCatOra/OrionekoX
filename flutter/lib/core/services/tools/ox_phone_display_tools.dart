@@ -30,7 +30,7 @@ abstract final class OxPhoneDisplayTools {
 
   static const spec = OxToolSpec(
     name: 'phone_display',
-    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上 view 返回的 view_id，切换应用或方向后先重新取图。经授权后，apps 列出可切换的副屏应用，switch_app 切换到仍在运行的任务。pinch 的 from 和 to 各包含两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
+    description: '操作已授权给当前对话的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上 view 返回的 view_id，切换应用或方向后先重新取图。经授权后，apps 列出可切换的副屏应用，switch_app 切换到仍在运行的任务。pinch 的 from 和 to 各包含两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     permissions: ['手机副屏'],
@@ -87,17 +87,19 @@ abstract final class OxPhoneDisplayTools {
     OxPhoneDisplayService display = const OxPhoneDisplayService(),
   }) {
     executor.registerCancellableLocalHandler(spec.name, (args, context, cancellation, checkCurrent) async {
-      if (context == null || context.agentId.isEmpty) {
+      if (context == null ||
+          context.agentId.trim().isEmpty ||
+          context.sessionId.trim().isEmpty) {
         throw const OxToolExecutionError('请在 Agent 对话中使用手机副屏。');
       }
-      final agent = context.agentId;
       final status = await display.status();
       checkCurrent();
       final session = status.session;
-      if (session == null ||
-          session.owner != OxPhoneDisplayOwner.agent ||
-          session.agentId != agent) {
-        throw const OxToolExecutionError('请在「手机副屏」中打开应用并交给当前 Agent。');
+      if (session == null || session.owner == OxPhoneDisplayOwner.user) {
+        throw const OxToolExecutionError('请在「手机副屏」中打开应用，授权当前对话。');
+      }
+      if (!session.isGrantedTo(context)) {
+        throw const OxToolExecutionError('请在此对话打开「手机副屏」，接管后授权当前对话。');
       }
       if (session.changing) {
         throw const OxToolExecutionError('正在切换副屏应用。请稍后查看。');
@@ -136,7 +138,7 @@ abstract final class OxPhoneDisplayTools {
       if (operationId != null) {
         cancellation?.onCancel = () => unawaited(display.cancelOperation(
           session.id,
-          agentId: agent,
+          conversation: context,
           controlEpoch: epoch,
           operationId: operationId,
         ));
@@ -175,15 +177,14 @@ abstract final class OxPhoneDisplayTools {
             final selected = (await display.switchOpenedApp(
               session.id,
               controlEpoch: epoch,
-              agentId: agent,
+              conversation: context,
               appId: app.id!,
               operationId: operationId,
             )).session;
             if (selected == null ||
                 selected.id != session.id ||
                 selected.component != app.component ||
-                selected.owner != OxPhoneDisplayOwner.agent ||
-                selected.agentId != agent ||
+                !selected.isGrantedTo(context) ||
                 selected.controlEpoch <= epoch) {
               throw const OxToolExecutionError('副屏控制权已变更。请确认当前状态。');
             }
@@ -195,7 +196,7 @@ abstract final class OxPhoneDisplayTools {
           case 'view':
             final image = await display.capture(
               session.id,
-              agentId: agent,
+              conversation: context,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
               operationId: operationId,
@@ -214,12 +215,12 @@ abstract final class OxPhoneDisplayTools {
                 traceSummary: summary,
                 stillAuthorized: () async {
                   final live = (await display.status()).session;
-                  return live?.id == session.id &&
-                      live?.displayId == session.displayId &&
-                      live?.owner == OxPhoneDisplayOwner.agent &&
-                      live?.agentId == agent &&
-                      live?.controlEpoch == epoch &&
-                      live?.foregroundEpoch == session.foregroundEpoch;
+                  return live != null &&
+                      live.id == session.id &&
+                      live.displayId == session.displayId &&
+                      live.isGrantedTo(context) &&
+                      live.controlEpoch == epoch &&
+                      live.foregroundEpoch == session.foregroundEpoch;
                 },
               ),
             );
@@ -228,7 +229,7 @@ abstract final class OxPhoneDisplayTools {
               session.id,
               x: coordinate(args['x']),
               y: coordinate(args['y']),
-              agentId: agent,
+              conversation: context,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
               operationId: operationId,
@@ -239,7 +240,7 @@ abstract final class OxPhoneDisplayTools {
               session.id,
               x: coordinate(args['x']),
               y: coordinate(args['y']),
-              agentId: agent,
+              conversation: context,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
               operationId: operationId,
@@ -252,7 +253,7 @@ abstract final class OxPhoneDisplayTools {
               y: coordinate(args['y']),
               toX: coordinate(args['to_x']),
               toY: coordinate(args['to_y']),
-              agentId: agent,
+              conversation: context,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
               operationId: operationId,
@@ -263,7 +264,7 @@ abstract final class OxPhoneDisplayTools {
               session.id,
               from: contacts(args['from']),
               to: contacts(args['to']),
-              agentId: agent,
+              conversation: context,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
               operationId: operationId,
@@ -272,7 +273,7 @@ abstract final class OxPhoneDisplayTools {
           case 'back':
             await display.pressBack(
               session.id,
-              agentId: agent,
+              conversation: context,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
               operationId: operationId,
@@ -291,7 +292,7 @@ abstract final class OxPhoneDisplayTools {
             await display.typeText(
               session.id,
               text: text,
-              agentId: agent,
+              conversation: context,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
               operationId: operationId,
@@ -314,7 +315,7 @@ abstract final class OxPhoneDisplayTools {
             await display.pressKey(
               session.id,
               key: key,
-              agentId: agent,
+              conversation: context,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
               operationId: operationId,

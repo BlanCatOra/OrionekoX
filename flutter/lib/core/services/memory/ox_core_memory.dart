@@ -27,7 +27,7 @@ class OxCoreMemory {
       !record.sourceDeleted &&
       (!record.hasImportedSource || record.sourceTurnId.isEmpty) &&
       (available?.call(record) ??
-          (record.dreaming == null &&
+          (!record.requiresSourceReview &&
               record.sourceTurnId.isEmpty &&
               !record.sourceSession.startsWith('s_')));
 

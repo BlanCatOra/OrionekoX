@@ -70,7 +70,7 @@ _Row _row(OxMemoryRecord r) => (
   source: r.sourceSession,
   recallPaused: r.recallPaused,
   canRecall: r.canRecall,
-  reviewedVersion: r.dreaming == null ? null : r.currentVersion,
+  reviewedVersion: r.requiresSourceReview ? r.currentVersion : null,
 );
 
 class _Request {

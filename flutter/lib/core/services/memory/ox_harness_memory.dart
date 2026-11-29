@@ -272,6 +272,10 @@ abstract final class OxHarnessMemory {
     if (record.dreaming != null) {
       return provenanceAvailable?.call(record) == true;
     }
+    if (record.sourceMessageDigest.isNotEmpty &&
+        provenanceAvailable?.call(record) != true) {
+      return false;
+    }
     final source = allowedTurns[record.sourceSession];
     if (record.sourceTurnId.isNotEmpty &&
         (source == null || !source.contains(record.sourceTurnId))) {
@@ -326,6 +330,7 @@ abstract final class OxHarnessMemory {
           record.sourceSession,
           record.sourceTurnId,
           if (record.dreaming case final provenance?) provenance.toJson(),
+          if (record.sourceMessageDigest.isNotEmpty) record.sourceMessageDigest,
         ]),
       );
       if (versions.containsKey(key)) continue;

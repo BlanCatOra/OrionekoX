@@ -82,7 +82,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.43"
+BRIDGE_VERSION = "0.61.44"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -4220,7 +4220,9 @@ class DevicePairing:
             db.execute("""CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL, digest BLOB NOT NULL UNIQUE)""")
             db.execute("""CREATE TABLE IF NOT EXISTS sharing_challenge (
-                singleton INTEGER PRIMARY KEY CHECK(singleton = 1), nonce BLOB NOT NULL)""")
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1), nonce BLOB NOT NULL, route TEXT)""")
+            if not any(column[1] == "route" for column in db.execute("PRAGMA table_info(sharing_challenge)")):
+                db.execute("ALTER TABLE sharing_challenge ADD COLUMN route TEXT")
             saved = db.execute("SELECT salt, proof FROM host WHERE singleton=1").fetchone()
             if saved is None:
                 salt = secrets.token_bytes(32)
@@ -4239,7 +4241,7 @@ class DevicePairing:
         if not self.registered_master(db):
             raise SessionOperationError(403, "admin_required", "请使用此 Host 的主令牌和状态目录。")
 
-    def issue(self, *, sharing=False):
+    def issue(self, *, route=None):
         with self.connection(write=True) as db:
             self.require_admin(db)
             number = secrets.randbelow(1_000_000)
@@ -4250,23 +4252,24 @@ class DevicePairing:
             nonce = secrets.token_bytes(32)
             db.execute("INSERT OR REPLACE INTO challenge VALUES (1,?,?,?,?,?)",
                        (nonce, self.code_proof(nonce, code), time.time(), time.monotonic(), self.max_attempts))
-            if sharing:
-                db.execute("INSERT OR REPLACE INTO sharing_challenge VALUES (1,?)", (nonce,))
+            if route is not None:
+                db.execute("INSERT OR REPLACE INTO sharing_challenge VALUES (1,?,?)", (nonce, route))
         return code
 
     @staticmethod
-    def remove_sharing_challenge(db):
+    def remove_sharing_challenge(db, route=None):
         # An ordinary CLI issue can replace the active code without taking the
         # sharing marker. Only invalidate the exact code issued for sharing.
-        db.execute("DELETE FROM challenge WHERE nonce=(SELECT nonce FROM sharing_challenge WHERE singleton=1)")
-        db.execute("DELETE FROM sharing_challenge")
+        db.execute("DELETE FROM challenge WHERE nonce=(SELECT nonce FROM sharing_challenge WHERE ? IS NULL OR route=?)",
+                   (route, route))
+        db.execute("DELETE FROM sharing_challenge WHERE ? IS NULL OR route=?", (route, route))
 
-    def clear_sharing_challenge(self):
+    def clear_sharing_challenge(self, route=None):
         with self.connection(write=True) as db:
             self.require_admin(db)
-            self.remove_sharing_challenge(db)
+            self.remove_sharing_challenge(db, route)
 
-    def redeem(self, body):
+    def redeem(self, body, *, route=None):
         code = body.get("code")
         name = body.get("name")
         if isinstance(name, str):
@@ -4280,6 +4283,9 @@ class DevicePairing:
             row = db.execute("SELECT nonce, proof, opened, monotonic, remaining FROM challenge WHERE singleton=1").fetchone()
             if row is not None and self.registered_master(db) and row[4] > 0:
                 nonce, proof, opened, started, remaining = row
+                scoped = db.execute("SELECT route FROM sharing_challenge WHERE nonce=?", (nonce,)).fetchone()
+                if scoped is not None and scoped[0] is not None and scoped[0] != route:
+                    raise SessionOperationError(403, "pairing_unavailable", "Use the address on the pairing invitation")
                 now = time.time()
                 active = 0 <= now - opened < self.ttl and 0 <= time.monotonic() - started < self.ttl
                 if active and self.matches(self.code_proof(nonce, code), proof):
@@ -7078,7 +7084,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
                 raise ValueError("invalid pairing request")
             self.connection.settimeout(5)
-            result = self.bridge.device_pairing.redeem(self.read_body(2048))
+            route = None
+            if self.server.sharing:
+                route = "tailscale" if self.server.tailscale_site is not None else "lan"
+            result = self.bridge.device_pairing.redeem(self.read_body(2048), route=route)
             self.send_json(201, result)
         except SessionOperationError as exc:
             self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
@@ -7743,8 +7752,9 @@ class ManagedTailscaleServe:
 class ManagedSharing:
     fields = {
         "share_status": set(), "share_start": {"address", "port"}, "share_stop": set(),
-        "share_start_tailscale": {"port"},
-        "pair_issue": set(), "devices_list": set(), "device_revoke": {"deviceId"},
+        "share_start_tailscale": {"port"}, "share_stop_lan": set(), "share_stop_tailscale": set(),
+        "pair_issue": set(), "pair_issue_lan": set(), "pair_issue_tailscale": set(),
+        "devices_list": set(), "device_revoke": {"deviceId"},
     }
     max_line = 4096
 
@@ -7752,7 +7762,7 @@ class ManagedSharing:
         self.bridge = bridge
         self.lock = threading.Lock()
         self.closed = False
-        self.server = None
+        self.servers = {}
         self.tailscale = None
         self.tailscale_inactive = False
         directory = Path(bridge.args.state_dir)
@@ -7818,9 +7828,13 @@ class ManagedSharing:
             raise SessionOperationError(503, "share_state_unavailable", "could not save the sharing address") from None
 
     def status(self):
-        active = self.tailscale.endpoint if self.tailscale is not None else self.endpoint(
-            self.server.server_address if self.server is not None else None)
-        result = {"endpoint": active, "lastEndpoint": self.endpoint(self.last)}
+        lan = self.servers.get("lan")
+        tailscale = self.tailscale.endpoint if self.tailscale is not None else None
+        # 单地址调用方从 endpoint 读取共享地址。双地址同时开启时默认使用局域网。
+        result = {"endpoint": self.endpoint(lan.server_address) if lan is not None else tailscale,
+                  "lastEndpoint": self.endpoint(self.last)}
+        if lan is not None and tailscale is not None:
+            result["tailscaleEndpoint"] = tailscale
         if self.last_tailscale is not None:
             result["lastTailscaleEndpoint"] = self.last_tailscale
         return result
@@ -7841,9 +7855,10 @@ class ManagedSharing:
         address = str(selected)
         if type(port) is not int or not 0 <= port <= 65535:
             raise SessionOperationError(400, "invalid_request", "invalid sharing port")
-        if self.server is not None:
-            current = self.server.server_address
-            if self.tailscale is None and current[0] == address and port in (0, current[1]):
+        listener = self.servers.get("lan")
+        if listener is not None:
+            current = listener.server_address
+            if current[0] == address and port in (0, current[1]):
                 return
             raise SessionOperationError(409, "share_already_active", "stop sharing before changing its address")
         if port == 0 and self.last is not None and self.last[0] == address:
@@ -7851,7 +7866,7 @@ class ManagedSharing:
         try:
             if not selected.is_loopback and not assigned_share_address(selected):
                 raise OSError("address is not assigned to this host")
-            self.bridge.device_pairing.clear_sharing_challenge()
+            self.bridge.device_pairing.clear_sharing_challenge("lan")
             server = BridgeHTTPServer((address, port), self.bridge, sharing=True)
         except (OSError, AttributeError):
             raise SessionOperationError(409, "share_bind_failed", "could not listen on the selected address and port") from None
@@ -7861,16 +7876,15 @@ class ManagedSharing:
             rollback.callback(server.shutdown)
             self.save_endpoint(self.receipt, self.endpoint(server.server_address))
             rollback.pop_all()
-        self.server = server
+        self.servers["lan"] = server
         self.last = server.server_address
-        self.tailscale_inactive = False
         self.bridge.set_gui_sharing(True)
 
     def start_tailscale(self, port):
         if type(port) is not int or not 0 <= port <= 65535:
             raise SessionOperationError(400, "invalid_request", "invalid sharing port")
-        if self.server is not None:
-            if self.tailscale is not None and port in (0, self.tailscale.port):
+        if self.tailscale is not None:
+            if port in (0, self.tailscale.port):
                 return
             raise SessionOperationError(409, "share_already_active", "stop sharing before changing its address")
         self.tailscale_inactive = True
@@ -7884,7 +7898,7 @@ class ManagedSharing:
         automatic = (443, 8443, 10000)
         choices = (port,) if port else ((last.port or 443, *automatic) if last else automatic)
         port = ManagedTailscaleServe.select_port(binary, choices)
-        self.bridge.device_pairing.clear_sharing_challenge()
+        self.bridge.device_pairing.clear_sharing_challenge("tailscale")
         try:
             server = BridgeHTTPServer(("127.0.0.1", 0), self.bridge,
                                       sharing=True, tailscale_site=(name, port, mount))
@@ -7905,7 +7919,7 @@ class ManagedSharing:
                 raise SessionOperationError(503, "tailscale_serve_failed", "could not watch Tailscale Serve") from None
             self.save_endpoint(self.tailscale_receipt, tailscale.endpoint)
             rollback.pop_all()
-        self.server = server
+        self.servers["tailscale"] = server
         self.tailscale = tailscale
         self.last_tailscale = tailscale.endpoint
         self.tailscale_inactive = False
@@ -7919,26 +7933,34 @@ class ManagedSharing:
 
     def invalidate_tailscale(self):
         try:
-            self.stop(tailscale_inactive=True)
+            self.stop("tailscale", tailscale_inactive=True)
         except SessionOperationError:
             log("could not clear managed sharing code")
 
-    def stop(self, *, tailscale_inactive=False):
-        self.bridge.set_gui_sharing(False)
-        server, self.server = self.server, None
-        tailscale, self.tailscale = self.tailscale, None
-        self.tailscale_inactive = tailscale_inactive
-        try:
-            if server is not None:
-                server.shutdown()
-            self.bridge.device_pairing.clear_sharing_challenge()
-        finally:
-            try:
+    def stop(self, route=None, *, tailscale_inactive=False):
+        routes = tuple(self.servers) if route is None else (route,)
+        if route is None or all(name == route for name in self.servers):
+            self.bridge.set_gui_sharing(False)
+        with ExitStack() as cleanup:
+            if route != "lan":
+                tailscale, self.tailscale = self.tailscale, None
+                self.tailscale_inactive = tailscale_inactive
                 if tailscale is not None:
-                    tailscale.stop()
-            finally:
+                    cleanup.callback(tailscale.stop)
+            for name in routes:
+                server = self.servers.pop(name, None)
                 if server is not None:
-                    server.server_close()
+                    cleanup.callback(server.server_close)
+                    server.shutdown()
+            self.bridge.device_pairing.clear_sharing_challenge(route)
+
+    def issue_pairing(self, route):
+        if route not in self.servers:
+            if route == "tailscale" and self.tailscale_inactive:
+                raise SessionOperationError(409, "tailscale_share_inactive", "Tailscale sharing is no longer active")
+            raise SessionOperationError(409, "share_not_running", "start sharing at the selected address first")
+        pairing = self.bridge.device_pairing
+        return {"code": pairing.issue(route=route), "expiresInSeconds": pairing.ttl}
 
     def close(self):
         with self.lock:
@@ -7957,7 +7979,7 @@ class ManagedSharing:
         with self.lock:
             if self.closed:
                 raise SessionOperationError(503, "host_stopping", "Host is stopping")
-            if action in ("share_status", "share_start", "share_start_tailscale", "pair_issue"):
+            if action in ("share_status", "share_start", "share_start_tailscale", "pair_issue", "pair_issue_tailscale"):
                 if self.tailscale is not None and not self.tailscale.valid():
                     self.invalidate_tailscale()
             pairing = self.bridge.device_pairing
@@ -7965,12 +7987,12 @@ class ManagedSharing:
                 self.start(request["address"], request["port"])
             elif action == "share_start_tailscale":
                 self.start_tailscale(request["port"])
-            elif action == "share_stop":
-                self.stop()
+            elif action in ("share_stop", "share_stop_lan", "share_stop_tailscale"):
+                self.stop(action.removeprefix("share_stop_") if action != "share_stop" else None)
             elif action == "pair_issue":
-                if self.tailscale_inactive:
-                    raise SessionOperationError(409, "tailscale_share_inactive", "Tailscale sharing is no longer active")
-                return {"code": pairing.issue(sharing=self.server is not None), "expiresInSeconds": pairing.ttl}
+                return self.issue_pairing("lan" if "lan" in self.servers else "tailscale")
+            elif action in ("pair_issue_lan", "pair_issue_tailscale"):
+                return self.issue_pairing(action.removeprefix("pair_issue_"))
             elif action == "devices_list":
                 return {"devices": pairing.list_devices()}
             elif action == "device_revoke":

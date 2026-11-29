@@ -181,6 +181,9 @@ class OxOperitPromptPipeline {
     OxOperitPromptCancellation? cancellation,
     OxOperitPlanSession? plan,
   }) async {
+    final languageTag = runner.languageTag;
+    // Operit 的双语提示词在中文以外的语言下使用英文。
+    final useEnglish = !languageTag.toLowerCase().startsWith('zh');
     final modules = <String, OxOperitPromptModule>{};
     final installations = <String, OxInstalledOperitPackage>{};
     void checkAuthorization(List<OxOperitPromptGrant> snapshot) {
@@ -234,11 +237,18 @@ class OxOperitPromptPipeline {
       checkCurrent();
       final result = await runner.run(
         modules[grant.packageKey]!,
-        event,
+        {
+          ...event,
+          'eventPayload': {
+            ...event['eventPayload'] as Map<String, dynamic>,
+            'useEnglish': useEnglish,
+          },
+        },
         family: grant.family,
         checkCurrent: checkCurrent,
         cancellation: cancellation,
         planPrompt: plan?.seeds(grant) ?? false,
+        languageTag: languageTag,
       );
       checkCurrent();
       return result;

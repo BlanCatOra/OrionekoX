@@ -19,6 +19,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel(OxPhoneDisplayService.channelName);
   const agent = 'display-reader';
+  const thread = 'thread';
   const screen = 'display-fixture';
   final pixels = Uint8List.fromList([255, 216, 7, 16, 96, 255, 217]);
 
@@ -32,11 +33,13 @@ void main() {
     const board = 'example.board/.Main';
     final calls = <MethodCall>[];
     final gestures = <MethodCall>[];
+    final captures = <MethodCall>[];
     var component = notes;
     var epoch = 16;
     var foregroundEpoch = 23;
     var allow = false;
     var controlled = true;
+    String? chatSessionId = thread;
     Map<String, Object?> status() => {
       'supported': true,
       'connection': 'ready',
@@ -53,6 +56,7 @@ void main() {
         'foregroundEpoch': foregroundEpoch,
         'agentCanSwitchApps': allow,
         if (controlled) 'agentId': agent,
+        if (controlled) 'chatSessionId': chatSessionId,
         'openedApps': [
           {'id': '1', 'component': notes, 'label': '记事'},
           {'id': '2', 'component': board, 'label': '画板'},
@@ -72,6 +76,7 @@ void main() {
           return status();
         case 'capture':
           expect((call.arguments as Map)['foregroundEpoch'], foregroundEpoch);
+          captures.add(call);
           return pixels;
         case 'tap':
           gestures.add(call);
@@ -83,12 +88,12 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     Future<OxToolExecutionResult> execute(
       Map<String, Object> args, {
-      String thread = 'thread',
+      String conversation = thread,
     }) => executor.execute(
       callId: 'display-action',
       toolName: 'phone_display',
       arguments: args,
-      context: (agentId: agent, sessionId: thread),
+      context: (agentId: agent, sessionId: conversation),
     );
 
     const switchToBoard = {'action': 'switch_app', 'app_id': '2'};
@@ -96,6 +101,22 @@ void main() {
     expect((await execute(switchToBoard)).ok, isFalse);
     expect(calls, isEmpty);
     allow = true;
+    for (final args in [
+      {'action': 'view'},
+      {'action': 'apps'},
+      {'action': 'tap', 'x': .25, 'y': .5},
+      switchToBoard,
+    ]) {
+      final denied = await execute(args, conversation: 'other-thread');
+      expect(denied.ok, isFalse);
+      expect(denied.image, isNull);
+    }
+    chatSessionId = null;
+    expect((await execute({'action': 'view'})).error, contains('授权当前对话'));
+    expect(captures, isEmpty);
+    expect(calls, isEmpty);
+    expect(gestures, isEmpty);
+    chatSessionId = thread;
     final listing = await execute({'action': 'apps'});
     expect(jsonDecode(listing.output), [
       {'id': '1', 'label': '记事', 'current': true},
@@ -107,13 +128,18 @@ void main() {
     );
     final firstFrame = await execute({'action': 'view'});
     expect(await firstFrame.image!.stillAuthorized(), isTrue);
+    expect((captures.single.arguments as Map)['chatSessionId'], thread);
+    chatSessionId = 'other-thread';
+    expect(await firstFrame.image!.stillAuthorized(), isFalse);
+    chatSessionId = thread;
     expect(firstFrame.traceOutput, '副屏 记事 · 720×1280');
     final reference = firstFrame.output.split('view_id: ').last;
     final tap = {'action': 'tap', 'x': .25, 'y': .5, 'view_id': reference};
-    expect((await execute(tap, thread: 'other-thread')).ok, isFalse);
+    expect((await execute(tap, conversation: 'other-thread')).ok, isFalse);
     expect(gestures, isEmpty);
     expect((await execute(tap)).ok, isTrue);
     expect((gestures.single.arguments as Map)['foregroundEpoch'], 23);
+    expect((gestures.single.arguments as Map)['chatSessionId'], thread);
     foregroundEpoch++;
     expect(await firstFrame.image!.stillAuthorized(), isFalse);
     final stale = await execute(tap);
@@ -124,6 +150,7 @@ void main() {
     expect(calls.single.arguments, {
       'sessionId': screen,
       'agentId': agent,
+      'chatSessionId': thread,
       'controlEpoch': 16,
       'appId': '2',
     });
@@ -160,6 +187,7 @@ void main() {
             'controlEpoch': controlled ? 31 : 32,
             'foregroundEpoch': 15,
             if (controlled) 'agentId': agent,
+            if (controlled) 'chatSessionId': thread,
           },
         };
       }
@@ -173,7 +201,7 @@ void main() {
           callId: 'action-${calls.length}',
           toolName: 'phone_display',
           arguments: arguments,
-          context: (agentId: agent, sessionId: 'thread'),
+          context: (agentId: agent, sessionId: thread),
         );
 
     expect((await execute({'action': 'press_key', 'key': 'home'})).ok, isFalse);
@@ -225,6 +253,7 @@ void main() {
     expect(calls.first.arguments, {
       'sessionId': screen,
       'agentId': agent,
+      'chatSessionId': thread,
       'controlEpoch': 31,
       'foregroundEpoch': 15,
       'x': .4,
@@ -233,6 +262,7 @@ void main() {
     expect(calls[1].arguments, {
       'sessionId': screen,
       'agentId': agent,
+      'chatSessionId': thread,
       'controlEpoch': 31,
       'foregroundEpoch': 15,
       'key': 'backspace',
@@ -240,6 +270,7 @@ void main() {
     expect(calls.last.arguments, {
       'sessionId': screen,
       'agentId': agent,
+      'chatSessionId': thread,
       'controlEpoch': 31,
       'foregroundEpoch': 15,
       'from': [.4, .5, .6, .5],
@@ -291,7 +322,7 @@ void main() {
     expect(restored.enabled, isFalse);
   });
 
-  test('副屏文字只交给获准 Agent 的当前控制代次', () async {
+  test('副屏文字只由获准对话在当前控制代次发送', () async {
     const text = 'Paper shelf 42?';
     final registry = OxToolRegistry()..upsert(OxPhoneDisplayTools.spec);
     final executor = OxToolExecutor(registry: registry);
@@ -317,6 +348,7 @@ void main() {
               'owner': 'agent',
               'controlEpoch': 31,
               'agentId': agent,
+              'chatSessionId': thread,
             },
           };
         case 'typeText':
@@ -341,7 +373,7 @@ void main() {
       callId: 'write-1',
       toolName: 'phone_display',
       arguments: {'action': 'type', 'text': input},
-      context: (agentId: owner, sessionId: 'thread'),
+      context: (agentId: owner, sessionId: thread),
     );
 
     expect((await type(owner: 'other-agent')).ok, isFalse);
@@ -357,6 +389,7 @@ void main() {
     expect(writes.single, {
       'sessionId': screen,
       'agentId': agent,
+      'chatSessionId': thread,
       'controlEpoch': 31,
       'text': text,
     });
@@ -387,7 +420,7 @@ void main() {
       callId: 'pending-status',
       toolName: 'phone_display',
       arguments: const {'action': 'tap', 'x': .5, 'y': .5},
-      context: (agentId: agent, sessionId: 'thread'),
+      context: (agentId: agent, sessionId: thread),
       cancellation: cancellation,
     );
     await requested.future;
@@ -403,6 +436,7 @@ void main() {
         'label': '副屏样本',
         'owner': 'agent',
         'agentId': agent,
+        'chatSessionId': thread,
         'controlEpoch': 31,
       },
     });
@@ -419,6 +453,7 @@ void main() {
       if (!finished.isCompleted) finished.complete();
     });
     Map<Object?, Object?>? laterTap;
+    late String authorizedThread;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -435,6 +470,7 @@ void main() {
               'label': '副屏样本',
               'owner': 'agent',
               'agentId': agent,
+              'chatSessionId': authorizedThread,
               'controlEpoch': 31,
               'foregroundEpoch': 15,
             },
@@ -516,6 +552,7 @@ void main() {
       );
       addTearDown(chat.dispose);
       chat.createSession('副屏操作', agentId: agent);
+      authorizedThread = chat.activeSessionId;
       final first = chat.sendMessageWithActiveConfig('长按副屏');
       final hold = await started.future.timeout(const Duration(seconds: 5));
       final interrupted = chat.messages.last;
@@ -523,6 +560,7 @@ void main() {
       expect(await cancelled.future.timeout(const Duration(seconds: 5)), {
         'sessionId': screen,
         'agentId': agent,
+        'chatSessionId': authorizedThread,
         'controlEpoch': 31,
         'operationId': hold['operationId'],
       });
@@ -537,6 +575,7 @@ void main() {
       expect(laterTap?['operationId'], isA<int>());
       expect(laterTap?['operationId'], isNot(hold['operationId']));
       expect(laterTap?['controlEpoch'], 31);
+      expect(laterTap?['chatSessionId'], authorizedThread);
       expect(chat.messages.last.text, '点按已完成。');
       expect(interrupted.toolChain.single.outputSummary, '已取消');
       expect(requests, 3);
@@ -551,6 +590,7 @@ void main() {
       var controlled = true;
       var foregroundEpoch = 9;
       var backCount = 0;
+      late String authorizedThread;
       final captures = <Map<Object?, Object?>>[];
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -570,6 +610,7 @@ void main() {
                 'controlEpoch': controlled ? 4 : 5,
                 'foregroundEpoch': foregroundEpoch,
                 if (controlled) 'agentId': agent,
+                if (controlled) 'chatSessionId': authorizedThread,
               },
             };
           case 'capture':
@@ -663,10 +704,12 @@ void main() {
         );
         addTearDown(chat.dispose);
         chat.createSession('副屏查看', agentId: agent);
+        authorizedThread = chat.activeSessionId;
         await chat.sendMessageWithActiveConfig('看看副屏');
         expect(captures.single, {
           'sessionId': screen,
           'agentId': agent,
+          'chatSessionId': authorizedThread,
           'controlEpoch': 4,
           'foregroundEpoch': 9,
           'operationId': isA<int>(),

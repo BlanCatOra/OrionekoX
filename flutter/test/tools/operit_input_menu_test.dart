@@ -131,7 +131,7 @@ void main() {
       expect(event['toolPkgId'], 'reader');
       expect(event['event'], 'toolpkg_input_menu_toggle');
       expect(event['eventName'], event['event']);
-      expect(args['menuLocale'], isA<String>());
+      expect(args['languageTag'], isA<String>());
       final env = jsonDecode(args['environment'] as String) as Map;
       if (call.method == 'createInputMenu') {
         return jsonEncode(
@@ -167,7 +167,7 @@ void main() {
     final entered = Completer<void>();
     messenger.setMockMethodCallHandler(scripts, (call) async {
       calls.add(call.method);
-      expect((call.arguments as Map)['menuLocale'], 'en');
+      expect((call.arguments as Map)['languageTag'], 'en');
       if (call.method == 'discoverInputMenu') return '["reading"]';
       if (call.method == 'createInputMenu') {
         return '[{"id":"cycle","title":"下一档","description":"切换阅读行数","isChecked":true}]';

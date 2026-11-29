@@ -56,6 +56,9 @@ abstract final class OxMemoryMarkdownCodec {
       if (record.sourceTurnId.isNotEmpty) {
         output.writeln('- Turn: ${_encodeField(record.sourceTurnId)}');
       }
+      if (record.sourceMessageDigest.isNotEmpty) {
+        output.writeln('- MessageDigest: ${record.sourceMessageDigest}');
+      }
       if (record.updatedAt.isNotEmpty) {
         output.writeln('- Updated: ${_encodeField(record.updatedAt)}');
       }
@@ -165,6 +168,7 @@ abstract final class OxMemoryMarkdownCodec {
     var id = versioned ? '' : fallbackId;
     var sourceSession = versioned ? '' : fallbackSource;
     var sourceTurnId = '';
+    var sourceMessageDigest = '';
     var updatedAt = '';
     var recallPaused = false;
     OxMemorySection? section;
@@ -183,6 +187,7 @@ abstract final class OxMemoryMarkdownCodec {
           content: content,
           sourceSession: sourceSession,
           sourceTurnId: sourceTurnId,
+          sourceMessageDigest: sourceMessageDigest,
           agentId: recordAgent!,
           updatedAt: updatedAt,
           recallPaused: recallPaused,
@@ -231,6 +236,7 @@ abstract final class OxMemoryMarkdownCodec {
         }
         sourceSession = versioned ? '' : fallbackSource;
         sourceTurnId = '';
+        sourceMessageDigest = '';
         updatedAt = '';
         recallPaused = false;
         section = null;
@@ -260,6 +266,10 @@ abstract final class OxMemoryMarkdownCodec {
           sourceSession = value;
         case 'Turn':
           sourceTurnId = value;
+        case 'MessageDigest':
+          if (versioned) {
+            sourceMessageDigest = OxMemoryRecord.readSourceMessageDigest(value);
+          }
         case 'Updated':
           updatedAt = value;
         case 'Recall':

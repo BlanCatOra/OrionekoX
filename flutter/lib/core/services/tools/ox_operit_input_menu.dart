@@ -53,14 +53,9 @@ class OxOperitInputMenu {
     required void Function() checkCurrent,
     String? locale,
   }) async {
-    final configured = locale?.trim().replaceAll('_', '-');
-    final language =
-        configured == null ||
-            configured.isEmpty ||
-            configured == 'system' ||
-            configured.length > 64
-        ? PlatformDispatcher.instance.locale.toLanguageTag()
-        : configured;
+    final language = locale == null
+        ? runner.languageTag
+        : OxOperitPromptRunner._resolveLanguageTag(locale);
     checkCurrent();
     final module = await runner.open(installed);
     checkCurrent();
@@ -70,7 +65,7 @@ class OxOperitInputMenu {
       module,
       {},
       checkCurrent: checkCurrent,
-      menuLocale: language,
+      languageTag: language,
     );
     checkCurrent();
     if (hooks is! List ||
@@ -86,7 +81,7 @@ class OxOperitInputMenu {
         module,
         _event(module, hook, chatId),
         checkCurrent: checkCurrent,
-        menuLocale: language,
+        languageTag: language,
       );
       checkCurrent();
       final rows = raw is Map ? raw['toggles'] : raw;
@@ -144,7 +139,7 @@ class OxOperitInputMenu {
       _module,
       _event(_module, item.hook, _chatId, toggle: item.id),
       checkCurrent: checkCurrent,
-      menuLocale: _locale,
+      languageTag: _locale,
     );
     checkCurrent();
     if (output is! Map || output['writes'] is! Map) {

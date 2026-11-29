@@ -126,7 +126,10 @@ void main() {
   late OxOperitPromptRunner runner;
   late OxInstalledOperitPackage installed;
 
-  Future<OxInstalledOperitPackage> install(String id) async {
+  Future<OxInstalledOperitPackage> install(
+    String id, {
+    String source = _source,
+  }) async {
     final archive = Archive()
       ..addFile(
         ArchiveFile.string(
@@ -148,7 +151,7 @@ void main() {
           }),
         ),
       )
-      ..addFile(ArchiveFile.string('src/main.js', _source))
+      ..addFile(ArchiveFile.string('src/main.js', source))
       ..addFile(
         ArchiveFile.string('lib/fixture.json', '{"suffix":"|finalize|"}'),
       );
@@ -272,6 +275,86 @@ void main() {
     expect(identical(result.messages.single, user), isTrue);
     expect(result.receipt!.hooks.single.family, OxOperitPromptFamily.compose);
     expect(result.receipt!.changes.removed, 1);
+  }, skip: !hasWorker);
+
+  test('Linux 试跑和实际预处理为各阶段提供同一份应用语言', () async {
+    var setting = 'en_US';
+    final localizedRunner = OxOperitPromptRunner.forLinuxWorker(
+      store,
+      () => OxOperitLinuxTrial.forExecutable(worker.path),
+      readAppLanguage: () => setting,
+    );
+    final localized = await install('localized', source: '''
+      const languageAtLoad = getLang();
+      function checkLanguage(event) {
+        const payload = event.eventPayload;
+        if (getLang() !== languageAtLoad ||
+            payload.useEnglish !== !languageAtLoad.startsWith('zh')) {
+          throw new Error('Inconsistent application language');
+        }
+        if (payload.stage === 'before_send_to_model') {
+          return payload.processedInput + ' / ' + languageAtLoad;
+        }
+        return null;
+      }
+      exports.registerToolPkg = () => {
+        for (const register of [
+          'registerPromptInputHook', 'registerPromptHistoryHook',
+          'registerSystemPromptComposeHook', 'registerToolPromptComposeHook',
+          'registerPromptFinalizeHook',
+        ]) {
+          ToolPkg[register]({id: 'localized', function: checkLanguage});
+        }
+      };
+      ''');
+    final hooks = await localizedRunner.discover(localized);
+    expect(
+      hooks.map((hook) => hook.family),
+      OxOperitPromptFamily.values.where((family) => family.isPrompt),
+    );
+    for (final hook in hooks) {
+      grants.setEnabled(
+        'one',
+        localized,
+        hook.id,
+        family: hook.family,
+        enabled: true,
+      );
+    }
+    final pipeline = OxOperitPromptPipeline(grants, localizedRunner);
+    final sample = OxOperitPromptSample.parse('''
+      {"messages":[{"role":"user","content":"catalog"}],
+       "tools":[{"type":"function","function":{"name":"catalog"}}]}
+      ''', json: true);
+    for (final (configured, expected) in [
+      ('en_US', 'en-US'),
+      ('zh_CN', 'zh-CN'),
+      ('ja_JP', 'ja-JP'),
+      ('system', PlatformDispatcher.instance.locale.toLanguageTag()),
+    ]) {
+      setting = configured;
+      final trial = await pipeline.preview(
+        agentId: 'one',
+        installed: localized,
+        sample: sample,
+        defaultModel: 'fixture-model',
+        ownsPreview: () => true,
+        cancellation: OxOperitPromptCancellation(),
+      );
+      final prepared = await pipeline.prepare(
+        agentId: 'one',
+        sessionId: 'session',
+        model: 'fixture-model',
+        messages: sample.messages,
+        tools: sample.tools,
+        ownsTurn: () => true,
+        separateCurrentInput: true,
+      )!;
+      expect(trial.messages.single.message['content'], 'catalog / $expected');
+      expect(prepared.messages.single, trial.messages.single.message);
+      expect(trial.tools!.changes.failed, 0);
+      expect(prepared.tools!.changes.failed, 0);
+    }
   }, skip: !hasWorker);
 
   test('Linux 对话失效后子进程不会收到本轮请求', () async {

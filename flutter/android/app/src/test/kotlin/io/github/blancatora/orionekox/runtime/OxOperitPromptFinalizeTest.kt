@@ -119,6 +119,37 @@ class OxOperitPromptFinalizeTest {
         }
     }
 
+    @Test fun composeCanReadAppLanguageWhileLoadingAndRunningInQuickJs() {
+        assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
+            System.getProperty("com.dokar.quickjs.library.path") != null)
+        val localized = """
+            const language = getLang();
+            exports.registerToolPkg = () => {
+              ToolPkg.registerSystemPromptComposeHook({
+                id: language,
+                function: event => [getLang(), event.eventPayload.useEnglish, typeof Tools]
+              });
+            };
+        """.trimIndent()
+        val hook = OxOperitPromptHook.COMPOSE
+        runBlocking {
+            QuickJs.create(Dispatchers.Default).use { engine ->
+                engine.function("__oxReadEnv") { "" }
+                engine.function("__oxFinalizeEvent") {
+                    """{"hookId":"en-US","eventPayload":{"useEnglish":true}}"""
+                }
+                assertEquals(
+                    """["en-US"]""",
+                    engine.evaluate<String>(hook.script(entry, localized, true, languageTag = "en-US")),
+                )
+                assertEquals(
+                    """["en-US",true,"undefined"]""",
+                    engine.evaluate<String>(hook.script(entry, localized, false, languageTag = "en-US")),
+                )
+            }
+        }
+    }
+
     @Test fun historyUsesItsOwnRegistryAndBothStagePayloadsInQuickJs() {
         assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
             System.getProperty("com.dokar.quickjs.library.path") != null)

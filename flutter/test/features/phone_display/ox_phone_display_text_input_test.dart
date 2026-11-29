@@ -5,13 +5,77 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
+  testWidgets('聊天菜单可打开副屏并切回授权对话', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 900);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel(OxPhoneDisplayService.channelName);
+    final providers = OxAppProviders()
+      ..updateMotion(const OxMotionConfig(reduceMotion: true));
+    final router = OxRouter();
+    addTearDown(router.dispose);
+    addTearDown(providers.dispose);
+    late String authorized;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'capture') return null;
+      expect(call.method, 'status');
+      return {
+        'supported': true,
+        'connection': 'ready',
+        'session': {
+          'id': 'screen-from-chat',
+          'displayId': 9,
+          'width': 720,
+          'height': 1280,
+          'label': '记事',
+          'owner': 'agent',
+          'agentId': 'ox',
+          'chatSessionId': authorized,
+          'controlEpoch': 4,
+        },
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      MaterialApp(home: OxShell(router: router, providers: providers)),
+    );
+    await tester.pumpAndSettle();
+    final chat = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    chat.createSession('副屏原对话', agentId: 'ox');
+    authorized = chat.activeSessionId;
+    chat.createSession('另一对话', agentId: 'ox');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('手机副屏'));
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.phoneDisplay);
+    expect(find.text('已授权「副屏原对话」'), findsOneWidget);
+    await tester.tap(find.text('回到授权对话'));
+    await tester.pumpAndSettle();
+    expect(router.hasSubRoute, isFalse);
+    expect(chat.activeSessionId, authorized);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('副屏返回后采用实际应用，任务结束后仍可在原副屏打开应用', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 900);
@@ -121,7 +185,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('授权面板默认关闭应用切换，切换中仍可收回控制', (tester) async {
+  testWidgets('授权面板显示当前对话，切换中可回到授权对话或接管', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1;
@@ -132,8 +196,19 @@ void main() {
     const channel = MethodChannel(OxPhoneDisplayService.channelName);
     final providers = OxAppProviders()..ensureBuiltinTools();
     addTearDown(providers.dispose);
+    final chat = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(chat.dispose);
+    final agent = providers.currentAgentId;
+    final otherConversation = chat.activeSessionId;
+    chat.createSession('授权测试对话', agentId: agent);
+    final authorized = (agentId: agent, sessionId: chat.activeSessionId);
     var agentOwns = false;
     var epoch = 5;
+    String? grantedConversation;
+    OxPhoneDisplayConversation? openedConversation;
     final requests = <Object?>[];
     Map<String, Object?> status() => {
       'supported': true,
@@ -150,7 +225,8 @@ void main() {
         'controlEpoch': epoch,
         'ownerEpoch': agentOwns ? 6 : epoch,
         'changing': agentOwns,
-        if (agentOwns) 'agentId': providers.currentAgentId,
+        if (agentOwns) 'agentId': agent,
+        if (agentOwns) 'chatSessionId': grantedConversation,
         'openedApps': [
           {'id': '1', 'label': '记事', 'component': 'sample.notes/.Main'},
           {'id': '2', 'label': '画板', 'component': 'sample.album/.Main'},
@@ -166,7 +242,9 @@ void main() {
           return null;
         case 'setOwner':
           requests.add(call.arguments);
-          agentOwns = (call.arguments as Map)['owner'] == 'agent';
+          final args = call.arguments as Map;
+          agentOwns = args['owner'] == 'agent';
+          grantedConversation = args['chatSessionId'] as String?;
           epoch = agentOwns ? 7 : 9;
           return status();
         default:
@@ -178,28 +256,48 @@ void main() {
       MaterialApp(
         home: OxThemeHost(
           controller: providers.themeController,
-          child: OxPhoneDisplayPage(providers: providers),
+          child: OxPhoneDisplayPage(
+            providers: providers,
+            chat: chat,
+            onOpenConversation: (conversation) =>
+                openedConversation = conversation,
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('交给 Agent'));
+    await tester.tap(find.text('授权当前对话'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('授权测试对话'), findsOneWidget);
+    chat.switchSession(otherConversation);
+    await tester.tap(find.text('授权'));
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    chat.switchSession(authorized.sessionId);
+    await tester.tap(find.text('授权当前对话'));
     await tester.pumpAndSettle();
     final scopeSwitch = find.byType(OxSwitch);
     expect(tester.widget<OxSwitch>(scopeSwitch).value, isFalse);
     expect(find.text('记事、画板'), findsOneWidget);
     await tester.tap(scopeSwitch);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('交给 Agent').last);
+    await tester.tap(find.text('授权'));
     await tester.pumpAndSettle();
     expect(find.text('正在切换副屏应用'), findsOneWidget);
+    expect(find.text('已授权「授权测试对话」'), findsOneWidget);
+    chat.switchSession(otherConversation);
+    final returnToChat = find.text('回到授权对话');
+    await tester.ensureVisible(returnToChat);
+    await tester.tap(returnToChat);
+    expect(openedConversation, authorized);
     await tester.tap(find.text('我来接管'));
     await tester.pumpAndSettle();
     expect(requests, [
       {
         'sessionId': 'phone-screen',
         'controlEpoch': 5,
-        'agentId': providers.currentAgentId,
+        'agentId': agent,
+        'chatSessionId': authorized.sessionId,
         'owner': 'agent',
         'allowAppSwitch': true,
       },
@@ -537,6 +635,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(deleteKey, findsNothing);
     expect(find.byTooltip('切换为竖屏'), findsNothing);
+    expect(find.text('待重新授权'), findsOneWidget);
+    expect(find.text('请接管后回到目标对话，重新授权手机副屏。'), findsOneWidget);
     await tap(monitor);
     expect(monitors.single, {'sessionId': 'sample-display'});
     expect(tester.takeException(), isNull);

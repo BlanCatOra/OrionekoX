@@ -76,7 +76,9 @@ class OxOperitScriptRuntime(private val context: Context) {
         val entry = call.argument<String>("entry")
         val planPrompt = call.argument<Boolean>("planPrompt") == true
         val isMenu = OxOperitInputMenu.isMenu(action)
-        val menuLocale = if (isMenu) call.argument<String>("menuLocale") else null
+        val languageTag = if (isHook) {
+            call.argument<String>("languageTag")?.takeIf { it.length in 1..64 }
+        } else null
         val maxArguments = if (isHook && !isMenu) OxOperitHookFiles.MAX_BYTES else OxOperitScriptService.MAX_JSON
         if (source.length !in 1..OxOperitScriptService.MAX_SOURCE ||
             args.length > maxArguments || (!isHook && tool.length !in 1..64) ||
@@ -112,7 +114,7 @@ class OxOperitScriptRuntime(private val context: Context) {
                 putString("environment", environment)
                 putString("entry", entry)
                 putBoolean("planPrompt", planPrompt)
-                putString("menuLocale", menuLocale)
+                putString("languageTag", languageTag)
                 putBinder("modules", files?.modules)
                 if (isHook) {
                     files?.hook?.attach(this)

@@ -82,9 +82,31 @@ void main() {
         Rect box = bounds,
         double radius = 26,
         double? captureScale,
+        double? sheetProgress,
+        Offset translation = Offset.zero,
       }) async {
         final pixelRatio = captureScale ?? scale;
-        final pane = refract
+        final pane = sheetProgress != null
+            ? OxGlassScope(
+                mode: refract ? OxBackdropMode.refractive : OxBackdropMode.blur,
+                child: OxGlassReveal(
+                  progress: sheetProgress,
+                  child: const OxFrostedSheetSurface(
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(24),
+                      topRight: Radius.circular(13),
+                    ),
+                    blurSigma: 5.5,
+                    tintColor: Color(0x8afcf9f2),
+                    fallbackColor: Color(0xfffcf9f2),
+                    borderColor: Color(0x00000000),
+                    highlightColor: Color(0x00000000),
+                    shadowColor: Color(0x00000000),
+                    child: painted,
+                  ),
+                ),
+              )
+            : refract
             ? OxRefractiveBackdrop(
                 radius: radius,
                 blurSigma: 5.5,
@@ -110,7 +132,10 @@ void main() {
                     fit: BoxFit.fill,
                     filterQuality: FilterQuality.low,
                   ),
-                  Positioned.fromRect(rect: box, child: pane),
+                  Positioned.fromRect(
+                    rect: box,
+                    child: Transform.translate(offset: translation, child: pane),
+                  ),
                 ],
               ),
             ),
@@ -126,7 +151,7 @@ void main() {
                 filter.filterConfig?.debugShortDescription ==
                 'rounded refraction',
           ),
-          refract && supported,
+          refract && supported && sheetProgress != 0,
         );
         final boundary =
             capture.currentContext!.findRenderObject()!
@@ -147,6 +172,37 @@ void main() {
       final plain = await draw(refract: false, background: texture);
       final lens = await draw(refract: true, background: texture);
       final translated = await draw(refract: true, background: moved);
+
+      const sheet = Rect.fromLTWH(36, 54, 220, 80);
+      for (final translation in [Offset.zero, const Offset(0, 12)]) {
+        final box = sheet.shift(translation);
+        final still = await draw(
+          refract: false,
+          background: texture,
+          box: sheet,
+          sheetProgress: 0.62,
+          translation: translation,
+        );
+        final revealed = await draw(
+          refract: true,
+          background: texture,
+          box: sheet,
+          sheetProgress: 0.62,
+          translation: translation,
+        );
+        if (!supported) {
+          expect(revealed.bytes, orderedEquals(still.bytes));
+          continue;
+        }
+        final top = Offset(box.left + 55, box.top + 4);
+        final bottom = Offset(box.left + 68, box.bottom - 4);
+        final center = Offset(box.center.dx, box.center.dy + 7);
+        expect(revealed.channel(top, 1) - still.channel(top, 1), greaterThan(3));
+        expect(revealed.channel(bottom, 1) - still.channel(bottom, 1), greaterThan(3));
+        for (var channel = 0; channel < 4; channel++) {
+          expect(revealed.channel(center, channel), still.channel(center, channel));
+        }
+      }
 
       if (!supported) {
         expect(lens.bytes, orderedEquals(plain.bytes));

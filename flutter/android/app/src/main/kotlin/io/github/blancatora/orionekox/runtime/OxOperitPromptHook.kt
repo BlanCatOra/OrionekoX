@@ -9,7 +9,13 @@ internal enum class OxOperitPromptHook(private val registration: String) {
     INPUT("registerPromptInputHook"),
     TOOL_LIFECYCLE("registerToolLifecycleHook");
 
-    fun script(entry: String, source: String, discover: Boolean, planPrompt: Boolean = false): String {
+    fun script(
+        entry: String,
+        source: String,
+        discover: Boolean,
+        planPrompt: Boolean = false,
+        languageTag: String? = null,
+    ): String {
         val planHook = when (this) {
             COMPOSE -> "plan_mode_prompt"
             TOOL_COMPOSE -> "plan_mode_tool_prompt"
@@ -27,7 +33,7 @@ internal enum class OxOperitPromptHook(private val registration: String) {
         """.trimIndent() else ""
         return """
         await (async function () {
-          ${OxOperitCommonJs.registration(entry, source, registration)}
+          ${OxOperitCommonJs.registration(entry, source, registration, languageTag = languageTag)}
           if ($discover) return stringify(Array.from(hooks.keys()).sort());
           const event = parse(readEvent());
           const handler = hooks.get(event.hookId);

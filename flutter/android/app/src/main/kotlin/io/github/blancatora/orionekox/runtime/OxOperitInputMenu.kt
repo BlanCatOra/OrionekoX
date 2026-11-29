@@ -85,9 +85,9 @@ internal object OxOperitInputMenu {
     }
 
     private fun script(entry: String, source: String, action: Int, locale: String?): String {
-        val language = JSONObject.quote(locale ?: "und")
-        val hostApi = "globalThis.getLang = () => $language;\n$menuApi"
-        val registration = OxOperitCommonJs.registration(entry, source, "registerInputMenuTogglePlugin", hostApi)
+        val registration = OxOperitCommonJs.registration(
+            entry, source, "registerInputMenuTogglePlugin", hostApi = menuApi, languageTag = locale,
+        )
         val dispatch = when (action) {
             DISCOVER -> "return stringify(Array.from(hooks.keys()).sort());"
             CREATE -> "return stringify(await handler(event)) ?? 'null';"

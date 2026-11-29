@@ -85,6 +85,7 @@ class OxJavaMemoryImport {
                 content: item['text'] as String,
                 sourceSession: '',
                 sourceTurnId: '',
+                sourceMessageDigest: '',
                 updatedAt: _time(item['saved_at']),
                 dreaming: null,
               ));

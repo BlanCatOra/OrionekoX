@@ -14,6 +14,7 @@
 - `OxGlassPill`：统一状态胶囊与操作胶囊，支持状态圆点、前后置图标、分级模糊与无障碍语义标签。
 - `OxGlassHeaderBar`：半透明毛玻璃顶栏容器，内置顶部安全区留白与底部细描边分隔线。
 - `OxFrostedSheetSurface`：底部弹层与悬浮对话框专用毛玻璃外壳，带可选拖拽指示条与底部安全区适配。
+- `OxRefractiveBackdrop`：对屏幕上的当前背景取样，在圆角边缘按各边法线折射。`OxGlassReveal` 让弹层淡入时的玻璃继续采样原页面。支持的 Impeller 后端使用折射，其余后端沿用高斯模糊。
 - `OxAdaptiveCardShell`：统一纸墨、深色玻璃、深色终端与星仪素纸四套主题的卡片边界外壳，提供顶部高光檐线、可选棉纸噪点层与 `innerRadiusFor(inset)` 同心内圆角推导。
 - `OxSpotlightSurface`：指针跟随径向柔光表面，在按压或划过时投射光学高光并在松手后平稳淡出。
 - `OxFloatingDock`：悬浮扩展键停靠坞容器。

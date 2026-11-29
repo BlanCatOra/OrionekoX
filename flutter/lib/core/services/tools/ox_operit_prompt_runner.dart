@@ -41,15 +41,32 @@ class OxOperitPromptCancellation {
 }
 
 class OxOperitPromptRunner {
-  const OxOperitPromptRunner(this.store)
+  const OxOperitPromptRunner(this.store, {this._readAppLanguage})
     : _linuxWorker = OxOperitLinuxTrial.new;
 
   @visibleForTesting
-  const OxOperitPromptRunner.forLinuxWorker(this.store, this._linuxWorker);
+  const OxOperitPromptRunner.forLinuxWorker(
+    this.store,
+    this._linuxWorker, {
+    this._readAppLanguage,
+  });
   final OxOperitPackageStore store;
   final OxOperitLinuxTrial Function() _linuxWorker;
+  final String Function()? _readAppLanguage;
   static const _channel = MethodChannel('orionekox/operit_script');
   static int _nextRequestId = 0;
+
+  String get languageTag => _resolveLanguageTag(_readAppLanguage?.call());
+
+  static String _resolveLanguageTag(String? locale) {
+    final configured = locale?.trim().replaceAll('_', '-');
+    return configured == null ||
+            configured.isEmpty ||
+            configured == 'system' ||
+            configured.length > 64
+        ? PlatformDispatcher.instance.locale.toLanguageTag()
+        : configured;
+  }
 
   Future<List<OxOperitPromptHookId>> discover(
     OxInstalledOperitPackage installed, {
@@ -57,10 +74,16 @@ class OxOperitPromptRunner {
   }) async {
     final module = await open(installed);
     if (module == null) return const [];
+    final language = languageTag;
     final hooks = <OxOperitPromptHookId>[];
     for (final family in OxOperitPromptFamily.values) {
       if (family.isPrompt != prompt) continue;
-      final value = await _invoke(family.discoverMethod, module, const {});
+      final value = await _invoke(
+        family.discoverMethod,
+        module,
+        const {},
+        languageTag: language,
+      );
       if (value is! List ||
           value.any((item) => item is! String || item.trim().isEmpty)) {
         throw const FormatException('工具包返回了无效的回调清单');
@@ -129,6 +152,7 @@ class OxOperitPromptRunner {
     OxOperitPromptCancellation? cancellation,
     bool notification = false,
     bool planPrompt = false,
+    String? languageTag,
   }) => _invoke(
     notification ? 'runToolLifecycleNotification' : family.runMethod,
     module,
@@ -136,6 +160,7 @@ class OxOperitPromptRunner {
     checkCurrent: checkCurrent,
     cancellation: cancellation,
     planPrompt: planPrompt,
+    languageTag: languageTag ?? this.languageTag,
   );
 
   Future<Object?> _invoke(
@@ -145,7 +170,7 @@ class OxOperitPromptRunner {
     void Function()? checkCurrent,
     OxOperitPromptCancellation? cancellation,
     bool planPrompt = false,
-    String? menuLocale,
+    required String languageTag,
   }) async {
     void validate() {
       if (cancellation?.cancelled == true) {
@@ -169,7 +194,7 @@ class OxOperitPromptRunner {
           environment: module.environment,
           checkCurrent: validate,
           planPrompt: planPrompt,
-          menuLocale: menuLocale,
+          languageTag: languageTag,
           readModule: (name, remaining) async {
             final bytes = await reader.readLinuxTrialModule(
               module.archive,
@@ -203,7 +228,7 @@ class OxOperitPromptRunner {
         'arguments': jsonEncode(event),
         'requestId': ?id,
         if (planPrompt) 'planPrompt': true,
-        'menuLocale': ?menuLocale,
+        'languageTag': languageTag,
       });
       validate();
       if (json == null) throw const FormatException('工具包没有返回结果');

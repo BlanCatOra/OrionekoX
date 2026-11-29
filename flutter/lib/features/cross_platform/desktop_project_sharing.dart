@@ -29,8 +29,6 @@ class _DesktopProjectSharing extends StatefulWidget {
   State<_DesktopProjectSharing> createState() => _DesktopProjectSharingState();
 }
 
-enum _ShareMethod { lan, tailscale }
-
 enum _ShareOperation { read, start, stop, pair, revoke }
 
 class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
@@ -40,13 +38,15 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
   String? _agent;
   String? _address;
   String? _directory;
-  Uri? _endpoint;
+  Uri? _lanEndpoint;
+  Uri? _tailscaleEndpoint;
   Uri? _lastEndpoint;
   Uri? _lastTailscaleEndpoint;
   String? _code;
+  OxDesktopShareRoute? _codeRoute;
   Timer? _expiry;
   String? _error;
-  _ShareMethod _method = _ShareMethod.lan;
+  OxDesktopShareRoute _route = OxDesktopShareRoute.lan;
   _ShareOperation? _pending;
   bool _customPort = false;
 
@@ -113,28 +113,35 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
     final devices = await widget.host.pairedDevices(directory);
     if (!mounted) return;
     setState(() {
+      final codeEndpointChanged = switch (_codeRoute) {
+        OxDesktopShareRoute.lan => _lanEndpoint != status.lanEndpoint,
+        OxDesktopShareRoute.tailscale =>
+          _tailscaleEndpoint != status.tailscaleEndpoint,
+        null => false,
+      };
       if (_directory != directory ||
-          _endpoint != status.endpoint ||
+          codeEndpointChanged ||
           devices.any(
             (device) => !_devices.any((prior) => prior.id == device.id),
           )) {
         _clearCode();
       }
+      if (_directory != directory) {
+        _route = status.lanEndpoint == null && status.tailscaleEndpoint != null
+            ? OxDesktopShareRoute.tailscale
+            : OxDesktopShareRoute.lan;
+      }
       _directory = directory;
-      _endpoint = status.endpoint;
+      _lanEndpoint = status.lanEndpoint;
+      _tailscaleEndpoint = status.tailscaleEndpoint;
       _lastEndpoint = status.lastEndpoint;
       _lastTailscaleEndpoint = status.lastTailscaleEndpoint;
-      if (status.endpoint case final endpoint?) {
-        _method = endpoint.scheme == 'https'
-            ? _ShareMethod.tailscale
-            : _ShareMethod.lan;
-      }
       _devices = devices;
       _addresses = addresses;
       final available = addresses.map((item) => item.address).toSet();
       _address =
           [
-            status.endpoint?.host,
+            status.lanEndpoint?.host,
             _address,
             status.lastEndpoint?.host,
           ].where(available.contains).firstOrNull ??
@@ -146,6 +153,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
     _expiry?.cancel();
     _expiry = null;
     _code = null;
+    _codeRoute = null;
   }
 
   void _chooseProject(String? id) {
@@ -154,7 +162,8 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
       _agent = id;
       _directory = null;
       _address = null;
-      _endpoint = null;
+      _lanEndpoint = null;
+      _tailscaleEndpoint = null;
       _lastEndpoint = null;
       _lastTailscaleEndpoint = null;
       _devices = const [];
@@ -167,9 +176,10 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
 
   Future<void> _start() async {
     final directory = await _projectDirectory();
+    final route = _route;
     final Uri endpoint;
-    switch (_method) {
-      case _ShareMethod.lan:
+    switch (route) {
+      case OxDesktopShareRoute.lan:
         final address = _address;
         if (address == null) return;
         final text = _customPort ? _port.text.trim() : '';
@@ -182,16 +192,17 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
           address,
           port: port,
         );
-      case _ShareMethod.tailscale:
+      case OxDesktopShareRoute.tailscale:
         endpoint = await widget.host.startTailscaleSharing(directory);
     }
     if (!mounted) return;
     setState(() {
       _directory = directory;
-      _endpoint = endpoint;
-      if (_method == _ShareMethod.tailscale) {
+      if (route == OxDesktopShareRoute.tailscale) {
+        _tailscaleEndpoint = endpoint;
         _lastTailscaleEndpoint = endpoint;
       } else {
+        _lanEndpoint = endpoint;
         _lastEndpoint = endpoint;
       }
       _customPort = false;
@@ -203,11 +214,16 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
     // 使用实际开启的目录停止，避免 Agent 改绑后操作另一个 Host。
     final directory = _directory;
     if (directory == null) return;
-    await widget.host.stopSharing(directory);
+    final route = _route;
+    await widget.host.stopSharing(directory, route: route);
     if (!mounted) return;
     setState(() {
-      _endpoint = null;
-      _clearCode();
+      if (route == OxDesktopShareRoute.lan) {
+        _lanEndpoint = null;
+      } else {
+        _tailscaleEndpoint = null;
+      }
+      if (_codeRoute == route) _clearCode();
     });
     await _read();
   }
@@ -215,11 +231,13 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
   Future<void> _issue() async {
     final directory = _directory;
     if (directory == null) return;
-    final pairing = await widget.host.issuePairingCode(directory);
+    final route = _route;
+    final pairing = await widget.host.issuePairingCode(directory, route: route);
     if (!mounted) return;
     setState(() {
       _clearCode();
       _code = pairing.code;
+      _codeRoute = route;
       _expiry = Timer(pairing.lifetime, () {
         if (mounted) setState(_clearCode);
       });
@@ -252,18 +270,21 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
   Widget build(BuildContext context) {
     final theme = OxThemeScope.of(context);
     final projects = _projects.toList(growable: false);
-    final endpoint = _endpoint;
     final directory = _directory;
     final address = _addresses
         .where((item) => item.address == _address)
         .firstOrNull;
     final last = _lastEndpoint;
-    final tailscale = _method == _ShareMethod.tailscale;
+    final tailscale = _route == OxDesktopShareRoute.tailscale;
+    final endpoint = tailscale ? _tailscaleEndpoint : _lanEndpoint;
+    final code = _codeRoute == _route ? _code : null;
+    final sharing = _lanEndpoint != null || _tailscaleEndpoint != null;
+    final showDevices = directory != null && (sharing || _devices.isNotEmpty);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (projects.isEmpty && endpoint == null)
+        if (projects.isEmpty && !sharing)
           Text(
             '在 Agent 的 Harness 设置里选择「本机 Linux」。',
             style: theme.typography.body,
@@ -287,31 +308,40 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
           if (directory != null)
             SelectableText(directory, style: theme.typography.mono),
           SizedBox(height: theme.spacing.md),
-          if (endpoint == null) ...[
-            ExcludeFocus(
-              excluding: _busy,
-              child: IgnorePointer(
-                ignoring: _busy,
-                child: OxSegmentedControl<_ShareMethod>(
-                  items: const [
-                    OxSegmentItem(value: _ShareMethod.lan, label: '局域网'),
-                    OxSegmentItem(
-                      value: _ShareMethod.tailscale,
-                      label: 'Tailscale HTTPS',
-                    ),
-                  ],
-                  selectedValue: _method,
-                  onChanged: (method) {
-                    if (_busy) return;
-                    setState(() {
-                      _method = method;
-                      _error = null;
-                    });
-                  },
-                ),
+          ExcludeFocus(
+            excluding: _busy,
+            child: IgnorePointer(
+              ignoring: _busy,
+              child: OxSegmentedControl<OxDesktopShareRoute>(
+                items: [
+                  OxSegmentItem(
+                    value: OxDesktopShareRoute.lan,
+                    label: '局域网',
+                    icon: _lanEndpoint == null
+                        ? null
+                        : Icons.check_circle_outline,
+                  ),
+                  OxSegmentItem(
+                    value: OxDesktopShareRoute.tailscale,
+                    label: 'Tailscale HTTPS',
+                    icon: _tailscaleEndpoint == null
+                        ? null
+                        : Icons.check_circle_outline,
+                  ),
+                ],
+                selectedValue: _route,
+                onChanged: (route) {
+                  if (_busy) return;
+                  setState(() {
+                    _route = route;
+                    _error = null;
+                  });
+                },
               ),
             ),
-            SizedBox(height: theme.spacing.sm),
+          ),
+          SizedBox(height: theme.spacing.sm),
+          if (endpoint == null) ...[
             if (tailscale) ...[
               if (_lastTailscaleEndpoint case final previous?) ...[
                 Text('上次共享地址', style: theme.typography.label),
@@ -370,14 +400,15 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
                         ? null
                         : () => setState(() => _customPort = true),
                   ),
-                OxButton(
-                  label: '刷新',
-                  busy: _pending == _ShareOperation.read,
-                  tone: OxButtonTone.ghost,
-                  onPressed: _busy
-                      ? null
-                      : () => _run(_ShareOperation.read, _read),
-                ),
+                if (!showDevices)
+                  OxButton(
+                    label: '刷新',
+                    busy: _pending == _ShareOperation.read,
+                    tone: OxButtonTone.ghost,
+                    onPressed: _busy
+                        ? null
+                        : () => _run(_ShareOperation.read, _read),
+                  ),
               ],
             ),
           ] else ...[
@@ -388,7 +419,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
               '在手机的 Harness 设置里选择「远端主机」，填入此地址与配对码。',
               style: theme.typography.bodyMuted,
             ),
-            if (_code case final code?) ...[
+            if (code != null) ...[
               SizedBox(height: theme.spacing.md),
               SelectableText(
                 code,
@@ -405,13 +436,13 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
               runSpacing: theme.spacing.sm,
               children: [
                 OxButton(
-                  label: _code == null ? '生成配对码' : '重新生成',
+                  label: code == null ? '生成配对码' : '重新生成',
                   busy: _pending == _ShareOperation.pair,
                   onPressed: _busy
                       ? null
                       : () => _run(_ShareOperation.pair, _issue),
                 ),
-                if (_code case final code?)
+                if (code != null)
                   OxButton(
                     label: '复制配对邀请',
                     tone: OxButtonTone.ghost,
@@ -455,8 +486,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
               ),
             ),
           ],
-          if (directory != null &&
-              (endpoint != null || _devices.isNotEmpty)) ...[
+          if (showDevices) ...[
             SizedBox(height: theme.spacing.lg),
             OxListTile(
               title: '已配对设备',

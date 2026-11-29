@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 import 'memory_labels.dart';
+import 'memory_revision_targets.dart';
 
 typedef OxMemoryMessageSource = ({
   String sessionId,
@@ -15,6 +17,59 @@ typedef OxMemoryMessageSource = ({
 
 enum _MemoryDeletion { selected, withRelated }
 
+Future<void> showMessageMemoryRevision(
+  BuildContext context, {
+  required OxAppProviders providers,
+  required String agentId,
+  required OxMemoryMessageSource source,
+  required String? Function() validate,
+}) async {
+  final List<OxMemoryRecord> targets;
+  try {
+    targets = OxMemoryRecord.newestFirst(
+      providers.memoryStore
+          .readCurrentRecords(agentId)
+          .where((record) => record.isLongTerm && !record.sourceDeleted),
+    );
+  } on OxMemoryStorageException catch (error) {
+    OxToast.show(context, error.message);
+    return;
+  }
+  if (targets.isEmpty) {
+    OxToast.show(context, '此 Agent 还没有可校订的长期记忆。');
+    return;
+  }
+  var query = '';
+  final target = await OxSheet.show<OxMemoryRecord>(
+    context,
+    title: '选择要校订的记忆',
+    bodyHandlesScroll: true,
+    child: StatefulBuilder(
+      builder: (sheet, redraw) => MemoryRevisionTargets(
+        targets: targets,
+        query: query,
+        onQuery: (value) => redraw(() => query = value),
+        onSelect: (record) => Navigator.of(sheet).pop(record),
+      ),
+    ),
+  );
+  if (!context.mounted || target == null) return;
+  final issue = validate();
+  if (issue != null) {
+    OxToast.show(context, issue);
+    return;
+  }
+  await showMemoryEditor(
+    context,
+    providers: providers,
+    agentId: agentId,
+    existing: target,
+    source: source,
+    validate: validate,
+    reviseFromMessage: true,
+  );
+}
+
 /// 从记忆库或一条聊天消息打开编辑器。确认保存后更新原文与索引。
 Future<bool> showMemoryEditor(
   BuildContext context, {
@@ -23,9 +78,11 @@ Future<bool> showMemoryEditor(
   OxMemoryRecord? existing,
   OxMemoryMessageSource? source,
   String? Function()? validate,
+  bool reviseFromMessage = false,
 }) async {
+  assert(!reviseFromMessage || existing != null && source != null);
   String? newId;
-  if (source != null && providers != null) {
+  if (source != null && providers != null && !reviseFromMessage) {
     final key =
         'msg:${Uri.encodeComponent(source.sessionId)}:${Uri.encodeComponent(source.messageId)}';
     final records = providers.memoryStore.recordsOf(agentId);
@@ -46,7 +103,13 @@ Future<bool> showMemoryEditor(
   }
   return await OxSheet.show<bool>(
         context,
-        title: existing != null ? '编辑记忆' : (source == null ? '新增记忆' : '存为记忆'),
+        title: reviseFromMessage
+            ? '用消息校订记忆'
+            : existing != null
+            ? '编辑记忆'
+            : source == null
+            ? '新增记忆'
+            : '存为记忆',
         bodyHandlesScroll: true,
         child: _MemoryEditor(
           providers: providers,
@@ -55,6 +118,7 @@ Future<bool> showMemoryEditor(
           existing: existing,
           newId: newId,
           source: source,
+          reviseFromMessage: reviseFromMessage,
           validate: () =>
               context.mounted ? validate?.call() : '记忆库已切换，请重新打开记忆。',
         ),
@@ -70,6 +134,7 @@ class _MemoryEditor extends StatefulWidget {
     required this.existing,
     required this.newId,
     required this.source,
+    required this.reviseFromMessage,
     required this.validate,
   });
 
@@ -79,6 +144,7 @@ class _MemoryEditor extends StatefulWidget {
   final OxMemoryRecord? existing;
   final String? newId;
   final OxMemoryMessageSource? source;
+  final bool reviseFromMessage;
   final String? Function() validate;
 
   @override
@@ -90,7 +156,9 @@ class _MemoryEditorState extends State<_MemoryEditor> {
   late OxMemoryLayer _layer = _opened?.layer ?? OxMemoryLayer.l2;
   late OxMemorySection _section = _opened?.effectiveSection ?? OxMemorySection.general;
   late final _body = TextEditingController(
-    text: _opened?.content ?? widget.source?.content ?? '',
+    text: widget.reviseFromMessage
+        ? widget.source!.content
+        : _opened?.content ?? widget.source?.content ?? '',
   );
   late final _source = TextEditingController(
     text: _opened?.sourceSession ?? '手动录入',
@@ -119,7 +187,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
       action();
     } on OxMemoryEditConflict catch (error) {
       setState(() {
-        if (widget.source == null) {
+        if (widget.source == null || widget.reviseFromMessage) {
           _conflict = error;
           _error = null;
         } else {
@@ -146,9 +214,11 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         _opened = latest;
         _layer = latest.layer;
         _section = latest.effectiveSection;
-        _body.text = latest.content;
-        _source.text = latest.sourceSession;
-        _missingContent = false;
+        if (!widget.reviseFromMessage) {
+          _body.text = latest.content;
+          _source.text = latest.sourceSession;
+          _missingContent = false;
+        }
         _error = null;
         _conflict = null;
       });
@@ -174,6 +244,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
 
   void _save({bool copy = false}) {
     final opened = _opened;
+    final revising = widget.reviseFromMessage;
     final text = _body.text;
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
@@ -183,14 +254,25 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     final content = text == opened?.content ? text : trimmed;
     _guard(() {
       final (:session, :turn) = _draftSource(copy: copy);
+      final sameSource =
+          opened?.sourceSession == session && opened?.sourceTurnId == turn;
+      final sourceMessageDigest = revising
+          ? OxMemoryRecord.digestSourceMessage(widget.source!.content)
+          : sameSource
+          ? opened!.sourceMessageDigest
+          : '';
+      final dreaming = sameSource && !revising
+          ? opened!.dreaming
+          : null;
       final unchanged =
           !copy &&
           opened != null &&
           opened.layer == _layer &&
           opened.effectiveSection == _section &&
           opened.content == content &&
-          opened.sourceSession == session &&
-          opened.sourceTurnId == turn;
+          sameSource &&
+          opened.sourceMessageDigest == sourceMessageDigest &&
+          opened.dreaming == dreaming;
       final now = DateTime.now();
       final existingId = copy ? null : opened?.id ?? widget.newId;
       final result = widget.providers?.memoryStore.saveNote(
@@ -201,10 +283,8 @@ class _MemoryEditorState extends State<_MemoryEditor> {
           content: content,
           sourceSession: session,
           sourceTurnId: turn,
-          dreaming:
-              opened?.sourceSession == session && opened?.sourceTurnId == turn
-              ? opened?.dreaming
-              : null,
+          sourceMessageDigest: sourceMessageDigest,
+          dreaming: dreaming,
           recallPaused: opened?.recallPaused ?? false,
           section: _layer.index < OxMemoryLayer.l2.index
               ? null
@@ -217,7 +297,20 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         createOnly: copy || opened == null,
       );
       if (result case (saved: final saved, movedToLongTerm: final moved)) {
-        if (_layer == OxMemoryLayer.l3 && saved.layer == OxMemoryLayer.l2) {
+        if (revising) {
+          final version = saved.version;
+          final budget =
+              _layer == OxMemoryLayer.l3 && saved.layer == OxMemoryLayer.l2
+              ? ' 此条超出常驻预算，已移至 L2。'
+              : moved.isNotEmpty
+              ? ' ${moved.length} 条常驻记忆已移至 L2。'
+              : '';
+          OxToast.show(
+            context,
+            '${unchanged ? '已核对' : '已保存'}第 $version 版。$budget',
+          );
+        } else if (_layer == OxMemoryLayer.l3 &&
+            saved.layer == OxMemoryLayer.l2) {
           OxToast.show(context, '超出常驻预算，已保存为 L2。');
         } else if (moved.isNotEmpty) {
           OxToast.show(context, '已保存，${moved.length} 条记忆退回 L2。');
@@ -388,11 +481,18 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final latest = conflict.current;
+    final revising = widget.reviseFromMessage;
+    final canLoadLatest =
+        latest != null && (!revising || !latest.sourceDeleted);
     return [
       Semantics(
         liveRegion: true,
         child: Text(
-          latest == null
+          revising
+              ? (canLoadLatest
+                    ? '这条记忆已在别处更新。请核对最新版本，草稿会保留。'
+                    : '所选记忆已删除、移动或无法校订。草稿仍可复制。')
+              : latest == null
               ? '这条记忆已从 ${_opened!.layer.key} 移除。上方草稿仍可另存。'
               : '这条记忆已在别处更新。加载最新会替换上方草稿。',
           style: t.typography.label,
@@ -438,18 +538,19 @@ class _MemoryEditorState extends State<_MemoryEditor> {
             tone: OxButtonTone.ghost,
             onPressed: () => _finish(false),
           ),
-          if (latest != null)
+          if (canLoadLatest)
             OxButton(
-              label: '加载最新',
+              label: revising ? '核对最新版本' : '加载最新',
               size: OxButtonSize.compact,
               onPressed: () => _loadLatest(latest),
             ),
-          OxButton(
-            label: '另存副本',
-            size: OxButtonSize.compact,
-            tone: OxButtonTone.primary,
-            onPressed: () => _save(copy: true),
-          ),
+          if (!revising)
+            OxButton(
+              label: '另存副本',
+              size: OxButtonSize.compact,
+              tone: OxButtonTone.primary,
+              onPressed: () => _save(copy: true),
+            ),
         ],
       ),
     ];
@@ -461,37 +562,51 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     final sp = t.spacing;
     final opened = _opened;
     final source = widget.source;
+    final revising = widget.reviseFromMessage;
     final showL0 = opened?.layer == OxMemoryLayer.l0;
     final fields = <Widget>[
-      Text('记忆层级', style: t.typography.label),
-      SizedBox(height: sp.xs),
-      OxSegmentedControl<OxMemoryLayer>(
-        items: [
-          if (showL0)
-            const OxSegmentItem(value: OxMemoryLayer.l0, label: 'L0'),
-          if (opened != null && (showL0 || opened.layer == OxMemoryLayer.l1))
-            const OxSegmentItem(value: OxMemoryLayer.l1, label: 'L1'),
-          const OxSegmentItem(value: OxMemoryLayer.l2, label: 'L2'),
-          const OxSegmentItem(value: OxMemoryLayer.l3, label: 'L3'),
-        ],
-        selectedValue: _layer,
-        onChanged: (next) => setState(() {
-          _layer = next;
-          _error = null;
-        }),
-      ),
-      if (_layer == OxMemoryLayer.l3 && opened?.sourceDeleted != true) ...[
-        SizedBox(height: sp.sm),
-        Text('常驻核心 · 随此 Agent 的 API 对话发送', style: t.typography.bodyMuted),
-      ],
-      if (_layer.index >= OxMemoryLayer.l2.index)
-        OxListTile(
-          title: '分类',
-          trailing: Text(_section.label, style: t.typography.bodyMuted),
-          showDivider: false,
-          showChevron: true,
-          onTap: _chooseSection,
+      if (revising) ...[
+        Text(
+          '已保存正文 · ${opened!.layer.key} · 第 ${opened.version} 版',
+          style: t.typography.label,
         ),
+        SizedBox(height: sp.xs),
+        SelectableText(opened.content, style: t.typography.body),
+        if (_layer == OxMemoryLayer.l3) ...[
+          SizedBox(height: sp.sm),
+          Text('超出常驻预算时，部分记忆会移至 L2。', style: t.typography.bodyMuted),
+        ],
+      ] else ...[
+        Text('记忆层级', style: t.typography.label),
+        SizedBox(height: sp.xs),
+        OxSegmentedControl<OxMemoryLayer>(
+          items: [
+            if (showL0)
+              const OxSegmentItem(value: OxMemoryLayer.l0, label: 'L0'),
+            if (opened != null && (showL0 || opened.layer == OxMemoryLayer.l1))
+              const OxSegmentItem(value: OxMemoryLayer.l1, label: 'L1'),
+            const OxSegmentItem(value: OxMemoryLayer.l2, label: 'L2'),
+            const OxSegmentItem(value: OxMemoryLayer.l3, label: 'L3'),
+          ],
+          selectedValue: _layer,
+          onChanged: (next) => setState(() {
+            _layer = next;
+            _error = null;
+          }),
+        ),
+        if (_layer == OxMemoryLayer.l3 && opened?.sourceDeleted != true) ...[
+          SizedBox(height: sp.sm),
+          Text('常驻核心 · 随此 Agent 的 API 对话发送', style: t.typography.bodyMuted),
+        ],
+        if (_layer.index >= OxMemoryLayer.l2.index)
+          OxListTile(
+            title: '分类',
+            trailing: Text(_section.label, style: t.typography.bodyMuted),
+            showDivider: false,
+            showChevron: true,
+            onTap: _chooseSection,
+          ),
+      ],
       SizedBox(height: sp.md),
       OxTextField(
         label: '记忆内容',
@@ -526,6 +641,26 @@ class _MemoryEditorState extends State<_MemoryEditor> {
                 ),
             ],
           ],
+        )
+      else if (revising)
+        OxListTile(
+          title: '查看消息原文',
+          subtitle: source.title,
+          showDivider: false,
+          showChevron: true,
+          onTap: () => _guard(() {
+            FocusScope.of(context).unfocus();
+            OxSheet.show<void>(
+              context,
+              title: '校订来源消息',
+              bodyHandlesScroll: true,
+              child: OxExcerptReader(
+                text: source.content,
+                searchLabel: '查找来源原文',
+                style: t.typography.body,
+              ),
+            );
+          }),
         )
       else
         Text('来源会话 · ${source.title}', style: t.typography.bodyMuted),
@@ -569,7 +704,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
                 ),
               Expanded(child: _ownerHint()),
               OxButton(
-                label: '保存',
+                label: revising ? '确认校订为新版本' : '保存',
                 tone: OxButtonTone.primary,
                 size: OxButtonSize.compact,
                 onPressed: _save,

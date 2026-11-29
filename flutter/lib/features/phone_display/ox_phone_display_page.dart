@@ -13,6 +13,7 @@ import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 part 'ox_phone_display_app_picker.dart';
@@ -20,9 +21,38 @@ part 'ox_phone_display_preview.dart';
 part 'ox_phone_display_text_input.dart';
 
 class OxPhoneDisplayPage extends StatefulWidget {
-  const OxPhoneDisplayPage({super.key, required this.providers});
+  const OxPhoneDisplayPage({
+    super.key,
+    required this.providers,
+    this.chat,
+    this.onOpenConversation,
+  });
 
   final OxAppProviders providers;
+  final OxChatRuntimeController? chat;
+  final ValueChanged<OxPhoneDisplayConversation>? onOpenConversation;
+
+  static String? handoffRestriction(
+    OxAppProviders providers,
+    OxChatSessionMeta? conversation,
+  ) {
+    if (conversation == null) return '请先打开要授权的对话。';
+    final agent = providers.activeAgentById(conversation.agentId);
+    if (agent == null) return '请选择一个可用的 Agent。';
+    if (conversation.usesDesktopSettings || providers.agentUsesHarness(agent)) {
+      return '请选择使用本机工具的对话。';
+    }
+    if (!agent.allowsAppToolCalls ||
+        !providers.builtinToolsEnabled ||
+        !providers.toolsForAgent(agent).any(
+          (tool) =>
+              tool.name == OxPhoneDisplayTools.spec.name &&
+              tool.source == OxPhoneDisplayTools.spec.source,
+        )) {
+      return '当前 Agent 的手机副屏工具不可用。';
+    }
+    return null;
+  }
 
   @override
   State<OxPhoneDisplayPage> createState() => _OxPhoneDisplayPageState();
@@ -356,42 +386,39 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     }
   }
 
-  OxAgentSummary? get _currentAgent =>
-      widget.providers.activeAgentById(widget.providers.currentAgentId);
-
-  String? _handoffRestriction(OxAgentSummary? agent) {
-    if (agent == null) return '请选择一个可用的 Agent。';
-    if (widget.providers.agentUsesHarness(agent)) {
-      return '请选择使用本机工具的 Agent。';
-    }
-    if (!agent.allowsAppToolCalls ||
-        !widget.providers.builtinToolsEnabled ||
-        !widget.providers
-            .toolsForAgent(agent)
-            .any((tool) => tool.name == OxPhoneDisplayTools.spec.name)) {
-      return '当前 Agent 的手机副屏工具不可用。';
-    }
-    return null;
+  OxChatSessionMeta? get _currentConversation {
+    final chat = widget.chat;
+    final current = chat?.activeSession;
+    return current?.id == chat?.activeSessionId ? current : null;
   }
 
   Future<void> _handoff(OxPhoneDisplaySession session) async {
-    final agent = _currentAgent;
-    if (agent == null ||
-        _handoffRestriction(agent) != null ||
+    final current = _currentConversation;
+    if (current == null ||
+        OxPhoneDisplayPage.handoffRestriction(widget.providers, current) !=
+            null ||
         _confirmingHandoff ||
         _action != null) {
       return;
     }
+    final conversation = (agentId: current.agentId, sessionId: current.id);
+    final agent = widget.providers.activeAgentById(conversation.agentId)!;
     _confirmingHandoff = true;
     try {
-      final allowSwitch = await _confirmHandoff(agent, session);
+      final allowSwitch = await _confirmHandoff(
+        current.title,
+        agent.name,
+        session,
+      );
       if (!mounted || allowSwitch == null) return;
-      final current = _currentAgent;
-      if (current?.id != agent.id ||
-          _handoffRestriction(current) != null ||
+      final selected = _currentConversation;
+      if (selected?.id != conversation.sessionId ||
+          selected?.agentId != conversation.agentId ||
+          OxPhoneDisplayPage.handoffRestriction(widget.providers, selected) !=
+              null ||
           _status?.session?.id != session.id ||
           _status?.session?.controlEpoch != session.controlEpoch) {
-        OxToast.show(context, 'Agent 或副屏会话已变化。请重新授权。');
+        OxToast.show(context, '对话或副屏已变化。请重新授权。');
         return;
       }
       await _runAction(
@@ -400,7 +427,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
           session.id,
           OxPhoneDisplayOwner.agent,
           controlEpoch: session.controlEpoch,
-          agentId: agent.id,
+          conversation: conversation,
           allowAppSwitch: allowSwitch,
         ),
       );
@@ -410,17 +437,19 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   }
 
   Future<bool?> _confirmHandoff(
-    OxAgentSummary agent,
+    String conversationTitle,
+    String agentName,
     OxPhoneDisplaySession session,
   ) async {
     const title = '授权副屏操作';
-    final message = '允许「${agent.name}」操作手机副屏。查看画面时，截图会发送给当前模型。';
+    final message =
+        '允许「$conversationTitle」中的 $agentName 查看和操作手机副屏。查看时，画面会发送给该对话使用的模型。';
     if (_status?.switchAppAvailable != true || session.openedApps.length < 2) {
       final confirmed = await OxDialog.confirm(
         context,
         title: title,
         message: message,
-        confirmLabel: '交给 Agent',
+        confirmLabel: '授权',
       );
       return confirmed ? false : null;
     }
@@ -449,7 +478,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
               ),
               SizedBox(height: tokens.spacing.md),
               OxButton(
-                label: '交给 Agent',
+                label: '授权',
                 onPressed: () => Navigator.of(sheet).pop(allowSwitch),
               ),
             ],
@@ -773,14 +802,36 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   Widget _sessionControls(BuildContext context, OxPhoneDisplaySession session) {
     final tokens = OxThemeScope.of(context);
     final agentOwns = session.owner == OxPhoneDisplayOwner.agent;
-    final controller = widget.providers
-        .activeAgentById(session.agentId ?? '')
-        ?.name;
-    final restriction = agentOwns ? null : _handoffRestriction(_currentAgent);
+    final authorized = !agentOwns || session.chatSessionId == null
+        ? null
+        : widget.chat?.sessions
+              .where(
+                (chat) =>
+                    chat.id == session.chatSessionId &&
+                    chat.agentId == session.agentId,
+              )
+              .firstOrNull;
+    final returnTarget = authorized == null
+        ? null
+        : (agentId: authorized.agentId, sessionId: authorized.id);
+    final restriction = agentOwns
+        ? switch ((session.chatSessionId, authorized)) {
+            (null, _) => '请接管后回到目标对话，重新授权手机副屏。',
+            (_, null) when widget.chat != null =>
+              '授权对话已不可用。请接管后重新授权。',
+            _ => null,
+          }
+        : OxPhoneDisplayPage.handoffRestriction(
+            widget.providers,
+            _currentConversation,
+          );
     final activeAction = _action;
-    final ownership = agentOwns
-        ? (controller == null ? '由 Agent 控制' : '由「$controller」控制')
-        : '由你控制';
+    final ownership = switch ((agentOwns, session.chatSessionId, authorized)) {
+      (false, _, _) => '由你控制',
+      (true, null, _) => '待重新授权',
+      (true, _, final chat?) => '已授权「${chat.title}」',
+      _ => '由 Agent 控制',
+    };
 
     return OxCard(
       child: Column(
@@ -830,7 +881,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                 )
               else if (session.hasForegroundApp)
                 OxButton(
-                  label: '交给 Agent',
+                  label: '授权当前对话',
                   size: OxButtonSize.compact,
                   busy: activeAction == _DisplayAction.handoff,
                   onPressed: _canTouch(session) && restriction == null
@@ -843,6 +894,15 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                   size: OxButtonSize.compact,
                   onPressed: _canTouch(session)
                       ? () => unawaited(_pickApp(session))
+                      : null,
+                ),
+              if (returnTarget != null && widget.onOpenConversation != null)
+                OxButton(
+                  label: '回到授权对话',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: activeAction == null
+                      ? () => widget.onOpenConversation?.call(returnTarget)
                       : null,
                 ),
               if (!agentOwns && session.hasForegroundApp) ...[
@@ -936,7 +996,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         ),
       OxPhoneDisplayConnection.ready => OxEmptyState(
         title: '在副屏打开应用',
-        actionHint: '选择本机应用，在这里操作或交给 Agent。',
+        actionHint: '选择本机应用，在这里操作或授权给当前对话。',
         actionLabel: '选择应用',
         icon: Icons.stay_current_portrait_rounded,
         onAction: () => unawaited(_pickApp()),

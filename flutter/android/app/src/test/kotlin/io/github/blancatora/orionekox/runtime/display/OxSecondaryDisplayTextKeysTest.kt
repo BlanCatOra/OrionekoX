@@ -10,7 +10,8 @@ import org.junit.Test
 class OxSecondaryDisplayTextKeysTest {
     @Test
     fun takeOverDuringAppSwitchInvalidatesBothInputEpochs() {
-        val handoff = OxSecondaryDisplayControl(null, 6).changeOwner("reader", false, true)
+        val actor = OxSecondaryDisplayActor("reader", "authorized-chat")
+        val handoff = OxSecondaryDisplayControl(null, 6).changeOwner(actor, false, true)
         val switched = handoff.afterDisplayChange()
         val takeover = handoff.changeOwner(null, true, false)
         assertEquals(handoff.ownerEpoch, switched.ownerEpoch)
@@ -20,7 +21,20 @@ class OxSecondaryDisplayTextKeysTest {
         takeover.requireMatch(null, takeover.epoch)
         for (epoch in listOf(handoff.epoch, switched.epoch)) {
             val failure = assertThrows(OxSecondaryDisplayFailure::class.java) {
-                takeover.requireMatch("reader", epoch)
+                takeover.requireMatch(actor.agentId, epoch, actor.chatSessionId)
+            }
+            assertEquals(OxSecondaryDisplayError.OWNER_CHANGED, failure.errorCode)
+        }
+    }
+
+    @Test
+    fun controlRequiresTheAuthorizedConversationAtTheCurrentEpoch() {
+        val actor = OxSecondaryDisplayActor("reader", "authorized-chat")
+        val handoff = OxSecondaryDisplayControl(null, 6).changeOwner(actor, false, true)
+        handoff.requireMatch(actor.agentId, handoff.epoch, actor.chatSessionId)
+        for (conversation in listOf(null, "other-chat")) {
+            val failure = assertThrows(OxSecondaryDisplayFailure::class.java) {
+                handoff.requireMatch(actor.agentId, handoff.epoch, conversation)
             }
             assertEquals(OxSecondaryDisplayError.OWNER_CHANGED, failure.errorCode)
         }

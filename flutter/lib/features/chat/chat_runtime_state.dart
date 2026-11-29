@@ -2095,6 +2095,21 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     return (record) {
       if (_disposed || record.agentId != agentId) return null;
+      if (record.sourceMessageDigest.isNotEmpty) {
+        final source = locateMessageForReading(
+          agentId: agentId,
+          sessionId: record.sourceSession,
+          messageId: record.sourceTurnId,
+        );
+        if (source == null || source.message.deliveryState != 'sent') {
+          return null;
+        }
+        return (
+          session: source.session.id,
+          turn: source.message.id,
+          text: source.message.text,
+        );
+      }
       final row = message(record.sourceSession, record.sourceTurnId);
       final (session, turn) = row?._activitySource ?? (record.sourceSession, record.sourceTurnId);
       final original = message(session, turn);
@@ -2320,6 +2335,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         content: version.content,
         sourceSession: version.sourceSession,
         sourceTurnId: version.sourceTurnId,
+        sourceMessageDigest: version.sourceMessageDigest,
         dreaming: version.dreaming,
         clearDreaming: version.dreaming == null,
       );
@@ -2391,6 +2407,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           current.content != original.content ||
           current.sourceSession != original.sourceSession ||
           current.sourceTurnId != original.sourceTurnId ||
+          current.sourceMessageDigest != original.sourceMessageDigest ||
           current.dreaming != original.dreaming ||
           !OxCoreMemory.hasSource(current, sourceAvailable)) {
         final label = original.layer == OxMemoryLayer.l3 ? '常驻记忆' : '相关记忆';
@@ -2400,7 +2417,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   bool memorySourceAvailable(OxMemoryRecord record) {
-    if (record.dreaming == null) return _linkedMemorySourceAvailable(record);
+    if (!record.requiresSourceReview) {
+      return _linkedMemorySourceAvailable(record);
+    }
     try {
       final sourceAvailable = memorySourceCheck(
         record.agentId,
@@ -2421,9 +2440,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       records,
       chatSource: dreamingChatSource(owner),
     );
-    return (record) => record.agentId == owner && (record.dreaming != null
-        ? provenance(record)
-        : _linkedMemorySourceAvailable(record));
+    return (record) =>
+        record.agentId == owner &&
+        (record.requiresSourceReview
+            ? provenance(record)
+            : _linkedMemorySourceAvailable(record));
   }
 
   bool _linkedMemorySourceAvailable(OxMemoryRecord record) {

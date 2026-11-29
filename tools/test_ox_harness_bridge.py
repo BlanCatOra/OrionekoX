@@ -1527,7 +1527,14 @@ print(json.dumps({"type": "result", "session_id": sid,
     def test_managed_restart_clears_a_code_left_by_an_interrupted_share(self):
         self.start_host()
         self.close_host(self.proc)
-        old = bridge.DevicePairing(self.state, self.token).issue(sharing=True)
+        pairing = bridge.DevicePairing(self.state, self.token)
+        old = pairing.issue()
+        with pairing.connection(write=True) as db:
+            # 模拟旧版 Host 保存的配对记录。
+            db.execute("DROP TABLE sharing_challenge")
+            db.execute("""CREATE TABLE sharing_challenge (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1), nonce BLOB NOT NULL)""")
+            db.execute("INSERT INTO sharing_challenge SELECT singleton, nonce FROM challenge")
         self.start_host()
         status, result = self.request("POST", "/v1/pairing/redeem", {"code": old, "name": "测试平板"})
         self.assertEqual((status, result["code"]), (403, "pairing_unavailable"))
@@ -1618,7 +1625,7 @@ else:
 
     def tailscale_share(self, port=0):
         receipt = self.command("share_start_tailscale", port=port)
-        endpoint = receipt["endpoint"]
+        endpoint = receipt.get("tailscaleEndpoint", receipt["endpoint"])
         self.assertEqual(receipt["lastTailscaleEndpoint"], endpoint)
         self.assertRegex(endpoint, rf"^https://{re.escape(self.dns)}(?::[0-9]+)?/ox-[0-9a-f]{{16}}$")
         self.tailscale_url = urllib.parse.urlsplit(endpoint)
@@ -1627,9 +1634,10 @@ else:
         self.assertNotEqual(target.port, self.port)
         return receipt
 
-    def tailscale_request(self, method, path, body=None, *, login="phone@example.net", headers=None, token=None):
+    @contextmanager
+    def tailscale_response(self, method, path, body=None, *, login="phone@example.net", headers=None, token=None):
         target = urllib.parse.urlsplit(self.serve_record()["target"])
-        with closing(http.client.HTTPConnection(target.hostname, target.port, timeout=2)) as conn:
+        with closing(http.client.HTTPConnection(target.hostname, target.port, timeout=5)) as conn:
             fields = {"Host": self.tailscale_url.netloc, "Content-Type": "application/json",
                       "Connection": "close", **(headers or {})}
             if login is not None:
@@ -1638,7 +1646,11 @@ else:
                 fields["Authorization"] = "Bearer " + token
             conn.request(method, path, None if body is None else json.dumps(body), fields)
             with conn.getresponse() as response:
-                return response.status, json.loads(response.read())
+                yield response
+
+    def tailscale_request(self, method, path, body=None, **kwargs):
+        with self.tailscale_response(method, path, body, **kwargs) as response:
+            return response.status, json.loads(response.read())
 
     def await_serve_cleanup(self):
         target = urllib.parse.urlsplit(self.serve_record()["target"])
@@ -1667,20 +1679,21 @@ else:
         self.assertEqual(self.request("POST", route + "/turns", {"text": "Reference card"}, token=self.token)[0], 200)
         anchor = self.request("GET", route, token=self.token)[1]["session"].get("continuity_public_key")
         lan = self.share()
-        self.assertEqual(self.command("share_start_tailscale", port=0, ok=False)["code"], "share_already_active")
-        self.command("share_stop")
         status = self.tailscale_share()
-        endpoint = status["endpoint"]
+        endpoint = status["tailscaleEndpoint"]
+        self.assertEqual(status["endpoint"], lan)
         self.assertEqual(status["lastEndpoint"], lan)
         self.assertEqual(self.tailscale_url.port, 10000)
         self.assertEqual(self.command("share_start_tailscale", port=0), status)
-        self.assertEqual(self.command("share_start", address=self.shared, port=0, ok=False)["code"],
-                         "share_already_active")
-        issue = self.command("pair_issue")
+        self.assertEqual(self.command("share_start", address=self.shared, port=0), status)
+        self.assertEqual(self.command("share_start_tailscale", port=10443, ok=False)["code"], "share_already_active")
+        issue = self.command("pair_issue_tailscale")
         self.assertRegex(issue["code"], "^[0-9]{6}$")
         self.assertEqual(issue["expiresInSeconds"], 300)
         body = {"code": issue["code"], "name": "Fixture phone"}
         redeem = "/v1/pairing/redeem"
+        for _ in range(5):
+            self.assertEqual(self.request("POST", redeem, body, shared=True)[0], 403)
         for login, headers in ((None, {}), ("", {}), ("other@example.net,phone@example.net", {}),
                                ("phone@example.net", {"Tailscale-Funnel-Request": "?1"})):
             response, result = self.tailscale_request("POST", redeem, body, login=login, headers=headers)
@@ -1711,8 +1724,12 @@ else:
         self.command("device_revoke", deviceId=device)
         self.assertEqual(self.tailscale_request("GET", proof_path, token=restricted)[0], 401)
         self.assertEqual(self.tailscale_request("GET", "/v1/workspaces", token=restricted)[0], 401)
-        self.command("share_stop")
+        pending = self.command("pair_issue_lan")["code"]
+        stopped = self.command("share_stop_tailscale")
         self.await_serve_cleanup()
+        self.assertEqual(stopped["endpoint"], lan)
+        self.assertNotIn("tailscaleEndpoint", stopped)
+        self.assertEqual(self.request("POST", redeem, {"code": pending, "name": "LAN fixture"}, shared=True)[0], 201)
 
         receipt = self.state / "managed-sharing-tailscale-endpoint"
         self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
@@ -1724,6 +1741,93 @@ else:
         restarted = self.start_host(fixture_bin=fixture)
         self.assertEqual((restarted["lastEndpoint"], restarted["lastTailscaleEndpoint"]), (lan, endpoint))
         self.assertEqual(self.tailscale_share()["endpoint"], endpoint)
+
+    @unittest.skipUnless(shutil.which("openssl"), "requires OpenSSL for Host continuity")
+    def test_terminal_turn_and_approval_resume_on_the_other_shared_route(self):
+        fixture = self.tailscale_cli()
+        cli = fixture / "codex"
+        cli.write_text(f"#!{sys.executable}\n" + CODEX_FIXTURE)
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture)
+        lan = self.share()
+        _, lan_token = self.pair()
+        tailscale = self.tailscale_share()["tailscaleEndpoint"]
+        code = self.command("pair_issue_tailscale")["code"]
+        status, device = self.tailscale_request("POST", "/v1/pairing/redeem", {"code": code, "name": "Tailnet fixture"})
+        self.assertEqual(status, 201)
+        tail_token = device["token"]
+        self.assertNotEqual(lan_token, tail_token)
+
+        status, opened = self.request("POST", "/v1/sessions", {
+            "harness": "codex", "model": "fixture-model", "terminal_sync": True,
+        }, token=self.token)
+        self.assertEqual(status, 201)
+        sid = "/v1/sessions/" + opened["session"]["session_id"]
+        self.assertEqual(self.request("POST", sid + "/turns", {"text": "ready"}, token=self.token)[1][-1]["type"], "done")
+        settings = self.request("GET", sid, token=lan_token, shared=True)[1]["session"]
+        receipt = settings["terminal_settings"]["receipt"]
+        self.assertTrue(settings["terminal_settings"]["interactive_permissions"])
+        self.assertEqual(settings["cwd"], str(self.work))
+        nonce = "d" * 64
+        identity = "/v1/host-identity?nonce=" + nonce
+        status, proof = self.request("GET", identity, token=lan_token, shared=True)
+        key = settings["continuity_public_key"]
+        self.assertEqual(status, 200)
+        self.assertTrue(valid_host_signature(key, proof["proof"], f"ox-host-continuity-v1:{nonce}:{lan_token}:{lan}".encode()))
+
+        prompt = {"text": "codex approval", "terminal_receipt": receipt, "interactive_permissions": True}
+        request_id = bridge.uuid.uuid4().hex
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as conn:
+            conn.request("POST", sid + "/turns", json.dumps(prompt), {
+                "Content-Type": "application/json", "Authorization": "Bearer " + lan_token,
+                "X-Ox-Turn-Request-Id": request_id,
+            })
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                turn_id = response.getheader("X-Ox-Turn-Id")
+                before = self.through_gui_event((json.loads(line) for line in response if line.strip()),
+                                                "permission_request")
+                self.assertIn("Codex ", [row.get("text") for row in before])
+                self.assertEqual(self.command("share_stop_lan")["endpoint"], tailscale)
+                self.assertNotIn(b'"type": "done"', response.read())
+        with self.assertRaises(ConnectionRefusedError):
+            socket.create_connection((self.shared, self.share_port), timeout=1).close()
+
+        status, proof = self.tailscale_request("GET", identity, token=tail_token)
+        self.assertEqual(status, 200)
+        self.assertTrue(valid_host_signature(
+            key, proof["proof"], f"ox-host-continuity-v1:{nonce}:{tail_token}:{tailscale}".encode()))
+        self.assertFalse(valid_host_signature(
+            key, proof["proof"], f"ox-host-continuity-v1:{nonce}:{lan_token}:{tailscale}".encode()))
+        status, current = self.tailscale_request("GET", sid, token=tail_token)
+        self.assertEqual(status, 200)
+        current = current["session"]
+        for field in ("cwd", "native_session", "model", "continuity_public_key"):
+            self.assertEqual(current[field], settings[field])
+        self.assertEqual(current["terminal_settings"]["receipt"], receipt)
+
+        approval = before[-1]
+        cursor = approval["event_seq"] - 1
+        with self.tailscale_response("GET", f"{sid}/turn-requests/{request_id}?after={cursor}", token=tail_token) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader("X-Ox-Turn-Id"), turn_id)
+            resumed = (json.loads(line) for line in response if line.strip())
+            self.assertEqual(next(resumed), approval)
+            permission = f"{sid}/permissions/{approval['approval_id']}"
+            choice = {"decision": "allow_once"}
+            self.assertEqual(self.tailscale_request("POST", permission, choice, token=self.token)[0], 401)
+            self.assertEqual(self.tailscale_request("POST", permission, choice, token=tail_token), (200, {"ok": True}))
+            after = list(resumed)
+        self.assertEqual([row["event_seq"] for row in after],
+                         list(range(approval["event_seq"] + 1, approval["event_seq"] + 1 + len(after))))
+        self.assertEqual([row["allowed"] for row in after if row["type"] == "permission_answered"], [True])
+        self.assertEqual((after[-1]["type"], after[-1]["text"]), ("done", "Codex 回复"))
+        with self.tailscale_response("GET", f"{sid}/turns/{turn_id}?after=0", token=tail_token) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader("X-Ox-Turn-Id"), turn_id)
+            self.assertEqual([json.loads(line) for line in response if line.strip()], before + after)
+        saved, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual(saved["turn_count"], 2)
 
     def test_tailscale_preflight_rejects_occupied_ports_and_unavailable_https(self):
         config = {"TCP": {"443": {"HTTP": True}},
@@ -1764,17 +1868,27 @@ else:
         fixture = self.tailscale_cli()
         self.start_host(fixture_bin=fixture)
         endpoint = self.tailscale_share()["endpoint"]
-        code = self.command("pair_issue")["code"]
+        lan = self.share()
+        _, token = self.pair()
+        sid = self.session()
+        self.assertEqual(self.request("POST", sid + "/turns", {"text": "ready"}, token=self.token)[0], 200)
+        self.assertEqual(self.request("POST", sid + "/gui-share", token=self.token)[0], 201)
+        code = self.command("pair_issue_tailscale")["code"]
         self.tailscale_config = {"AllowFunnel": {self.dns + ":443": True}}
         (fixture / "config.json").write_text(json.dumps(self.tailscale_config))
-        self.assertEqual(self.command("pair_issue", ok=False)["code"], "tailscale_share_inactive")
+        self.assertEqual(self.command("pair_issue_tailscale", ok=False)["code"], "tailscale_share_inactive")
         self.await_serve_cleanup()
         self.assertEqual(self.command("share_status"), {
-            "endpoint": None, "lastEndpoint": None, "lastTailscaleEndpoint": endpoint,
+            "endpoint": lan, "lastEndpoint": lan, "lastTailscaleEndpoint": endpoint,
         })
-        status, result = self.request("POST", "/v1/pairing/redeem", {"code": code, "name": "Fixture phone"})
+        status, result = self.request("GET", "/v1/gui-shares", token=token, shared=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["sessions"]), 1)
+        status, result = self.request("POST", "/v1/pairing/redeem", {"code": code, "name": "Fixture phone"}, shared=True)
         self.assertEqual((status, result["code"]), (403, "pairing_unavailable"))
-        self.assertEqual(self.command("pair_issue", ok=False)["code"], "tailscale_share_inactive")
+        with bridge.DevicePairing(self.state, self.token).connection() as db:
+            self.assertIsNone(db.execute("SELECT nonce FROM challenge").fetchone())
+        self.assertEqual(self.command("pair_issue_tailscale", ok=False)["code"], "tailscale_share_inactive")
 
     def test_tailscale_cli_exit_stops_the_listener_and_host_exit_stops_the_cli(self):
         fixture = self.tailscale_cli()

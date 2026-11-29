@@ -259,8 +259,7 @@ abstract final class OxBuiltinTools {
           saved,
           chatSource: readChatEvidence?.call(agentId),
         );
-        return (record) =>
-            record.canRecall && (record.dreaming == null || verify(record));
+        return (record) => record.canRecall && verify(record);
       }
 
       final saved = memoryStore.readCurrentRecords(agentId);
@@ -298,7 +297,7 @@ abstract final class OxBuiltinTools {
         sessionSummaries: projected,
         verifiedVersions: {
           for (final entry in candidates.entries)
-            if (entry.value.dreaming != null && eligible(entry.value))
+            if (entry.value.requiresSourceReview && eligible(entry.value))
               entry.key: entry.value.currentVersion,
         },
       );
@@ -313,8 +312,16 @@ abstract final class OxBuiltinTools {
         hits = hits.where((hit) {
           final key = (hit.id, hit.layer);
           final record = current[key];
-          return record != null &&
-              record.content == candidates[key]?.content && stillEligible(record);
+          final candidate = candidates[key];
+          if (record == null ||
+              candidate == null ||
+              record.content != candidate.content ||
+              !stillEligible(record)) {
+            return false;
+          }
+          return (!record.requiresSourceReview &&
+                  !candidate.requiresSourceReview) ||
+              record.currentVersion == candidate.currentVersion;
         }).toList();
       }
       if (hits.isEmpty) {

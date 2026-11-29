@@ -23,6 +23,7 @@ void main() {
     final root = Directory.systemTemp.createTempSync('ox-prompt-trial-');
     final persistence = OxPersistenceService(filePath: '${root.path}/state');
     final app = OxAppProviders(persistence: persistence);
+    app.updateAppLanguage('en');
     addTearDown(() {
       app.dispose();
       root.deleteSync(recursive: true);
@@ -52,6 +53,8 @@ void main() {
     Completer<Object?>? hookGate;
     bool reject = true;
     messenger.setMockMethodCallHandler(scripts, (call) async {
+      final args = call.arguments as Map;
+      expect(args['languageTag'], 'en');
       if (call.method == 'discoverCompose' ||
           call.method == 'discoverHistory' ||
           call.method == 'discoverInput') {
@@ -59,11 +62,11 @@ void main() {
       }
       if (call.method == 'discoverFinalize') return '["recent"]';
       if (call.method == 'discoverToolCompose') return '["catalog"]';
-      final args = call.arguments as Map;
       final event = jsonDecode(args['arguments'] as String) as _Json;
       expect(event['toolPkgId'], 'trialfixture');
       final payload = event['eventPayload'] as _Json;
       expect(payload['chatId'], 'ox-preview');
+      expect(payload['useEnglish'], isTrue);
       if (call.method == 'runToolCompose') {
         expect(event['hookId'], 'catalog');
         expect(payload['stage'], 'filter_tool_call_tools');

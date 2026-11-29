@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 /// 记忆层级。
 ///
 /// 与原生 `OxMemoryLayers` 一致的四层：
@@ -130,6 +132,7 @@ typedef OxMemoryVersion = ({
   String content,
   String sourceSession,
   String sourceTurnId,
+  String sourceMessageDigest,
   String updatedAt,
   OxDreamingProvenance? dreaming,
 });
@@ -140,9 +143,21 @@ extension OxMemoryVersionJson on OxMemoryVersion {
     'content': content,
     if (sourceSession.isNotEmpty) 'sourceSession': sourceSession,
     if (sourceTurnId.isNotEmpty) 'sourceTurnId': sourceTurnId,
+    if (sourceMessageDigest.isNotEmpty)
+      'sourceMessageDigest': sourceMessageDigest,
     if (updatedAt.isNotEmpty) 'updatedAt': updatedAt,
     if (dreaming != null) 'dreaming': dreaming!.toJson(),
   };
+}
+
+extension OxMemoryVersionComparison on OxMemoryVersion {
+  bool sameBodyAndReviewedSource(OxMemoryVersion other) =>
+      content == other.content &&
+      dreaming == other.dreaming &&
+      sourceMessageDigest == other.sourceMessageDigest &&
+      (sourceMessageDigest.isEmpty ||
+          (sourceSession, sourceTurnId) ==
+              (other.sourceSession, other.sourceTurnId));
 }
 
 /// Java 版随记录写入的原始来源。会话编号与来源通道分别存储。
@@ -207,6 +222,7 @@ class OxMemoryRecord {
     required this.content,
     this.sourceSession = '',
     this.sourceTurnId = '',
+    this.sourceMessageDigest = '',
     this.agentId = '',
     this.updatedAt = '',
     this.recallPaused = false,
@@ -245,8 +261,29 @@ class OxMemoryRecord {
   /// 来源会话标识。
   final String sourceSession;
 
-  /// 来源 L0 轮次标识；用于回查原始对话。
+  /// 来源消息或 L0 轮次的标识，用于回查原始对话。
   final String sourceTurnId;
+
+  /// 用户校订时所用消息正文的 SHA-256。原文按会话和消息标识读取。
+  final String sourceMessageDigest;
+
+  static String digestSourceMessage(String text) =>
+      sha256.convert(utf8.encode(text)).toString();
+
+  static final _messageDigestFormat = RegExp(r'^[a-f0-9]{64}$');
+
+  static String readSourceMessageDigest(Object? input) {
+    if (input == null || input == '') return '';
+    if (input is String &&
+        input.length == 64 &&
+        _messageDigestFormat.hasMatch(input)) {
+      return input;
+    }
+    throw const FormatException('消息来源的原文校验值无效。');
+  }
+
+  bool get requiresSourceReview =>
+      dreaming != null || sourceMessageDigest.isNotEmpty;
 
   /// 归属 Agent；跨 Agent 隔离的依据。
   final String agentId;
@@ -274,9 +311,9 @@ class OxMemoryRecord {
   final OxJavaMemorySource? javaSource;
   final OxDreamingProvenance? dreaming;
 
-  /// 当前来源仍是导入地址。已审核的整理版本使用本机原文地址。
+  /// 当前来源仍是导入地址。校订与审核整理可引用本机原文。
   bool get hasImportedSource {
-    if (javaSource == null) return false;
+    if (javaSource == null || sourceMessageDigest.isNotEmpty) return false;
     final primary = dreaming?.sources.firstOrNull;
     return primary == null ||
         primary.session != sourceSession ||
@@ -299,6 +336,7 @@ class OxMemoryRecord {
     content: content,
     sourceSession: sourceSession,
     sourceTurnId: sourceTurnId,
+    sourceMessageDigest: sourceMessageDigest,
     updatedAt: updatedAt,
     dreaming: dreaming,
   );
@@ -309,6 +347,7 @@ class OxMemoryRecord {
     String? content,
     String? sourceSession,
     String? sourceTurnId,
+    String? sourceMessageDigest,
     String? agentId,
     String? updatedAt,
     bool? recallPaused,
@@ -328,6 +367,8 @@ class OxMemoryRecord {
       content: content ?? this.content,
       sourceSession: session,
       sourceTurnId: turn,
+      sourceMessageDigest:
+          sourceMessageDigest ?? (keepsSource ? this.sourceMessageDigest : ''),
       agentId: agentId ?? this.agentId,
       updatedAt: updatedAt ?? this.updatedAt,
       recallPaused: recallPaused ?? this.recallPaused,
@@ -346,6 +387,8 @@ class OxMemoryRecord {
     'content': content,
     'sourceSession': sourceSession,
     if (sourceTurnId.isNotEmpty) 'sourceTurnId': sourceTurnId,
+    if (sourceMessageDigest.isNotEmpty)
+      'sourceMessageDigest': sourceMessageDigest,
     'agentId': agentId,
     'updatedAt': updatedAt,
     if (recallPaused) 'recallPaused': true,
@@ -382,6 +425,9 @@ class OxMemoryRecord {
         content: content,
         sourceSession: session,
         sourceTurnId: turn,
+        sourceMessageDigest: readSourceMessageDigest(
+          item['sourceMessageDigest'],
+        ),
         updatedAt: updated,
         dreaming: OxDreamingProvenance.decode(item['dreaming']),
       ));
@@ -397,6 +443,7 @@ class OxMemoryRecord {
       content: json['content']?.toString() ?? '',
       sourceSession: json['sourceSession']?.toString() ?? '',
       sourceTurnId: json['sourceTurnId']?.toString() ?? '',
+      sourceMessageDigest: readSourceMessageDigest(json['sourceMessageDigest']),
       agentId: json['agentId']?.toString() ?? '',
       updatedAt: json['updatedAt']?.toString() ?? '',
       recallPaused: json['recallPaused'] == true,

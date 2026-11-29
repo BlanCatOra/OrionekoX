@@ -12,6 +12,46 @@ import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 
 void main() {
   group('v3.11.0 多步工具时间轴与展开、长思考全屏阅读及设备页大字零溢出回归', () {
+    testWidgets('手动停止在工具卡与结果中使用中性的停止状态', (tester) async {
+      final message = OxChatMessage(
+        id: 'interrupted-tool',
+        isUser: false,
+        text: '',
+        deliveryState: 'interrupted',
+        toolChain: const [
+          OxToolCallTrace(
+            id: 'stopped-hold',
+            toolName: 'phone_display',
+            argsSummary: '{"action":"long_press"}',
+            outputSummary: '已取消',
+            durationMs: 0,
+            success: false,
+            outcome: OxToolCallOutcome.cancelled,
+          ),
+        ],
+      );
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: OxThemeScope(
+            tokens: OxThemes.paperInk,
+            child: OxToolCallCard(
+              message: message,
+              expanded: true,
+              highlighted: false,
+              onToggle: () {},
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final status = tester.widget<OxStatusMorph>(find.byType(OxStatusMorph));
+      expect(status.phase, OxStatusPhase.cancelled);
+      expect(status.color, OxThemes.paperInk.colors.contentSecondary);
+      expect(find.byIcon(Icons.stop_circle_outlined), findsWidgets);
+      expect(find.text('结束状态'), findsOneWidget);
+      expect(find.text('错误输出'), findsNothing);
+    });
+
     testWidgets('窄屏大字下确认操作与当前工具参数留在同一张卡', (tester) async {
       tester.view.physicalSize = const Size(360, 760);
       tester.view.devicePixelRatio = 1;

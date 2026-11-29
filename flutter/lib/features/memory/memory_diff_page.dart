@@ -248,9 +248,10 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
       agent: owner,
       session: version.sourceSession,
       turn: version.sourceTurnId,
+      digest: version.sourceMessageDigest,
     );
 
-    if (opened.javaSource == null &&
+    if ((opened.javaSource == null || version.sourceMessageDigest.isNotEmpty) &&
         runtime != null &&
         version.sourceTurnId.isNotEmpty) {
       final source = locate();
@@ -286,7 +287,8 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
                     .singleOrNull;
                 if (record == null ||
                     record.sourceDeleted ||
-                    record.javaSource != null ||
+                    (record.javaSource != null &&
+                        version.sourceMessageDigest.isEmpty) ||
                     !record.history.contains(version)) {
                   return null;
                 }
@@ -314,11 +316,17 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
     final update = widget.dreamingUpdate;
     final providers = widget.providers;
     final hadProfile = providers.activeAgentById(opened.agentId) != null;
+    final restoreSource =
+        opened.requiresSourceReview ||
+        version.dreaming != null ||
+        version.sourceMessageDigest.isNotEmpty;
     final confirmed = await OxDialog.confirm(
       context,
       title: update == null ? '恢复第 ${version.number} 版？' : '回退此次更新？',
       message: update == null
-          ? '恢复后，当前正文仍可从历史版本找回。'
+          ? (restoreSource
+                ? '所选版本的正文和来源将保存为新版本。'
+                : '恢复后，当前正文仍可从历史版本找回。')
           : '第 ${version.number} 版的正文和来源将保存为新版本，当前正文仍可从历史版本找回。',
       confirmLabel: update == null ? '恢复' : '确认回退',
     );
@@ -486,8 +494,7 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
                   tone: OxButtonTone.ghost,
                   size: OxButtonSize.compact,
                   onPressed:
-                      selected.content == record.content &&
-                          selected.dreaming == record.dreaming
+                      selected.sameBodyAndReviewedSource(record.currentVersion)
                       ? null
                       : () => _restore(selected),
                 )

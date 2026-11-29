@@ -136,6 +136,8 @@
       get: (_, key) => typeof key === 'string' ? key : undefined
     });
     globalThis.console = Object.freeze({log: ignore, info: ignore, warn: ignore, error: ignore, debug: ignore});
+    const languageTag = typeof request.languageTag === 'string' ? request.languageTag : 'und';
+    globalThis.getLang = () => languageTag;
     const menu = isMenu ? inputMenuHost() : null;
     try {
       const main = load(entry, source).exports;
@@ -183,8 +185,6 @@
   function inputMenuHost() {
     const writes = Object.create(null);
     const readEnv = globalThis.getEnv;
-    const locale = typeof request.menuLocale === 'string' ? request.menuLocale : 'und';
-    globalThis.getLang = () => locale;
     const isArray = Array.isArray;
     let accepting = false, failure, attempts = 0;
     globalThis.getEnv = key => typeof key === 'string' && owns(writes, key)

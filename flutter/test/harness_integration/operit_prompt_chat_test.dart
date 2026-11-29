@@ -103,6 +103,7 @@ class _LinuxChatProviders extends OxAppProviders {
     OxOperitPromptRunner.forLinuxWorker(
       operitChatTools!.store,
       () => OxOperitLinuxTrial.forExecutable(worker),
+      readAppLanguage: () => appLanguage,
     ),
   );
   @override
@@ -138,6 +139,7 @@ class _Chat {
     final app = worker == null
         ? OxAppProviders(persistence: persistence)
         : _LinuxChatProviders(persistence: persistence, worker: worker);
+    app.updateAppLanguage('zh_CN');
     final sample = _Chat(root, server, app);
     addTearDown(sample.close);
     sample.response = (_) => {'content': '回信${sample.bodies.length}'};
@@ -622,6 +624,16 @@ void main() {
       expect(f.chat.messages.last.firstOperitPrompt!.tools!.removed, 2);
       expect(f.chat.messages.where((message) => message.isUser).map((row) => row.text),
         ['查看资料', '安排资料整理']);
+
+      f.app.updateAppLanguage('en');
+      expect(await f.send('Review the catalog.'), isTrue);
+      expect(
+        system(f.bodies.last),
+        contains('The conversation is currently in plan mode.'),
+      );
+      expect(system(f.bodies.last), isNot(contains(plan)));
+      expect(tools(f.bodies.last), isNot(contains('workspace_write')));
+      f.app.updateAppLanguage('zh_CN');
 
       f.chat.createSession('另一册', agentId: 'a');
       expect(state(f.chat.activeSessionId)!.enabled, isFalse);

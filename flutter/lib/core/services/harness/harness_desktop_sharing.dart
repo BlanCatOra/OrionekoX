@@ -1,13 +1,26 @@
 part of 'harness_desktop_host.dart';
 
 typedef OxDesktopShareAddress = ({String address, String network});
-typedef OxDesktopShareStatus = ({
-  Uri? endpoint,
-  Uri? lastEndpoint,
-  Uri? lastTailscaleEndpoint,
-});
 typedef OxDesktopPairingCode = ({String code, Duration lifetime});
 typedef OxDesktopPairedDevice = ({String id, String name});
+
+enum OxDesktopShareRoute { lan, tailscale }
+
+class OxDesktopShareStatus {
+  const OxDesktopShareStatus({
+    this.lanEndpoint,
+    this.tailscaleEndpoint,
+    this.lastEndpoint,
+    this.lastTailscaleEndpoint,
+  });
+
+  final Uri? lanEndpoint;
+  final Uri? tailscaleEndpoint;
+  final Uri? lastEndpoint;
+  final Uri? lastTailscaleEndpoint;
+
+  Uri? get endpoint => lanEndpoint ?? tailscaleEndpoint;
+}
 
 Future<List<OxDesktopShareAddress>> oxDesktopShareAddresses() async {
   final found = <String, OxDesktopShareAddress>{};
@@ -31,14 +44,13 @@ Future<List<OxDesktopShareAddress>> oxDesktopShareAddresses() async {
 extension OxDesktopHarnessSharing on OxDesktopHarnessHost {
   Future<OxDesktopShareStatus> shareStatus(String directory) async {
     final host = await _storedHost(directory);
-    if (host == null) {
-      return (endpoint: null, lastEndpoint: null, lastTailscaleEndpoint: null);
-    }
+    if (host == null) return const OxDesktopShareStatus();
     final reply = await host.request('share_status');
-    return (
-      endpoint:
-          _lanShareEndpoint(reply['endpoint']) ??
-          _tailscaleShareEndpoint(reply['endpoint']),
+    return OxDesktopShareStatus(
+      lanEndpoint: _lanShareEndpoint(reply['endpoint']),
+      tailscaleEndpoint: _tailscaleShareEndpoint(
+        reply['tailscaleEndpoint'] ?? reply['endpoint'],
+      ),
       lastEndpoint: _lanShareEndpoint(reply['lastEndpoint']),
       lastTailscaleEndpoint: _tailscaleShareEndpoint(
         reply['lastTailscaleEndpoint'],
@@ -73,21 +85,35 @@ extension OxDesktopHarnessSharing on OxDesktopHarnessHost {
       fields: {'port': port},
       timeout: const Duration(seconds: 30),
     );
-    final endpoint = _tailscaleShareEndpoint(reply['endpoint']);
+    final endpoint = _tailscaleShareEndpoint(
+      reply['tailscaleEndpoint'] ?? reply['endpoint'],
+    );
     if (endpoint == null || (port != 0 && endpoint.port != port)) {
       throw OxHarnessException('本机 Host 返回了无效的 Tailscale HTTPS 地址。');
     }
     return endpoint;
   }
 
-  Future<void> stopSharing(String directory) async {
+  Future<void> stopSharing(
+    String directory, {
+    OxDesktopShareRoute? route,
+  }) async {
     final host = _hosts[await projectDirectory(directory)];
-    if (host != null) await (await host).request('share_stop');
+    if (host != null) {
+      await (await host).request(
+        route == null ? 'share_stop' : 'share_stop_${route.name}',
+      );
+    }
   }
 
-  Future<OxDesktopPairingCode> issuePairingCode(String directory) async {
+  Future<OxDesktopPairingCode> issuePairingCode(
+    String directory, {
+    OxDesktopShareRoute? route,
+  }) async {
     final host = await _sharingHost(directory);
-    final reply = await host.request('pair_issue');
+    final reply = await host.request(
+      route == null ? 'pair_issue' : 'pair_issue_${route.name}',
+    );
     final code = reply['code'], seconds = reply['expiresInSeconds'];
     if (code is! String ||
         !RegExp(r'^[0-9]{6}$').hasMatch(code) ||

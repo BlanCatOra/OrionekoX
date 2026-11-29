@@ -12,6 +12,7 @@ enum OxStatusPhase {
   failure,
   blocked,
   unconfirmed,
+  cancelled,
 }
 
 /// 行内状态符号，状态切换时播放一次粒子形变。
@@ -133,6 +134,7 @@ class _OxStatusMorphState extends State<OxStatusMorph>
       OxStatusPhase.failure => Icons.error_outline_rounded,
       OxStatusPhase.blocked => Icons.lock_outline_rounded,
       OxStatusPhase.unconfirmed => Icons.help_outline_rounded,
+      OxStatusPhase.cancelled => Icons.stop_circle_outlined,
     };
     final icon = glyph == null
         ? null
@@ -224,6 +226,13 @@ List<Offset> _anchors(OxStatusPhase phase) => switch (phase) {
     Offset(0.16, -0.16),
     Offset(0.02, 0),
     Offset(0.02, 0.2),
+  ],
+  OxStatusPhase.cancelled => const [
+    Offset(-0.21, -0.21),
+    Offset(0.21, -0.21),
+    Offset(0, 0),
+    Offset(-0.21, 0.21),
+    Offset(0.21, 0.21),
   ],
 };
 

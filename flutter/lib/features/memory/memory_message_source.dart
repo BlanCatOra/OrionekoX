@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -14,17 +15,27 @@ OxChatReadingSource? locateMemoryMessageSource(
   required String agent,
   required String session,
   required String turn,
+  String digest = '',
 }) {
   if (session.isEmpty ||
       turn.isEmpty ||
       providers?.activeAgentById(agent) == null) {
     return null;
   }
-  return runtime?.locateMessageForReading(
+  final source = runtime?.locateMessageForReading(
     agentId: agent,
     sessionId: session,
     messageId: turn,
   );
+  return matchesMemoryMessageSource(source, digest) ? source : null;
+}
+
+bool matchesMemoryMessageSource(OxChatReadingSource? source, String digest) {
+  if (digest.isEmpty) return true;
+  final message = source?.message;
+  return message != null &&
+      message.deliveryState == 'sent' &&
+      OxMemoryRecord.digestSourceMessage(message.text) == digest;
 }
 
 String memoryMessageAction(OxChatReadingSource source) {

@@ -7,7 +7,6 @@ class OxOperitPromptInput {
         'chatId': chatId,
         'functionType': null,
         'promptFunctionType': null,
-        'useEnglish': null,
         'rawInput': text,
         'processedInput': text,
         'chatHistory': const [],

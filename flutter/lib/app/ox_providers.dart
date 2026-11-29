@@ -1079,7 +1079,10 @@ class OxAppProviders extends ChangeNotifier {
       ? null
       : OxOperitPromptPipeline(
           OxOperitPromptGrants(persistence!.filePath),
-          OxOperitPromptRunner(operitChatTools!.store),
+          OxOperitPromptRunner(
+            operitChatTools!.store,
+            readAppLanguage: () => appLanguage,
+          ),
         );
   late final OxOperitToolLifecycle? operitToolLifecycle = operitPromptPipeline == null
       ? null
@@ -1950,7 +1953,7 @@ class OxAppProviders extends ChangeNotifier {
         memoryRecords,
         chatSource: _chatMemory?.evidence(current.id),
       );
-      bool available(OxMemoryRecord record) => record.dreaming != null
+      bool available(OxMemoryRecord record) => record.requiresSourceReview
           ? checkProvenance(record)
           : sourceAvailable?.call(record) ?? OxCoreMemory.hasSource(record, null);
 

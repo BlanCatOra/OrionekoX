@@ -4,6 +4,8 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+import 'memory_revision_targets.dart';
+
 Future<bool?> showDreamingSourceRevisionSheet(
   BuildContext context, {
   required OxAppProviders providers,
@@ -197,53 +199,17 @@ Future<void> showDreamingRevisionSheet(
         final sp = t.spacing;
         final target = selected;
         if (target == null) {
-          final needle = query.trim().toLowerCase();
-          final matches = targets
-              .where(
-                (record) =>
-                    needle.isEmpty ||
-                    record.content.toLowerCase().contains(needle) ||
-                    record.id.toLowerCase().contains(needle),
-              )
-              .toList();
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OxTextField(
-                label: '查找要更新的记忆',
-                initialValue: query,
-                prefixIcon: Icons.search_rounded,
-                showClearButton: true,
-                onChanged: (value) => redraw(() => query = value),
-              ),
-              SizedBox(height: sp.sm),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: matches.isEmpty ? 1 : matches.length,
-                  itemBuilder: (_, index) {
-                    if (matches.isEmpty) return const Text('没有匹配的记忆。');
-                    final row = matches[index];
-                    return OxListTile(
-                      title: row.content,
-                      subtitle:
-                          '${row.layer.key} · ${row.effectiveSection.label} · 第 ${row.version} 版',
-                      showChevron: true,
-                      onTap: () {
-                        if (!active() ||
-                            ModalRoute.isCurrentOf(sheet) != true) {
-                          return;
-                        }
-                        FocusScope.of(sheet).unfocus();
-                        redraw(() {
-                          selected = row;
-                          error = null;
-                        });
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
+          return MemoryRevisionTargets(
+            targets: targets,
+            query: query,
+            onQuery: (value) => redraw(() => query = value),
+            onSelect: (row) {
+              if (!active()) return;
+              redraw(() {
+                selected = row;
+                error = null;
+              });
+            },
           );
         }
 

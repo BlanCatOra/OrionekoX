@@ -138,6 +138,45 @@ void main() {
     );
   });
 
+  test('消息校订的两版来源随 Markdown 和备份往返，同正文仍能恢复旧来源', () async {
+    final store = open('source').memoryStore;
+    final before = leaf.copyWith(
+      sourceMessageDigest: OxMemoryRecord.digestSourceMessage('旧馆藏登记'),
+    );
+    store.upsert(before);
+    final draft = before.copyWith(
+      sourceSession: 'work',
+      sourceTurnId: 'next',
+      sourceMessageDigest: OxMemoryRecord.digestSourceMessage('新馆藏登记'),
+    );
+    final revised = store.saveNote(draft, replacing: before).saved;
+    expect(revised.version, 2);
+    expect(store.saveNote(draft, replacing: revised).saved.version, 2);
+    final portable = open('markdown').memoryStore;
+    expect(
+      portable.rebuildFromMarkdown('library', store.exportMarkdown('library')),
+      1,
+    );
+    expect(portable.recordsOf('library').single.toJson(), revised.toJson());
+    await open('backup').importBackupJson(
+      jsonEncode({
+        'format': 'orionekox.backup',
+        'version': 1,
+        'data': {OxMemoryStore.backupKey: store.backupSnapshot()},
+      }),
+    );
+    final backup = open('backup').memoryStore;
+    final reloaded = backup.recordsOf('library').single;
+    expect(reloaded.toJson(), revised.toJson());
+    backup.restoreVersion(reloaded, 1);
+    final restored = backup.recordsOf('library').single;
+    expect(restored.version, 3);
+    expect(restored.sourceSession, before.sourceSession);
+    expect(restored.sourceTurnId, before.sourceTurnId);
+    expect(restored.sourceMessageDigest, before.sourceMessageDigest);
+    expect(restored.history.last, revised.currentVersion);
+  });
+
   test('Markdown 临时文件发布前重新核对磁盘正文，保留较新的提交', () {
     final first = OxMemoryMarkdownFile('${root.path}/shared');
     final second = OxMemoryMarkdownFile('${root.path}/shared');

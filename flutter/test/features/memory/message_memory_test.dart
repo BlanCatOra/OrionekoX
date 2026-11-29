@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -62,7 +63,7 @@ void main() {
     expect(find.textContaining('T05:15:00Z'), findsNothing);
   });
 
-  Future<void> openEditor(WidgetTester tester) async {
+  Future<void> openMessageActions(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -73,6 +74,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.longPress(find.text('请将图册放到书架。', findRichText: true));
     await tester.pumpAndSettle();
+  }
+
+  Future<void> openEditor(WidgetTester tester) async {
+    await openMessageActions(tester);
     await tester.tap(find.text('存为记忆'));
     await tester.pumpAndSettle();
   }
@@ -83,6 +88,19 @@ void main() {
     layer: OxMemoryLayer.l2,
     content: '藏书初版',
   );
+
+  Future<void> selectCorrection(WidgetTester tester, String target) async {
+    await tester.tap(find.text('用消息校订记忆'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(target));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> confirmCorrection(WidgetTester tester) async {
+    await tester.tap(find.text('确认校订为新版本'));
+    await tester.pumpAndSettle();
+  }
+
   Future<void> editLibrary(WidgetTester tester) async {
     providers.memoryStore.upsert(entry);
     await tester.pumpWidget(
@@ -172,6 +190,194 @@ void main() {
     expect(find.text('加载最新'), findsOneWidget);
   });
 
+  testWidgets('消息校订替换当前记忆，重建索引与压缩后仍可核对来源', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 740);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final store = providers.memoryStore;
+    final session = chat.activeSessionId;
+    const older = '馆藏索引 amber';
+    const revised = '馆藏索引 indigo';
+    const source = '请将图册放到书架。';
+    final original = entry.copyWith(
+      content: older,
+      sourceSession: '旧版目录',
+      section: OxMemorySection.current,
+    );
+    store.upsert(original);
+    store.upsert(
+      entry.copyWith(id: 'summary', layer: OxMemoryLayer.l1, content: '会话摘要'),
+    );
+    store.upsert(entry.copyWith(agentId: 'ox', content: '另一助手的藏书'));
+    await openMessageActions(tester);
+    await tester.tap(find.text('用消息校订记忆'));
+    await tester.pumpAndSettle();
+    expect(find.text('会话摘要'), findsNothing);
+    expect(find.text('另一助手的藏书'), findsNothing);
+    await tester.enterText(find.byType(TextField).last, 'edition');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(older));
+    await tester.pumpAndSettle();
+    expect(find.text('已保存正文 · L2 · 第 1 版'), findsOneWidget);
+    expect(tester.widget<TextField>(memoryEditorBody).controller!.text, source);
+    await tester.enterText(memoryEditorBody, revised);
+    expect(store.search('library', 'amber').single.id, entry.id);
+    await confirmCorrection(tester);
+
+    final reloaded = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(reloaded.dispose);
+    final saved = reloaded
+        .recordsOf('library')
+        .where((row) => row.isLongTerm)
+        .single;
+    expect(saved.id, original.id);
+    expect(saved.section, OxMemorySection.current);
+    expect(saved.content, revised);
+    expect(saved.version, 2);
+    expect(saved.history.single, original.currentVersion);
+    expect(saved.sourceSession, session);
+    expect(saved.sourceTurnId, 'turn');
+    expect(
+      saved.sourceMessageDigest,
+      OxMemoryRecord.digestSourceMessage(source),
+    );
+    expect(
+      File(reloaded.markdownPath!).readAsStringSync(),
+      isNot(contains(source)),
+    );
+    expect(reloaded.search('library', 'amber'), isEmpty);
+    expect(reloaded.search('library', 'indigo').single.id, entry.id);
+
+    List<String> shared() => OxHarnessMemory.select(
+      agentId: 'library',
+      sessionId: session,
+      scope: OxHarnessMemoryScope.session,
+      query: 'indigo',
+      records: [saved],
+      allowedTurns: {
+        session: {'turn'},
+      },
+      conversationText: {},
+      provenanceAvailable: chat.memorySourceCheck('library', [saved]),
+    ).excerpts.map((item) => item.content).toList();
+
+    expect(shared(), [revised]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MemorySourcePage(
+          providers: providers,
+          runtime: chat,
+          agentId: 'library',
+          memoryId: saved.id,
+          layer: 'L2',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('阅读来源消息'), findsOneWidget);
+    chat.editMessage('turn', '图册改放在阅览室。');
+    await tester.pumpAndSettle();
+    expect(shared(), isEmpty);
+    expect(find.text('阅读来源消息'), findsNothing);
+    expect(find.text('当前原文无法与校订时核对，记忆暂不参与召回。'), findsOneWidget);
+    expect(find.text('图册改放在阅览室。'), findsNothing);
+
+    chat.editMessage('turn', source);
+    chat.messages.addAll([
+      for (var index = 0; index < 4; index++)
+        OxChatMessage(
+          id: 'catalog-$index',
+          isUser: index.isEven,
+          text: '第 $index 次盘点。',
+        ),
+    ]);
+    expect(chat.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    await tester.pumpAndSettle();
+    final read = find.text('阅读压缩前原文');
+    expect(read, findsOneWidget);
+    expect(shared(), [revised]);
+    await tester.ensureVisible(read);
+    await tester.tap(read);
+    await tester.pumpAndSettle();
+    expect(find.text(source, findRichText: true), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('校订遇到磁盘并发更新时保留草稿，并以最新版本继续', (tester) async {
+    final store = providers.memoryStore;
+    store.upsert(entry);
+    await openMessageActions(tester);
+    await selectCorrection(tester, entry.content);
+    const draft = '本次核对的馆藏位置';
+    await tester.enterText(memoryEditorBody, draft);
+    final other = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(other.dispose);
+    const newBody = '另一处核对的馆藏位置';
+    other.saveNote(entry.copyWith(content: newBody), replacing: entry);
+    await confirmCorrection(tester);
+    expect(store.recordsOf('library').single.content, newBody);
+    expect(tester.widget<TextField>(memoryEditorBody).controller!.text, draft);
+    final latest = find.text('核对最新版本');
+    await tester.ensureVisible(latest);
+    await tester.tap(latest);
+    await tester.pumpAndSettle();
+    expect(find.text('已保存正文 · L2 · 第 2 版'), findsOneWidget);
+    expect(tester.widget<TextField>(memoryEditorBody).controller!.text, draft);
+    await confirmCorrection(tester);
+    final saved = store.recordsOf('library').single;
+    expect(saved.content, draft);
+    expect(saved.version, 3);
+    expect(saved.history.last.content, newBody);
+  });
+
+  for (final switchAgent in [false, true]) {
+    testWidgets('确认前${switchAgent ? '切换 Agent' : '修改原消息'}时保留校订草稿', (tester) async {
+      final store = providers.memoryStore;
+      store.upsert(entry);
+      await openMessageActions(tester);
+      await selectCorrection(tester, entry.content);
+      const draft = '已核对的正文';
+      await tester.enterText(memoryEditorBody, draft);
+      if (switchAgent) {
+        providers.setAgent('ox');
+      } else {
+        chat.editMessage('turn', '正在核对图册。');
+      }
+      await tester.pumpAndSettle();
+      await confirmCorrection(tester);
+      expect(
+        store.recordsOf('library').single.currentVersion,
+        entry.currentVersion,
+      );
+      expect(store.recordsOf('ox'), isEmpty);
+      expect(tester.widget<TextField>(memoryEditorBody).controller!.text, draft);
+      expect(find.text(switchAgent
+        ? '来源会话或 Agent 已变更。请重新打开消息。'
+        : '来源消息已更改。请重新打开消息核对。'), findsOneWidget);
+    });
+  }
+
+  testWidgets('校订沿用召回暂停与分类，并重新核对 L3 预算', (tester) async {
+    final store = providers.memoryStore;
+    final original = entry.copyWith(
+      layer: OxMemoryLayer.l3,
+      section: OxMemorySection.aboutAgent,
+      recallPaused: true,
+    );
+    store.upsert(original);
+    await openMessageActions(tester);
+    await selectCorrection(tester, original.content);
+    await tester.enterText(memoryEditorBody, '藏' * 2001);
+    await confirmCorrection(tester);
+    final saved = store.recordsOf('library').single;
+    expect(saved.id, original.id);
+    expect(saved.layer, OxMemoryLayer.l2);
+    expect(saved.recallPaused, isTrue);
+    expect(saved.section, original.section);
+    expect(saved.history.single, original.currentVersion);
+  });
+
   testWidgets('用户确认的正文和来源在重新读取后保留，重复保存复用同条记忆', (tester) async {
     final session = chat.activeSessionId;
     await openEditor(tester);
@@ -249,6 +455,7 @@ void main() {
     expect(clipboard, [shown, shown]);
     await tester.longPress(first);
     await tester.pumpAndSettle();
+    expect(find.text('用消息校订记忆'), findsNothing);
     await tester.tap(find.text('存为记忆'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(memoryEditorBody).controller!.text, shown);

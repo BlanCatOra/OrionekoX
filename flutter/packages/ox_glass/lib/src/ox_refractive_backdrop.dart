@@ -12,15 +12,32 @@ class OxRefractiveBackdrop extends StatefulWidget {
     required this.radius,
     required this.blurSigma,
     required this.child,
+    this.strength = 1,
   }) : assert(radius >= 0),
-       assert(blurSigma >= 0);
+       assert(blurSigma >= 0),
+       assert(strength >= 0 && strength <= 1),
+       borderRadius = null;
+
+  const OxRefractiveBackdrop.corners({
+    super.key,
+    required BorderRadius this.borderRadius,
+    required this.blurSigma,
+    required this.child,
+    this.strength = 1,
+  }) : radius = 0,
+       assert(blurSigma >= 0),
+       assert(strength >= 0 && strength <= 1);
 
   /// 圆角半径，以逻辑像素计。
   final double radius;
+  final BorderRadius? borderRadius;
 
   /// 背景高斯模糊的标准差。
   final double blurSigma;
+  final double strength;
   final Widget child;
+
+  BorderRadius get _corners => borderRadius ?? BorderRadius.circular(radius);
 
   @override
   State<OxRefractiveBackdrop> createState() => _OxRefractiveBackdropState();
@@ -41,7 +58,7 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
   late ui.FlutterView _view;
   late ui.ImageFilter _blur;
   late ImageFilterConfig _config;
-  (Rect, double, double, Size)? _geometry;
+  (Rect, RRect, double, Size)? _geometry;
 
   static Future<ui.FragmentProgram?> _load() async {
     try {
@@ -83,7 +100,8 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
   void didUpdateWidget(OxRefractiveBackdrop oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.blurSigma != oldWidget.blurSigma ||
-        widget.radius != oldWidget.radius) {
+        widget._corners != oldWidget._corners ||
+        widget.strength != oldWidget.strength) {
       _configure();
     }
   }
@@ -131,19 +149,29 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
     if ((scale - bounds.height / box.size.height).abs() > 0.01) {
       return _transparent;
     }
-    final radius = widget.radius * scale;
-    final key = (bounds, radius, scale, _view.physicalSize);
+    final shape = widget._corners.toRRect(Offset.zero & box.size).scaleRadii();
+    if (shape.tlRadiusX != shape.tlRadiusY ||
+        shape.trRadiusX != shape.trRadiusY ||
+        shape.brRadiusX != shape.brRadiusY ||
+        shape.blRadiusX != shape.blRadiusY) {
+      return _transparent;
+    }
+    final key = (bounds, shape, scale, _view.physicalSize);
     if (_geometry == key) return _effect!;
     final shader = _program!.fragmentShader()
       ..setFloat(2, bounds.left)
       ..setFloat(3, bounds.top)
       ..setFloat(4, bounds.width)
       ..setFloat(5, bounds.height)
-      ..setFloat(6, radius)
-      ..setFloat(7, _rimWidth * scale)
-      ..setFloat(8, _view.physicalSize.width)
-      ..setFloat(9, _view.physicalSize.height)
-      ..setFloat(10, 6 * widget.blurSigma * scale + 4);
+      ..setFloat(6, shape.tlRadiusX * scale)
+      ..setFloat(7, shape.trRadiusX * scale)
+      ..setFloat(8, shape.brRadiusX * scale)
+      ..setFloat(9, shape.blRadiusX * scale)
+      ..setFloat(10, _rimWidth * scale)
+      ..setFloat(11, widget.strength)
+      ..setFloat(12, _view.physicalSize.width)
+      ..setFloat(13, _view.physicalSize.height)
+      ..setFloat(14, 6 * widget.blurSigma * scale + 4);
     _shader?.dispose();
     _shader = shader;
     _geometry = key;
@@ -156,10 +184,13 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
   @override
   Widget build(BuildContext context) {
     _view = View.of(context);
-    final corners = BorderRadius.circular(widget.radius);
+    final corners = widget._corners;
     final mode = OxGlassScope.of(context);
     if (mode == OxBackdropMode.opaque) return widget.child;
-    if (mode == OxBackdropMode.blur || _program == null || widget.radius <= 0) {
+    if (mode == OxBackdropMode.blur ||
+        _program == null ||
+        corners == BorderRadius.zero ||
+        widget.strength == 0) {
       return ClipRRect(
         borderRadius: corners,
         child: BackdropFilter(filter: _blur, child: widget.child),
@@ -178,7 +209,7 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
           ),
           Positioned.fill(
             child: ClipPath(
-              clipper: _RimClipper(widget.radius, _rimWidth),
+              clipper: _RimClipper(corners, _rimWidth),
               child: BackdropFilter(
                 filterConfig: _config,
                 child: const SizedBox.expand(),
@@ -193,15 +224,12 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
 }
 
 class _RimClipper extends CustomClipper<Path> {
-  const _RimClipper(this.radius, this.width);
-  final double radius;
+  const _RimClipper(this.corners, this.width);
+  final BorderRadius corners;
   final double width;
   @override
   Path getClip(Size size) {
-    final shape = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    ).scaleRadii();
+    final shape = corners.toRRect(Offset.zero & size).scaleRadii();
     final path = Path()
       ..fillType = PathFillType.evenOdd
       ..addRRect(shape);
@@ -212,7 +240,7 @@ class _RimClipper extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(_RimClipper old) =>
-      radius != old.radius || width != old.width;
+      corners != old.corners || width != old.width;
 }
 
 class _LocationFilter implements ImageFilterConfig {

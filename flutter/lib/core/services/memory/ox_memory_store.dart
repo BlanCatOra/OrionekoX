@@ -74,6 +74,7 @@ class OxMemoryStore {
     'content',
     'sourceSession',
     'sourceTurnId',
+    'sourceMessageDigest',
     'agentId',
     'updatedAt',
     'recallPaused',
@@ -279,9 +280,10 @@ class OxMemoryStore {
     OxMemoryRecord draft,
   ) {
     final keepVersion =
-        (previous.content != draft.content ||
-            previous.dreaming != draft.dreaming) &&
-        (previous.isLongTerm || draft.isLongTerm);
+        (previous.isLongTerm || draft.isLongTerm) &&
+        !previous.currentVersion.sameBodyAndReviewedSource(
+          draft.currentVersion,
+        );
     return draft.copyWith(
       javaSource: previous.javaSource,
       section: draft.section ?? previous.section,
@@ -360,7 +362,7 @@ class OxMemoryStore {
     return next;
   }
 
-  /// 以新版本恢复旧正文。涉及整理的版本随正文恢复其来源。
+  /// 以新版本恢复旧正文。已核对原文的版本随正文恢复其来源。
   void restoreVersion(OxMemoryRecord opened, int number) {
     final chosen = opened.history.where((v) => v.number == number).singleOrNull;
     if (chosen == null || !opened.isLongTerm) {
@@ -378,19 +380,23 @@ class OxMemoryStore {
       throw const OxMemoryStorageException('请填写记忆内容。');
     }
     final restoreProvenance =
-        chosen.dreaming != null || opened.dreaming != null;
+        chosen.dreaming != null ||
+        chosen.sourceMessageDigest.isNotEmpty ||
+        opened.requiresSourceReview;
+    final changed = !chosen.sameBodyAndReviewedSource(opened.currentVersion);
     return _writeRecordFromSnapshot(
       opened.copyWith(
         content: chosen.content,
         sourceSession: restoreProvenance ? chosen.sourceSession : null,
         sourceTurnId: restoreProvenance ? chosen.sourceTurnId : null,
+        sourceMessageDigest: restoreProvenance
+            ? chosen.sourceMessageDigest
+            : null,
         dreaming: chosen.dreaming,
         clearDreaming: restoreProvenance && chosen.dreaming == null,
-        updatedAt:
-            chosen.content == opened.content &&
-                chosen.dreaming == opened.dreaming
-            ? opened.updatedAt
-            : DateTime.now().toIso8601String(),
+        updatedAt: changed
+            ? DateTime.now().toIso8601String()
+            : opened.updatedAt,
       ),
       replacing: opened,
       createOnly: false,
@@ -537,6 +543,7 @@ class OxMemoryStore {
       first.content == second.content &&
       first.sourceSession == second.sourceSession &&
       first.sourceTurnId == second.sourceTurnId &&
+      first.sourceMessageDigest == second.sourceMessageDigest &&
       first.updatedAt == second.updatedAt &&
       first.recallPaused == second.recallPaused &&
       first.section == second.section &&
@@ -1051,6 +1058,7 @@ class OxMemoryStore {
           fields.remove('history');
           fields.remove('javaSource');
           fields.remove('dreaming');
+          fields.remove('sourceMessageDigest');
           record = OxMemoryRecord.fromJson(fields);
         }
         if (record.id.isEmpty) {

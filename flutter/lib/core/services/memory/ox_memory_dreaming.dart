@@ -296,16 +296,36 @@ class OxDreamingEvidence {
     OxDreamingChatSource? chatSource,
   }) {
     late final evidence = OxDreamingEvidence(records, chatSource);
-    return (record) => record.dreaming == null || evidence.verifiesRecord(record);
+    return (record) =>
+        !record.requiresSourceReview || evidence.verifiesRecord(record);
   }
 
-  bool verifiesRecord(OxMemoryRecord record) {
-    return record.dreaming == null ||
-        record.isLongTerm &&
-            verifiesVersion(record.currentVersion, owner: record.agentId);
-  }
+  bool verifiesRecord(OxMemoryRecord record) =>
+      !record.requiresSourceReview ||
+      record.isLongTerm &&
+          verifiesVersion(record.currentVersion, owner: record.agentId);
 
   bool verifiesVersion(OxMemoryVersion version, {required String owner}) {
+    final digest = version.sourceMessageDigest;
+    if (digest.isNotEmpty) {
+      final source = chatSource?.call(
+        OxMemoryRecord(
+          id: version.sourceTurnId,
+          layer: OxMemoryLayer.l2,
+          agentId: owner,
+          content: '',
+          sourceSession: version.sourceSession,
+          sourceTurnId: version.sourceTurnId,
+          sourceMessageDigest: digest,
+        ),
+      );
+      if (source == null ||
+          source.session != version.sourceSession ||
+          source.turn != version.sourceTurnId ||
+          OxMemoryRecord.digestSourceMessage(source.text) != digest) {
+        return false;
+      }
+    }
     final provenance = version.dreaming;
     if (provenance == null) return true;
     final primary = provenance.sources.firstOrNull;

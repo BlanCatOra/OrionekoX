@@ -11,7 +11,7 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 void main() {
-  test('API 按实际请求回看 L2 节选和 L3 正文，写入回退并重启', () async {
+  test('API 回执可核对消息校订和常驻记忆，来源变动后退出召回', () async {
     final directory = Directory.systemTemp.createTempSync('sent-memory-');
     addTearDown(() => directory.deleteSync(recursive: true));
     final state = File('${directory.path}/orionekox_state.json');
@@ -83,6 +83,10 @@ void main() {
     runtime.messages.add(
       OxChatMessage(id: 'catalog-original', isUser: true, text: '借阅登记由馆藏组核对。'),
     );
+    const correction = '纸本目录已移至 B28。';
+    runtime.messages.add(
+      OxChatMessage(id: 'catalog-correction', isUser: true, text: correction),
+    );
     runtime.createSession('目录回执', agentId: agent.id);
     final replySession = runtime.activeSessionId;
 
@@ -150,8 +154,8 @@ void main() {
         .saveNote(
           original.copyWith(
             content: 'atlas 📓 目录已移至 B28，受理后交由馆藏组签注。',
-            sourceSession: '库房复核',
-            sourceTurnId: '',
+            sourceTurnId: 'catalog-correction',
+            sourceMessageDigest: OxMemoryRecord.digestSourceMessage(correction),
           ),
           replacing: original,
         )
@@ -175,6 +179,32 @@ void main() {
       runtime.inspectFirstRecallMemory(second)!.single.sent?.text,
       secondExcerpt,
     );
+    Future<String?> lookupCorrectedMemory() async {
+      final result = await providers.toolExecutor.execute(
+        callId: 'read-corrected-note',
+        toolName: 'memory_search',
+        arguments: {'query': 'B28'},
+        context: (agentId: agent.id, sessionId: replySession),
+      );
+      expect(result.ok, isTrue);
+      return result.memorySources?.records.single.id;
+    }
+
+    expect(await lookupCorrectedMemory(), edited.id);
+    runtime.switchSession(sourceSession);
+    runtime.editMessage('catalog-correction', '目录位置正在核对。');
+    runtime.switchSession(replySession);
+    expect(runtime.inspectFirstRecallMemory(second)!.single.state, '来源不可用');
+    expect(await lookupCorrectedMemory(), isNull);
+    final withoutCorrectedSource = await send();
+    expect(runtime.inspectFirstRecallMemory(withoutCorrectedSource), isNull);
+    expect(
+      jsonEncode(requests.last['messages']),
+      isNot(contains(secondExcerpt)),
+    );
+    runtime.switchSession(sourceSession);
+    runtime.editMessage('catalog-correction', correction);
+    runtime.switchSession(replySession);
     store.restoreVersion(edited, 1);
     store.restoreVersion(editedCore, 1);
     providers.persistNow();
@@ -207,7 +237,8 @@ void main() {
     expect(row.source.excerpt, isTrue);
     expect(row.source.version, 2);
     expect(row.sent?.text, secondExcerpt);
-    expect(row.sent?.origin?.session, '库房复核');
+    expect(row.sent?.origin?.session, sourceSession);
+    expect(row.sent?.origin?.turn, 'catalog-correction');
     expect(row.current?.version, 3);
     expect(row.current?.content, original.content);
     expect(coreRow.source.version, 2);
@@ -216,9 +247,9 @@ void main() {
     expect(coreRow.current?.version, 3);
 
     runtime.switchSession(sourceSession);
-    runtime.deleteMessage('catalog-original');
+    runtime.deleteMessage('catalog-correction');
     runtime.switchSession(replySession);
-    final unlinked = runtime.inspectFirstRecallMemory(restoredFirst)!.single;
+    final unlinked = runtime.inspectFirstRecallMemory(restored)!.single;
     expect(unlinked.sentUnavailable, '发送时版本 · 来源不可用');
     expect(unlinked.sent, isNull);
     expect(unlinked.current?.content, original.content);

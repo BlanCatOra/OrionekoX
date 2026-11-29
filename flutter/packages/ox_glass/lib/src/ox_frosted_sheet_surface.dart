@@ -1,8 +1,26 @@
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
 
 import 'ox_glass_surface.dart';
+import 'ox_refractive_backdrop.dart';
+
+/// 让玻璃随浮层入场，保留它与底页在同一合成层的采样关系。
+class OxGlassReveal extends InheritedWidget {
+  const OxGlassReveal({
+    super.key,
+    required this.progress,
+    required super.child,
+  }) : assert(progress >= 0 && progress <= 1);
+
+  final double progress;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<OxGlassReveal>()?.progress ??
+      1;
+
+  @override
+  bool updateShouldNotify(OxGlassReveal oldWidget) =>
+      progress != oldWidget.progress;
+}
 
 /// 底部抽屉与弹层毛玻璃表面容器。
 ///
@@ -45,7 +63,11 @@ class OxFrostedSheetSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final useGlass = OxGlassScope.allowsBlur(context) && blurSigma > 0;
-    final side = BorderSide(color: borderColor, width: borderWidth);
+    final progress = OxGlassReveal.of(context);
+    final alpha = (progress * 1.4).clamp(0.0, 1.0);
+    Color revealed(Color color) =>
+        useGlass && alpha < 1 ? color.withValues(alpha: color.a * alpha) : color;
+    final side = BorderSide(color: revealed(borderColor), width: borderWidth);
 
     Widget content = Padding(padding: padding, child: child);
     if (showDragHandle) {
@@ -71,17 +93,20 @@ class OxFrostedSheetSurface extends StatelessWidget {
     if (safeBottom) {
       content = SafeArea(top: false, child: content);
     }
+    if (useGlass && alpha < 1) {
+      content = Opacity(opacity: alpha, child: content);
+    }
 
     final decorated = DecoratedBox(
       decoration: BoxDecoration(
-        color: useGlass ? tintColor : OxGlassScope.fallbackColor(context, fallbackColor),
+        color: useGlass ? revealed(tintColor) : OxGlassScope.fallbackColor(context, fallbackColor),
         borderRadius: borderRadius,
         border: topOnlyBorder
             ? Border(top: side, left: side, right: side)
             : Border.fromBorderSide(side),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: shadowColor,
+            color: revealed(shadowColor),
             blurRadius: 36,
             offset: const Offset(0, 14),
           ),
@@ -96,7 +121,7 @@ class OxFrostedSheetSurface extends StatelessWidget {
               right: 0,
               top: 0,
               height: 1,
-              child: ColoredBox(color: highlightColor),
+              child: ColoredBox(color: revealed(highlightColor)),
             ),
             content,
           ],
@@ -105,14 +130,14 @@ class OxFrostedSheetSurface extends StatelessWidget {
     );
 
     if (!useGlass) {
-      return decorated;
+      return alpha < 1 ? Opacity(opacity: alpha, child: decorated) : decorated;
     }
-    return ClipRRect(
+    if (progress == 0) return decorated;
+    return OxRefractiveBackdrop.corners(
       borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: decorated,
-      ),
+      blurSigma: blurSigma * progress,
+      strength: progress,
+      child: decorated,
     );
   }
 }

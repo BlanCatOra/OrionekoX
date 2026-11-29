@@ -326,7 +326,7 @@ String oxApprovalStatusLabel(OxApprovalStatus status) {
 OxBadgeTone oxToolOutcomeTone(OxToolCallOutcome outcome) => switch (outcome) {
   OxToolCallOutcome.pending => OxBadgeTone.accent,
   OxToolCallOutcome.success => OxBadgeTone.success,
-  OxToolCallOutcome.late => OxBadgeTone.neutral,
+  OxToolCallOutcome.late || OxToolCallOutcome.cancelled => OxBadgeTone.neutral,
   OxToolCallOutcome.denied || OxToolCallOutcome.unconfirmed => OxBadgeTone.warning,
   _ => OxBadgeTone.danger,
 };
@@ -335,7 +335,8 @@ Color oxToolOutcomeColor(OxToolCallOutcome outcome, OxColorTokens colors) =>
     switch (outcome) {
       OxToolCallOutcome.pending => colors.brandPrimary,
       OxToolCallOutcome.success => colors.statusSuccess,
-      OxToolCallOutcome.late => colors.contentSecondary,
+      OxToolCallOutcome.late ||
+      OxToolCallOutcome.cancelled => colors.contentSecondary,
       OxToolCallOutcome.denied || OxToolCallOutcome.unconfirmed => colors.statusWarning,
       _ => colors.statusError,
     };
@@ -396,7 +397,10 @@ class OxToolCallCard extends StatelessWidget {
         .length;
     final outcomes = steps.map((step) => step.resolvedOutcome);
     final failures = outcomes.where((outcome) => outcome.isFailure).toList();
-    final failure = failures.firstOrNull;
+    final failure = failures
+            .where((outcome) => outcome != OxToolCallOutcome.cancelled)
+            .firstOrNull ??
+        failures.firstOrNull;
     final (phase, label, tone) = switch ((
       waitingApproval,
       settled == steps.length,
@@ -413,9 +417,11 @@ class OxToolCallCard extends StatelessWidget {
         contrastInk,
       ),
       (false, true) when failure != null => (
-        failure == OxToolCallOutcome.denied
-            ? OxStatusPhase.blocked
-            : OxStatusPhase.failure,
+        switch (failure) {
+          OxToolCallOutcome.denied => OxStatusPhase.blocked,
+          OxToolCallOutcome.cancelled => OxStatusPhase.cancelled,
+          _ => OxStatusPhase.failure,
+        },
         steps.length == 1 || outcomes.every((outcome) => outcome == failure)
             ? failure.label
             : '${failures.length} 步未完成',
@@ -789,6 +795,7 @@ class OxToolCallCard extends StatelessWidget {
                       OxToolCallOutcome.denied => Icons.lock_outline_rounded,
                       OxToolCallOutcome.late => Icons.history_rounded,
                       OxToolCallOutcome.timeout => Icons.schedule_rounded,
+                      OxToolCallOutcome.cancelled => Icons.stop_circle_outlined,
                       _ =>
                         outcome.isFailure
                             ? Icons.close_rounded
@@ -859,10 +866,12 @@ class OxToolCallCard extends StatelessWidget {
                           label: switch (outcome) {
                             OxToolCallOutcome.denied ||
                             OxToolCallOutcome.rejected => '未执行原因',
+                            OxToolCallOutcome.cancelled => '结束状态',
                             _ => outcome.isFailure ? '错误输出' : '执行结果',
                           },
                           content: output,
-                          isError: outcome.isFailure,
+                          isError: outcome.isFailure &&
+                              outcome != OxToolCallOutcome.cancelled,
                         ),
                       ),
                     ),
