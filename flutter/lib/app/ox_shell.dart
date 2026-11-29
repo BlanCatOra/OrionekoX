@@ -2227,6 +2227,147 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     return '$when ${schedule.name}';
   }
 
+  Widget _buildAgentActivityStatus(double maxWidth) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        widget.providers.agentPresence,
+        widget.providers.guiActivity,
+        _workflows,
+      ]),
+      builder: (context, _) {
+        final agentId = _chatRuntime.activeSession.agentId;
+        if (widget.providers.activeAgentById(agentId) == null) {
+          return const SizedBox.shrink();
+        }
+
+        Widget status(String label, IconData icon, {bool fitTitle = true}) =>
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: OxFadeSlideIn(
+                key: ValueKey((agentId, label, icon)),
+                child: AgentActivityStatus(
+                  title: label,
+                  icon: icon,
+                  fitTitle: fitTitle,
+                  onTap: () => widget.router.pushSubRoute(
+                    OxSubRouteId.agentToday,
+                    targetId: agentId,
+                    onTab: OxMainTab.chat,
+                  ),
+                ),
+              ),
+            );
+
+        final presence = widget.providers.agentPresence;
+        final remotes = presence.remoteTasksFor(agentId);
+        final remoteApprovals = remotes.where(
+          (task) => task.phase == OxAgentRemotePhase.awaitingApproval,
+        );
+        Widget remoteStatus(OxAgentRemoteTask task) => status(
+          oxAgentRemoteTaskLabel(task),
+          oxAgentRemotePhaseIcon(task.phase),
+        );
+
+        final request = presence.requestsFor(agentId).firstOrNull;
+        if (request != null) {
+          final remote = request.kind == OxAgentRequestKind.approval
+              ? remoteApprovals
+                    .where((task) => task.task == request.task)
+                    .firstOrNull
+              : null;
+          return remote == null
+              ? status(request.kind.label, oxAgentRequestIcon(request.kind))
+              : remoteStatus(remote);
+        }
+        if (remoteApprovals.firstOrNull case final remote?) {
+          return remoteStatus(remote);
+        }
+
+        final sharedSources = widget.providers.guiActivity.sourcesFor(agentId);
+        final shared = sharedSources
+            .where((source) => source.state == OxGuiActivitySourceState.live)
+            .expand((source) => source.turns);
+        final sharedApprovals = shared.where(
+          (turn) => turn.status == OxGuiActivityStatus.waitingForApproval,
+        );
+        final sharedApproval =
+            sharedApprovals.where((turn) => turn.canApprove).firstOrNull ??
+            sharedApprovals.firstOrNull;
+        if (sharedApproval != null) {
+          final (label, icon) = oxAgentSharedTaskStatus(
+            OxGuiActivitySourceState.live,
+            sharedApproval,
+          );
+          return status(label, icon);
+        }
+
+        if (presence.activitiesFor(agentId).firstOrNull case final activity?) {
+          return status(
+            activity.label,
+            oxAgentActivityIcon(activity.kind),
+            fitTitle: activity.reading == null,
+          );
+        }
+        if (presence.conversationTasksFor(agentId).firstOrNull
+            case final task?) {
+          return status(
+            oxAgentConversationTaskLabel(task),
+            oxAgentConversationSourceIcon(task.source),
+          );
+        }
+        final currentRemote = remotes
+            .where((task) => task.phase != OxAgentRemotePhase.waitingToResume)
+            .firstOrNull;
+        if (currentRemote != null) return remoteStatus(currentRemote);
+
+        final sharedTask = shared
+            .where(
+              (turn) =>
+                  turn.status == OxGuiActivityStatus.running ||
+                  turn.status == OxGuiActivityStatus.stopping,
+            )
+            .firstOrNull;
+        if (sharedTask != null) {
+          final (label, icon) = oxAgentSharedTaskStatus(
+            OxGuiActivitySourceState.live,
+            sharedTask,
+          );
+          return status(label, icon);
+        }
+        if (remotes.firstOrNull case final remote?) return remoteStatus(remote);
+
+        final now = DateTime.now();
+        final workflows = _workflows?.todayOverview(agentId, now: now);
+        if (workflows?.current case final run?) {
+          return status(
+            '${run.name} · ${run.status.label}',
+            Icons.play_circle_outline,
+            fitTitle: false,
+          );
+        }
+        if (sharedSources.any(
+          (source) =>
+              source.state == OxGuiActivitySourceState.offline &&
+              source.lastSyncedAt != null,
+        )) {
+          final (label, icon) = oxAgentSharedTaskStatus(
+            OxGuiActivitySourceState.offline,
+            null,
+          );
+          return status(label, icon);
+        }
+        if (workflows?.next case final next?) {
+          return status(
+            _agentScheduleLabel(context, next, now),
+            Icons.schedule_rounded,
+            fitTitle: false,
+          );
+        }
+        return const SizedBox.shrink();
+      },
+    );
+  }
+
   Widget _buildV4TopBar(
     BuildContext context,
     OxThemeTokens t, {
@@ -2372,6 +2513,16 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
 
     final double rightPad = math.max(4.0, sp.pageHorizontal - 13.0);
+    final activityWidth = math.min(
+      210.0,
+      math.max(
+        0.0,
+        MediaQuery.sizeOf(context).width -
+            sp.pageHorizontal -
+            rightPad -
+            (visit == null ? 3 : 4) * 44.0,
+      ),
+    );
     final bool seamlessCanvasBar = !isDarkTerminal;
     final bar = Container(
       height: 54 + topInset,
@@ -2488,107 +2639,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     ),
                   ),
                 ),
-              if (_activeDestination == OxV4NavDestination.chat)
-                ListenableBuilder(
-                  listenable: Listenable.merge([
-                    widget.providers.agentPresence,
-                    widget.providers.guiActivity,
-                    _workflows,
-                  ]),
-                  builder: (context, _) {
-                    final agentId = _chatRuntime.activeSession.agentId;
-                    if (widget.providers.activeAgentById(agentId) == null) {
-                      return const SizedBox.shrink();
-                    }
-                    final presence = widget.providers.agentPresence;
-                    final remotes = presence.remoteTasksFor(agentId);
-                    final shared = widget.providers.guiActivity
-                        .sourcesFor(agentId)
-                        .where(
-                          (source) => source.state == OxGuiActivitySourceState.live,
-                        )
-                        .expand((source) => source.turns);
-                    final hasSharedTask = shared.any(
-                      (turn) => switch (turn.status) {
-                        OxGuiActivityStatus.running ||
-                        OxGuiActivityStatus.waitingForApproval ||
-                        OxGuiActivityStatus.stopping => true,
-                        _ => false,
-                      },
-                    );
-                    final remoteApproval = remotes.any(
-                      (task) => task.phase == OxAgentRemotePhase.awaitingApproval,
-                    );
-                    final sharedApproval = shared.any((turn) => turn.canApprove);
-                    final request =
-                        presence.requestsFor(agentId).firstOrNull?.kind ??
-                        (remoteApproval || sharedApproval
-                            ? OxAgentRequestKind.approval
-                            : null);
-                    final activity = presence.activitiesFor(agentId).firstOrNull;
-                    final now = DateTime.now();
-                    final workflows =
-                        activity == null &&
-                            request == null &&
-                            remotes.isEmpty &&
-                            !hasSharedTask
-                        ? _workflows?.todayOverview(agentId, now: now)
-                        : null;
-                    final remoteLabel = hasSharedTask
-                        ? '电脑任务'
-                        : remotes.isEmpty
-                        ? null
-                        : remotes.every(
-                            (task) => task.phase == OxAgentRemotePhase.waitingToResume,
-                          )
-                        ? '有回复待续收'
-                        : '电脑任务';
-                    final status = switch ((
-                      request,
-                      activity,
-                      remoteLabel,
-                      workflows?.current,
-                      workflows?.next,
-                    )) {
-                      (final kind?, _, _, _, _) =>
-                        (kind.label, oxAgentRequestIcon(kind)),
-                      (_, final value?, _, _, _) =>
-                        (value.label, oxAgentActivityIcon(value.kind)),
-                      (_, _, final label?, _, _) =>
-                        (label, Icons.desktop_windows_outlined),
-                      (_, _, _, final run?, _) => (
-                        '${run.name} · ${run.status.label}',
-                        Icons.play_circle_outline,
-                      ),
-                      (_, _, _, _, final next?) => (
-                        _agentScheduleLabel(context, next, now),
-                        Icons.schedule_rounded,
-                      ),
-                      _ => null,
-                    };
-                    if (status == null) return const SizedBox.shrink();
-                    return ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: math.min(
-                          186.0,
-                          MediaQuery.sizeOf(context).width * 0.34,
-                        ),
-                      ),
-                      child: OxFadeSlideIn(
-                        key: ValueKey((agentId, status)),
-                        child: AgentActivityStatus(
-                          title: status.$1,
-                          icon: status.$2,
-                          onTap: () => widget.router.pushSubRoute(
-                            OxSubRouteId.agentToday,
-                            targetId: agentId,
-                            onTab: OxMainTab.chat,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+              if (_activeDestination == OxV4NavDestination.chat &&
+                  activityWidth >= 44)
+                _buildAgentActivityStatus(activityWidth),
               if (_activeDestination == OxV4NavDestination.settings ||
                   _activeDestination == OxV4NavDestination.chat)
                 Semantics(

@@ -5,9 +5,12 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/agents/ox_standalone_character_book.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/harness/harness_transport.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -413,6 +416,7 @@ void main() {
 
   Future<_FaultBridge> setUpBridge({
     OxPersistenceService Function(String)? storage,
+    bool ubuntu = false,
   }) async {
     final bridge = await _FaultBridge.start();
     tempDir = await Directory.systemTemp.createTemp('harness_fault_');
@@ -420,14 +424,22 @@ void main() {
     providers = OxAppProviders(
       persistence:
           storage?.call(statePath) ?? OxPersistenceService(filePath: statePath),
-      harnessService: OxHarnessService.fromStatePath(statePath),
+      harnessService: OxHarnessService.fromStatePath(
+        statePath,
+        transport: ubuntu
+            ? OxHarnessTransport(
+                resolveContainer: () async =>
+                    (endpoint: bridge.baseUrl, token: 'container-fixture'),
+              )
+            : null,
+      ),
     );
     providers.upsertAgent(
       OxAgentSummary(
         id: 'h',
         name: 'H',
         harness: 'claude',
-        harnessEndpoint: bridge.baseUrl,
+        harnessEndpoint: ubuntu ? oxContainerHarnessEndpoint : bridge.baseUrl,
         harnessAuthType: 'none',
         harnessCwd: tempDir.path,
       ),
@@ -686,6 +698,24 @@ void main() {
       expect(runtime.lastErrorMessage, '另一条会话的提示');
     });
 
+    test('本机 Ubuntu 的活动沿原对话更新，结束后收起状态', () async {
+      final bridge = await setUpBridge(ubuntu: true);
+      addTearDown(bridge.close);
+      bridge.holdStream = true;
+      final source = providers.agentPresence;
+      expect(await runtime.sendMessageWithActiveConfig('读取目录'), isTrue);
+      await waitForChat(() => runtime.messages.last.toolChain.isNotEmpty);
+      final task = source.conversationTasksFor('h').single;
+      expect(task.source, OxAgentConversationSource.ubuntu);
+      expect(task.stage, OxAgentTaskStage.tool);
+      expect(task.updatedAtMs, greaterThan(0));
+      expect(task.task.message, runtime.messages.last.id);
+      expect(source.remoteTasksFor('h'), isEmpty);
+      bridge.release.complete();
+      await waitForChat(() => runtime.messages.last.deliveryState == 'sent');
+      expect(source.conversationTasksFor('h'), isEmpty);
+    });
+
     test('网关短时不可用后续接同一远端轮次的正文和工具回执', () async {
       final bridge = await setUpBridge();
       addTearDown(bridge.close);
@@ -716,6 +746,7 @@ void main() {
       ));
       expect(running.sessionTitle, runtime.activeSession.title);
       expect(running.phase, OxAgentRemotePhase.running);
+      expect(running.stage, OxAgentTaskStage.tool);
       expect(running.lastSyncedAtMs, greaterThan(0));
 
       final disconnected = waitForChat(() => runtime.isHarnessReconnecting);
@@ -723,6 +754,7 @@ void main() {
       await disconnected;
       final reconnecting = providers.agentPresence.remoteTasksFor('h').single;
       expect(reconnecting.phase, OxAgentRemotePhase.reconnecting);
+      expect(reconnecting.stage, isNull);
       expect(reconnecting.task, running.task);
       expect(reconnecting.lastSyncedAtMs, running.lastSyncedAtMs);
       await waitForChat(
@@ -730,6 +762,7 @@ void main() {
       );
       final resumed = providers.agentPresence.remoteTasksFor('h').single;
       expect(resumed.phase, OxAgentRemotePhase.running);
+      expect(resumed.stage, OxAgentTaskStage.responding);
       expect(resumed.task, running.task);
       expect(resumed.lastSyncedAtMs, greaterThan(running.lastSyncedAtMs!));
       finishReplay.complete();

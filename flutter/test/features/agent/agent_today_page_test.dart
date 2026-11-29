@@ -9,9 +9,16 @@ import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.d
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_store.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service.dart';
 import 'package:orionekox/core/services/agents/ox_agent_day_timeline.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/integrations/workflow_runtime.dart';
 
 import '../../data_migration/synthetic_keyed_vault.dart';
 
@@ -210,6 +217,124 @@ void main() {
     expect(text('日记已加锁'), findsOneWidget);
     expect(text('写了一篇日记'), findsNothing);
     expect(text('北岸札记'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('任务行显示来源和阶段，工作流使用原轮去重并保留运行记录', (tester) async {
+    final chat = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    final store = OxWorkflowStore.open(null);
+    final workflows = OxWorkflowRuntime(store, chat);
+    addTearDown(() {
+      workflows.dispose();
+      chat.dispose();
+    });
+    const workflowSessionTitle = '自动核对用会话';
+    chat.createSession(workflowSessionTitle, agentId: _north.id);
+    final session = chat.activeSessionId;
+    OxWorkflowRun enqueue(String name) => store.enqueue(
+      store
+          .save(
+            name: name,
+            agent: _north.id,
+            session: session,
+            prompt: '核对借阅记录。',
+            trigger: OxWorkflowTrigger.manual,
+          )
+          .id,
+    );
+    final run = enqueue('核对借阅');
+    expect(store.claim(run.id, time: clock), isTrue);
+    enqueue('核对归还');
+    final runTask = (
+      agent: _north.id,
+      session: session,
+      message: run.replyId,
+      turn: run.questionId,
+    );
+    chat.messages.add(
+      OxChatMessage(
+        id: runTask.message,
+        turnId: runTask.turn,
+        isUser: false,
+        text: '',
+        deliveryState: 'streaming',
+      ),
+    );
+    const ubuntu = (
+      agent: 'north',
+      session: 'ubuntu',
+      message: 'ubuntu-reply',
+      turn: 'ubuntu-turn',
+    );
+    final source = Object();
+    providers.agentPresence.updateConversationTasks(source, [
+      (
+        task: runTask,
+        sessionTitle: workflowSessionTitle,
+        source: OxAgentConversationSource.api,
+        stage: OxAgentTaskStage.responding,
+        updatedAtMs: clock.millisecondsSinceEpoch,
+      ),
+      (
+        task: ubuntu,
+        sessionTitle: '检查本地图册',
+        source: OxAgentConversationSource.ubuntu,
+        stage: OxAgentTaskStage.tool,
+        updatedAtMs: clock.millisecondsSinceEpoch,
+      ),
+    ]);
+    final opened = <OxChatTaskRef>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            OxThemeHost(controller: providers.themeController, child: child!),
+        home: AgentTodayPage(
+          providers: providers,
+          agentId: _north.id,
+          workflows: workflows,
+          openChat: opened.add,
+          clock: () => clock,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder row(String title) => find.byWidgetPredicate(
+      (widget) => widget is OxListTile && widget.title == title,
+    );
+    final active = row('核对借阅');
+    expect(
+      tester.widget<OxListTile>(active).subtitle,
+      startsWith('工作流 · API 对话 · 正在生成回复\n更新于 '),
+    );
+    expect(
+      tester.widget<OxListTile>(row('核对归还')).subtitle,
+      startsWith('工作流 · 等待运行'),
+    );
+    expect(row(workflowSessionTitle), findsNothing);
+    final local = row('检查本地图册');
+    expect(
+      tester.widget<OxListTile>(local).subtitle,
+      startsWith('本机 Ubuntu · 正在执行工具\n更新于 '),
+    );
+
+    await tester.ensureVisible(active);
+    await tester.pump();
+    await tester.tap(active.hitTestable());
+    await tester.pumpAndSettle();
+    expect(text('运行记录'), findsWidgets);
+    expect(opened, isEmpty);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(local);
+    await tester.pump();
+    await tester.tap(local.hitTestable());
+    await tester.pumpAndSettle();
+    expect(opened, [ubuntu]);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

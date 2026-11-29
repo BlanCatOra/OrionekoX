@@ -84,7 +84,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.47"
+BRIDGE_VERSION = "0.61.48"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -5151,6 +5151,9 @@ class TurnReplay:
         self.gui_activity_changed = gui_activity_changed
         self.gui_updated_at_ms = 0
         self.gui_approval_id = None
+        self.gui_stage = None
+        self.gui_active_tools = set()
+        self.gui_finished_tools = set()
 
     @classmethod
     def restore(cls, row):
@@ -5214,6 +5217,33 @@ class TurnReplay:
             self.gui_updated_at_ms = max(self.gui_updated_at_ms, time.time_ns() // 1_000_000)
             self.gui_activity_changed()
 
+    def update_gui_stage(self, event):
+        kind = event.get("type")
+        stage = self.gui_stage
+        if kind in ("tool_call", "tool_result"):
+            tool_id = event.get("id")
+            if not isinstance(tool_id, str) or not tool_id or tool_id in self.gui_finished_tools:
+                return False
+            if kind == "tool_call":
+                self.gui_active_tools.add(tool_id)
+                stage = "tool"
+            else:
+                self.gui_finished_tools.add(tool_id)
+                if tool_id in self.gui_active_tools:
+                    self.gui_active_tools.remove(tool_id)
+                    # 最后一个工具结束后由下一条模型事件确认阶段。
+                    if not self.gui_active_tools:
+                        stage = None
+        elif not self.gui_active_tools:
+            if kind in ("thinking", "text", "delta") and isinstance(event.get("text"), str) and event["text"]:
+                stage = "thinking" if kind == "thinking" else "responding"
+            elif kind == "status" and event.get("state") == "thinking":
+                stage = "thinking"
+        if stage == self.gui_stage:
+            return False
+        self.gui_stage = stage
+        return True
+
     def check_running(self, *, finishing=False):
         with self.changed:
             if self.cancelled or (
@@ -5238,6 +5268,8 @@ class TurnReplay:
                 kind = event.get("type")
                 if kind in GUI_PERMISSION_FIELDS:
                     self.gui_approval_id = event["approval_id"] if kind == "permission_request" else None
+                    self.mark_gui_activity()
+                elif not self.finishing and not self.cancelled and self.update_gui_stage(event):
                     self.mark_gui_activity()
             self.changed.notify_all()
 
@@ -5534,6 +5566,7 @@ class Bridge:
         status = row["status"]
         updated = row["updated_at_ms"]
         can_approve = False
+        stage = None
         if status == "running":
             replay = self.replay(share.sid, row["turn_id"])
             if replay is None:
@@ -5551,12 +5584,15 @@ class Bridge:
                         status = "waiting_for_approval"
                         scope = replay.gui_approval_for(share.alias, device)
                         can_approve = scope is not None and pending["gui_scope"] is scope
+                    elif not replay.finishing:
+                        stage = replay.gui_stage
         elif status == "overflow":
             status = "completed"
         elif status not in ("completed", "stopped"):
             status = "failed"
         return {"turn_id": row["turn_id"], "sequence": row["seq"], "status": status,
-                "started_at_ms": row["started_at_ms"], "updated_at_ms": updated, "can_approve": can_approve}
+                "started_at_ms": row["started_at_ms"], "updated_at_ms": updated, "can_approve": can_approve,
+                **({"stage": stage} if stage is not None else {})}
 
     def gui_share_replay(self, alias, body, *, device_token):
         turn_id = body.get("turn_id")

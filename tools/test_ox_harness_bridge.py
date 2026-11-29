@@ -152,8 +152,11 @@ for line in sys.stdin:
 
 
 CODEX_FIXTURE = r"""
+import itertools
 import json
 import sys
+import time
+from pathlib import Path
 
 assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
 thread = "codex-thread-fixture"
@@ -163,6 +166,17 @@ def send(**fields):
 
 def event(method, turn_id=None, **fields):
     send(method=method, params={"threadId": thread, "turnId": turn_id, **fields})
+
+def staged_turn(request_id, turn):
+    send(id=request_id, result={"turn": {"id": turn}})
+    for index in itertools.count():
+        path = Path(f"stage-{index}.json")
+        while not path.is_file():
+            time.sleep(0.01)
+        for method, params in json.loads(path.read_text()):
+            event(method, params.pop("turnId", turn), **params)
+            if method == "turn/completed":
+                return
 
 for raw in sys.stdin:
     msg = json.loads(raw)
@@ -189,6 +203,9 @@ for raw in sys.stdin:
             assert image["type"] == "localImage"
             assert image["path"].endswith(".png")
         turn = "turn-fixture"
+        if prompt == "observe stages":
+            staged_turn(msg["id"], turn)
+            continue
         event("item/agentMessage/delta", "old", itemId="old", delta="旧回复")
         event("item/agentMessage/delta", turn, itemId="reply", delta="Codex ")
         send(id=msg["id"], result={"turn": {"id": turn}})
@@ -899,8 +916,11 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(page["revision"], hashlib.sha256(
             json.dumps(page["turns"], separators=(",", ":"), sort_keys=True).encode()).hexdigest())
         for row in page["turns"]:
-            self.assertEqual(set(row), {"turn_id", "sequence", "status", "started_at_ms", "updated_at_ms",
-                                        "can_approve"})
+            self.assertEqual(set(row) - {"stage"}, {"turn_id", "sequence", "status", "started_at_ms",
+                                                    "updated_at_ms", "can_approve"})
+            if "stage" in row:
+                self.assertEqual(row["status"], "running")
+                self.assertIn(row["stage"], ("thinking", "tool", "responding"))
             self.assertRegex(row["turn_id"], r"^[0-9a-f]{32}$")
             self.assertGreater(row["sequence"], 0)
             self.assertGreater(row["started_at_ms"], 0)
@@ -1057,6 +1077,99 @@ class ManagedSharingTest(unittest.TestCase):
                         {**choice, "receipt": share["receipt"]}, shared=True, token=phone,
                     )[0], 404)
 
+    def test_gui_activity_stages_follow_the_shared_owner_replay(self):
+        fixture_bin = self.root / "bin"
+        fixture_bin.mkdir()
+        cli = fixture_bin / "codex"
+        cli.write_text(f"#!{sys.executable}\n" + CODEX_FIXTURE)
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        _, phone = self.pair()
+        observer_id, observer = self.pair()
+        sid, share = self.publish_approval_session("codex")
+        other = self.session()
+        self.assertEqual(self.request("POST", other + "/turns", {"text": "ready"}, token=self.token)[0], 200)
+        _, other_share = self.request("POST", other + "/gui-share", token=self.token)
+        remote = f"/v1/sessions/{share['session_id']}"
+        receipt = {"receipt": share["receipt"]}
+        steps = itertools.count()
+
+        def emit(*rows):
+            target = self.work / f"stage-{next(steps)}.json"
+            draft = target.with_suffix(".tmp")
+            draft.write_text(json.dumps(rows))
+            draft.replace(target)
+
+        def delta(method, item, text, **params):
+            return f"item/{method}", {"itemId": item, "delta": text, **params}
+
+        def tool(method, item):
+            return f"item/{method}", {"item": {"id": item, "type": "commandExecution",
+                                                "status": "inProgress" if method == "started" else "completed",
+                                                "command": "fixture command",
+                                                "aggregatedOutput": "fixture tool output"}}
+
+        headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                   "X-Ox-Gui-Owner-Turn": "1"}
+        with closing(http.client.HTTPConnection(self.owner, self.port, timeout=5)) as owner:
+            owner.request("POST", sid + "/turns", json.dumps({"text": "observe stages"}), headers)
+            with owner.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                turn_id = response.getheader("X-Ox-Turn-Id")
+                stream = (json.loads(line) for line in response if line.strip())
+
+                def assert_stage(page, stage, status="running"):
+                    row, = page["turns"]
+                    self.assertEqual((row["turn_id"], row["status"], row.get("stage")), (turn_id, status, stage))
+                    if stage is None:
+                        self.assertNotIn("stage", row)
+
+                def advance(page, event, stage, *quiet, status="running"):
+                    with self.wait_gui_activity(share, phone, page["revision"]) as wait:
+                        if quiet:
+                            context = ("thread/tokenUsage/updated", {"tokenUsage": {
+                                "last": {"inputTokens": 12, "outputTokens": 4, "totalTokens": 16},
+                                "modelContextWindow": 1000,
+                            }})
+                            emit(*quiet, context)
+                            self.through_gui_event(stream, "status")
+                            self.assertFalse(select.select([wait.sock], [], [], .08)[0])
+                            self.assertEqual(self.gui_activity(share, phone), page)
+                        emit(event)
+                        code, changed = self.receive_gui_activity(wait)
+                    self.assertEqual(code, 200)
+                    self.assertEqual(changed, self.gui_activity(share, phone))
+                    assert_stage(changed, stage, status)
+                    return changed
+
+                empty = self.gui_activity(share, phone)
+                assert_stage(empty, None)
+                self.assertEqual(response.readline(), b"\n")
+                thinking = advance(empty, delta("reasoning/summaryTextDelta", "reason", "fixture reasoning"),
+                                   "thinking", delta("agentMessage/delta", "old", "old answer", turnId="previous"))
+
+                tools = advance(thinking, tool("started", "first"), "tool",
+                                delta("reasoning/summaryTextDelta", "reason", " continued"))
+                self.assertEqual(self.gui_activity(share, observer), tools)
+                self.assertEqual(self.gui_activity(other_share["session"], observer)["turns"], [])
+                path = remote + "/gui-activity"
+                self.assertEqual(self.request("POST", path, receipt, shared=True)[0], 401)
+                self.assertEqual(self.request("POST", path, {"receipt": other_share["session"]["receipt"]},
+                                              token=observer, shared=True)[0], 404)
+                with self.wait_gui_activity(share, observer, tools["revision"]) as waiting:
+                    self.command("device_revoke", deviceId=observer_id)
+                    status, denied = self.receive_gui_activity(waiting)
+                    self.assertEqual((status, denied["code"]), (401, "unauthorized"))
+
+                between = advance(tools, tool("completed", "second"), None,
+                                  tool("started", "second"), tool("completed", "first"), tool("started", "first"),
+                                  delta("agentMessage/delta", "reply", "fixture interleaved text"))
+                responding = advance(between, delta("agentMessage/delta", "reply", "fixture answer"), "responding")
+                advance(responding, ("turn/completed", {"turn": {"id": "turn-fixture", "status": "completed"}}),
+                        None, delta("agentMessage/delta", "reply", " continued"), status="completed")
+                self.assertEqual(list(stream)[-1]["type"], "done")
+
     def test_gui_owner_turn_activity_uses_original_turn_and_permission(self):
         fixture_bin = self.root / "bin"
         fixture_bin.mkdir()
@@ -1126,6 +1239,7 @@ class ManagedSharingTest(unittest.TestCase):
         row, = waiting["turns"]
         self.assertEqual((row["turn_id"], row["sequence"], row["status"], row["can_approve"]),
                          (turn_id, 2, "waiting_for_approval", False))
+        self.assertNotIn("stage", row)
         replay_body = {"receipt": share["receipt"], "turn_id": turn_id}
         with self.gui_stream(remote + "/gui-replay", replay_body, phone) as events:
             permission = self.through_gui_event(events, "permission")[-1]
@@ -1149,6 +1263,7 @@ class ManagedSharingTest(unittest.TestCase):
                 live, = activity["turns"]
                 self.assertEqual((live["turn_id"], live["sequence"], live["status"], live["can_approve"]),
                                  (turn_id, 2, "running", False))
+                self.assertEqual(live["stage"], "tool")
                 status, history = self.request("POST", remote + "/gui-history", history_body, token=phone, shared=True)
                 self.assertEqual(status, 200)
                 running, = history["continuations"]
@@ -1160,7 +1275,9 @@ class ManagedSharingTest(unittest.TestCase):
                     self.assertEqual(list(restored)[-1]["type"], "done")
                     status, ended = self.receive_gui_activity(finished)
                 self.assertEqual(status, 200)
-                self.assertEqual(ended["turns"][0]["status"], "completed")
+                self.assertIn(ended["turns"][0]["status"], ("running", "completed"))
+                self.assertNotIn("stage", ended["turns"][0])
+                self.assertEqual(self.gui_activity(share, phone)["turns"][0]["status"], "completed")
 
         _, history = self.request("POST", remote + "/gui-history", history_body, token=phone, shared=True)
         finished_turn, = history["continuations"]
@@ -1258,15 +1375,16 @@ emit(type="result", session_id=native, result="fixture " + prompt, is_error=Fals
         turn_id = bridge.uuid.uuid4().hex
         body = {"receipt": receipt, "text": "slow stop", "after": 9, "turn_id": turn_id}
         with self.gui_stream(remote + "/gui-continuations", body, phone) as events:
-            self.through_gui_event(events, "session")
+            self.through_gui_event(events, "status")
             running = self.gui_activity(share, phone)
             self.assertEqual([row["sequence"] for row in running["turns"]], list(range(10, 2, -1)))
-            self.assertEqual(running["turns"][0]["status"], "running")
+            self.assertEqual((running["turns"][0]["status"], running["turns"][0]["stage"]), ("running", "thinking"))
             with self.wait_gui_activity(share, phone, running["revision"]) as stopping:
                 self.assertEqual(self.request("DELETE", sid + f"/turns/{turn_id}", token=self.token), (200, {"ok": True}))
                 status, interim = self.receive_gui_activity(stopping)
             self.assertEqual(status, 200)
             self.assertEqual((interim["turns"][0]["turn_id"], interim["turns"][0]["status"]), (turn_id, "stopping"))
+            self.assertNotIn("stage", interim["turns"][0])
             self.assertEqual(list(events)[-1]["type"], "error")
         settled = self.gui_activity(share, phone)
         self.assertEqual([(row["sequence"], row["status"]) for row in settled["turns"][:2]], [(10, "stopped"), (9, "failed")])
@@ -3671,6 +3789,38 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
                 self.assertNotIn("private-", cli.stderr)
                 self.request("DELETE", f"/v1/sessions/{sid}")
                 denied(404, "POST", "/v1/watch", {"code": new_code})
+
+    def test_gui_replay_stage_changes_once_per_semantic_transition(self):
+        changed = mock.Mock()
+        replay = bridge.TurnReplay(gui_activity_changed=changed)
+        events = [
+            ({"type": "status", "state": "starting"}, None),
+            ({"type": "text", "text": ""}, None),
+            ({"type": "thinking"}, None),
+            ({"type": "tool_call", "id": ""}, None),
+            ({"type": "tool_result", "id": "old"}, None),
+            ({"type": "tool_call", "id": "old"}, None),
+            ({"type": "status", "state": "thinking"}, "thinking"),
+            ({"type": "thinking", "text": "checking"}, "thinking"),
+            ({"type": "tool_call", "id": "first"}, "tool"),
+            ({"type": "tool_call", "id": "first"}, "tool"),
+            ({"type": "tool_call", "id": "second"}, "tool"),
+            ({"type": "tool_result", "id": "first"}, "tool"),
+            ({"type": "tool_result", "id": "first"}, "tool"),
+            ({"type": "tool_call", "id": "first"}, "tool"),
+            ({"type": "tool_result", "id": "second", "is_error": True}, None),
+            ({"type": "delta", "text": "reply"}, "responding"),
+            ({"type": "text", "text": " continued"}, "responding"),
+            ({"type": "tool_result", "id": "second"}, "responding"),
+        ]
+        previous = None
+        for event, stage in events:
+            with self.subTest(event=event, stage=stage):
+                changed.reset_mock()
+                replay.publish(event)
+                self.assertEqual(replay.gui_stage, stage)
+                self.assertEqual(changed.call_count, int(previous != stage))
+                previous = stage
 
     def test_observer_expiry_and_replay_bounds_do_not_keep_owner_running(self):
         replay = bridge.TurnReplay()

@@ -67,6 +67,8 @@ void main() {
     final history = <({String share, int after})>[];
     final replay = <Map<String, dynamic>>[];
     final mutations = <String>[];
+    var activityStage = 'thinking';
+    var waitingForApproval = false;
     var finished = false;
     var revoked = false;
 
@@ -117,16 +119,33 @@ void main() {
               response.write('{"ok":false,"code":"gui_share_unavailable"}');
               break;
             }
+            final revision = switch ((
+              finished,
+              waitingForApproval,
+              activityStage,
+            )) {
+              (true, _, _) => 'e',
+              (_, true, _) => 'd',
+              (_, _, 'thinking') => 'a',
+              (_, _, 'tool') => 'b',
+              _ => 'c',
+            };
             response.write(
               jsonEncode({
                 'ok': true,
                 'session_id': alias,
-                'revision': finished ? 'b' * 64 : 'a' * 64,
+                'revision': revision * 64,
                 'turns': [
                   {
                     'turn_id': turnId,
                     'sequence': 7,
-                    'status': finished ? 'completed' : 'waiting_for_approval',
+                    'status': finished
+                        ? 'completed'
+                        : waitingForApproval
+                        ? 'waiting_for_approval'
+                        : 'running',
+                    if (!finished && !waitingForApproval)
+                      'stage': activityStage,
                     'started_at_ms': now,
                     'updated_at_ms': now,
                     'can_approve': false,
@@ -281,27 +300,44 @@ void main() {
     expect(_text('停止显示'), findsOneWidget);
     await _tap(tester, find.bySemanticsLabel('关闭面板'));
 
+    Finder progressRow(String label) => find.byWidgetPredicate(
+      (widget) =>
+          widget is OxListTile &&
+          widget.title == title &&
+          widget.subtitle?.startsWith('电脑共享 · $label\n') == true,
+    );
     providers.setAgent('south');
     await _tap(tester, _text('南岸今天'));
-    expect(_text('请在电脑审批'), findsNothing);
+    expect(progressRow('电脑正在思考'), findsNothing);
     expect(_text(title), findsNothing);
     Navigator.of(tester.element(find.byType(AgentTodayPage))).pop();
     await tester.pumpAndSettle();
     await _tap(tester, _text('北岸今天'));
     expect(_text('任务进度'), findsOneWidget);
     expect(_text('等你处理'), findsNothing);
+    expect(progressRow('电脑正在思考'), findsOneWidget);
+    final activityRowState = tester.state(progressRow('电脑正在思考'));
+    for (final (stage, label) in [
+      ('tool', '电脑正在执行工具'),
+      ('responding', '电脑正在生成回复'),
+    ]) {
+      activityStage = stage;
+      final row = progressRow(label);
+      await _until(tester, () => row.evaluate().isNotEmpty, '未收到共享阶段 $stage');
+      expect(tester.state(row), same(activityRowState));
+      expect(tester.widget<OxListTile>(row).subtitle, contains('\n更新于 '));
+    }
+    final waiting = progressRow('请在电脑审批');
+    waitingForApproval = true;
+    await _until(tester, () => waiting.evaluate().isNotEmpty, '未收到审批状态');
+    expect(_text('等你处理'), findsNothing);
 
     monitor.setForeground(false);
     await tester.pumpAndSettle();
-    expect(_text('请在电脑审批'), findsNothing);
-    final offline = tester.widget<OxListTile>(
-      find.byWidgetPredicate(
-        (widget) => widget is OxListTile && widget.title == '电脑连接中断',
-      ),
-    );
-    expect(offline.subtitle, contains('$title\n最近同步 '));
+    expect(waiting, findsNothing);
+    final offline = tester.widget<OxListTile>(progressRow('电脑连接中断'));
+    expect(offline.subtitle, contains('\n最近同步 '));
     monitor.setForeground(true);
-    final waiting = _text('请在电脑审批');
     await _until(tester, () => waiting.evaluate().isNotEmpty, '恢复后未收到审批状态');
     final beforeOpen = listedWith.length;
     await _tap(tester, waiting);
@@ -359,7 +395,7 @@ void main() {
     expect(monitor.sourcesFor('north'), isEmpty);
     expect(monitor.sourcesFor('south'), isEmpty);
     await _tap(tester, find.bySemanticsLabel('关闭面板'));
-    expect(_text('电脑任务已完成'), findsNothing);
+    expect(progressRow('电脑任务已完成'), findsNothing);
     expect(tester.takeException(), isNull);
     monitor.setForeground(false);
     await tester.pumpWidget(const SizedBox.shrink());

@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
+import 'package:orionekox/core/services/harness/harness.dart'
+    show OxGuiActivityStatus, OxGuiActivityTurn;
+import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
 
 IconData oxAgentActivityIcon(OxAgentActivityKind kind) => switch (kind) {
   OxAgentActivityKind.reading => Icons.menu_book_outlined,
@@ -24,23 +28,83 @@ IconData oxAgentRemotePhaseIcon(OxAgentRemotePhase phase) => switch (phase) {
   OxAgentRemotePhase.waitingToResume => Icons.pause_circle_outline_rounded,
 };
 
+String oxAgentConversationTaskLabel(OxAgentConversationTask task) =>
+    task.stage?.label ??
+    switch (task.source) {
+      OxAgentConversationSource.api => '等待回复',
+      OxAgentConversationSource.ubuntu => '本机正在执行',
+    };
+
+IconData oxAgentConversationSourceIcon(OxAgentConversationSource source) =>
+    switch (source) {
+      OxAgentConversationSource.api => Icons.chat_bubble_outline_rounded,
+      OxAgentConversationSource.ubuntu => Icons.terminal_rounded,
+    };
+
+String _desktopRunningLabel(OxAgentTaskStage? stage) =>
+    stage == null ? OxAgentRemotePhase.running.label : '电脑${stage.label}';
+
+String oxAgentRemoteTaskLabel(OxAgentRemoteTask task) =>
+    task.phase == OxAgentRemotePhase.running
+    ? _desktopRunningLabel(task.stage)
+    : task.phase.label;
+
+(String, IconData) oxAgentSharedTaskStatus(
+  OxGuiActivitySourceState state,
+  OxGuiActivityTurn? turn,
+) => switch (state) {
+  OxGuiActivitySourceState.connecting => ('正在连接电脑', Icons.link_rounded),
+  OxGuiActivitySourceState.offline => ('电脑连接中断', Icons.sync_rounded),
+  OxGuiActivitySourceState.unavailable => ('共享不可用', Icons.link_off_rounded),
+  OxGuiActivitySourceState.unsupported => (
+    '暂不支持进度',
+    Icons.desktop_windows_outlined,
+  ),
+  OxGuiActivitySourceState.live => switch (turn?.status) {
+    null => ('电脑暂无任务', Icons.desktop_windows_outlined),
+    OxGuiActivityStatus.running => (
+      _desktopRunningLabel(turn?.stage),
+      Icons.desktop_windows_outlined,
+    ),
+    OxGuiActivityStatus.waitingForApproval => (
+      turn!.canApprove ? '电脑端待确认' : '请在电脑审批',
+      Icons.check_circle_outline_rounded,
+    ),
+    OxGuiActivityStatus.stopping => (
+      '电脑任务停止中',
+      Icons.pause_circle_outline_rounded,
+    ),
+    OxGuiActivityStatus.completed => ('电脑任务已完成', Icons.task_alt_rounded),
+    OxGuiActivityStatus.failed => ('电脑任务失败', Icons.error_outline_rounded),
+    OxGuiActivityStatus.stopped => ('电脑任务已停止', Icons.stop_circle_outlined),
+  },
+};
+
 class AgentActivityStatus extends StatelessWidget {
   const AgentActivityStatus({
     super.key,
     required this.title,
     required this.icon,
     required this.onTap,
+    this.fitTitle = false,
   });
 
   final String title;
   final IconData icon;
   final VoidCallback onTap;
+  final bool fitTitle;
 
   @override
   Widget build(BuildContext context) {
     final tokens = OxThemeScope.of(context);
     final style = tokens.typography.label.copyWith(
       color: tokens.colors.contentPrimary,
+    );
+    final label = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
     );
     return Semantics(
       label: title,
@@ -55,7 +119,7 @@ class AgentActivityStatus extends StatelessWidget {
           onTap: onTap,
           borderRadius: tokens.radius.controlBorderRadius,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
+            constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
@@ -64,12 +128,13 @@ class AgentActivityStatus extends StatelessWidget {
                   Icon(icon, size: 16, color: tokens.colors.brandPrimary),
                   const SizedBox(width: 6),
                   Flexible(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: style,
-                    ),
+                    child: fitTitle
+                        ? FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: label,
+                          )
+                        : label,
                   ),
                 ],
               ),

@@ -7,9 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/features/agent/agent_activity_status.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -57,6 +60,11 @@ void main() {
         'chatSessions': [
           {'id': task.session, 'agentId': task.agent, 'title': title},
           {'id': localApproval.session, 'agentId': task.agent, 'title': '当前会话'},
+          {
+            'id': otherTask.session,
+            'agentId': otherTask.agent,
+            'title': '南岸会话',
+          },
         ],
         'chatMessages': {
           task.session: [
@@ -93,32 +101,103 @@ void main() {
 
     final sync = DateTime(2001, 3, 4, 9, 17);
     final source = Object();
-    void publishRemote(OxAgentRemotePhase phase) {
+    for (final (backend, stage, label) in [
+      (OxAgentConversationSource.api, null, '等待回复'),
+      (OxAgentConversationSource.api, OxAgentTaskStage.thinking, '正在思考'),
+      (OxAgentConversationSource.ubuntu, null, '本机正在执行'),
+      (OxAgentConversationSource.ubuntu, OxAgentTaskStage.tool, '正在执行工具'),
+    ]) {
+      providers.agentPresence.updateConversationTasks(source, [
+        (
+          task: localApproval,
+          sessionTitle: '当前会话',
+          source: backend,
+          stage: stage,
+          updatedAtMs: sync.millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+    }
+    providers.agentPresence.updateRequests(source, const [
+      (kind: OxAgentRequestKind.answer, task: localApproval, sessionTitle: '当前会话'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('等你回答'), findsOneWidget);
+    expect(find.bySemanticsLabel('正在执行工具'), findsNothing);
+    providers.agentPresence.updateRequests(source, const []);
+    providers.agentPresence.updateConversationTasks(source, const []);
+
+    void publishRemote(OxAgentRemotePhase phase, {OxAgentTaskStage? stage}) {
       providers.agentPresence.updateRemoteTasks(source, [
         (
           task: task,
           sessionTitle: title,
           phase: phase,
+          stage: stage,
           lastSyncedAtMs: sync.millisecondsSinceEpoch,
         ),
         (
           task: oldTask,
           sessionTitle: '旧续聊回执',
           phase: OxAgentRemotePhase.waitingToResume,
+          stage: null,
           lastSyncedAtMs: null,
         ),
         (
           task: otherTask,
           sessionTitle: '南岸电脑会话',
           phase: OxAgentRemotePhase.running,
+          stage: null,
           lastSyncedAtMs: sync.millisecondsSinceEpoch,
         ),
       ]);
     }
 
-    publishRemote(OxAgentRemotePhase.reconnecting);
+    publishRemote(
+      OxAgentRemotePhase.running,
+      stage: OxAgentTaskStage.responding,
+    );
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('电脑任务'), findsOneWidget);
+    const running = '电脑正在生成回复';
+    expect(find.bySemanticsLabel(running), findsOneWidget);
+    final runningText = find.descendant(
+      of: find.byType(AgentActivityStatus),
+      matching: find.text(running),
+    );
+    expect(
+      tester.renderObject<RenderParagraph>(runningText).didExceedMaxLines,
+      isFalse,
+    );
+    final transition = find.ancestor(
+      of: find.byType(AgentActivityStatus),
+      matching: find.byType(OxFadeSlideIn),
+    );
+    final animation = tester.state(transition);
+    publishRemote(
+      OxAgentRemotePhase.running,
+      stage: OxAgentTaskStage.responding,
+    );
+    await tester.pump();
+    expect(tester.state(transition), same(animation));
+    chat.switchSession(task.session);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(running), findsOneWidget);
+    expect(tester.state(transition), same(animation));
+    chat.switchSession(otherTask.session);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(running), findsNothing);
+    expect(find.bySemanticsLabel('电脑正在执行'), findsOneWidget);
+    chat.switchSession(localApproval.session);
+    await tester.pumpAndSettle();
+
+    publishRemote(
+      OxAgentRemotePhase.reconnecting,
+      stage: OxAgentTaskStage.responding,
+    );
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('正在重连电脑'), findsOneWidget);
+    expect(find.bySemanticsLabel(running), findsNothing);
     final memory = Object();
     providers.agentPresence.beginActivity(
       memory,
@@ -129,7 +208,10 @@ void main() {
     expect(find.bySemanticsLabel('正在整理记忆'), findsOneWidget);
     expect(find.bySemanticsLabel('正在重连电脑'), findsNothing);
 
-    publishRemote(OxAgentRemotePhase.awaitingApproval);
+    publishRemote(
+      OxAgentRemotePhase.awaitingApproval,
+      stage: OxAgentTaskStage.tool,
+    );
     const remoteApproval = (
       kind: OxAgentRequestKind.approval,
       task: task,
@@ -138,7 +220,7 @@ void main() {
     providers.agentPresence.updateRequests(source, const [remoteApproval]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    final badge = find.bySemanticsLabel('等你确认');
+    final badge = find.bySemanticsLabel('电脑端待确认');
     expect(badge.hitTestable(), findsOneWidget);
     await tester.tap(badge.hitTestable());
     await tester.pump();
@@ -162,7 +244,7 @@ void main() {
         (widget) => widget is OxListTile && widget.title == title,
       ),
     );
-    final remote = row('电脑端待确认');
+    final remote = row(title);
     final rowContext = tester.element(remote);
     expect(MediaQuery.sizeOf(rowContext).width, 320);
     expect(MediaQuery.textScalerOf(rowContext).scale(10), 20);
@@ -170,17 +252,33 @@ void main() {
       const TimeOfDay(hour: 9, minute: 17),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(rowContext),
     );
-    final subtitle = '$title\n最近同步 2001年3月4日 $time';
+    final subtitle = '电脑续聊 · 电脑端待确认\n最近同步 2001年3月4日 $time';
     expect(tester.widget<OxListTile>(remote).subtitle, subtitle);
     final paragraph = tester.renderObject<RenderParagraph>(
       find.descendant(of: remote, matching: find.text(subtitle)),
     );
     expect(paragraph.didExceedMaxLines, isFalse);
-    final boxes = paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: 0, extentOffset: subtitle.length),
-    );
+    final boxes = RegExp(r'\S+')
+        .allMatches(subtitle)
+        .expand(
+          (word) => paragraph.getBoxesForSelection(
+            TextSelection(baseOffset: word.start, extentOffset: word.end),
+          ),
+        );
     expect(boxes, isNotEmpty);
-    expect(boxes.every((box) => box.right <= paragraph.size.width + 1), isTrue);
+    expect(
+      boxes.every((box) => box.right <= paragraph.size.width + 1),
+      isTrue,
+      reason: '${paragraph.size} $boxes',
+    );
+    expect(
+      tester
+          .renderObject<RenderParagraph>(
+            find.descendant(of: remote, matching: find.text(title)),
+          )
+          .didExceedMaxLines,
+      isFalse,
+    );
     expect(tester.widget<OxListTile>(row('等你连接')).subtitle, '连接外部服务');
     expect(row('等你确认'), findsNothing);
     expect(find.text('等你处理'), findsOneWidget);
@@ -194,11 +292,14 @@ void main() {
       scrollable: scrollable,
     );
     expect(find.text('个人活动'), findsOneWidget);
-    final replay = row('电脑回复待续收');
+    final replay = row('旧续聊回执');
     await tester.scrollUntilVisible(replay, 120, scrollable: scrollable);
     expect(find.text('任务进度'), findsOneWidget);
-    expect(tester.widget<OxListTile>(replay).subtitle, '旧续聊回执\n同步时间未知');
-    expect(row('电脑正在执行'), findsNothing);
+    expect(
+      tester.widget<OxListTile>(replay).subtitle,
+      '电脑续聊 · 电脑回复待续收\n同步时间未知',
+    );
+    expect(row('南岸电脑会话'), findsNothing);
 
     final revealEpoch = chat.messageRevealEpoch;
     tester.state<ScrollableState>(scrollable).position.jumpTo(0);

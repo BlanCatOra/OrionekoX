@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/harness/harness.dart'
     show OxGuiActivityStatus, OxGuiActivityTurn;
 import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -300,10 +301,22 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     if (_day != _today) return const [];
     final agentId = widget.agentId;
     final presence = widget.providers.agentPresence;
-    final remoteTasks = presence.remoteTasksFor(agentId);
+    final remoteByTask = {
+      for (final remote in presence.remoteTasksFor(agentId))
+        remote.task: remote,
+    };
+    final remoteTasks = remoteByTask.values;
     final remoteApprovals = <OxChatTaskRef>{
       for (final remote in remoteTasks)
         if (remote.phase == OxAgentRemotePhase.awaitingApproval) remote.task,
+    };
+    final requests = presence.requestsFor(agentId);
+    final pendingTasks = {for (final request in requests) request.task};
+    final conversations = {
+      for (final task in presence.conversationTasksFor(agentId))
+        if (!pendingTasks.contains(task.task) &&
+            !remoteByTask.containsKey(task.task))
+          task.task: task,
     };
     final runtime = widget.workflows;
     final overview = runtime?.todayOverview(agentId, now: _now());
@@ -350,12 +363,13 @@ class _AgentTodayPageState extends State<AgentTodayPage>
         if (remote.phase == OxAgentRemotePhase.awaitingApproval)
           _remoteTaskRow(context, remote),
       ...guiPending,
-      for (final request in presence.requestsFor(agentId))
+      for (final request in requests)
         if (request.kind != OxAgentRequestKind.approval ||
             !remoteApprovals.contains(request.task))
           OxListTile(
             title: request.kind.label,
             subtitle: request.sessionTitle,
+            subtitleMaxLines: null,
             leading: Icon(oxAgentRequestIcon(request.kind), size: 19),
             showChevron: widget.openChat != null,
             onTap: widget.openChat == null
@@ -367,18 +381,28 @@ class _AgentTodayPageState extends State<AgentTodayPage>
       for (final activity in presence.activitiesFor(agentId))
         _activityRow(context, activity),
     ];
-    final tasks = <Widget>[
-      for (final remote in remoteTasks)
-        if (remote.phase != OxAgentRemotePhase.awaitingApproval)
-          _remoteTaskRow(context, remote),
-      ...guiTasks,
-      for (final run in overview?.active ?? const <OxWorkflowTodayRun>[])
+    final workflowTasks = <Widget>[];
+    for (final run in overview?.active ?? const <OxWorkflowTodayRun>[]) {
+      final stored =
+          run.status == OxWorkflowStatus.running && conversations.isNotEmpty
+          ? runtime!.store.run(run.id)
+          : null;
+      final task = stored == null ? null : runtime!.chatTarget(stored);
+      final conversation = conversations.remove(task);
+      final subtitle = conversation == null
+          ? [
+              '工作流',
+              run.status.label,
+              if (run.startedAt case final since?) _time(context, since),
+            ].join(' · ')
+          : _conversationSubtitle(context, conversation, prefix: '工作流 · ');
+      workflowTasks.add(
         OxListTile(
+          key: ValueKey(run.id),
           title: run.name,
-          subtitle: [
-            run.status.label,
-            if (run.startedAt case final since?) _time(context, since),
-          ].join(' · '),
+          wrapTitle: true,
+          subtitle: subtitle,
+          subtitleMaxLines: null,
           leading: const Icon(Icons.play_circle_outline, size: 19),
           showChevron: true,
           onTap: () => AutomationRulesPage.showRunDetails(
@@ -389,6 +413,16 @@ class _AgentTodayPageState extends State<AgentTodayPage>
             openChat: widget.openChat == null ? null : _openWorkflowChat,
           ),
         ),
+      );
+    }
+    final tasks = <Widget>[
+      for (final conversation in conversations.values)
+        _conversationTaskRow(context, conversation),
+      for (final remote in remoteTasks)
+        if (remote.phase != OxAgentRemotePhase.awaitingApproval)
+          _remoteTaskRow(context, remote),
+      ...guiTasks,
+      ...workflowTasks,
     ];
     final upcoming = <Widget>[
       if (overview?.next case final next?)
@@ -426,14 +460,43 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     ];
   }
 
+  Widget _conversationTaskRow(
+    BuildContext context,
+    OxAgentConversationTask conversation,
+  ) => OxListTile(
+    key: ValueKey(conversation.task),
+    title: conversation.sessionTitle,
+    wrapTitle: true,
+    subtitle: _conversationSubtitle(context, conversation),
+    subtitleMaxLines: null,
+    leading: Icon(oxAgentConversationSourceIcon(conversation.source), size: 19),
+    showChevron: widget.openChat != null,
+    onTap: widget.openChat == null
+        ? null
+        : () => _openWorkflowChat(conversation.task),
+  );
+
+  String _conversationSubtitle(
+    BuildContext context,
+    OxAgentConversationTask conversation, {
+    String prefix = '',
+  }) => [
+    '$prefix${conversation.source.label} · '
+        '${oxAgentConversationTaskLabel(conversation)}',
+    if (conversation.updatedAtMs case final updatedAt?)
+      _updatedLabel(context, updatedAt),
+  ].join('\n');
+
   Widget _remoteTaskRow(BuildContext context, OxAgentRemoteTask remote) {
     final syncedAt = remote.lastSyncedAtMs;
     final syncLabel = syncedAt == null
         ? '同步时间未知'
-        : _syncLabel(context, DateTime.fromMillisecondsSinceEpoch(syncedAt));
+        : '最近同步 ${_timeWithDate(context, DateTime.fromMillisecondsSinceEpoch(syncedAt))}';
     return OxListTile(
-      title: remote.phase.label,
-      subtitle: '${remote.sessionTitle}\n$syncLabel',
+      key: ValueKey(remote.task),
+      title: remote.sessionTitle,
+      wrapTitle: true,
+      subtitle: '电脑续聊 · ${oxAgentRemoteTaskLabel(remote)}\n$syncLabel',
       subtitleMaxLines: null,
       leading: Icon(oxAgentRemotePhaseIcon(remote.phase), size: 19),
       showChevron: widget.openChat != null,
@@ -443,13 +506,15 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     );
   }
 
-  String _syncLabel(BuildContext context, DateTime syncedAt) {
-    final date = syncedAt.toLocal();
+  String _updatedLabel(BuildContext context, int updatedAtMs) {
+    final updatedAt = DateTime.fromMillisecondsSinceEpoch(updatedAtMs);
+    return '更新于 ${_timeWithDate(context, updatedAt)}';
+  }
+
+  String _timeWithDate(BuildContext context, DateTime at) {
+    final date = at.toLocal();
     final time = _time(context, date);
-    final when = DateUtils.isSameDay(date, _today)
-        ? time
-        : '${_date(date)} $time';
-    return '最近同步 $when';
+    return DateUtils.isSameDay(date, _today) ? time : '${_date(date)} $time';
   }
 
   Widget _guiTaskRow(
@@ -457,40 +522,17 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     OxGuiActivitySource source, [
     OxGuiActivityTurn? turn,
   ]) {
-    final (label, icon) = switch (source.state) {
-      OxGuiActivitySourceState.connecting => ('正在连接电脑', Icons.link_rounded),
-      OxGuiActivitySourceState.offline => ('电脑连接中断', Icons.sync_rounded),
-      OxGuiActivitySourceState.unavailable => ('共享不可用', Icons.link_off_rounded),
-      OxGuiActivitySourceState.unsupported => (
-        '暂不支持进度',
-        Icons.desktop_windows_outlined,
-      ),
-      OxGuiActivitySourceState.live => switch (turn?.status) {
-        null => ('电脑暂无任务', Icons.desktop_windows_outlined),
-        OxGuiActivityStatus.running => (
-          '电脑正在执行',
-          Icons.desktop_windows_outlined,
-        ),
-        OxGuiActivityStatus.waitingForApproval => (
-          turn!.canApprove ? '电脑端待确认' : '请在电脑审批',
-          Icons.check_circle_outline_rounded,
-        ),
-        OxGuiActivityStatus.stopping => (
-          '电脑任务停止中',
-          Icons.pause_circle_outline_rounded,
-        ),
-        OxGuiActivityStatus.completed => ('电脑任务已完成', Icons.task_alt_rounded),
-        OxGuiActivityStatus.failed => ('电脑任务失败', Icons.error_outline_rounded),
-        OxGuiActivityStatus.stopped => ('电脑任务已停止', Icons.stop_circle_outlined),
-      },
-    };
+    final (label, icon) = oxAgentSharedTaskStatus(source.state, turn);
     return OxListTile(
       key: ValueKey((source.shareId, turn?.turnId)),
-      title: label,
+      title: source.title.isEmpty ? '电脑聊天' : source.title,
+      wrapTitle: true,
       subtitle: [
-        source.title.isEmpty ? '电脑聊天' : source.title,
-        if (source.lastSyncedAt case final syncedAt?)
-          _syncLabel(context, syncedAt),
+        '电脑共享 · $label',
+        if (turn != null)
+          _updatedLabel(context, turn.updatedAtMs)
+        else if (source.lastSyncedAt case final syncedAt?)
+          '最近同步 ${_timeWithDate(context, syncedAt)}',
       ].join('\n'),
       subtitleMaxLines: null,
       leading: Icon(icon, size: 19),

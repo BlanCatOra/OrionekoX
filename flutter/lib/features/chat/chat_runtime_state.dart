@@ -46,6 +46,7 @@ import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
@@ -90,7 +91,7 @@ part 'chat_api_attachments.dart';
 part 'chat_image_generation.dart';
 part 'chat_local_compaction.dart';
 part 'chat_continuation.dart';
-part 'chat_remote_activity.dart';
+part 'chat_task_activity.dart';
 part 'chat_terminal_adoption.dart';
 part 'chat_native_adoption.dart';
 
@@ -1021,6 +1022,17 @@ class OxChatMessage {
   bool get receivingThought => deliveryState == 'streaming' &&
       (_receivingThought ?? (thinkingText.isNotEmpty && text.isEmpty && toolChain.isEmpty));
 
+  OxToolContext? _apiActivityOwner;
+  OxAgentTaskStage? _agentTaskStage;
+  int? _agentTaskUpdatedAtMs;
+
+  bool _markAgentTaskStage(OxAgentTaskStage? stage) {
+    if (_agentTaskStage == stage && _agentTaskUpdatedAtMs != null) return false;
+    _agentTaskStage = stage;
+    _agentTaskUpdatedAtMs = DateTime.now().millisecondsSinceEpoch;
+    return true;
+  }
+
   List<String> characterBookSources;
   OxCoreMemoryReceipt? _firstCoreMemory;
   OxCoreMemoryReceipt? get firstCoreMemory => _firstCoreMemory;
@@ -1483,9 +1495,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     _appProviders?.addListener(_checkPendingMcpConnection);
     _appProviders?.addListener(_checkPendingCredentialRequest);
     _appProviders?.addListener(_checkPendingMcpElicitation);
-    _appProviders?.addListener(_syncRemoteHarnessActivity);
+    _appProviders?.addListener(_syncAgentTaskActivity);
     if (resumeHarness) _resumeSavedHarnessTurn();
-    _syncRemoteHarnessActivity();
+    _syncAgentTaskActivity();
   }
 
   void Function(String agent)? onHumanTurnAccepted;
@@ -1632,8 +1644,13 @@ class OxChatRuntimeController extends ChangeNotifier {
   _HarnessPendingApproval? _harnessApproval;
   OxHarnessReplay? _harnessReplay;
   OxHarnessReplay? _desktopWatchReplay;
-  ({int token, String agent, String binding, int? lastSyncedAtMs})?
-  _remoteHarnessRun;
+  ({
+    int token,
+    String agent,
+    String binding,
+    bool usesContainer,
+    int? lastSyncedAtMs,
+  })? _harnessActivityRun;
   final _watchCodes = <(String, String), ({OxHarnessReplay replay, OxWatchCode code, Uri? endpoint})>{};
   final _finishedWatches = <(String, String), ({OxHarnessReplay replay, DateTime until, Timer timer})>{};
   final _watchRequests = <(String, String)>{};
@@ -4307,8 +4324,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
-    _beginRemoteHarnessActivity(reqToken, originAgentId, config);
-    _syncRemoteHarnessActivity();
+    _beginHarnessActivity(reqToken, originAgentId, config);
+    _syncAgentTaskActivity();
     final handle = _harnessService.turn(
       config: config,
       owner: originSessionId,
@@ -4353,6 +4370,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _HarnessPendingApproval? previewApproval;
     OxHarnessPermissionSender? permissionSender;
     OxHarnessMemoryReceipt? confirmedMemory;
+    OxAgentTaskStage? modelStageAfterTools;
     bool isCurrent() =>
         !_disposed &&
         _activeStreamToken == reqToken &&
@@ -4393,7 +4411,15 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (visible) {
         notifyListeners();
       } else {
-        _syncRemoteHarnessActivity();
+        _syncAgentTaskActivity();
+      }
+    }
+
+    void observeModelStage(OxAgentTaskStage stage) {
+      if (reply._agentTaskStage == OxAgentTaskStage.tool) {
+        modelStageAfterTools = stage;
+      } else {
+        reply._markAgentTaskStage(stage);
       }
     }
 
@@ -4525,7 +4551,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           changed();
         }
         if (visible) _harnessReplay?.seen = sequence;
-        _syncRemoteHarnessActivity();
+        _syncAgentTaskActivity();
       },
       onHeartbeat: () {
         if (!isCurrent()) return;
@@ -4537,7 +4563,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           if (visible) _harnessApproval = previewApproval;
           changed();
         } else {
-          _syncRemoteHarnessActivity();
+          _syncAgentTaskActivity();
         }
       },
       onPermissionSender: (sender) => permissionSender = sender,
@@ -4550,6 +4576,10 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onReconnectingChanged: (reconnecting) {
         if (!isCurrent()) return;
+        if (reconnecting) {
+          modelStageAfterTools = null;
+          reply._markAgentTaskStage(null);
+        }
         if (reconnecting && visible && approvalsLive &&
             (!config.usesContainer || prior != null || permissionSender != null)) {
           previewApproval = _harnessApproval;
@@ -4567,6 +4597,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (reply.deliveryState != 'streaming') return;
         if (piece.isNotEmpty) {
           _recordRemoteHarnessSync(reqToken);
+          observeModelStage(OxAgentTaskStage.responding);
           reply._receivingThought = false;
           reply._harnessAttachmentProgress = null;
         }
@@ -4635,6 +4666,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         if (event.type == 'thinking') {
           if (event.text.isEmpty) return;
+          observeModelStage(OxAgentTaskStage.thinking);
           reply._harnessAttachmentProgress = null;
           reply._receivingThought = true;
           reply.thinkingText += event.text;
@@ -4648,6 +4680,10 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onToolCall: (name, arguments) {
         if (!isCurrent()) return;
+        _recordRemoteHarnessSync(reqToken);
+        if (reply._markAgentTaskStage(OxAgentTaskStage.tool)) {
+          modelStageAfterTools = null;
+        }
         reply._harnessAttachmentProgress = null;
         reply._receivingThought = false;
         // 调用标识取当前这条事件自己的 id：事件在回调前已入列，
@@ -4703,6 +4739,12 @@ class OxChatRuntimeController extends ChangeNotifier {
             isError: resolved.isFailure,
             outcome: resolved,
           );
+          if (reply._agentTaskStage == OxAgentTaskStage.tool &&
+              !reply.toolChain.any((trace) =>
+                  trace.resolvedOutcome == OxToolCallOutcome.pending)) {
+            reply._markAgentTaskStage(modelStageAfterTools);
+            modelStageAfterTools = null;
+          }
         } else {
           // 没有对应调用的结果单独成条：带标识的孤立结果保留自己的
           // 标识，便于追溯，也不会被错配到别的调用上。
@@ -4731,6 +4773,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           changed();
           return;
         }
+        if (state == 'thinking') observeModelStage(OxAgentTaskStage.thinking);
         _lastHarnessStatus = message.isEmpty ? state : '$state · $message';
         changed();
       },
@@ -5044,7 +5087,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     streamingSessionId = _harnessSessionId = replay.owner;
     _harnessReply = prior;
     phase = OxStreamPhase.reconnecting;
-    _beginRemoteHarnessActivity(
+    _beginHarnessActivity(
       token, replay.agent, config, lastSyncedAtMs: replay.lastSyncedAtMs,
     );
     final handle = _harnessService.resume(
@@ -5067,7 +5110,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       ),
     );
     _watchHarnessCall(handle);
-    _syncRemoteHarnessActivity();
+    _syncAgentTaskActivity();
   }
 
   void _watchHarnessCall(OxHarnessTurnHandle handle) {
@@ -5584,7 +5627,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _clearHarnessTurn(int reqToken) {
     _cancelContainerReplySave();
     _forgetReplay();
-    _remoteHarnessRun = null;
+    _harnessActivityRun = null;
     if (_activeStreamToken == reqToken) {
       _activeStreamToken = null;
       streamingSessionId = null;
@@ -5818,6 +5861,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (verified.isNotEmpty) {
       reply._providerAttachmentProgress = (sentBytes: 0, totalBytes: 0);
     }
+    reply._apiActivityOwner = toolContext;
+    reply._markAgentTaskStage(null);
     list.add(reply);
     if (!consumePending && voiceBound == null && inputSource == OxChatInputSource.chat) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
@@ -6104,6 +6149,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           return;
         }
 
+        if (reply._markAgentTaskStage(null)) _notifySafely();
         _clearContentBlockBuffers();
         final roundStartTraceIndex = reply.toolChain.length;
         final beforeText = reply.text;
@@ -6626,6 +6672,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (delta.isNotEmpty) {
               reply._providerAttachmentProgress = null;
               reply._receivingThought = false;
+              reply._markAgentTaskStage(OxAgentTaskStage.responding);
             }
             reply.text += delta;
             reply.rawMarkdown = reply.text;
@@ -6639,6 +6686,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (delta.isEmpty) return;
             reply._providerAttachmentProgress = null;
             reply._receivingThought = true;
+            reply._markAgentTaskStage(OxAgentTaskStage.thinking);
             reply.thinkingText += delta;
             _notifySafely();
           },
@@ -6652,6 +6700,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               unsupportedToolCall = true;
               return;
             }
+            reply._markAgentTaskStage(null);
             _applyToolCallDelta(reply, delta, roundDepth: depth, offeredTools: offeredTools);
             _notifySafely();
           },
@@ -6816,6 +6865,12 @@ class OxChatRuntimeController extends ChangeNotifier {
           confirmed: confirmed,
           workflow: conversation.inputSource == OxChatInputSource.workflow,
           enableLifecycle: !conversation.inputSource.isBackground,
+          onStarted: () {
+            if (ownsExecution() &&
+                reply._markAgentTaskStage(OxAgentTaskStage.tool)) {
+              _notifySafely();
+            }
+          },
           supportsToolImages: conversation.imageRecipient?.capabilitiesForModel(model).supportsVision == true,
           requestUserAnswers: conversation.supportsUserQuestions
               ? (questions, checkCurrent) {
@@ -7265,7 +7320,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   @override
   void notifyListeners() {
-    _syncRemoteHarnessActivity();
+    _syncAgentTaskActivity();
     _appProviders?.agentPresence.updateRequests(this, _agentRequests());
     super.notifyListeners();
   }
@@ -7657,6 +7712,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     bool confirmed = false,
     required bool workflow,
     required bool enableLifecycle,
+    required VoidCallback onStarted,
     required bool supportsToolImages,
     Future<OxUserQuestionnaireResponse> Function(
       OxUserQuestionnaire questions,
@@ -7866,6 +7922,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         lifecycle: lifecycle,
         requestUserAnswers: requestUserAnswers,
         onMcpElicitation: onMcpElicitation,
+        onStarted: onStarted,
       );
     } catch (_) {
       lifecycle?.finish(success: false, error: '工具执行失败。', threw: true);
@@ -7998,7 +8055,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final replayConfig = _replayConfig;
     final parked = terminal != null && _parkTerminalReplay(stopping: true);
     _forgetReplay(invalidate: !parked);
-    _remoteHarnessRun = null;
+    _harnessActivityRun = null;
     _streamTimer?.cancel();
     final imageCall = _activeImageGeneration;
     _activeImageGeneration = null;
@@ -8284,6 +8341,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _streamingTarget = pending.reply;
     phase = OxStreamPhase.streaming;
     pending.reply.deliveryState = 'streaming';
+    pending.reply._markAgentTaskStage(null);
     lastErrorMessage = null;
 
     var startIndex = pending.pendingIndex;
@@ -8720,7 +8778,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _appProviders?.removeListener(_checkPendingMcpConnection);
     _appProviders?.removeListener(_checkPendingCredentialRequest);
     _appProviders?.removeListener(_checkPendingMcpElicitation);
-    _appProviders?.removeListener(_syncRemoteHarnessActivity);
+    _appProviders?.removeListener(_syncAgentTaskActivity);
     for (final pending in _pendingApprovals.values) {
       pending.conversation.pet?.onRevoked = null;
     }
@@ -8747,6 +8805,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _pendingApprovals.clear();
     _appProviders?.agentPresence.updateRequests(this, const []);
     _appProviders?.agentPresence.updateRemoteTasks(this, const []);
+    _appProviders?.agentPresence.updateConversationTasks(this, const []);
     final cancelled = _activeOperationToken;
     if (cancelled != null) _cancelledOperations.add(cancelled);
     _activeOperationToken = null;

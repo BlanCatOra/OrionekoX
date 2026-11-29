@@ -69,6 +69,12 @@ Codex、Antigravity、Grok Build 和使用 ACP 的 OpenCode 发出工具审批�
 
 在同一面板打开「自动接收手机问答」后，桌面对话在前台时会显示手机回复的实时正文，点展开可查看已发出的思考和工具状态。轮次完成后，问答自动进入原对话。
 
+## 查看 Agent 的实时任务
+
+聊天顶栏显示当前 Agent 的活动或需要你处理的请求。点顶栏状态打开「今天」，查看 API 对话、本机 Ubuntu 和电脑任务，点任务可回到发起它的对话。切换同一 Agent 的聊天时，任务继续出现在该 Agent 的「今天」。
+
+收到思考、工具执行和回复事件时，状态随当前阶段更新。电脑连接中断时显示连接状态和最近同步时间。共享对话使用 Ox Host 0.61.48 或更新版本可查看细分阶段。早期主机显示执行、待审批和结束状态。
+
 ## 本机 Ubuntu
 
 在「终端设置 → Ubuntu 容器」安装 Ubuntu，也可以从 Agent 的 Harness 设置选择「本机 Ubuntu」后进入。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。

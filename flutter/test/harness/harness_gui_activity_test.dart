@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 
 const _shareId = 'oxg_0123456789abcdef0123456789abcdef';
@@ -138,6 +139,43 @@ void main() {
     final snapshot = await service.readGuiActivity(config, _share);
     expect(await sent.future, {'receipt': _receipt});
     expect(snapshot.turns, isEmpty);
+  });
+
+  test('共享运行只接收已知阶段，保留旧主机和非运行状态', () async {
+    server.listen((request) async {
+      await request.drain<void>();
+      await _reply(
+        request,
+        _snapshot([
+          {..._turn(1, 'running'), 'stage': 'thinking'},
+          {..._turn(2, 'running'), 'stage': 'tool'},
+          {..._turn(3, 'running'), 'stage': 'responding'},
+          _turn(4, 'running'),
+          {..._turn(5, 'waiting_for_approval'), 'stage': 'tool'},
+          {..._turn(6, 'completed'), 'stage': 'responding'},
+          {..._turn(7, 'running'), 'stage': '未识别的阶段'},
+          {
+            ..._turn(8, 'running'),
+            'stage': {'name': 'tool'},
+          },
+        ]),
+      );
+    });
+
+    final snapshot = await service.readGuiActivity(config, _share);
+    expect(snapshot.turns.map((turn) => turn.stage), [
+      OxAgentTaskStage.thinking,
+      OxAgentTaskStage.tool,
+      OxAgentTaskStage.responding,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(snapshot.turns[4].status, OxGuiActivityStatus.waitingForApproval);
+    expect(snapshot.turns[4].canApprove, isTrue);
+    expect(snapshot.turns[5].status, OxGuiActivityStatus.completed);
   });
 
   test('区分旧主机、共享撤回、配对撤回和服务故障', () async {

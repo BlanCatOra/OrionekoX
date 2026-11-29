@@ -288,6 +288,7 @@ class OxToolExecutor {
     bool Function()? ownsCall,
     OxToolCancellation? cancellation,
     OxOperitToolInvocation? lifecycle,
+    void Function()? onStarted,
     Future<OxUserQuestionnaireResponse> Function(
       OxUserQuestionnaire questions,
       void Function() checkCurrent,
@@ -422,6 +423,10 @@ class OxToolExecutor {
             ),
           );
         }
+        if (onStarted != null) {
+          checkCurrent();
+          onStarted();
+        }
         OxUserQuestionOutcome? userQuestionOutcome;
         Future<OxUserQuestionnaireResponse> ask(OxUserQuestionnaire questions) async {
           checkCurrent();
@@ -521,6 +526,7 @@ class OxToolExecutor {
     if (cancelled != null) cancellation!.onCancel = cancelled.complete;
     try {
       checkCurrent();
+      onStarted?.call();
       final result = await _mcp!.call(
         spec,
         arguments,

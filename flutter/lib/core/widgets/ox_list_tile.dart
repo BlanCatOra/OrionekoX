@@ -9,6 +9,7 @@ class OxListTile extends StatefulWidget {
   const OxListTile({
     super.key,
     required this.title,
+    this.wrapTitle = false,
     this.subtitle,
     this.subtitleMaxLines = 3,
     this.matchQuery = '',
@@ -24,6 +25,7 @@ class OxListTile extends StatefulWidget {
   });
 
   final String title, matchQuery;
+  final bool wrapTitle;
   final String? subtitle;
 
   /// 为 null 时按副标题内容换行。
@@ -107,7 +109,9 @@ class _OxListTileState extends State<OxListTile> {
                               baseStyle: t.typography.body.copyWith(
                                 color: titleColor,
                               ),
-                              maxLines: widget.matchQuery.isEmpty ? 1 : 2,
+                              maxLines: widget.wrapTitle
+                                  ? null
+                                  : (widget.matchQuery.isEmpty ? 1 : 2),
                             ),
                             if (widget.subtitle != null &&
                                 widget.subtitle!.isNotEmpty) ...<Widget>[

@@ -17,6 +17,7 @@ class OxGuiActivityTurn {
     required this.startedAtMs,
     required this.updatedAtMs,
     required this.canApprove,
+    this.stage,
   });
 
   final String turnId;
@@ -25,6 +26,7 @@ class OxGuiActivityTurn {
   final int startedAtMs;
   final int updatedAtMs;
   final bool canApprove;
+  final OxAgentTaskStage? stage;
 }
 
 class OxGuiActivitySnapshot {
@@ -91,6 +93,14 @@ OxGuiActivitySnapshot _decodeGuiActivity(Object? data, String sessionId) {
         if (canApprove && status != OxGuiActivityStatus.waitingForApproval) {
           throw _invalidGuiActivity;
         }
+        final stage = status == OxGuiActivityStatus.running
+            ? switch (row['stage']) {
+                'thinking' => OxAgentTaskStage.thinking,
+                'tool' => OxAgentTaskStage.tool,
+                'responding' => OxAgentTaskStage.responding,
+                _ => null,
+              }
+            : null;
         turns.add(
           OxGuiActivityTurn(
             turnId: turnId,
@@ -99,6 +109,7 @@ OxGuiActivitySnapshot _decodeGuiActivity(Object? data, String sessionId) {
             startedAtMs: startedAtMs,
             updatedAtMs: updatedAtMs,
             canApprove: canApprove,
+            stage: stage,
           ),
         );
       } else {

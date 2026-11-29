@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/ox_mcp_elicitation.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -273,6 +274,7 @@ void main() {
       await sent.timeout(_deadline);
       final reply = chat.messages.last;
       expect(reply.approvalStatus, OxApprovalStatus.pending);
+      expect(fixture.app.agentPresence.conversationTasksFor(_agent), isEmpty);
       expect(fixture.toolRequests, isEmpty);
       chat.resolveApproval(reply.id, OxApprovalStatus.approved);
       final question = await _chatEvent(chat, () => chat.pendingMcpElicitation);
@@ -280,6 +282,11 @@ void main() {
       expect(request.kind, OxAgentRequestKind.answer);
       expect(request.task.session, origin);
       expect(request.task.message, reply.id);
+      final performing = fixture.app.agentPresence
+          .conversationTasksFor(_agent)
+          .single;
+      expect(performing.task, request.task);
+      expect(performing.stage, OxAgentTaskStage.tool);
       expect(fixture.app.agentPresence.requestsFor(_other), isEmpty);
       expect(question.request.fields.map((field) => field.id), [
         'category',
@@ -354,6 +361,7 @@ void main() {
         isNot(contains('observatory')),
       );
       expect(fixture.app.agentPresence.requestsFor(_agent), isEmpty);
+      expect(fixture.app.agentPresence.conversationTasksFor(_agent), isEmpty);
       final trace = reply.toolChain.single;
       final stored = trace.toJson();
       expect(jsonEncode(stored), isNot(contains('observatory')));

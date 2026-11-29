@@ -6,6 +6,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:crypto/crypto.dart' show sha256;
 
+import '../agents/ox_agent_task_stage.dart';
 import 'harness_attachment.dart';
 import 'harness_connection_code.dart';
 import 'harness_continuations.dart';

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../attachments/ox_workspace_store.dart';
 import '../ox_notification_sync_service.dart';
 import 'ox_agent_reading_store.dart';
+import 'ox_agent_task_stage.dart';
 
 enum OxAgentActivityKind {
   reading('正在阅读'),
@@ -69,7 +70,25 @@ typedef OxAgentRemoteTask = ({
   OxChatTaskRef task,
   String sessionTitle,
   OxAgentRemotePhase phase,
+  OxAgentTaskStage? stage,
   int? lastSyncedAtMs,
+});
+
+enum OxAgentConversationSource {
+  api('API 对话'),
+  ubuntu('本机 Ubuntu');
+
+  const OxAgentConversationSource(this.label);
+
+  final String label;
+}
+
+typedef OxAgentConversationTask = ({
+  OxChatTaskRef task,
+  String sessionTitle,
+  OxAgentConversationSource source,
+  OxAgentTaskStage? stage,
+  int? updatedAtMs,
 });
 
 class OxAgentPresence extends ChangeNotifier {
@@ -83,6 +102,7 @@ class OxAgentPresence extends ChangeNotifier {
   final _activities = <Object, OxAgentActivity>{};
   final _requests = <Object, List<OxAgentRequest>>{};
   final _remoteTasks = <Object, List<OxAgentRemoteTask>>{};
+  final _conversationTasks = <Object, List<OxAgentConversationTask>>{};
   bool _disposed = false;
 
   List<OxAgentActivity> activitiesFor(String agentId) => [
@@ -120,6 +140,27 @@ class OxAgentPresence extends ChangeNotifier {
         if (task.task.agent == agentId) task,
   ];
 
+  List<OxAgentConversationTask> conversationTasksFor(String agentId) => [
+    for (final tasks in _conversationTasks.values)
+      for (final task in tasks)
+        if (task.task.agent == agentId) task,
+  ];
+
+  void updateConversationTasks(
+    Object source,
+    List<OxAgentConversationTask> tasks,
+  ) {
+    if (_disposed || listEquals(_conversationTasks[source] ?? const [], tasks)) {
+      return;
+    }
+    if (tasks.isEmpty) {
+      _conversationTasks.remove(source);
+    } else {
+      _conversationTasks[source] = List.unmodifiable(tasks);
+    }
+    notifyListeners();
+  }
+
   void updateRemoteTasks(Object source, List<OxAgentRemoteTask> tasks) {
     final previous = _remoteTasks[source] ?? const <OxAgentRemoteTask>[];
     if (_disposed || listEquals(previous, tasks)) return;
@@ -137,6 +178,7 @@ class OxAgentPresence extends ChangeNotifier {
           final old = previous[index];
           return old.task != task.task ||
               old.phase != task.phase ||
+              old.stage != task.stage ||
               old.sessionTitle != task.sessionTitle ||
               minute(old.lastSyncedAtMs) != minute(task.lastSyncedAtMs);
         })) {
@@ -214,6 +256,7 @@ class OxAgentPresence extends ChangeNotifier {
     _activities.clear();
     _requests.clear();
     _remoteTasks.clear();
+    _conversationTasks.clear();
     super.dispose();
   }
 }
