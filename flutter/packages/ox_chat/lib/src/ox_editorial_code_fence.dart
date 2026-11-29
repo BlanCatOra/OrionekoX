@@ -11,6 +11,7 @@ class _MarkdownLines {
   final String source;
   final _starts = <int>[0];
   int get length => _starts.length;
+  int startOf(int index) => _starts[index];
   int _end(int index) {
     if (index + 1 == length) return source.length;
     final lf = _starts[index + 1] - 1;
@@ -92,6 +93,19 @@ class _MdCodeBlock extends _MdBlock {
   final bool closed;
   bool get isMarkdown => _markdownInfo.hasMatch(language);
   String get code => source.substring(start, end);
+
+  _MdCodeBlock retainBody() => _MdCodeBlock(
+    language,
+    code,
+    0,
+    end - start,
+    lineCount,
+    lineLimit - start,
+    ordinal: ordinal,
+    closed: closed,
+    nextLine: nextLine,
+  );
+
   bool get hasMore => lineCount > previewLines || end - start > previewUnits;
   String get preview {
     var cut = start + previewUnits;

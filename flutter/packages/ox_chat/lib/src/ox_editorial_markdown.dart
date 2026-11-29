@@ -144,24 +144,27 @@ class OxEditorialMarkdown extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _buildBlocks(context, _parseBlocks(text), showCaret: streaming);
+  Widget build(BuildContext context) => _OxMarkdownDocument(markdown: this);
 
   Widget _buildBlocks(
     BuildContext context,
     List<_MdBlock> blocks, {
     required bool showCaret,
+    Widget? Function(int index, _MdBlock block)? finishedParagraph,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         for (var i = 0; i < blocks.length; i++) ...<Widget>[
           if (i > 0) SizedBox(height: blocks[i].topSpacing),
-          _buildBlockWidget(
-            context,
-            blocks[i],
-            attachCaret: showCaret && i == blocks.length - 1,
-          ),
+          (showCaret && i == blocks.length - 1
+                  ? null
+                  : finishedParagraph?.call(i, blocks[i])) ??
+              _buildBlockWidget(
+                context,
+                blocks[i],
+                attachCaret: showCaret && i == blocks.length - 1,
+              ),
         ],
       ],
     );
@@ -170,7 +173,9 @@ class OxEditorialMarkdown extends StatelessWidget {
   List<_MdBlock> _parseBlocks(
     String source, {
     bool insidePlan = false,
+    int firstLine = 0,
     int firstFenceOrdinal = 0,
+    ValueChanged<_MdCheckpoint>? onCheckpoint,
   }) {
     final blocks = <_MdBlock>[];
     final lines = _MarkdownLines(source);
@@ -178,6 +183,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     var fenceOrdinal = firstFenceOrdinal;
     var skipPlansBefore = 0;
     (int, OxMarkdownPlanBlock)? pendingPlan;
+    _MdCheckpoint? checkpoint;
 
     OxMarkdownPlanBlock? planAt(int index, String line) {
       if (wrapPlanBlock == null ||
@@ -203,6 +209,18 @@ class OxEditorialMarkdown extends StatelessWidget {
 
       if (trimmed.isEmpty) {
         i++;
+        // 完整空行结束前一块。未闭合的计划可能随下一分片接管前文。
+        if (onCheckpoint != null &&
+            i < lines.length &&
+            i >= skipPlansBefore &&
+            blocks.isNotEmpty) {
+          checkpoint = (
+            offset: lines.startOf(i),
+            line: firstLine + i,
+            fenceOrdinal: fenceOrdinal,
+            blocks: blocks.length,
+          );
+        }
         continue;
       }
 
@@ -224,7 +242,7 @@ class OxEditorialMarkdown extends StatelessWidget {
           firstFenceOrdinal: fenceOrdinal,
         );
         fenceOrdinal += body.whereType<_MdCodeBlock>().length;
-        blocks.add(_MdPlanBlock(i, body, markdown));
+        blocks.add(_MdPlanBlock(firstLine + i, body, markdown));
         i = plan.nextLine;
         continue;
       }
@@ -236,7 +254,7 @@ class OxEditorialMarkdown extends StatelessWidget {
             ask.closed && !insidePlan && i >= skipPlansBefore && buildPlanQuestionnaire != null
             ? OxPlanQuestionnaire.parse(raw)
             : null;
-        blocks.add(_MdPlanAskBlock(i, raw, questions));
+        blocks.add(_MdPlanAskBlock(firstLine + i, raw, questions));
         i = ask.nextLine;
         continue;
       }
@@ -382,6 +400,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     if (blocks.isEmpty) {
       blocks.add(_MdParagraphBlock(<String>[source]));
     }
+    if (checkpoint != null) onCheckpoint!(checkpoint);
     return blocks;
   }
 
@@ -1323,6 +1342,119 @@ class OxEditorialMarkdown extends StatelessWidget {
       spans.add(const TextSpan(text: ''));
     }
     return spans;
+  }
+}
+
+typedef _MdCheckpoint = ({
+  int offset,
+  int line,
+  int fenceOrdinal,
+  int blocks,
+});
+
+class _OxMarkdownDocument extends StatefulWidget {
+  const _OxMarkdownDocument({required this.markdown});
+
+  final OxEditorialMarkdown markdown;
+
+  @override
+  State<_OxMarkdownDocument> createState() => _OxMarkdownDocumentState();
+}
+
+class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
+  final _finishedBlocks = <_MdBlock>[];
+  final _paragraphs = <_MdParagraphBlock, Widget?>{};
+  var _resume = (offset: 0, line: 0, fenceOrdinal: 0);
+  late List<_MdBlock> _blocks;
+
+  static Object _paragraphStyle(OxEditorialMarkdownTheme theme) => (
+    theme.bodyStyle,
+    theme.monoStyle,
+    theme.codeBg,
+    theme.codeFg,
+    theme.borderColor,
+    theme.mutedColor,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _parseDocument();
+  }
+
+  @override
+  void didUpdateWidget(_OxMarkdownDocument oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final old = oldWidget.markdown;
+    final next = widget.markdown;
+    if (_paragraphStyle(old.theme) != _paragraphStyle(next.theme)) {
+      _paragraphs.clear();
+    }
+    final sameSyntax =
+        (old.wrapPlanBlock == null) == (next.wrapPlanBlock == null) &&
+        (old.buildPlanQuestionnaire == null) ==
+            (next.buildPlanQuestionnaire == null);
+    if (sameSyntax && old.text == next.text && old.streaming == next.streaming) {
+      return;
+    }
+    if (!sameSyntax || !next.text.startsWith(old.text)) {
+      _finishedBlocks.clear();
+      _paragraphs.clear();
+      _resume = (offset: 0, line: 0, fenceOrdinal: 0);
+    }
+    _parseDocument();
+  }
+
+  void _parseDocument() {
+    final markdown = widget.markdown;
+    final tail = markdown.text.substring(_resume.offset);
+    if (_finishedBlocks.isNotEmpty && tail.trim().isEmpty) {
+      _blocks = _finishedBlocks;
+      return;
+    }
+
+    _MdCheckpoint? checkpoint;
+    final parsed = markdown._parseBlocks(
+      tail,
+      firstLine: _resume.line,
+      firstFenceOrdinal: _resume.fenceOrdinal,
+      onCheckpoint: (value) => checkpoint = value,
+    );
+    if (checkpoint case final end?) {
+      // 代码块只保留自己的正文，释放解析时使用的整段输入。
+      _finishedBlocks.addAll(
+        parsed.take(end.blocks).map(
+          (block) => block is _MdCodeBlock ? block.retainBody() : block,
+        ),
+      );
+      _resume = (
+        offset: _resume.offset + end.offset,
+        line: end.line,
+        fenceOrdinal: end.fenceOrdinal,
+      );
+      parsed.removeRange(0, end.blocks);
+    }
+    _blocks = _finishedBlocks.isEmpty ? parsed : [..._finishedBlocks, ...parsed];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final markdown = widget.markdown;
+    return markdown._buildBlocks(
+      context,
+      _blocks,
+      showCaret: markdown.streaming,
+      finishedParagraph: (index, block) {
+        if (index >= _finishedBlocks.length || block is! _MdParagraphBlock) {
+          return null;
+        }
+        return _paragraphs.putIfAbsent(block, () {
+          // 链接的可用性和交互随当前会话变化。
+          if (block.lines.any((line) => line.contains('['))) return null;
+          return markdown._buildBlockWidget(context, block, attachCaret: false);
+        });
+      },
+    );
   }
 }
 
