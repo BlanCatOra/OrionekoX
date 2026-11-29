@@ -33,25 +33,7 @@ class AboutPage extends StatelessWidget {
           highlighted: true,
           child: Row(
             children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: c.accentSoft,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: c.accent.withValues(alpha: 0.28),
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  'OX',
-                  style: t.typography.mono.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: c.accentInk,
-                  ),
-                ),
-              ),
+              const OxBrandIcon(),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

@@ -141,12 +141,20 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
                     ),
                   ),
                   SizedBox(height: t.spacing.xl),
-                  Text(
-                    'OrionekoX',
-                    style: t.typography.display.copyWith(
-                      fontFamily: 'Cormorant Garamond',
-                      fontFamilyFallback: serifCjkFallback,
-                    ),
+                  Row(
+                    children: [
+                      const OxBrandIcon(),
+                      SizedBox(width: t.spacing.md),
+                      Expanded(
+                        child: Text(
+                          'OrionekoX',
+                          style: t.typography.display.copyWith(
+                            fontFamily: 'Cormorant Garamond',
+                            fontFamilyFallback: serifCjkFallback,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   SizedBox(height: t.spacing.md),
                   Text('了解权限，连接模型，开始第一次对话。', style: t.typography.body),

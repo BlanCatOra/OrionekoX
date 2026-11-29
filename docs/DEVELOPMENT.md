@@ -24,6 +24,8 @@ flutter build apk --debug --target-platform android-arm64
 
 产物是 `flutter/build/app/outputs/flutter-apk/app-debug.apk`。架构、包名和安装命令见[调试包](debug-build.md)。用于分发的 APK 按[发布流程](RELEASING.md)构建。
 
+应用图标使用原有双耳矢量。安装 `rsvg-convert` 后，可在仓库根目录运行 `python3 tools/generate-ox-brand-icons.py --flutter`，为 Android 桌面、通知、Flutter 界面和 Linux 桌面重新导出资源。
+
 ### Linux 桌面安装
 
 在 `flutter/` 运行 `flutter build linux --release`，然后在生成的 `build/linux/<架构>/release/bundle/` 中运行 `./install-desktop.sh`。应用菜单中会出现 OrionekoX。升级前退出应用，再运行新版安装脚本。

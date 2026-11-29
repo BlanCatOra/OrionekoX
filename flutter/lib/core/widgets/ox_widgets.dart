@@ -6,6 +6,7 @@ export 'ox_chamfer.dart';
 export 'ox_dialog.dart';
 export 'ox_expandable_image.dart';
 export 'ox_icon_button.dart';
+export 'ox_brand_icon.dart';
 export 'ox_icons.dart';
 export 'ox_keyboard_geometry.dart';
 export 'ox_list_tile.dart';

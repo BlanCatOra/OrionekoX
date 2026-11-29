@@ -49,6 +49,7 @@ flutter:
   uses-material-design: true
   assets:
     - LICENSE
+    - assets/orionekox.png
     - assets/tutorial/
   fonts:
     - family: IBM Plex Sans
