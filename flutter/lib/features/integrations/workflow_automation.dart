@@ -9,7 +9,7 @@ class OxWorkflowAutomation {
   Timer? _timer;
   String? scheduleError, noticeState;
   int? _armed, _armedLocal;
-  int _publicationRetryAfter = 0;
+  int _jobRetryAfter = 0;
   bool _configured = false;
   void Function()? showUi;
   void Function(OxChatTaskRef)? openChat;
@@ -17,6 +17,7 @@ class OxWorkflowAutomation {
   final _batches = <String, Set<String>>{};
   final _noticeStatus = <String, String>{};
   final _pendingNotices = <Future<void>>{};
+  final _reminderNotices = <String>{};
   final _done = <String, Completer<void>>{};
   OxWorkflowStore get store => runtime.store;
   bool get _android => Platform.isAndroid;
@@ -55,8 +56,9 @@ class OxWorkflowAutomation {
             final batch = _batches[tag];
             for (final id in batch?.toList() ?? <String>[]) {
               final run = store.run(id);
-              if (run?.publication != null &&
-                  run?.status == OxWorkflowStatus.queued) {
+              if (run?.status == OxWorkflowStatus.queued &&
+                  (run?.publication != null ||
+                      run?.trigger == OxWorkflowTrigger.once.name)) {
                 batch!.remove(id);
               } else {
                 runtime._stop(id, OxWorkflowStatus.interrupted, '系统已停止本次后台作业。');
@@ -99,6 +101,7 @@ class OxWorkflowAutomation {
       } on MissingPluginException {
         scheduleError = '当前 Android 宿主未提供后台调度。';
       }
+      _drainReminderNotices();
     }
   }
 
@@ -132,12 +135,12 @@ class OxWorkflowAutomation {
     runtime._jobAuthorized = true;
     try {
       final delayed = DateTime.now().add(const Duration(minutes: 5));
-      _publicationRetryAfter = delayed.millisecondsSinceEpoch;
+      _jobRetryAfter = delayed.millisecondsSinceEpoch;
       runtime._publications.collect();
       store.collectDue(DateTime.now());
       _batches[tag] = {
         for (final run in store.openRuns())
-          if (run.trigger != 'manual' && !_publicationMustWait(run)) run.id,
+          if (run.trigger != 'manual' && !_runMustWait(run)) run.id,
       };
       if (runtime._headless && runtime.chat.hasSavedHarnessTurn) {
         for (final id in _batches[tag]!) {
@@ -160,12 +163,21 @@ class OxWorkflowAutomation {
     }
   }
 
-  bool _publicationMustWait(OxWorkflowRun run) {
-    if (run.publication == null || run.status != OxWorkflowStatus.queued) {
+  bool _runMustWait(OxWorkflowRun run) {
+    if (run.status != OxWorkflowStatus.queued) return false;
+    final now = DateTime.now();
+    final once = run.trigger == OxWorkflowTrigger.once.name;
+    if (!once && run.publication == null) {
       return false;
     }
-    return store.publicationWait(run, DateTime.now()) != null ||
-        runtime._publications.waitingForSource(run) ||
+    if (once &&
+        (store.rule(run.rule)?.onceExpiresMs ?? 0) <= now.millisecondsSinceEpoch) {
+      return false;
+    }
+    return (once
+            ? store.onceWait(run, now) != null
+            : store.publicationWait(run, now) != null ||
+                runtime._publications.waitingForSource(run)) ||
         (runtime._current == null &&
             runtime.chat.activeOperationToken != null) ||
         runtime.chat.isCompacting ||
@@ -178,14 +190,17 @@ class OxWorkflowAutomation {
       _batches.values.any((batch) => batch.contains(run));
 
   void _onRunChanged() {
+    _drainReminderNotices();
     for (final batch in _batches.entries) {
       for (final id in batch.value.toList()) {
         final run = store.run(id);
-        if (run == null || !run.status.active || _publicationMustWait(run)) {
+        if (run == null || !run.status.active || _runMustWait(run)) {
           batch.value.remove(id);
         }
         if (run != null &&
             !_hasUi &&
+            (run.trigger != OxWorkflowTrigger.once.name ||
+                (run.status == OxWorkflowStatus.approval && runtime.chatTarget(run) != null)) &&
             (run.status == OxWorkflowStatus.approval || !run.status.active) &&
             _noticeStatus[id] != run.status.name) {
           _noticeStatus[id] = run.status.name;
@@ -225,7 +240,60 @@ class OxWorkflowAutomation {
       noticeState = e.message;
     }
     if (!_closed && noticeState != null) {
-      store.recordNotice(run.id, noticeState!);
+      store.recordNotice(
+        run.id,
+        noticeState!,
+        expectedStatus: run.trigger == OxWorkflowTrigger.once.name ? run.status : null,
+      );
+    }
+  }
+
+  void _drainReminderNotices() {
+    if (!_android || !_attached || _closed) return;
+    for (final run in store.pendingReminderNotices()) {
+      if (!_reminderNotices.add(run.id)) continue;
+      final posting = _sendReminderNotice(run).catchError((Object _) {
+        if (!_closed) noticeState = '无法保存提醒通知回执。';
+      });
+      _pendingNotices.add(posting);
+      unawaited(posting.whenComplete(() {
+        _reminderNotices.remove(run.id);
+        _pendingNotices.remove(posting);
+      }));
+    }
+  }
+
+  Future<void> _sendReminderNotice(OxWorkflowRun run) async {
+    final app = runtime.chat.appProviders;
+    final rule = store.rule(run.rule);
+    final now = DateTime.now();
+    final task = runtime.chatTarget(run);
+    final reply = task == null ? null : runtime.chat.notificationMessage(task);
+    String info;
+    if (rule == null || reply == null || !runtime._publications.hasSentReceipt(run, reply)) {
+      info = '所属提醒或会话回执已不可用';
+    } else if (now.millisecondsSinceEpoch >= (rule.onceExpiresMs ?? 0)) {
+      info = '通知时段已结束';
+    } else if (!policy.enabled || !policy.allowChat ||
+        app == null || !app.notificationsEnabled || !app.notifyTaskComplete) {
+      info = '提醒已保存到会话，通知已关闭';
+    } else if (app.notifyQuietHours && (now.hour >= 23 || now.hour < 7)) {
+      info = '提醒已保存到会话，当前为通知免打扰时段';
+    } else {
+      try {
+        info = await _channel.invokeMethod<String>('notice', {
+          'run': run.id,
+          'status': run.status.label,
+          'reminder': true,
+        }) ?? '系统未返回通知回执';
+      } on MissingPluginException {
+        info = '系统通知通道暂不可用';
+      } on PlatformException catch (error) {
+        info = error.message ?? '系统通知未发送';
+      }
+    }
+    if (!_closed) {
+      store.recordNotice(run.id, info, expectedStatus: OxWorkflowStatus.succeeded);
     }
   }
 
@@ -237,12 +305,21 @@ class OxWorkflowAutomation {
     if (policy.enabled && policy.allowChat) {
       for (final run in store.openRuns()) {
         final event = run.publication;
-        if (event == null) continue;
         final recovery = max(
           (run.createdMs ?? now.millisecondsSinceEpoch) +
               const Duration(seconds: 30).inMilliseconds,
-          _publicationRetryAfter,
+          _jobRetryAfter,
         );
+        final expires = run.trigger == OxWorkflowTrigger.once.name &&
+                run.status == OxWorkflowStatus.queued
+            ? store.rule(run.rule)?.onceExpiresMs
+            : null;
+        if (expires != null) {
+          final wait = store.onceWait(run, now);
+          review = _earliest(review, wait?.reconsiderMs ?? expires);
+          job = _earliest(job, wait?.reconsiderMs ?? min(recovery, expires));
+        }
+        if (event == null) continue;
         if (run.status == OxWorkflowStatus.queued) {
           final wait = store.publicationWait(run, now);
           review = _earliest(review, wait?.reconsiderMs ?? event.expiresMs);

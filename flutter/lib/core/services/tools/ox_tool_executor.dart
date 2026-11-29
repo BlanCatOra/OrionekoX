@@ -10,6 +10,7 @@ import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_ask_user_question.dart';
 import 'ox_device_usage_tool.dart';
+import 'ox_schedule_reminder_tool.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
@@ -398,6 +399,10 @@ class OxToolExecutor {
             ? OxAgentAccountsTool.traceSummary(out.text)
             : null;
         final usageRead = spec.source == OxToolSource.builtin && toolName == oxDeviceUsageToolName;
+        final reminderStatus = spec.source == OxToolSource.builtin &&
+                toolName == OxScheduleReminderTool.name
+            ? (jsonDecode(out.text) as Map)['status']
+            : null;
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
@@ -407,7 +412,10 @@ class OxToolExecutor {
           image: spec.source == OxToolSource.builtin ? out.image : null,
           workspaceArtifact: artifact,
           userQuestionOutcome: userQuestionOutcome,
-          traceOutput: usageRead ? OxDeviceUsageTool.traceSummary : accountSummary ?? switch (diaryStatus) {
+          traceOutput: usageRead ? OxDeviceUsageTool.traceSummary
+              : reminderStatus == 'scheduled' ? '已预约提醒'
+              : reminderStatus == 'recorded' ? '提醒已有记录'
+              : accountSummary ?? switch (diaryStatus) {
             'saved' => '已写入日记本',
             'removed' => '日记已移除',
             _ => artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??

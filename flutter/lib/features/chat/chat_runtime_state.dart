@@ -42,6 +42,7 @@ import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
@@ -468,7 +469,15 @@ class OxToolCallTrace {
   final bool _nameResolved;
   bool get _hasPrivateArguments =>
       toolName == OxAgentDiaryTool.name || toolName == OxAgentAccountsTool.name ||
-      toolName == oxDeviceUsageToolName;
+      toolName == oxDeviceUsageToolName ||
+      (toolName == OxScheduleReminderTool.name && mcpLabel.isEmpty);
+
+  /// 待确认提醒的正文仅交给该审批卡。
+  String get reminderApprovalArguments =>
+      _nameResolved && toolName == OxScheduleReminderTool.name &&
+          mcpLabel.isEmpty && resolvedOutcome == OxToolCallOutcome.pending
+      ? _arguments
+      : '';
 
   /// 用于工具详情、搜索和导出。私密参数仅在运行中的调用里使用。
   String get argsSummary =>
@@ -6572,7 +6581,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         if (result.workspaceArtifact != null) _persistSafely();
         final output = result.toolName == OxAgentAccountsTool.name ||
-                result.toolName == oxDeviceUsageToolName
+                result.toolName == oxDeviceUsageToolName ||
+                result.toolName == OxScheduleReminderTool.name
             ? result.traceOutput
             : result.output;
         entry.lifecycle?.finish(
@@ -6618,7 +6628,9 @@ class OxChatRuntimeController extends ChangeNotifier {
           'content': r.ok ? r.output : r.error,
           if (r.userQuestionOutcome?.hasAnswer == true)
             OxOperitPromptHistory.privateToolResultSummaryKey: r.userQuestionOutcome!.label
-          else if ((r.toolName == OxAgentAccountsTool.name || r.toolName == oxDeviceUsageToolName) &&
+          else if ((r.toolName == OxAgentAccountsTool.name ||
+                  r.toolName == oxDeviceUsageToolName ||
+                  r.toolName == OxScheduleReminderTool.name) &&
               r.traceOutput != null)
             OxOperitPromptHistory.privateToolResultSummaryKey: r.traceOutput,
         });
@@ -7178,6 +7190,21 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
     }
     var arguments = parsed.args!;
+    final schedulesReminder = spec.source == OxToolSource.builtin &&
+        spec.name == OxScheduleReminderTool.name;
+    if (schedulesReminder) {
+      try {
+        final request = OxScheduleReminderTool.parse(arguments);
+        if (!confirmed) request.scheduledAt(DateTime.now());
+      } on FormatException catch (error) {
+        return OxToolExecutionResult(
+          callId: trace.callId,
+          toolName: trace.toolName,
+          ok: false,
+          error: error.message,
+        );
+      }
+    }
     if (spec.source == OxToolSource.builtin && spec.name == OxPhoneDisplayTools.spec.name &&
         !supportsToolImages && (arguments['action'] == 'view' || arguments['observe_after'] == true)) {
       return OxToolExecutionResult(
@@ -7278,7 +7305,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
-        chatInvocation: memoryWrite || publishesArtifact || writesDiary || usesAccount || readsDeviceUsage
+        chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
+                usesAccount || readsDeviceUsage || schedulesReminder
             ? OxChatToolInvocation(
                 turnId: reply.turnId,
                 messageId: reply.id,
@@ -7332,7 +7360,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       memorySources: r.memorySources,
       workspaceArtifact: r.workspaceArtifact,
       argsSummary: old._hasPrivateArguments
-          ? ''
+          ? (r.needsConfirmation && old.toolName == OxScheduleReminderTool.name ? null : '')
           : r.workspaceArtifact == null
           ? null
           : jsonEncode({'name': r.workspaceArtifact!.path}),

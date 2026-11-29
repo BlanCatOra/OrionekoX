@@ -92,7 +92,8 @@ class OxToolSpec {
   ].join(' · ');
 
   bool get asksBeforeUse => source == OxToolSource.mcp ||
-      (source == OxToolSource.builtin && name == oxDeviceUsageToolName);
+      (source == OxToolSource.builtin &&
+          (name == oxDeviceUsageToolName || name == 'schedule_reminder'));
 
   OxToolPolicy get displayPolicy =>
       asksBeforeUse && policy == OxToolPolicy.auto ? OxToolPolicy.ask : policy;

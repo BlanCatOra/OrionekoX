@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -48,15 +49,20 @@ class AutomationRulesPage extends StatelessWidget {
     required String agentId,
     required String ruleId,
     void Function(OxChatTaskRef)? openChat,
-  }) => OxSheet.show<void>(
-    context,
-    title: '自动化规则',
-    child: AutomationRulesPage._focused(
-      (agentId: agentId, id: ruleId, isRun: false),
-      runtime: runtime,
-      openChat: openChat,
-    ),
-  );
+  }) {
+    final rule = runtime.store.rule(ruleId, includeDeleted: true);
+    final isReminder =
+        rule?.agent == agentId && rule?.trigger == OxWorkflowTrigger.once;
+    return OxSheet.show<void>(
+      context,
+      title: isReminder ? '提醒详情' : '自动化规则',
+      child: AutomationRulesPage._focused(
+        (agentId: agentId, id: ruleId, isRun: false),
+        runtime: runtime,
+        openChat: openChat,
+      ),
+    );
+  }
 
   String _owner(String agent, String? session) {
     final name =
@@ -97,6 +103,9 @@ class AutomationRulesPage extends StatelessWidget {
     var enabled = original?.enabled ?? true;
     var publicationEnabled =
         trigger == OxWorkflowTrigger.artifactPublished && enabled;
+    DateTime? reminderDay;
+    TimeOfDay? reminderTime;
+    var reminderSaved = false;
     String? error;
     await OxSheet.show<void>(
       context,
@@ -119,17 +128,23 @@ class AutomationRulesPage extends StatelessWidget {
         builder: (_, ctrls) => StatefulBuilder(
           builder: (ctx, update) {
             final sp = OxThemeScope.of(ctx).spacing;
+            final isReminder = trigger == OxWorkflowTrigger.once;
+            final day = reminderDay;
+            final time = reminderTime;
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 OxTextField(
-                  label: '规则名称',
-                  hint: '输入规则名称',
+                  label: isReminder ? '提醒名称' : '规则名称',
+                  hint: isReminder ? '输入提醒名称' : '输入规则名称',
                   controller: ctrls[0],
                 ),
                 SizedBox(height: sp.md),
-                Text('执行会话', style: OxThemeScope.of(ctx).typography.label),
+                Text(
+                  isReminder ? '提醒会话' : '执行会话',
+                  style: OxThemeScope.of(ctx).typography.label,
+                ),
                 DropdownButton<String>(
                   isExpanded: true,
                   value: session,
@@ -151,18 +166,29 @@ class AutomationRulesPage extends StatelessWidget {
                 OxChoiceChipGroup<OxWorkflowTrigger>(
                   compact: true,
                   scrollable: false,
-                  items: const [
-                    OxSegmentItem(value: OxWorkflowTrigger.manual, label: '手动'),
-                    OxSegmentItem(
+                  items: [
+                    const OxSegmentItem(
+                      value: OxWorkflowTrigger.manual,
+                      label: '手动',
+                    ),
+                    const OxSegmentItem(
                       value: OxWorkflowTrigger.startup,
                       label: '启动时',
                     ),
-                    OxSegmentItem(value: OxWorkflowTrigger.daily, label: '每天'),
-                    OxSegmentItem(
+                    const OxSegmentItem(
+                      value: OxWorkflowTrigger.daily,
+                      label: '每天',
+                    ),
+                    const OxSegmentItem(
                       value: OxWorkflowTrigger.interval,
                       label: '间隔',
                     ),
-                    OxSegmentItem(
+                    if (original == null)
+                      const OxSegmentItem(
+                        value: OxWorkflowTrigger.once,
+                        label: '一次性提醒',
+                      ),
+                    const OxSegmentItem(
                       value: OxWorkflowTrigger.artifactPublished,
                       label: '作品发布',
                     ),
@@ -176,6 +202,79 @@ class AutomationRulesPage extends StatelessWidget {
                 if (trigger == OxWorkflowTrigger.artifactPublished) ...[
                   SizedBox(height: sp.sm),
                   const Text('所属会话发布作品，且来源回复完成后运行。同一份作品最多触发一条规则，24 小时后过期。'),
+                ],
+                if (isReminder) ...[
+                  SizedBox(height: sp.sm),
+                  OxListTile(
+                    title: '提醒日期',
+                    subtitle: day == null
+                        ? '选择本地日期'
+                        : '${day.year}年${day.month}月${day.day}日',
+                    leading: const Icon(
+                      Icons.calendar_today_outlined,
+                      size: 18,
+                    ),
+                    showChevron: true,
+                    onTap: () async {
+                      final today = DateUtils.dateOnly(DateTime.now());
+                      final selectedDay = await showDatePicker(
+                        context: ctx,
+                        firstDate: today,
+                        lastDate: DateTime(9999, 12, 31),
+                        initialDate: day == null || day.isBefore(today)
+                            ? today
+                            : day,
+                        useRootNavigator: false,
+                        helpText: '选择提醒日期',
+                        cancelText: '取消',
+                        confirmText: '确定',
+                        fieldLabelText: '提醒日期',
+                        errorFormatText: '请输入有效日期。',
+                        errorInvalidText: '请选择今天或更晚的日期。',
+                      );
+                      if (ctx.mounted && selectedDay != null) {
+                        update(() {
+                          reminderDay = selectedDay;
+                          error = null;
+                        });
+                      }
+                    },
+                  ),
+                  OxListTile(
+                    title: '提醒时间',
+                    subtitle: time == null
+                        ? '选择本地时间'
+                        : MaterialLocalizations.of(
+                            ctx,
+                          ).formatTimeOfDay(time, alwaysUse24HourFormat: true),
+                    leading: const Icon(Icons.schedule_rounded, size: 18),
+                    showDivider: false,
+                    showChevron: true,
+                    onTap: () async {
+                      final selectedTime = await showTimePicker(
+                        context: ctx,
+                        initialTime: time ?? TimeOfDay.now(),
+                        useRootNavigator: false,
+                        helpText: '选择提醒时间',
+                        cancelText: '取消',
+                        confirmText: '确定',
+                        hourLabelText: '小时',
+                        minuteLabelText: '分钟',
+                        errorInvalidText: '请输入有效时间。',
+                        builder: (picker, child) => MediaQuery(
+                          data: MediaQuery.of(picker)
+                              .copyWith(alwaysUse24HourFormat: true),
+                          child: child!,
+                        ),
+                      );
+                      if (ctx.mounted && selectedTime != null) {
+                        update(() {
+                          reminderTime = selectedTime;
+                          error = null;
+                        });
+                      }
+                    },
+                  ),
                 ],
                 if (trigger == OxWorkflowTrigger.daily ||
                     trigger == OxWorkflowTrigger.interval) ...[
@@ -196,7 +295,7 @@ class AutomationRulesPage extends StatelessWidget {
                       keyboardType: TextInputType.number,
                     ),
                 ],
-                if (trigger != OxWorkflowTrigger.manual)
+                if (!isReminder && trigger != OxWorkflowTrigger.manual)
                   OxListTile(
                     title: '启用自动触发',
                     showDivider: false,
@@ -216,8 +315,8 @@ class AutomationRulesPage extends StatelessWidget {
                   ),
                 SizedBox(height: sp.md),
                 OxTextField(
-                  label: '执行指令',
-                  hint: '写下要交给这个会话的任务',
+                  label: isReminder ? '提醒内容' : '执行指令',
+                  hint: isReminder ? '写下要提醒的事项' : '写下要交给这个会话的任务',
                   controller: ctrls[1],
                   maxLines: 3,
                 ),
@@ -230,17 +329,55 @@ class AutomationRulesPage extends StatelessWidget {
                   ),
                 SizedBox(height: sp.md),
                 OxButton(
-                  label: '保存规则',
+                  label: isReminder ? '安排提醒' : '保存规则',
                   expanded: true,
                   onPressed: () {
+                    if (isReminder && reminderSaved) return;
                     final selected = choices
                         .where((s) => s.id == session)
                         .firstOrNull;
                     if (selected == null || ctrls[1].text.trim().isEmpty) {
-                      update(() => error = '请选择执行会话并填写指令。');
+                      update(
+                        () => error = isReminder
+                            ? '请选择提醒会话并填写提醒内容。'
+                            : '请选择执行会话并填写指令。',
+                      );
                       return;
                     }
                     try {
+                      if (isReminder) {
+                        if (day == null || time == null) {
+                          update(() => error = '请选择提醒日期和时间。');
+                          return;
+                        }
+                        final at = DateTime(
+                          day.year,
+                          day.month,
+                          day.day,
+                          time.hour,
+                          time.minute,
+                        );
+                        if (at.day != day.day ||
+                            at.hour != time.hour ||
+                            at.minute != time.minute) {
+                          update(() => error = '所选本地时间不存在，请重新选择。');
+                          return;
+                        }
+                        if (!at.isAfter(DateTime.now())) {
+                          update(() => error = '提醒时间需要晚于当前时间。');
+                          return;
+                        }
+                        runtime.scheduleOnce(
+                          name: ctrls[0].text,
+                          agent: selected.agentId,
+                          session: selected.id,
+                          prompt: ctrls[1].text,
+                          at: at,
+                        );
+                        reminderSaved = true;
+                        Navigator.of(ctx).pop();
+                        return;
+                      }
                       var minutes = 0;
                       if (trigger == OxWorkflowTrigger.daily) {
                         final clock = RegExp(r'^([01]?\d|2[0-3])[:：]([0-5]\d)$')
@@ -335,56 +472,76 @@ class AutomationRulesPage extends StatelessWidget {
     OxWorkflowRun run, {
     required bool showName,
     required bool expanded,
-  }) => Material(
-    type: MaterialType.transparency,
-    child: ExpansionTile(
-      key: PageStorageKey(run.id),
-      initiallyExpanded: expanded,
-      title: Text(
-        showName ? '${run.name} · ${run.status.label}' : run.status.label,
+  }) {
+    final isReminder = run.trigger == OxWorkflowTrigger.once.name;
+    final storedRule = isReminder
+        ? runtime.store.rule(run.rule, includeDeleted: true)
+        : null;
+    final rule = storedRule?.agent == run.agent ? storedRule : null;
+    final canCancelReminder =
+        rule != null && run.status == OxWorkflowStatus.queued;
+    return Material(
+      type: MaterialType.transparency,
+      child: ExpansionTile(
+        key: PageStorageKey(run.id),
+        initiallyExpanded: expanded,
+        title: Text(
+          showName ? '${run.name} · ${run.status.label}' : run.status.label,
+        ),
+        subtitle: Text(_time(run.endedMs ?? run.startedMs ?? run.createdMs)),
+        childrenPadding: const EdgeInsets.all(12),
+        expandedAlignment: Alignment.centerLeft,
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            run.session == null ? '旧版会话未记录' : _owner(run.agent, run.session),
+          ),
+          Text(switch (run.trigger) {
+            'manual' => '手动运行',
+            'startup' => '启动触发',
+            'daily' => '每日定时',
+            'interval' => '间隔定时',
+            'artifactPublished' => '作品发布触发',
+            'once' => '一次性提醒',
+            _ => '旧版记录',
+          }),
+          if (rule?.onceAtMs case final original?)
+            Text('原定时间 ${_reminderTime(original)}'),
+          if (_reminderDeferral(rule) case final deferral?) Text(deferral),
+          if (isReminder && run.startedMs != null)
+            Text('实际开始时间 ${_reminderTime(run.startedMs)}'),
+          if (run.publication case final event?)
+            Text('作品「${event.name}」 · ${_time(event.publishedAtMs)}'),
+          if (isReminder && run.prompt != null) const Text('提醒内容'),
+          if (run.prompt != null) SelectableText(run.prompt!),
+          if (run.detail.isNotEmpty) SelectableText(run.detail),
+          if (run.notice.isNotEmpty) Text(run.notice),
+          if (run.result != null && run.result!.isNotEmpty)
+            SelectableText(run.result!),
+          if (run.status == OxWorkflowStatus.approval)
+            const Text('请在所属会话中处理工具审批。'),
+          if ((openChat == null ? null : runtime.chatTarget(run))
+              case final task?)
+            OxButton(
+              label: '查看所属会话',
+              tone: OxButtonTone.ghost,
+              onPressed: () {
+                Navigator.of(context).pop();
+                openChat!(task);
+              },
+            ),
+          if (run.status.active)
+            OxButton(
+              label: canCancelReminder ? '取消提醒' : '取消运行',
+              tone: OxButtonTone.secondary,
+              onPressed: canCancelReminder
+                  ? () => _confirmRemoval(context, rule)
+                  : () => _action(context, () => runtime.cancel(run.id)),
+            ),
+        ],
       ),
-      subtitle: Text(_time(run.endedMs ?? run.startedMs ?? run.createdMs)),
-      childrenPadding: const EdgeInsets.all(12),
-      expandedAlignment: Alignment.centerLeft,
-      expandedCrossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(run.session == null ? '旧版会话未记录' : _owner(run.agent, run.session)),
-        Text(switch (run.trigger) {
-          'manual' => '手动运行',
-          'startup' => '启动触发',
-          'daily' => '每日定时',
-          'interval' => '间隔定时',
-          'artifactPublished' => '作品发布触发',
-          _ => '旧版记录',
-        }),
-        if (run.publication case final event?)
-          Text('作品「${event.name}」 · ${_time(event.publishedAtMs)}'),
-        if (run.prompt != null) SelectableText(run.prompt!),
-        if (run.detail.isNotEmpty) SelectableText(run.detail),
-        if (run.notice.isNotEmpty) Text(run.notice),
-        if (run.result != null && run.result!.isNotEmpty)
-          SelectableText(run.result!),
-        if (run.status == OxWorkflowStatus.approval)
-          const Text('请在所属会话中处理工具审批。'),
-        if ((openChat == null ? null : runtime.chatTarget(run))
-            case final task?)
-          OxButton(
-            label: '查看所属会话',
-            tone: OxButtonTone.ghost,
-            onPressed: () {
-              Navigator.of(context).pop();
-              openChat!(task);
-            },
-          ),
-        if (run.status.active)
-          OxButton(
-            label: '取消运行',
-            tone: OxButtonTone.secondary,
-            onPressed: () => _action(context, () => runtime.cancel(run.id)),
-          ),
-      ],
-    ),
-  );
+    );
+  }
 
   Future<void> _ruleActions(BuildContext context, OxWorkflowRule rule) async {
     final action = await OxSheet.show<String>(
@@ -416,16 +573,37 @@ class AutomationRulesPage extends StatelessWidget {
       await _edit(context, rule);
       return;
     }
+    await _confirmRemoval(context, rule);
+  }
+
+  Future<void> _confirmRemoval(
+    BuildContext context,
+    OxWorkflowRule rule,
+  ) async {
+    final isReminder = rule.trigger == OxWorkflowTrigger.once;
     final confirmed = await OxDialog.confirm(
       context,
-      title: '删除规则',
-      message: '删除「${rule.name}」？',
-      confirmLabel: '删除',
+      title: isReminder ? '取消提醒' : '删除规则',
+      message: isReminder ? '取消「${rule.name}」？' : '删除「${rule.name}」？',
+      confirmLabel: isReminder ? '取消提醒' : '删除',
+      cancelLabel: isReminder ? '保留提醒' : '取消',
       destructive: true,
     );
-    if (confirmed && context.mounted) {
-      _action(context, () => runtime.remove(rule));
-    }
+    if (!confirmed || !context.mounted) return;
+    _action(context, () {
+      if (!isReminder) {
+        runtime.remove(rule);
+        return;
+      }
+      final current = runtime.store.rule(rule.id);
+      if (current == null) return;
+      final latest = runtime.store.history(rule.id, limit: 1).firstOrNull;
+      if (latest != null && latest.status != OxWorkflowStatus.queued) {
+        throw StateError('提醒状态已变化，请查看运行记录。');
+      }
+      runtime.remove(current);
+      OxToast.show(context, '提醒已取消。');
+    });
   }
 
   Widget _ruleCard(
@@ -436,16 +614,27 @@ class AutomationRulesPage extends StatelessWidget {
   ) {
     final theme = OxThemeScope.of(context);
     final sp = theme.spacing;
+    final isReminder = rule.trigger == OxWorkflowTrigger.once;
+    final canCancelReminder =
+        isReminder &&
+        last == null &&
+        (active == null || active.status == OxWorkflowStatus.queued);
     final canBind =
         rule.agent.isEmpty ||
         runtime.chat.appProviders?.activeAgentById(rule.agent) != null;
-    final schedule = rule.enabled || rule.trigger == OxWorkflowTrigger.manual
+    final schedule = isReminder
+        ? '原定时间 ${_reminderTime(rule.onceAtMs)}'
+        : rule.enabled || rule.trigger == OxWorkflowTrigger.manual
         ? rule.schedule
         : '${rule.schedule} · 已暂停';
+    final deferral = isReminder ? _reminderDeferral(rule) : null;
     final status = active?.status ?? last;
-    final statusLabel = status == null
-        ? ''
-        : (active != null ? status.label : '上次运行 · ${status.label}');
+    final statusLabel = switch (status) {
+      final status? when isReminder || active != null => status.label,
+      final status? => '上次运行 · ${status.label}',
+      null when isReminder => _reminderScheduleStatus(rule),
+      null => '',
+    };
     final statusTone = switch (status) {
       OxWorkflowStatus.succeeded => OxBadgeTone.success,
       OxWorkflowStatus.failed => OxBadgeTone.danger,
@@ -478,23 +667,28 @@ class AutomationRulesPage extends StatelessWidget {
                   ],
                 ),
               ),
-              Builder(
-                builder: (anchor) => OxIconButton(
-                  icon: Icons.more_horiz,
-                  semanticLabel: '规则操作',
-                  tooltip: '规则操作',
-                  onPressed: () => _ruleActions(anchor, rule),
+              if (!isReminder)
+                Builder(
+                  builder: (anchor) => OxIconButton(
+                    icon: Icons.more_horiz,
+                    semanticLabel: '规则操作',
+                    tooltip: '规则操作',
+                    onPressed: () => _ruleActions(anchor, rule),
+                  ),
                 ),
-              ),
             ],
           ),
           SizedBox(height: sp.md),
-          Text(
-            rule.prompt,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: theme.typography.body,
-          ),
+          if (isReminder) Text('提醒内容', style: theme.typography.label),
+          if (isReminder && _focus != null)
+            SelectableText(rule.prompt, style: theme.typography.body)
+          else
+            Text(
+              rule.prompt,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: theme.typography.body,
+            ),
           SizedBox(height: sp.md),
           Wrap(
             spacing: sp.sm,
@@ -507,7 +701,7 @@ class AutomationRulesPage extends StatelessWidget {
                 child: AnimatedSwitcher(
                   duration: OxMotionScope.of(context)
                       .scale(OxMotionSpec.microDuration),
-                  child: status == null
+                  child: statusLabel.isEmpty
                       ? const SizedBox.shrink()
                       : OxBadge(
                           key: ValueKey(statusLabel),
@@ -518,12 +712,21 @@ class AutomationRulesPage extends StatelessWidget {
               ),
             ],
           ),
+          if (deferral != null)
+            Text(deferral, style: theme.typography.bodyMuted),
           SizedBox(height: sp.sm),
           Wrap(
             spacing: sp.sm,
             runSpacing: sp.xs,
             children: [
-              if (active != null)
+              if (canCancelReminder)
+                OxButton(
+                  label: '取消提醒',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: () => _confirmRemoval(context, rule),
+                )
+              else if (active != null)
                 OxButton(
                   label: '取消运行',
                   icon: Icons.stop_rounded,
@@ -532,7 +735,7 @@ class AutomationRulesPage extends StatelessWidget {
                   onPressed: () =>
                       _action(context, () => runtime.cancel(active.id)),
                 )
-              else
+              else if (!isReminder)
                 OxButton(
                   label: rule.session == null ? '绑定会话' : '立即运行',
                   icon: rule.session == null
@@ -559,6 +762,28 @@ class AutomationRulesPage extends StatelessWidget {
       ),
     );
   }
+
+  String _reminderScheduleStatus(OxWorkflowRule rule) {
+    final policy = runtime.automation.policy;
+    if (!rule.enabled ||
+        rule.nextMs == null ||
+        !policy.enabled ||
+        !policy.allowChat) {
+      return '已暂停';
+    }
+    return rule.nextMs == rule.onceExpiresMs ? '等待调度' : '已安排';
+  }
+
+  String? _reminderDeferral(OxWorkflowRule? rule) {
+    final next = rule?.nextMs;
+    if (next == null || next == rule?.onceAtMs) return null;
+    final time = _reminderTime(next);
+    return next == rule?.onceExpiresMs ? '提醒有效至 $time' : '顺延至 $time';
+  }
+
+  String _reminderTime(int? ms) => ms == null
+      ? '时间未记录'
+      : oxReminderTimeLabel(DateTime.fromMillisecondsSinceEpoch(ms));
 
   String _time(int? ms) => ms == null
       ? '时间未记录'
@@ -588,9 +813,18 @@ class AutomationRulesPage extends StatelessWidget {
       final latest = runtime.store.latestStatuses();
       if (_focus case final focus?) {
         final rule = runtime.store.rule(focus.id);
-        return rule == null || rule.agent != focus.agentId
-            ? const Text('规则不可用。')
-            : _ruleCard(ctx, rule, open[rule.id], latest[rule.id]);
+        if (rule != null && rule.agent == focus.agentId) {
+          return _ruleCard(ctx, rule, open[rule.id], latest[rule.id]);
+        }
+        if (rule == null) {
+          final run = runtime.store.history(focus.id, limit: 1).firstOrNull;
+          if (run != null &&
+              run.agent == focus.agentId &&
+              run.trigger == OxWorkflowTrigger.once.name) {
+            return _runRecord(ctx, run, showName: true, expanded: true);
+          }
+        }
+        return const Text('规则不可用。');
       }
       final rules = runtime.store.rules();
       return OxPageScaffold(

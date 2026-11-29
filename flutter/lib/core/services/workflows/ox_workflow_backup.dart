@@ -13,6 +13,16 @@ class OxWorkflowBackup {
   final OxWorkflowPolicy? policy;
   final String? owner;
 
+  static const _onceFields = ['once_at_ms', 'once_source_key'];
+  static const _onceSourceFields = [
+    'name',
+    'agent',
+    'session',
+    'prompt',
+    'trigger',
+    'minutes',
+    ..._onceFields,
+  ];
   static const _ruleFields = [
     'id',
     'name',
@@ -25,6 +35,7 @@ class OxWorkflowBackup {
     'deleted',
     'legacy_preview',
     'legacy_last_ms',
+    ..._onceFields,
   ];
   static const _runFields = [
     'id',
@@ -73,16 +84,21 @@ class OxWorkflowBackup {
         "(r.deleted=0 OR EXISTS(SELECT 1 FROM workflow_run h WHERE h.rule=r.id "
         "${owner == null ? '' : 'AND h.agent=r.agent'}))";
     final args = <Object?>[?owner];
+    final ruleFields = _ruleFields.where(
+      (field) => version >= 5 || !_onceFields.contains(field),
+    );
     final rules = [
       for (final row in db.select(
-        'SELECT ${_ruleFields.join(',')} FROM workflow_rule r $where ORDER BY r.rowid',
+        'SELECT ${ruleFields.join(',')} FROM workflow_rule r $where ORDER BY r.rowid',
         args,
       ))
         {
-          ...row,
+          for (final field in ruleFields)
+            if (!_onceFields.contains(field) || row[field] != null)
+              field: row[field],
           'enabled': row['enabled'] == 1,
           'deleted': row['deleted'] == 1,
-          if (row['deleted'] == 1) ...{
+          if (row['deleted'] == 1 && row['trigger'] != 'once') ...{
             'prompt': '',
             'session': null,
             'trigger': 'manual',
@@ -166,14 +182,15 @@ class OxWorkflowBackup {
       }).toList();
     }
 
-    const dateLimitMs = 8640000000000000; // Dart DateTime 距 Unix 纪元最多一亿天。
     bool validTime(Object? ms) =>
-        ms == null || (ms is int && ms >= -dateLimitMs && ms <= dateLimitMs);
+        ms == null || (ms is int && ms >= -_dateLimitMs && ms <= _dateLimitMs);
     final maxInterval =
-        (dateLimitMs - DateTime.now().millisecondsSinceEpoch) ~/
+        (_dateLimitMs - DateTime.now().millisecondsSinceEpoch) ~/
         Duration.millisecondsPerMinute;
     final rules = rows('rules', _ruleFields), runs = rows('runs', _runFields);
-    final ids = {for (final rule in rules) rule['id']};
+    final sources = {for (final rule in rules) rule['id']: rule};
+    final sourceKeys = <String>{};
+    final sourceKeyPattern = RegExp(r'^[0-9a-f]{64}$');
     for (final rule in rules) {
       final minutes = rule['minutes'], trigger = rule['trigger'];
       if (rule['prompt'] is! String ||
@@ -193,10 +210,29 @@ class OxWorkflowBackup {
               rule.containsKey('legacy_last_ms'))) {
         throw invalid;
       }
+      final key = rule['once_source_key'];
+      if (trigger == 'once') {
+        if (!_validOnceAt(rule['once_at_ms']) ||
+            minutes != 0 ||
+            (rule['name'] as String).trim().isEmpty ||
+            (rule['agent'] as String).trim().isEmpty ||
+            (rule['session'] as String?)?.trim().isNotEmpty != true ||
+            (rule['prompt'] as String).trim().isEmpty ||
+            (rule['enabled'] == true && rule['deleted'] == true) ||
+            (key != null &&
+                (key is! String ||
+                    !sourceKeyPattern.hasMatch(key) ||
+                    !sourceKeys.add(key)))) {
+          throw invalid;
+        }
+      } else if (rule['once_at_ms'] != null || key != null) {
+        throw invalid;
+      }
     }
     for (final run in runs) {
       final event = OxWorkflowPublicationEvent._read(run['publication']);
-      if (!ids.contains(run['rule']) ||
+      final source = sources[run['rule']];
+      if (source == null ||
           run['trigger'] is! String ||
           run['detail'] is! String ||
           !OxWorkflowStatus.values.any((item) => item.name == run['status']) ||
@@ -215,6 +251,21 @@ class OxWorkflowBackup {
                     event.session != run['session'] ||
                     event._runId != run['id']
               : run['publication'] != null)) {
+        throw invalid;
+      }
+      final once = run['trigger'] == 'once';
+      if (once != (source['trigger'] == 'once') ||
+          (once &&
+              (_onceRunId(source['id'] as String) != run['id'] ||
+                  const [
+                    'name',
+                    'agent',
+                    'session',
+                    'prompt',
+                  ].any((field) => run[field] != source[field]) ||
+                  (run['status'] == 'queued' &&
+                      (source['deleted'] == true ||
+                          run['started_ms'] != null))))) {
         throw invalid;
       }
     }
@@ -324,6 +375,11 @@ class OxWorkflowBackup {
         if (agent['archived'] != true) agent['id'],
     };
     final rejected = <String>{};
+    final keepLocalSchedule = <String>{};
+    final onceRuns = {
+      for (final run in runs)
+        if (run['trigger'] == 'once') run['rule']: run,
+    };
     final hasMeta = db != null && db.userVersion >= 2;
     if (!write && db != null) {
       final ids = {for (final r in rules) r['id']};
@@ -361,6 +417,53 @@ class OxWorkflowBackup {
       final session = agents.contains(agent) && owners[original] == agent
           ? original
           : null;
+      if (rule['trigger'] == 'once' || old?['trigger'] == 'once') {
+        final key = rule['once_source_key'];
+        if (rule['trigger'] != 'once' ||
+            (old != null &&
+                _onceSourceFields.any((field) => old[field] != rule[field])) ||
+            (key != null &&
+                db != null &&
+                db.userVersion >= 5 &&
+                db.select(
+                  'SELECT 1 FROM workflow_rule WHERE once_source_key=? AND id<>?',
+                  [key, id],
+                ).isNotEmpty)) {
+          rejected.add(id);
+          counts.kept++;
+          continue;
+        }
+        if (old == null) {
+          if (!deleted) {
+            counts.rules++;
+            if (session == null) counts.unbound++;
+            if (rule['enabled'] == true) counts.paused++;
+          }
+          if (write) {
+            _insert(db!, 'workflow_rule', _ruleFields, {
+              ...rule,
+              'enabled': 0,
+              'deleted': deleted ? 1 : 0,
+              'legacy_preview': rule['legacy_preview'] ?? '',
+            });
+          }
+        } else if (old['enabled'] == 1) {
+          final receipt = onceRuns[id];
+          if (deleted || (receipt != null && receipt['status'] != 'queued')) {
+            counts.replaces++;
+            if (write) {
+              db!.execute(
+                '''
+                UPDATE workflow_rule SET enabled=0,next_ms=NULL,revision=revision+1 WHERE id=?''',
+                [id],
+              );
+            }
+          } else {
+            keepLocalSchedule.add(id);
+          }
+        }
+        continue;
+      }
       final timed = rule['trigger'] != 'manual';
       final sameInstructions =
           old != null &&
@@ -458,7 +561,9 @@ class OxWorkflowBackup {
       }
     }
     for (final run in runs) {
-      if (rejected.contains(run['rule'])) {
+      final once = run['trigger'] == 'once';
+      if (rejected.contains(run['rule']) ||
+          (once && keepLocalSchedule.contains(run['rule']))) {
         counts.kept++;
         continue;
       }
@@ -469,22 +574,28 @@ class OxWorkflowBackup {
           .byName(run['status'] as String)
           .active;
       if (old != null) {
-        final sameSource = const [
+        final sameBinding = const [
           'rule',
           'agent',
           'session',
           'prompt',
           'trigger',
-          'created_ms',
           'publication',
         ].every((field) => old[field] == run[field]);
+        final sameSource =
+            sameBinding && old['created_ms'] == run['created_ms'];
         final laterReceipt =
             !active &&
             sameSource &&
             old['status'] == 'interrupted' &&
             old['ended_ms'] == null &&
             old['detail'] == _unfinished;
-        if (!laterReceipt) {
+        final pendingOnce =
+            once &&
+            sameBinding &&
+            old['status'] == 'queued' &&
+            run['status'] != 'queued';
+        if (!laterReceipt && !pendingOnce) {
           if (!sameSource) counts.kept++;
           continue;
         }
@@ -495,14 +606,21 @@ class OxWorkflowBackup {
         if (old != null) {
           db!.execute('DELETE FROM workflow_run WHERE id=?', [run['id']]);
         }
-        _insert(db!, 'workflow_run', _runFields, {
-          ...run,
-          if (active) ...{
-            'status': 'interrupted',
-            'ended_ms': null,
-            'detail': _unfinished,
+        final restoredReminder = once && run['status'] == 'succeeded';
+        _insert(
+          db!,
+          'workflow_run',
+          [..._runFields, if (restoredReminder) 'notice'],
+          {
+            ...run,
+            if (restoredReminder) 'notice': '回执来自备份。',
+            if (active) ...{
+              'status': 'interrupted',
+              'ended_ms': null,
+              'detail': _unfinished,
+            },
           },
-        });
+        );
       }
     }
     if (write && policy != null) {

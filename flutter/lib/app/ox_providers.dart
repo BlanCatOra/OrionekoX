@@ -29,6 +29,7 @@ import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/device_usage/ox_device_usage_sharing.dart';
+import 'package:orionekox/core/services/harness/harness_digest.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
@@ -37,6 +38,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
@@ -968,6 +970,16 @@ typedef OxTurnPromptBuilder = OxProfileDelivery Function(
   void Function(bool Function(OxAgentSummary))? onRecallAuthorization,
 });
 
+typedef OxScheduleReminderWriter =
+    OxWorkflowRule Function({
+      required String name,
+      required String agent,
+      required String session,
+      required String prompt,
+      required DateTime at,
+      String? sourceKey,
+    });
+
 class OxAppProviders extends ChangeNotifier {
   static const maxNicknameLength = 24;
 
@@ -1047,6 +1059,7 @@ class OxAppProviders extends ChangeNotifier {
   String? _appliedWorkflowImport;
   String? workflowRestoreError;
   void Function(Map<String, dynamic>?)? onWorkflowBackupRestored;
+  OxScheduleReminderWriter? onScheduleReminder;
 
   void _restoreWorkflowBackup(Map<String, dynamic>? state) {
     final path = persistence?.filePath;
@@ -1334,6 +1347,50 @@ class OxAppProviders extends ChangeNotifier {
       (arguments) => OxAssessmentChat.read(assessmentStore, arguments),
     );
     toolExecutor.registerCancellableLocalHandler(
+      OxScheduleReminderTool.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        final schedule = onScheduleReminder;
+        if (owner == null || invocation == null || invocation.workflow || schedule == null) {
+          throw const OxToolExecutionError('请在所属 Agent 的聊天中确认提醒。');
+        }
+        try {
+          final request = OxScheduleReminderTool.parse(arguments);
+          final at = request.timeAtConfirmation(DateTime.now());
+          final source = OxHarnessDigest.sha256Hex(jsonEncode([
+            OxScheduleReminderTool.name,
+            owner.agentId,
+            owner.sessionId,
+            invocation.turnId,
+            invocation.replayId ?? invocation.callId,
+            invocation.sourceMessageDigest,
+          ]));
+          checkCurrent();
+          final rule = schedule(
+            name: request.title,
+            agent: owner.agentId,
+            session: owner.sessionId,
+            prompt: request.reminder,
+            at: at,
+            sourceKey: source,
+          );
+          final original = DateTime.fromMillisecondsSinceEpoch(rule.onceAtMs!, isUtc: true);
+          return (
+            text: jsonEncode({
+              'id': rule.id,
+              'at': original.toIso8601String(),
+              'status': rule.enabled ? 'scheduled' : 'recorded',
+            }),
+            memorySources: null,
+            image: null,
+          );
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on StateError catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
+    );
+    toolExecutor.registerCancellableLocalHandler(
       oxDeviceUsageToolName,
       (arguments, owner, _, checkCurrent, invocation) async {
         final accept = invocation?.onDeviceUsageRead;
@@ -1487,6 +1544,11 @@ class OxAppProviders extends ChangeNotifier {
           !deviceUsage.hasSelection(id)) {
         return '此 Agent 暂无设备使用分享。';
       }
+      if (name == OxScheduleReminderTool.name &&
+          toolRegistry.byName(name)?.source == OxToolSource.builtin &&
+          onScheduleReminder == null) {
+        return '工作流调度暂不可用。';
+      }
       return toolRegistry.byName(name)?.disabledFor(agent.disabledTools) == true
           ? '此 Agent 已停用工具：$name'
           : null;
@@ -1507,6 +1569,8 @@ class OxAppProviders extends ChangeNotifier {
         mcpChatTools.available(t, agent.id) &&
         (t.name != oxDeviceUsageToolName || t.source != OxToolSource.builtin ||
             deviceUsage.hasSelection(agent.id)) &&
+        (t.name != OxScheduleReminderTool.name ||
+            t.source != OxToolSource.builtin || onScheduleReminder != null) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid));
     return operitChatTools?.configured(tools) ?? tools;
   }

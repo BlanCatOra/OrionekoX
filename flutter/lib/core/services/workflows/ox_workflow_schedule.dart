@@ -43,8 +43,9 @@ class OxWorkflowPolicy {
 }
 
 extension OxWorkflowScheduling on OxWorkflowStore {
-  static const _enabledBound = 'deleted=0 AND enabled=1 AND session IS NOT NULL';
-  static const _timedTriggers = "trigger IN ('daily','interval')";
+  static const _enabledBound =
+      'deleted=0 AND enabled=1 AND session IS NOT NULL';
+  static const _timedTriggers = "trigger IN ('daily','interval','once')";
 
   OxWorkflowPolicy get policy {
     final rows = _db.select(
@@ -67,11 +68,22 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     Iterable<OxWorkflowPublicationEvent> existingPublications,
   ) {
     final previous = policy;
+    final updated = value.toJson();
     _db.execute(
       "INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES('policy',?)",
-      [jsonEncode(value.toJson())],
+      [jsonEncode(updated)],
     );
     if (value.enabled && value.allowChat) {
+      if (previous.toJson().entries.any(
+        (field) => updated[field.key] != field.value,
+      )) {
+        _db.execute(
+          '''
+          UPDATE workflow_rule SET next_ms=MIN(next_ms,MAX(once_at_ms,?))
+          WHERE $_enabledBound AND trigger='once' AND next_ms>once_at_ms''',
+          [_now],
+        );
+      }
       if (!previous.enabled ||
           !previous.allowChat ||
           _publicationAuthorization == null) {
@@ -147,7 +159,8 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       if (!sessions.contains(run.session)) continue;
       if (run.status != OxWorkflowStatus.queued ||
           run.trigger == OxWorkflowTrigger.manual.name ||
-          _authorizationDenied(run, now) == null) {
+          (_authorizationDenied(run, now) == null &&
+              onceWait(run, now) == null)) {
         return run;
       }
     }
@@ -170,9 +183,14 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       [agent, now.millisecondsSinceEpoch],
     )) {
       if (!sessions.contains(row['session'])) continue;
-      final due = DateTime.fromMillisecondsSinceEpoch(row['next_ms'] as int);
+      final rule = OxWorkflowRule._(row);
+      if (rule.onceExpiresMs case final int expiry
+          when rule.nextMs! >= expiry) {
+        continue;
+      }
+      final due = DateTime.fromMillisecondsSinceEpoch(rule.nextMs!);
       if (!p.quiet(due.hour) && _frequencyLimit(agent, due, p) == null) {
-        return OxWorkflowRule._(row);
+        return rule;
       }
     }
     return null;
@@ -199,6 +217,10 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       if (event == null) return '未找到作品发布记录。';
       if (!_publicationStillAllowed(run, event)) return '规则或自动写入会话的授权已更新。';
       if (event.expiresMs <= now.millisecondsSinceEpoch) return '作品发布事件已过期。';
+    }
+    if (r.onceExpiresMs case final int expiry
+        when expiry <= now.millisecondsSinceEpoch) {
+      return _onceExpired;
     }
     return null;
   }
@@ -264,6 +286,10 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       "UPDATE workflow_run SET status='skipped',ended_ms=?,detail=? WHERE id=?",
       [ms, reason, run.id],
     );
+    if (run.trigger == OxWorkflowTrigger.once.name) {
+      _disableOnce(run.rule);
+      return;
+    }
     final p = policy;
     if (run.trigger != 'interval') return;
     var earliest = ms + const Duration(hours: 1).inMilliseconds;
@@ -302,6 +328,11 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     final ids = <String>[];
     for (final row in due) {
       final r = OxWorkflowRule._(row);
+      if (r.trigger == OxWorkflowTrigger.once) {
+        final queued = _collectOnce(r, now, p);
+        if (queued != null) ids.add(queued);
+        continue;
+      }
       if (r.trigger == OxWorkflowTrigger.startup) {
         final old = _db.select(
           'SELECT value FROM workflow_schedule_meta WHERE key=?',

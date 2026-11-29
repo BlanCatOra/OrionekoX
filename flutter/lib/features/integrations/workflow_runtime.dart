@@ -53,6 +53,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
   final OxChatRuntimeController chat;
   final Duration timeout;
   late final automation = OxWorkflowAutomation(this);
+  late final _reminderWriter = scheduleOnce;
   late final _publications = _WorkflowPublications(this);
   bool _headless = false, _jobAuthorized = false;
   String? _storageError, _targetError;
@@ -132,6 +133,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     _headless = headless;
     _started = true;
     chat.appProviders?.onWorkflowBackupRestored = _backupRestored;
+    chat.appProviders?.onScheduleReminder = _reminderWriter;
     chat.appProviders?.addListener(_onAgentsChanged);
     chat.addListener(_onChatChanged);
     try {
@@ -229,6 +231,35 @@ class OxWorkflowRuntime extends ChangeNotifier {
       minutes: minutes,
       enabled: enabled,
       existingPublications: _publications.existing,
+    );
+    unawaited(automation.rearm());
+    notifyListeners();
+    return rule;
+  }
+
+  OxWorkflowRule scheduleOnce({
+    required String name,
+    required String agent,
+    required String session,
+    required String prompt,
+    required DateTime at,
+    String? sourceKey,
+  }) {
+    if (_closed || _headless) {
+      throw StateError('请打开应用后预约提醒。');
+    }
+    _applyTargetChanges();
+    if (chat.appProviders?.activeAgentById(agent) == null ||
+        !chat.sessions.any((value) => value.id == session && value.agentId == agent)) {
+      throw StateError('所属 Agent 或会话已不可用。');
+    }
+    final rule = store.scheduleOnce(
+      name: name,
+      agent: agent,
+      session: session,
+      prompt: prompt,
+      at: at,
+      sourceKey: sourceKey,
     );
     unawaited(automation.rearm());
     notifyListeners();
@@ -457,11 +488,20 @@ class OxWorkflowRuntime extends ChangeNotifier {
           (!_headless || run.trigger != 'manual'),
     )) {
       final event = run.publication;
+      final onceExpiry = run.trigger == OxWorkflowTrigger.once.name
+          ? store.rule(run.rule)?.onceExpiresMs
+          : null;
       if (event != null && event.expiresMs <= now) {
         skipped |= store.finish(
           run.id,
           OxWorkflowStatus.skipped,
           detail: '作品发布事件已过期。',
+        );
+      } else if (onceExpiry != null && onceExpiry <= now) {
+        skipped |= store.finish(
+          run.id,
+          OxWorkflowStatus.skipped,
+          detail: '一次性提醒已过期。',
         );
       } else {
         queued.add(run);
@@ -481,6 +521,11 @@ class OxWorkflowRuntime extends ChangeNotifier {
     Map<String, dynamic>? committed;
     for (final next in queued) {
       if (chat.hasPendingApproval(next.session!)) continue;
+      if (next.trigger == OxWorkflowTrigger.once.name &&
+          (store.onceWait(next, DateTime.now()) != null ||
+              (_headless && !automation._includedInJob(next.id)))) {
+        continue;
+      }
       if (next.publication != null) {
         if (_publications.waitingForSource(next) ||
             (_headless && !automation._includedInJob(next.id))) {
@@ -578,7 +623,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       _ => OxWorkflowStatus.failed,
     };
     final receiptMissing =
-        run.publication != null &&
+        (run.publication != null || run.trigger == OxWorkflowTrigger.once.name) &&
         status == OxWorkflowStatus.succeeded &&
         !_publications.hasSentReceipt(run, reply);
     if (receiptMissing) status = OxWorkflowStatus.interrupted;
@@ -609,6 +654,9 @@ class OxWorkflowRuntime extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    if (identical(chat.appProviders?.onScheduleReminder, _reminderWriter)) {
+      chat.appProviders?.onScheduleReminder = null;
+    }
     if (chat.appProviders?.onWorkflowBackupRestored == _backupRestored) {
       chat.appProviders?.onWorkflowBackupRestored = null;
     }

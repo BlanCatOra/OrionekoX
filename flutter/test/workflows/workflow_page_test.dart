@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -9,6 +10,232 @@ import 'package:orionekox/features/integrations/automation_rules_page.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
 
 void main() {
+  testWidgets('窄屏大字号可选择日期和时间，并确认取消一次性提醒', (tester) async {
+    tester.view.physicalSize = const Size(320, 680);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    final app = OxAppProviders();
+    app.themeController.setBrightnessMode(OxBrightnessMode.dark);
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    );
+    final store = OxWorkflowStore.open(null)
+      ..savePolicy(const OxWorkflowPolicy(enabled: true));
+    final runtime = OxWorkflowRuntime(store, chat);
+    addTearDown(() {
+      runtime.dispose();
+      chat.dispose();
+      app.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2),
+            disableAnimations: true,
+          ),
+          child: child!,
+        ),
+        home: OxThemeHost(
+          controller: app.themeController,
+          child: AutomationRulesPage(runtime: runtime),
+        ),
+      ),
+    );
+
+    Future<void> tapText(String label) async {
+      final button = find.text(label, findRichText: true);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> chooseTime(String hour, String minute) async {
+      await tapText('提醒时间');
+      await tester.tap(find.byTooltip('Switch to text input mode'));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(
+        of: find.byType(TimePickerDialog),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(fields.first, hour);
+      await tester.enterText(fields.last, minute);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await tester.pumpAndSettle();
+      await tapText('确定');
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+    }
+
+    await tapText('新建');
+    await tapText('一次性提醒');
+    await tester.enterText(find.byType(EditableText).first, '归还图书');
+    await tester.enterText(find.byType(EditableText).last, '带上借阅卡。');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    await tapText('安排提醒');
+    expect(find.text('请选择提醒日期和时间。'), findsOneWidget);
+    expect(store.rules(), isEmpty);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+
+    await tapText('提醒日期');
+    final picker = find.byType(DatePickerDialog);
+    final today = tester.widget<DatePickerDialog>(picker).currentDate;
+    await tapText('确定');
+    await chooseTime('00', '00');
+    await tapText('安排提醒');
+    expect(find.text('提醒时间需要晚于当前时间。'), findsOneWidget);
+    expect(store.rules(), isEmpty);
+
+    await tapText('提醒日期');
+    await tester.tap(find.byTooltip('Next month'));
+    await tester.pumpAndSettle();
+    await tapText('2');
+    await tapText('确定');
+    await chooseTime('09', '07');
+    await tapText('安排提醒');
+
+    final rule = store.rules().single;
+    final at = DateTime(today.year, today.month + 1, 2, 9, 7);
+    expect(rule.trigger, OxWorkflowTrigger.once);
+    expect(rule.onceAtMs, at.millisecondsSinceEpoch);
+    expect(rule.session, chat.activeSessionId);
+    expect(rule.prompt, '带上借阅卡。');
+    expect(find.text('原定时间 ${oxReminderTimeLabel(at)}'), findsOneWidget);
+    expect(find.text('提醒内容'), findsOneWidget);
+    expect(find.text('立即运行'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tapText('取消提醒');
+    await tapText('保留提醒');
+    expect(store.rule(rule.id), isNotNull);
+    await tapText('取消提醒');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.widgetWithText(OxButton, '取消提醒'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(store.rule(rule.id), isNull);
+    expect(store.history(rule.id).single.status, OxWorkflowStatus.cancelled);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tapText('全部运行记录');
+    expect(find.text('归还图书 · 已取消'), findsOneWidget);
+    expect(find.text('带上借阅卡。'), findsOneWidget);
+    expect(find.text('原定时间 ${oxReminderTimeLabel(at)}'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('今日的提醒详情显示实际顺延日期，历史保留完成和过期回执', (tester) async {
+    final app = OxAppProviders();
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    );
+    final store = OxWorkflowStore.open(null)
+      ..savePolicy(
+        const OxWorkflowPolicy(enabled: true, quietStart: 23, quietEnd: 8),
+      );
+    final runtime = OxWorkflowRuntime(store, chat);
+    addTearDown(() {
+      runtime.dispose();
+      chat.dispose();
+      app.dispose();
+    });
+    final agent = chat.activeSession.agentId;
+    final day = DateTime.now();
+    final planned = DateTime(day.year, day.month, day.day + 2, 23, 45);
+    final deferred = DateTime(day.year, day.month, day.day + 3, 8);
+    const content = '把展览资料带到阅览室。';
+    final rule = runtime.scheduleOnce(
+      name: '展览资料',
+      agent: agent,
+      session: chat.activeSessionId,
+      prompt: content,
+      at: planned,
+    );
+    expect(store.collectDue(planned), isEmpty);
+    final next = runtime.todayOverview(agent, now: planned).next!;
+    expect(next.id, rule.id);
+    expect(next.scheduledAt, deferred);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: app.themeController,
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => OxButton(
+                label: '查看今日安排',
+                onPressed: () => AutomationRulesPage.showRuleDetails(
+                  context,
+                  runtime: runtime,
+                  agentId: agent,
+                  ruleId: next.id,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('查看今日安排'));
+    await tester.pumpAndSettle();
+    expect(find.text('提醒详情'), findsOneWidget);
+    expect(find.text(content), findsOneWidget);
+    expect(find.text('原定时间 ${oxReminderTimeLabel(planned)}'), findsOneWidget);
+    expect(find.text('顺延至 ${oxReminderTimeLabel(deferred)}'), findsOneWidget);
+    expect(find.text('立即运行'), findsNothing);
+
+    final started = deferred.add(const Duration(minutes: 5));
+    final run = store.collectDue(started).single;
+    expect(store.claim(run, time: started), isTrue);
+    expect(store.finish(run, OxWorkflowStatus.succeeded, text: '已提醒。'), isTrue);
+    final late = runtime.scheduleOnce(
+      name: '借阅回执',
+      agent: agent,
+      session: chat.activeSessionId,
+      prompt: '检查借阅回执。',
+      at: deferred.add(const Duration(days: 2)),
+    );
+    final expires = DateTime.fromMillisecondsSinceEpoch(late.onceExpiresMs!);
+    expect(store.collectDue(expires), isEmpty);
+    expect(store.history(late.id).single.status, OxWorkflowStatus.skipped);
+
+    await tester.pumpAndSettle();
+    expect(find.text('取消提醒'), findsNothing);
+    await tester.tap(find.text('运行记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('已提醒。'), findsOneWidget);
+    expect(find.text('实际开始时间 ${oxReminderTimeLabel(started)}'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('关闭面板').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: app.themeController,
+          child: AutomationRulesPage(runtime: runtime),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部运行记录', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.text('借阅回执 · 已跳过'), findsOneWidget);
+    expect(find.text('一次性提醒已过期。'), findsOneWidget);
+    expect(find.text('展览资料 · 已完成'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('详情面板按 Agent 和标识打开指定运行与规则', (tester) async {
     final app = OxAppProviders();
     const agent = OxAgentSummary(id: 'reader', name: '读者');

@@ -46,6 +46,10 @@ void main() {
       DROP INDEX workflow_one_open;
       CREATE UNIQUE INDEX workflow_one_open ON workflow_run(rule)
         WHERE status IN ('queued','running','approval');
+      DROP INDEX workflow_once_source;
+      DROP INDEX workflow_once_run;
+      ALTER TABLE workflow_rule DROP COLUMN once_at_ms;
+      ALTER TABLE workflow_rule DROP COLUMN once_source_key;
       ALTER TABLE workflow_rule DROP COLUMN publication_boundary;
       ALTER TABLE workflow_run DROP COLUMN publication;
       ALTER TABLE workflow_run DROP COLUMN notice;

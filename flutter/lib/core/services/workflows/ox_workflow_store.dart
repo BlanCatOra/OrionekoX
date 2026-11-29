@@ -9,8 +9,16 @@ import 'package:sqlite3/sqlite3.dart';
 part 'ox_workflow_publication.dart';
 part 'ox_workflow_schedule.dart';
 part 'ox_workflow_backup.dart';
+part 'ox_workflow_once.dart';
 
-enum OxWorkflowTrigger { manual, startup, daily, interval, artifactPublished }
+enum OxWorkflowTrigger {
+  manual,
+  startup,
+  daily,
+  interval,
+  artifactPublished,
+  once,
+}
 
 enum OxWorkflowStatus {
   queued('等待运行'),
@@ -39,15 +47,19 @@ class OxWorkflowRule {
       trigger = OxWorkflowTrigger.values.byName(row['trigger'] as String),
       minutes = row['minutes'] as int,
       nextMs = row['next_ms'] as int?,
+      onceAtMs = row['once_at_ms'] as int?,
       revision = row['revision'] as int,
       legacyPreview = row['legacy_preview'] as String,
       legacyLastMs = row['legacy_last_ms'] as int?;
   final String id, name, agent, prompt, legacyPreview;
   final String? session;
   final int minutes, revision;
-  final int? nextMs, legacyLastMs;
+  final int? nextMs, legacyLastMs, onceAtMs;
   final bool enabled;
   final OxWorkflowTrigger trigger;
+
+  int? get onceExpiresMs =>
+      onceAtMs == null ? null : onceAtMs! + _onceLifetime.inMilliseconds;
 
   String get schedule => switch (trigger) {
     OxWorkflowTrigger.daily =>
@@ -56,6 +68,7 @@ class OxWorkflowRule {
     OxWorkflowTrigger.manual => '手动触发',
     OxWorkflowTrigger.startup => '启动应用时',
     OxWorkflowTrigger.artifactPublished => '作品发布时',
+    OxWorkflowTrigger.once => '一次性提醒',
   };
 }
 
@@ -85,6 +98,9 @@ class OxWorkflowRun {
   String get replyId => 'wf_${id}_reply';
 
   String? get message {
+    if (trigger == OxWorkflowTrigger.once.name && prompt != null) {
+      return '已到约定的提醒时间。请在当前会话转达用户确认的提醒内容。\n\n$prompt';
+    }
     final event = publication;
     if (event == null || prompt == null) return prompt;
     final fields = jsonEncode({
@@ -139,6 +155,7 @@ class OxWorkflowStore {
         );
       }
       if (version < 4) _upgradePublications();
+      if (version < 5) _upgradeOnce();
       _db.userVersion = _schemaVersion;
     });
   }
@@ -185,7 +202,7 @@ class OxWorkflowStore {
     _owner = false;
   }
 
-  static const _schemaVersion = 4;
+  static const _schemaVersion = 5;
   static const _open = "('queued','running','approval')";
   void close() {
     releaseRunner();
@@ -212,8 +229,11 @@ class OxWorkflowStore {
       .select('SELECT * FROM workflow_rule WHERE deleted=0 ORDER BY rowid')
       .map(OxWorkflowRule._)
       .toList();
-  OxWorkflowRule? rule(String id) => _db
-      .select('SELECT * FROM workflow_rule WHERE id=? AND deleted=0', [id])
+  OxWorkflowRule? rule(String id, {bool includeDeleted = false}) => _db
+      .select(
+        'SELECT * FROM workflow_rule WHERE id=? ${includeDeleted ? '' : 'AND deleted=0'}',
+        [id],
+      )
       .map(OxWorkflowRule._)
       .firstOrNull;
   OxWorkflowRun? run(String id) => _db
@@ -257,6 +277,7 @@ class OxWorkflowStore {
     for (final row in _db.select(
       '''
       SELECT agent,session FROM workflow_rule WHERE deleted=0 AND session IS NOT NULL
+        AND (trigger<>'once' OR enabled=1)
       UNION SELECT agent,session FROM workflow_run WHERE status IN $_open AND session IS NOT NULL''',
     ))
       (agent: row['agent'] as String, session: row['session'] as String),
@@ -281,14 +302,24 @@ class OxWorkflowStore {
 
       for (final target in detached) {
         final args = [target.agent, target.session];
-        _db.execute('''UPDATE workflow_rule SET session=NULL,enabled=0,next_ms=NULL,revision=revision+1
-          WHERE deleted=0 AND agent=? AND session=?''', args);
+        _withdrawOnce(
+          'agent=? AND session=?',
+          args,
+          now,
+          '原会话已删除或更换 Agent，一次性提醒已取消。',
+        );
+        _db.execute(
+          '''UPDATE workflow_rule SET session=NULL,enabled=0,next_ms=NULL,revision=revision+1
+          WHERE deleted=0 AND trigger<>'once' AND agent=? AND session=?''',
+          args,
+        );
         stopRuns('agent=? AND session=?', args, '原会话已删除或更换 Agent，请重新绑定会话。');
       }
       for (final agent in unavailableAgents) {
+        _withdrawOnce('agent=?', [agent], now, '所属 Agent 不可用，一次性提醒已取消。');
         _db.execute(
           '''UPDATE workflow_rule SET enabled=0,next_ms=NULL,revision=revision+1
-          WHERE deleted=0 AND agent=? AND trigger<>'manual' AND (enabled<>0 OR next_ms IS NOT NULL)''',
+          WHERE deleted=0 AND agent=? AND trigger NOT IN ('manual','once') AND (enabled<>0 OR next_ms IS NOT NULL)''',
           [agent],
         );
         stopRuns('agent=?', [agent], '所属 Agent 不可用，本次运行已停止。');
@@ -325,6 +356,10 @@ class OxWorkflowStore {
     bool enabled = true,
     Iterable<OxWorkflowPublicationEvent> existingPublications = const [],
   }) => _write(() {
+    if (trigger == OxWorkflowTrigger.once ||
+        original?.trigger == OxWorkflowTrigger.once) {
+      throw StateError('一次性提醒由会话审批创建。');
+    }
     if (prompt.trim().isEmpty ||
         agent.trim().isEmpty ||
         session == null ||
@@ -392,6 +427,10 @@ class OxWorkflowStore {
   }
 
   void remove(OxWorkflowRule rule) => _write(() {
+    if (rule.trigger == OxWorkflowTrigger.once) {
+      _removeOnce(rule);
+      return;
+    }
     if (_db.select(
       'SELECT 1 FROM workflow_run WHERE rule=? AND status IN $_open',
       [rule.id],
@@ -408,6 +447,10 @@ class OxWorkflowStore {
   OxWorkflowRun enqueue(String id, {String trigger = 'manual'}) => _write(() {
     final r = rule(id);
     if (r == null) throw StateError('规则已删除。');
+    if (r.trigger == OxWorkflowTrigger.once ||
+        trigger == OxWorkflowTrigger.once.name) {
+      throw StateError('一次性提醒按约定时间运行。');
+    }
     final open = _db.select(
       'SELECT * FROM workflow_run WHERE rule=? AND status IN $_open',
       [id],
@@ -425,7 +468,9 @@ class OxWorkflowStore {
     int now, {
     OxWorkflowPublicationEvent? publication,
   }) {
-    final id = publication?._runId ?? _newId();
+    final id = r.trigger == OxWorkflowTrigger.once
+        ? _onceRunId(r.id)
+        : publication?._runId ?? _newId();
     _db.execute(
       """INSERT INTO workflow_run(id,rule,name,agent,session,prompt,trigger,status,created_ms,publication)
         VALUES(?,?,?,?,?,?,?,'queued',?,?)""",
@@ -444,28 +489,39 @@ class OxWorkflowStore {
     return run(id)!;
   }
 
-  void recordNotice(String id, String info) {
-    _db.execute('UPDATE workflow_run SET notice=? WHERE id=?', [info, id]);
+  void recordNotice(
+    String id,
+    String info, {
+    OxWorkflowStatus? expectedStatus,
+  }) {
+    _db.execute(
+      'UPDATE workflow_run SET notice=? WHERE id=? AND status=COALESCE(?,status)',
+      [info, id, expectedStatus?.name],
+    );
   }
 
-  bool claim(String id) => _write(() {
+  bool claim(String id, {DateTime? time}) => _write(() {
     final row = run(id);
     if (row == null || row.status != OxWorkflowStatus.queued) return false;
-    final now = DateTime.now();
+    final now = (time ?? DateTime.now()).toLocal();
     if (row.trigger != 'manual') {
       final reason = _authorizationDenied(row, now);
       if (reason != null) {
         _skip(row, now, reason);
         return false;
       }
-      final pause = _frequencyPause(row.agent, now, policy);
-      if (pause != null) {
-        if (row.publication == null) {
-          _skip(row, now, pause.reason);
-        } else {
-          recordPublicationWait(id, pause.reason);
+      if (row.trigger == OxWorkflowTrigger.once.name) {
+        if (!_onceReady(row, now)) return false;
+      } else {
+        final pause = _frequencyPause(row.agent, now, policy);
+        if (pause != null) {
+          if (row.publication == null) {
+            _skip(row, now, pause.reason);
+          } else {
+            recordPublicationWait(id, pause.reason);
+          }
+          return false;
         }
-        return false;
       }
     }
     if (row.publication != null &&
@@ -482,7 +538,9 @@ class OxWorkflowStore {
       "UPDATE workflow_run SET status='running',started_ms=?,detail='' WHERE id=? AND status='queued'",
       [now.millisecondsSinceEpoch, id],
     );
-    return _db.updatedRows == 1;
+    if (_db.updatedRows != 1) return false;
+    if (row.trigger == OxWorkflowTrigger.once.name) _disableOnce(row.rule);
+    return true;
   });
 
   void awaitingApproval(String id, bool waiting) {
@@ -503,11 +561,16 @@ class OxWorkflowStore {
     if (row == null || !row.status.active) return false;
     final now = _now;
     if (outcome.active) throw ArgumentError.value(outcome);
+    final once = row.trigger == OxWorkflowTrigger.once.name;
+    final notice = once && outcome == OxWorkflowStatus.succeeded
+        ? ",notice=''"
+        : '';
     _db.execute(
-      'UPDATE workflow_run SET status=?,ended_ms=?,result=?,detail=? WHERE id=? AND status IN $_open',
+      'UPDATE workflow_run SET status=?,ended_ms=?,result=?,detail=?$notice WHERE id=? AND status IN $_open',
       [outcome.name, now, text, detail, id],
     );
     if (_db.updatedRows != 1) return false;
+    if (once) _disableOnce(row.rule);
     if (outcome == OxWorkflowStatus.succeeded && row.trigger != 'manual') {
       _rememberSent(row.agent, id, now);
     }

@@ -5,6 +5,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
@@ -203,6 +204,12 @@ class OxToolPresentation {
           title: '添加桌面待办',
           icon: Icons.check_box_outlined,
           category: '桌面',
+        );
+      case OxScheduleReminderTool.name:
+        return const OxToolPresentation(
+          title: '预约提醒',
+          icon: Icons.notifications_active_outlined,
+          category: '提醒',
         );
       case 'desk_pet_set_svg':
         return const OxToolPresentation(
@@ -493,6 +500,7 @@ class OxToolCallCard extends StatelessWidget {
     final pendingIndex = expanded && steps.length > 1 && pendingTool != null
         ? steps.indexWhere((step) => step.id == pendingTool.id)
         : -1;
+    final reminder = _pendingReminder(pendingTool);
     final approvalPanel = pendingTool != null && localApproval != null
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -507,7 +515,10 @@ class OxToolCallCard extends StatelessWidget {
                 ),
                 SizedBox(height: sp.xs),
               ],
-              if (pendingTool.argsSummary.trim().isNotEmpty &&
+              if (reminder != null) ...[
+                _ReminderApprovalPreview(reminder: reminder),
+                SizedBox(height: sp.xs),
+              ] else if (pendingTool.argsSummary.trim().isNotEmpty &&
                   pendingTool.argsSummary.trim() != '{}') ...[
                 _PayloadWell(
                   key: ValueKey(('approval', pendingTool.id)),
@@ -520,7 +531,7 @@ class OxToolCallCard extends StatelessWidget {
                 key: ValueKey(pendingTool.id),
                 state: OxApprovalPanelState.waiting,
                 embedded: true,
-                approveLabel: '批准执行',
+                approveLabel: reminder == null ? '批准执行' : '确认提醒',
                 rejectTone: OxButtonTone.ghost,
                 onApprove: () =>
                     localApproval.decide(OxApprovalStatus.approved),
@@ -925,6 +936,62 @@ class OxToolCallCard extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+OxReminderRequest? _pendingReminder(OxToolCallTrace? trace) {
+  final raw = trace?.reminderApprovalArguments;
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final arguments = jsonDecode(raw);
+    if (arguments is Map<String, dynamic>) {
+      return OxScheduleReminderTool.parse(arguments);
+    }
+  } on FormatException {
+    // 保留旧记录和不完整参数的通用预览。
+  }
+  return null;
+}
+
+class _ReminderApprovalPreview extends StatelessWidget {
+  const _ReminderApprovalPreview({required this.reminder});
+
+  final OxReminderRequest reminder;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
+    final body = t.typography.body.copyWith(color: c.contentPrimary);
+    final timeInk = MediaQuery.highContrastOf(context)
+        ? c.contentPrimary
+        : c.contentSecondary;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surfaceSubtle,
+        borderRadius: t.radius.chipBorderRadius,
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: sp.xs),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              reminder.title,
+              style: body.copyWith(fontWeight: FontWeight.w600),
+            ),
+            SizedBox(height: sp.xxs),
+            Text(
+              reminder.timeLabel,
+              style: t.typography.label.copyWith(color: timeInk),
+            ),
+            SizedBox(height: sp.xs),
+            Text(reminder.reminder, style: body),
+          ],
+        ),
+      ),
     );
   }
 }
