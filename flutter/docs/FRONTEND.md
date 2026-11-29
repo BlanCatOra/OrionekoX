@@ -12,6 +12,8 @@
 
 `packages/ox_motion` 放共用转场和触控反馈，`packages/ox_glass` 放材质，`packages/ox_chat` 放 Markdown 和代码等消息组件。应用通过 `material_ui` 和 `cupertino_ui` 使用 Flutter 控件。
 
+`OxPageRoute` 与 `OxSwipeBackRoute` 共用下级页面转场。应用内可从左侧边缘拖动返回，Android 的系统返回手势也可驱动这些页面。取消时页面从当前位置复位。表单套用 `OxUnsavedChangesGuard` 后，系统手势提交时先询问是否放弃编辑。减弱动态效果使用淡入淡出。
+
 ## 数据与平台
 
 `OxAppProviders` 管理 Provider、Agent、主题与权限设置。`OxPersistenceService` 负责读写。模型协议、工具、会话和原生桥接位于 `lib/core/services/`。切换页面或会话时保留响应、工具调用和终端会话各自的归属。

@@ -1,14 +1,14 @@
-import 'package:flutter/physics.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/services.dart' show PredictiveBackEvent;
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ox_motion_spec.dart';
 
-/// 7. 全局统一页面转场构建器。
-///
-/// - 正常模式：统一水平滑动（进入自右向左，退出向右，280ms easeInOut），下层页面轻度视差退让；
-/// - 减弱动态模式：自动退化为 100ms 淡入淡出；
-/// - 拖动跟手期间禁止叠加密集缓动，保持 1:1 位移。
+/// 二级页面沿水平方向进出。返回手势直接驱动位移。
 class OxUnifiedPageTransitionsBuilder extends PageTransitionsBuilder {
   const OxUnifiedPageTransitionsBuilder({
     this.reduceMotion = false,
@@ -26,107 +26,100 @@ class OxUnifiedPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final scopeMotion = OxMotionScope.of(context);
-    final effectiveEnabled = motionEnabled && scopeMotion.enabled;
-    final effectiveReduced = reduceMotion || scopeMotion.reduceMotion;
-
-    if (!effectiveEnabled) {
-      return child;
+    final motion = OxMotionScope.of(context);
+    if (!motionEnabled || !motion.enabled) return child;
+    if (reduceMotion || motion.reduceMotion) {
+      return FadeTransition(opacity: animation, child: child);
     }
-
-    if (effectiveReduced) {
-      return FadeTransition(
-        opacity: CurvedAnimation(
-          parent: animation,
-          curve: Curves.linear,
+    if (route.fullscreenDialog) {
+      return SlideTransition(
+        position: animation.drive(
+          Tween(begin: const Offset(0, 0.08), end: Offset.zero),
         ),
-        child: child,
+        child: FadeTransition(opacity: animation, child: child),
       );
     }
 
-    // 交互手势拖动期间保持严格 1:1 线性响应；程序驱动时采用快启长尾曲线（零启动迟滞）。
-    final bool userGesture = route.navigator?.userGestureInProgress ?? false;
-    final Animation<double> primary = userGesture
-        ? animation
-        : CurvedAnimation(
-            parent: animation,
-            curve: OxMotionSpec.pageTransitionCurve,
-            reverseCurve: OxMotionSpec.pageTransitionCurve.flipped,
-          );
-    final Animation<double> secondary = userGesture
-        ? secondaryAnimation
-        : CurvedAnimation(
-            parent: secondaryAnimation,
-            curve: OxMotionSpec.pageTransitionCurve,
-            reverseCurve: OxMotionSpec.pageTransitionCurve.flipped,
-          );
+    final dragging = route.navigator?.userGestureInProgressNotifier;
+    return AnimatedBuilder(
+      animation: Listenable.merge([animation, secondaryAnimation, dragging]),
+      child: child,
+      builder: (context, page) {
+        final linear = dragging?.value ?? false;
+        double progress(Animation<double> track) {
+          final value = track.value.clamp(0.0, 1.0);
+          if (linear) return value;
+          return OxMotionSpec.pageTransitionCurve.transform(value);
+        }
 
-    return SlideTransition(
-      position: Tween<Offset>(
-        begin: Offset.zero,
-        end: const Offset(-0.24, 0.0),
-      ).animate(secondary),
-      child: AnimatedBuilder(
-        animation: Listenable.merge(<Listenable>[primary, secondary]),
-        builder: (context, innerChild) {
-          final enterV = primary.value.clamp(0.0, 1.0);
-          final exitCover = secondary.value.clamp(0.0, 1.0);
-          final showEdgeShadow = enterV > 0.002 && enterV < 0.998;
-          return SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(1.0, 0.0),
-              end: Offset.zero,
-            ).animate(primary),
-            child: DecoratedBox(
-              decoration: showEdgeShadow
-                  ? const BoxDecoration(
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: Color(0x24000000),
-                          blurRadius: 24,
-                          offset: Offset(-6, 0),
-                        ),
-                      ],
-                    )
-                  : const BoxDecoration(),
-              child: exitCover > 0.002
-                  ? Stack(
-                      fit: StackFit.passthrough,
-                      children: <Widget>[
-                        innerChild!,
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: ColoredBox(
-                              color: Color.fromRGBO(0, 0, 0, 0.12 * exitCover),
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : innerChild!,
+        final entering = progress(animation);
+        final covered = progress(secondaryAnimation);
+        return FractionalTranslation(
+          translation: Offset(1 - entering - 0.24 * covered, 0),
+          child: DecoratedBox(
+            decoration: entering > 0.002 && entering < 0.998
+                ? const BoxDecoration(
+                    boxShadow: [
+                      BoxShadow(
+                        color: Color(0x24000000),
+                        blurRadius: 24,
+                        offset: Offset(-6, 0),
+                      ),
+                    ],
+                  )
+                : const BoxDecoration(),
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                page!,
+                if (covered > 0.002)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: Color.fromRGBO(0, 0, 0, 0.12 * covered),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          );
-        },
-        child: child,
-      ),
+          ),
+        );
+      },
     );
   }
 }
 
-/// 7. 支持 1:1 实时跟手右滑返回与物理弹簧退回的页面路由。
-///
-/// 提交条件：松手位移超过屏幕宽度 50%，或松手速度超过 500 dp/s；
-/// 未满足提交条件时以阻尼 0.7 的弹簧模拟弹回原位。
+/// 支持应用内边缘拖动与 Android 系统返回手势。
 class OxSwipeBackRoute<T> extends PageRoute<T> {
   OxSwipeBackRoute({
     required this.builder,
     super.settings,
     super.fullscreenDialog,
+    this.maintainState = true,
     this.edgeWidth = 36.0,
+    this.motionConfig,
   });
 
   final WidgetBuilder builder;
   final double edgeWidth;
+  final OxMotionConfig? motionConfig;
+  @override
+  final bool maintainState;
+
+  NavigatorState? _gestureNavigator;
+  _OxNativeBackObserver? _nativeBack;
+
+  OxMotionConfig get _motion {
+    final ctx = navigator?.context;
+    return motionConfig ??
+        (ctx == null ? const OxMotionConfig() : OxMotionScope.of(ctx));
+  }
+
+  bool get _canDragBack =>
+      navigator?.userGestureInProgress == false &&
+      isCurrent &&
+      canPop &&
+      (controller?.isCompleted ?? false);
 
   @override
   Color? get barrierColor => null;
@@ -135,17 +128,64 @@ class OxSwipeBackRoute<T> extends PageRoute<T> {
   String? get barrierLabel => null;
 
   @override
-  bool get maintainState => true;
-
-  @override
-  Duration get transitionDuration {
-    final ctx = navigator?.context;
-    if (ctx == null) return OxMotionSpec.pageTransitionDuration;
-    return OxMotionScope.of(ctx).pageTransitionDuration;
-  }
+  Duration get transitionDuration => _motion.pageTransitionDuration;
 
   @override
   Duration get reverseTransitionDuration => transitionDuration;
+
+  @override
+  void install() {
+    super.install();
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        !fullscreenDialog) {
+      final observer = _nativeBack = _OxNativeBackObserver(this);
+      WidgetsBinding.instance.addObserver(observer);
+    }
+  }
+
+  void _beginBack() {
+    final owner = navigator!;
+    _gestureNavigator = owner;
+    owner.didStartUserGesture();
+  }
+
+  void _endBack() {
+    final owner = _gestureNavigator;
+    _gestureNavigator = null;
+    if (owner != null && owner.mounted) owner.didStopUserGesture();
+  }
+
+  void _updateBack(double progress) {
+    if (isCurrent) controller!.value = 1 - progress.clamp(0.0, 1.0);
+  }
+
+  Future<void> _restoreProgress() async {
+    final animation = controller;
+    if (animation == null || animation.isCompleted) return;
+    try {
+      await _returnToPage(animation, _motion, velocity: 0).orCancel;
+    } on TickerCanceled {
+      // 上层导航已接管转场。
+    }
+  }
+
+  Future<void> _commitBack() async {
+    final owner = _gestureNavigator;
+    if (owner == null) return;
+    if (!isCurrent) {
+      if (isActive) await _restoreProgress();
+      return;
+    }
+    if (popDisposition != RoutePopDisposition.pop) await _restoreProgress();
+    if (!isCurrent) return;
+    await owner.maybePop<T>();
+    if (isActive) {
+      await _restoreProgress();
+    } else {
+      await completed;
+    }
+  }
 
   @override
   Widget buildPage(
@@ -158,13 +198,10 @@ class OxSwipeBackRoute<T> extends PageRoute<T> {
     return OxSwipeBackGestureDetector(
       edgeWidth: edgeWidth,
       controller: controller!,
-      onStartGesture: () => navigator?.didStartUserGesture(),
-      onEndGesture: () => navigator?.didStopUserGesture(),
-      onCommitPop: () async {
-        final guarded = popDisposition == RoutePopDisposition.doNotPop;
-        await navigator?.maybePop();
-        if (guarded && isActive) controller?.forward();
-      },
+      canStartGesture: () => _canDragBack,
+      onStartGesture: _beginBack,
+      onEndGesture: _endBack,
+      onCommitPop: _commitBack,
       child: page,
     );
   }
@@ -176,21 +213,87 @@ class OxSwipeBackRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    return const OxUnifiedPageTransitionsBuilder().buildTransitions<T>(
-      this,
-      context,
-      animation,
-      secondaryAnimation,
-      child,
-    );
+    return OxUnifiedPageTransitionsBuilder(
+      motionEnabled: motionConfig?.enabled ?? true,
+      reduceMotion: motionConfig?.reduceMotion ?? false,
+    ).buildTransitions<T>(this, context, animation, secondaryAnimation, child);
+  }
+
+  @override
+  void dispose() {
+    if (_nativeBack case final observer?) {
+      WidgetsBinding.instance.removeObserver(observer);
+    }
+    _endBack();
+    super.dispose();
   }
 }
 
-/// 7. 可复用跟手右滑返回手势识别与物理回弹控制器。
-///
-/// 拖动期间与页面位移严格 1:1 同步，不叠加缓动；
-/// 松手满足 `位移 > 屏幕宽度 50%` 或 `速度 > 500 dp/s` 即触发 [onCommitPop]；
-/// 否则以 [OxMotionSpec.standardSpring] 弹簧退回原位。
+class _OxNativeBackObserver extends WidgetsBindingObserver {
+  _OxNativeBackObserver(this.route);
+
+  final OxSwipeBackRoute<dynamic> route;
+  bool _tracking = false;
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent event) {
+    if (event.isButtonEvent ||
+        !route._canDragBack ||
+        !route.popGestureEnabled ||
+        !route._motion.enabled) {
+      return false;
+    }
+    _tracking = true;
+    route._beginBack();
+    handleUpdateBackGestureProgress(event);
+    return true;
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent event) {
+    if (_tracking) route._updateBack(event.progress);
+  }
+
+  @override
+  void handleCancelBackGesture() => unawaited(_finish(commit: false));
+
+  @override
+  void handleCommitBackGesture() => unawaited(_finish(commit: true));
+
+  Future<void> _finish({required bool commit}) async {
+    if (!_tracking) return;
+    _tracking = false;
+    try {
+      if (commit) {
+        await route._commitBack();
+      } else if (route.isActive) {
+        await route._restoreProgress();
+      }
+    } finally {
+      route._endBack();
+    }
+  }
+}
+
+TickerFuture _returnToPage(
+  AnimationController controller,
+  OxMotionConfig motion, {
+  required double velocity,
+}) {
+  if (!motion.physicsEnabled) {
+    return controller.animateTo(1.0, duration: Duration.zero);
+  }
+  return controller.animateWith(
+    ScrollSpringSimulation(
+      motion.scaleSpring(OxMotionSpec.standardSpring),
+      controller.value,
+      1.0,
+      velocity.clamp(-4.0, 4.0),
+    ),
+  );
+}
+
+/// 监听页面边缘的横向拖动，取消时恢复到原位。
 class OxSwipeBackGestureDetector extends StatefulWidget {
   const OxSwipeBackGestureDetector({
     super.key,
@@ -200,15 +303,17 @@ class OxSwipeBackGestureDetector extends StatefulWidget {
     this.edgeWidth = 36.0,
     this.onStartGesture,
     this.onEndGesture,
+    this.canStartGesture,
     this.enabled = true,
   });
 
   final AnimationController controller;
-  final VoidCallback onCommitPop;
+  final FutureOr<void> Function() onCommitPop;
   final Widget child;
   final double edgeWidth;
   final VoidCallback? onStartGesture;
   final VoidCallback? onEndGesture;
+  final bool Function()? canStartGesture;
   final bool enabled;
 
   @override
@@ -222,7 +327,7 @@ class _OxSwipeBackGestureDetectorState
   double _startX = 0.0;
 
   void _handleStart(DragStartDetails details) {
-    if (!widget.enabled) return;
+    if (!widget.enabled || widget.canStartGesture?.call() == false) return;
     _dragging = true;
     _startX = details.globalPosition.dx;
     widget.controller.stop();
@@ -242,59 +347,46 @@ class _OxSwipeBackGestureDetectorState
     _dragging = false;
     final width = MediaQuery.sizeOf(context).width;
     final moved = (1.0 - widget.controller.value) * width;
-    final velocityPx = details.primaryVelocity ?? 0.0;
-
+    final velocity = details.primaryVelocity ?? 0.0;
     final shouldPop =
         moved > width * OxMotionSpec.swipeCommitFraction ||
-        velocityPx > OxMotionSpec.swipeCommitVelocity;
-
-    widget.onEndGesture?.call();
-
+        velocity > OxMotionSpec.swipeCommitVelocity;
     if (shouldPop) {
-      widget.onCommitPop();
-      return;
+      unawaited(_commit());
+    } else {
+      _restore(width > 0 ? -velocity / width : 0.0);
     }
+  }
 
-    final motion = OxMotionScope.of(context);
-    if (!motion.physicsEnabled) {
-      widget.controller.value = 1.0;
-      return;
+  Future<void> _commit() async {
+    final onEnd = widget.onEndGesture;
+    try {
+      await widget.onCommitPop();
+    } finally {
+      onEnd?.call();
     }
-    final normalizedVelocity = width > 0 ? (-velocityPx / width) : 0.0;
-    widget.controller.animateWith(
-      SpringSimulation(
-        OxMotionSpec.standardSpring,
-        widget.controller.value,
-        1.0,
-        normalizedVelocity.clamp(-4.0, 4.0),
-      ),
-    );
   }
 
   void _handleCancel() {
     if (!_dragging) return;
     _dragging = false;
-    widget.onEndGesture?.call();
-    final motion = OxMotionScope.of(context);
-    if (!motion.physicsEnabled) {
-      widget.controller.value = 1.0;
-      return;
-    }
-    widget.controller.animateWith(
-      SpringSimulation(
-        OxMotionSpec.standardSpring,
-        widget.controller.value,
-        1.0,
-        0.0,
-      ),
-    );
+    _restore(0);
+  }
+
+  void _restore(double velocity) {
+    final onEnd = widget.onEndGesture;
+    _returnToPage(
+      widget.controller,
+      OxMotionScope.of(context),
+      velocity: velocity,
+    ).whenCompleteOrCancel(() => onEnd?.call());
   }
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       fit: StackFit.passthrough,
-      children: <Widget>[
+      children: [
         widget.child,
         if (widget.enabled)
           Positioned(
@@ -304,6 +396,8 @@ class _OxSwipeBackGestureDetectorState
             width: widget.edgeWidth,
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
+              dragStartBehavior: DragStartBehavior.down,
+              excludeFromSemantics: true,
               onHorizontalDragStart: _handleStart,
               onHorizontalDragUpdate: _handleUpdate,
               onHorizontalDragEnd: _handleEnd,
