@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
@@ -160,6 +160,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final ValueNotifier<bool> _navOverlayVisible = ValueNotifier(false);
   final ValueNotifier<bool> _chatAttachmentTrayOpen = ValueNotifier(false);
   final ValueNotifier<bool> _runningFromRoot = ValueNotifier(false);
+  Timer? _terminalReplyRetryTimer;
+  String? _terminalReplyRetryAttempt;
+  int _terminalReplyRetryDelay = 3;
+  bool _terminalReplyRetrying = false;
   bool _moreMenuOpen = false;
   bool _choosingTerminalFolder = false;
   bool _desktopSheetOpen = false;
@@ -255,9 +259,19 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       onSaveSnapshot: widget.onSaveSnapshot,
       onRestoreSnapshot: widget.onRestoreSnapshot,
       onBackground: _chatRuntime.checkpointActiveReply,
-      onForeground: () =>
-          unawaited(_chatRuntime.resumeTerminalReplyOnForeground()),
-    )..attach();
+      onForegroundChanged: (foreground) {
+        if (foreground) {
+          _terminalReplyRetryDelay = 3;
+          unawaited(_retryTerminalReply());
+        } else {
+          _terminalReplyRetryTimer?.cancel();
+          _terminalReplyRetryTimer = null;
+        }
+      },
+    );
+    _lifecycle.attach();
+    _chatRuntime.addListener(_scheduleTerminalReplyRetry);
+    _scheduleTerminalReplyRetry();
     if (OxSystemAssistant.isAndroid) {
       widget.providers.addListener(_syncAssistantDisplayName);
       _syncAssistantDisplayName();
@@ -384,6 +398,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     widget.providers.removeListener(_syncAssistantDisplayName);
     _popGuardCtrl.removeListener(_scheduleSystemShare);
     _replyNotifications.dispose();
+    _terminalReplyRetryTimer?.cancel();
+    _chatRuntime.removeListener(_scheduleTerminalReplyRetry);
     _popGuardCtrl.removeListener(_scheduleReplyNavigation);
     _popGuardCtrl.dispose();
     _chatRuntime.removeListener(_updateRunningFromRoot);
@@ -410,6 +426,51 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   void _updateRunningFromRoot() {
     _runningFromRoot.value = _chatRuntime.phase == OxStreamPhase.streaming ||
         _chatRuntime.phase == OxStreamPhase.reconnecting;
+  }
+
+  void _scheduleTerminalReplyRetry() {
+    final attempt = _lifecycle.inForeground
+        ? _chatRuntime.terminalReplyRecoveryAttempt
+        : null;
+    if (attempt == null || attempt != _terminalReplyRetryAttempt) {
+      _terminalReplyRetryTimer?.cancel();
+      _terminalReplyRetryTimer = null;
+    }
+    if (attempt == null ||
+        _terminalReplyRetrying ||
+        _terminalReplyRetryTimer != null) {
+      return;
+    }
+    if (attempt != _terminalReplyRetryAttempt) {
+      _terminalReplyRetryAttempt = attempt;
+      _terminalReplyRetryDelay = 3;
+    }
+    _terminalReplyRetryTimer = Timer(
+      Duration(seconds: _terminalReplyRetryDelay),
+      () {
+        _terminalReplyRetryTimer = null;
+        if (!mounted ||
+            !_lifecycle.inForeground ||
+            _chatRuntime.terminalReplyRecoveryAttempt != attempt) {
+          return;
+        }
+        _terminalReplyRetryDelay = math.min(30, _terminalReplyRetryDelay * 2);
+        unawaited(_retryTerminalReply());
+      },
+    );
+  }
+
+  Future<void> _retryTerminalReply() async {
+    if (_terminalReplyRetrying || !_lifecycle.inForeground) return;
+    _terminalReplyRetrying = true;
+    try {
+      await _chatRuntime.resumeTerminalReplyOnForeground(
+        canResume: () => mounted && _lifecycle.inForeground,
+      );
+    } finally {
+      _terminalReplyRetrying = false;
+      if (mounted) _scheduleTerminalReplyRetry();
+    }
   }
 
   bool get _isDrawerVisible =>

@@ -12,7 +12,7 @@ class OxLifecycleCoordinator with WidgetsBindingObserver {
     this.onSaveSnapshot,
     this.onRestoreSnapshot,
     this.onBackground,
-    this.onForeground,
+    this.onForegroundChanged,
   });
 
   final OxRouter router;
@@ -20,7 +20,7 @@ class OxLifecycleCoordinator with WidgetsBindingObserver {
   final void Function(Map<String, String> snapshot)? onSaveSnapshot;
   final Map<String, String>? Function()? onRestoreSnapshot;
   final VoidCallback? onBackground;
-  final VoidCallback? onForeground;
+  final ValueChanged<bool>? onForegroundChanged;
 
   OxBootPhase phase = OxBootPhase.coldStart;
   bool inForeground = true;
@@ -39,6 +39,9 @@ class OxLifecycleCoordinator with WidgetsBindingObserver {
   void attach() {
     WidgetsBinding.instance.addObserver(this);
     _restoreLastPosition();
+    if (WidgetsBinding.instance.lifecycleState case final state?) {
+      _updateForeground(state);
+    }
   }
 
   void detach() {
@@ -75,14 +78,18 @@ class OxLifecycleCoordinator with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _updateForeground(state);
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
-      inForeground = false;
       persistNow();
       if (state == AppLifecycleState.paused) onBackground?.call();
-    } else if (state == AppLifecycleState.resumed && !inForeground) {
-      inForeground = true;
-      onForeground?.call();
     }
+  }
+
+  void _updateForeground(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (inForeground == foreground) return;
+    inForeground = foreground;
+    onForegroundChanged?.call(foreground);
   }
 }

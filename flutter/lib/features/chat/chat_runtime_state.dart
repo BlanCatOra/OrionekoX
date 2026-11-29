@@ -4642,17 +4642,24 @@ class OxChatRuntimeController extends ChangeNotifier {
     return null;
   }
 
+  bool get _canResumeSavedHarnessTurn =>
+      !_disposed &&
+      _activeOperationToken == null &&
+      !isCompacting &&
+      !_desktopSaving &&
+      !syncingNativeHistory;
+
   void _resumeSavedHarnessTurn({OxHarnessReplay? reconnected}) {
-    if (_disposed || _activeOperationToken != null || isCompacting ||
-        _desktopSaving || syncingNativeHistory) {
-      return;
-    }
-    final replay = reconnected ?? _harnessReplay ??
+    if (!_canResumeSavedHarnessTurn) return;
+    final replay =
+        reconnected ??
+        _harnessReplay ??
         _routableTerminalReplay(automatic: true);
     if (replay == null) return;
     final session = sessions.where((row) => row.id == replay.owner).firstOrNull;
     if (session?._endingTerminalReplay == true) return;
-    if (reconnected != null && !identical(session?._parkedTerminalReplay, replay)) {
+    if (reconnected != null &&
+        !identical(session?._parkedTerminalReplay, replay)) {
       return;
     }
     final prior = _savedReplayReply(replay);
@@ -4666,7 +4673,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final providers = _appProviders;
     final agent = providers?.activeAgentById(replay.agent);
-    final config = agent == null ? null : providers!.resolveHarnessConfig(agent);
+    final config = agent == null
+        ? null
+        : providers!.resolveHarnessConfig(agent);
     if (config == null ||
         !_matchesReplayOwner(replay) ||
         prior.backend != config.harness) {

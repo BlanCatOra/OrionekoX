@@ -105,14 +105,24 @@ class OxParkedTerminalReply {
 extension OxChatTerminalAdoption on OxChatRuntimeController {
   bool get hasParkedTerminalReply => activeSession._parkedTerminalReplay != null;
 
-  /// 返回前台时再查询一次因临时断链而等待的电脑回复。
-  Future<void> resumeTerminalReplyOnForeground() async {
-    if (_disposed) return;
+  String? get terminalReplyRecoveryAttempt => _canResumeSavedHarnessTurn
+      ? _routableTerminalReplay(automatic: true, temporaryOnly: true)?.attempt
+      : null;
+
+  /// 通过已核验的连接继续接收因临时断链而等待的原轮次。
+  Future<void> resumeTerminalReplyOnForeground({
+    bool Function()? canResume,
+  }) async {
+    if (!_canResumeSavedHarnessTurn) return;
     final replay = _routableTerminalReplay(automatic: true, temporaryOnly: true);
     if (replay == null) return;
     final session = sessions.firstWhere((row) => row.id == replay.owner);
     if (session._terminalTurnDrain case final drain?) await drain;
-    if (_disposed || !identical(session._parkedTerminalReplay, replay)) return;
+    if (!_canResumeSavedHarnessTurn ||
+        canResume?.call() == false ||
+        !identical(session._parkedTerminalReplay, replay)) {
+      return;
+    }
     _resumeSavedHarnessTurn(reconnected: replay);
     _notifySafely();
   }
