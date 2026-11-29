@@ -135,6 +135,116 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('窄屏放大字号时可切换多选与自填，并返回修改', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 620);
+    addTearDown(tester.view.reset);
+    const firstLabel = '包含版本说明和完整的更新记录';
+    const secondLabel = '包含配置示例';
+    final questions = OxUserQuestionnaire(
+      questions: [
+        OxUserQuestion(
+          id: 'sections',
+          question: '导出哪些内容？',
+          options: const [
+            OxUserQuestionOption(id: 'notes', label: firstLabel),
+            OxUserQuestionOption(id: 'example', label: secondLabel),
+          ],
+          multiSelect: true,
+          allowFreeText: true,
+        ),
+        OxUserQuestion(
+          id: 'format',
+          question: '使用什么格式？',
+          options: const [
+            OxUserQuestionOption(id: 'markdown', label: 'Markdown'),
+          ],
+        ),
+      ],
+    );
+    Map<String, OxUserQuestionAnswer>? submitted;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.8)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OxUserQuestionCard(
+              questions: questions,
+              onSubmit: (answers) {
+                submitted = answers;
+                return true;
+              },
+              onCancel: () => fail('提交答复不应触发取消'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder button(String label) => find.widgetWithText(OxButton, label);
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    void expectSelected(String label, bool selected) {
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(label)),
+        isSemantics(
+          label: label,
+          hasCheckedState: true,
+          isChecked: selected,
+          isInMutuallyExclusiveGroup: false,
+          hasTapAction: true,
+        ),
+      );
+    }
+
+    final next = button('下一题');
+    expect(tester.widget<OxButton>(next).onPressed, isNull);
+    await tap(find.text(secondLabel));
+    expectSelected(secondLabel, true);
+    await tap(find.text(secondLabel));
+    expectSelected(secondLabel, false);
+    expect(tester.widget<OxButton>(next).onPressed, isNull);
+
+    await tap(find.text(secondLabel));
+    await tap(find.text(firstLabel));
+    expectSelected(firstLabel, true);
+    expectSelected(secondLabel, true);
+    final field = find.byType(TextField);
+    await tester.ensureVisible(field);
+    await tester.enterText(field, '汇总文档');
+    await tester.pumpAndSettle();
+    expectSelected(firstLabel, false);
+    expectSelected(secondLabel, false);
+    await tester.enterText(field, '');
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxButton>(next).onPressed, isNull);
+    await tester.enterText(field, '更新后的说明');
+    await tester.pumpAndSettle();
+    await tap(find.text(secondLabel));
+    await tap(find.text(firstLabel));
+    expect(tester.widget<TextField>(field).controller?.text, isEmpty);
+    await tap(next);
+    await tap(button('上一题'));
+    expectSelected(firstLabel, true);
+    expectSelected(secondLabel, true);
+    await tap(next);
+    await tap(find.text('Markdown'));
+    await tap(button('提交答复'));
+    expect(submitted?['sections']?.optionIds, ['notes', 'example']);
+    expect(submitted?['sections']?.text, isNull);
+    expect(submitted?['format']?.optionId, 'markdown');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('聊天输入区按会话展示答题卡，窄屏键盘下仍能提交', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 640);

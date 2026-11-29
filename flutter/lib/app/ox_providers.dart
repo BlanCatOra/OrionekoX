@@ -70,6 +70,7 @@ import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
@@ -1012,6 +1013,7 @@ class OxAppProviders extends ChangeNotifier {
     persistence?.filePath,
   );
   late final agentReading = OxAgentReadingStore(persistence?.filePath, workspaceStore);
+  late final agentPresence = OxAgentPresence(agentReading, workspaceStore);
   final OxAgentAccountsService? _providedAgentAccounts;
   late final OxAgentAccountsService agentAccounts = _providedAgentAccounts ??
       OxAgentAccountsService(
@@ -5114,6 +5116,7 @@ class OxAppProviders extends ChangeNotifier {
     themeController.dispose();
     memoryStore.dispose();
     agentDiaryStore.dispose();
+    agentPresence.dispose();
     agentReading.dispose();
     agentAccounts.dispose();
     deviceUsage.close();

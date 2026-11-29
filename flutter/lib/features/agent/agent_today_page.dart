@@ -10,6 +10,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_reading_page.dart';
+import 'package:orionekox/features/agent/agent_reading_status.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/integrations/automation_rules_page.dart';
@@ -113,7 +114,8 @@ class _AgentTodayPageState extends State<AgentTodayPage>
       providers.agentReading,
     ])..addListener(_onSourceChanged);
     providers.addListener(_onAgentChanged);
-    widget.workflows?.addListener(_onWorkflowChanged);
+    providers.agentPresence.addListener(_onActivityChanged);
+    widget.workflows?.addListener(_onActivityChanged);
     _scheduleMidnight();
     unawaited(_read());
   }
@@ -121,7 +123,8 @@ class _AgentTodayPageState extends State<AgentTodayPage>
   void _unbind(AgentTodayPage bound) {
     _sources.removeListener(_onSourceChanged);
     bound.providers.removeListener(_onAgentChanged);
-    bound.workflows?.removeListener(_onWorkflowChanged);
+    bound.providers.agentPresence.removeListener(_onActivityChanged);
+    bound.workflows?.removeListener(_onActivityChanged);
     _midnight?.cancel();
     _request++;
   }
@@ -143,7 +146,7 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     unawaited(_read());
   }
 
-  void _onWorkflowChanged() {
+  void _onActivityChanged() {
     if (_day == _today && _agent != null) setState(() {});
   }
 
@@ -425,7 +428,20 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     final t = OxThemeScope.of(context);
     final timeline = _timeline;
     final upcoming = _upcoming(context);
+    final reading = _day == _today
+        ? widget.providers.agentPresence.readingFor(agent.id)
+        : null;
     final rows = <Widget>[
+      if (reading != null)
+        AgentReadingStatus(
+          item: reading,
+          onTap: () => showOxAgentReadingNote(
+            context,
+            providers: widget.providers,
+            agentId: agent.id,
+            itemId: reading.id,
+          ),
+        ),
       _dateHeader(context),
       ?upcoming,
       OxCard(

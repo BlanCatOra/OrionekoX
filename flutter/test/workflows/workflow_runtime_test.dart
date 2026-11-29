@@ -1113,6 +1113,8 @@ void main() {
       final result = jsonDecode(last['content'] as String) as Map<String, dynamic>;
       results.add(result);
       if (result['status'] == 'reading') {
+        expect(app.agentPresence.readingFor('desk')?.id, item.id);
+        expect(app.agentPresence.readingFor('ox'), isNull);
         pages.add(result['text'] as String);
         final id = result['reading_id'] as String;
         final token = result['page_token'] as String;
@@ -1126,10 +1128,12 @@ void main() {
               });
         return;
       }
+      expect(app.agentPresence.readingFor('desk'), isNull);
       await response(request, {'content': '阅读已完成，感想已保存。'});
     };
     final run = runtime.start(rule('闲暇阅读').id);
     await waitFor(() => store.run(run.id)?.status == OxWorkflowStatus.succeeded);
+    expect(app.agentPresence.readingFor('desk'), isNull);
     expect(pages.length, greaterThan(1));
     expect(pages.join(), text);
     expect(results.last['status'], 'finished');

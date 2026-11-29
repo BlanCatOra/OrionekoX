@@ -21,6 +21,7 @@ class OxUserQuestion {
     required List<OxUserQuestionOption> options,
     this.header = '',
     this.allowFreeText = false,
+    this.multiSelect = false,
   }) : options = List.unmodifiable(options);
 
   final String id;
@@ -28,17 +29,27 @@ class OxUserQuestion {
   final List<OxUserQuestionOption> options;
   final String header;
   final bool allowFreeText;
+  final bool multiSelect;
 }
 
 class OxUserQuestionAnswer {
-  const OxUserQuestionAnswer.option(String id) : optionId = id, text = null;
+  const OxUserQuestionAnswer.option(String id)
+    : optionId = id,
+      optionIds = null,
+      text = null;
+  OxUserQuestionAnswer.options(Iterable<String> ids)
+    : optionId = null,
+      optionIds = List.unmodifiable(ids),
+      text = null;
   const OxUserQuestionAnswer.freeText(String value)
     : optionId = null,
+      optionIds = null,
       text = value;
 
   static const maxTextLength = 2000;
 
   final String? optionId;
+  final List<String>? optionIds;
   final String? text;
 }
 
@@ -62,6 +73,9 @@ class OxUserQuestionnaire {
       throw const FormatException('问题列表需要至少一项，且问题 ID 必须唯一。');
     }
     for (final question in questions) {
+      if (question.multiSelect && question.options.isEmpty) {
+        throw const FormatException('多选题需要至少一个选项。');
+      }
       if ((!question.allowFreeText && question.options.isEmpty) ||
           question.options.map((option) => option.id).toSet().length !=
               question.options.length) {
@@ -80,8 +94,21 @@ class OxUserQuestionnaire {
       final answer = answers[question.id];
       if (answer == null) return null;
       if (answer.optionId case final id?) {
-        if (!question.options.any((option) => option.id == id)) return null;
+        if (question.multiSelect ||
+            !question.options.any((option) => option.id == id)) {
+          return null;
+        }
         validated[question.id] = answer;
+      } else if (answer.optionIds case final ids?) {
+        if (!question.multiSelect || ids.isEmpty) return null;
+        final selected = ids.toSet();
+        if (selected.length != ids.length) return null;
+        final orderedIds = [
+          for (final option in question.options)
+            if (selected.contains(option.id)) option.id,
+        ];
+        if (orderedIds.length != ids.length) return null;
+        validated[question.id] = OxUserQuestionAnswer.options(orderedIds);
       } else {
         final text = answer.text!.trim();
         if (!question.allowFreeText ||
@@ -119,7 +146,9 @@ abstract final class OxAskUserQuestion {
     name: name,
     description:
         '需要用户选择或补充信息时，在当前聊天里逐题询问并等待答复。'
-        '每次询问 1 至 3 题。为问题和题内选项提供稳定 ID，仅在允许自填时设置 allow_free_text。'
+        '每次询问 1 至 3 题，为问题和题内选项提供稳定 ID。'
+        '多选题设置 multi_select，所选项按展示顺序返回 option_ids 与 labels。'
+        '设置 allow_free_text 时，用户可以用自填答复替代所选项。'
         '使用本地固定问卷时传 assessment_id，修订一道旧答案时同时传 item_id。'
         'questions 与 assessment_id 二选一。收到 cancelled 表示用户已取消这次答复。',
     source: OxToolSource.builtin,
@@ -140,6 +169,10 @@ abstract final class OxAskUserQuestion {
               'question': {'type': 'string', 'maxLength': 480},
               'header': {'type': 'string', 'maxLength': 64},
               'allow_free_text': {'type': 'boolean'},
+              'multi_select': {
+                'type': 'boolean',
+                'description': '默认单选。设为 true 时提供至少一个选项，用户可选择一项或多项。',
+              },
               'options': {
                 'type': 'array',
                 'maxItems': _maxOptions,
@@ -185,10 +218,7 @@ abstract final class OxAskUserQuestion {
         items.length > _maxQuestions) {
       throw const FormatException('questions 需要包含 1 至 3 个问题。');
     }
-    return OxUserQuestionnaire(
-      questions: items.map(_question).toList(),
-      description: '提交后，答复将发送给当前模型。',
-    );
+    return OxUserQuestionnaire(questions: items.map(_question).toList());
   }
 
   static OxUserQuestion _question(Object? item) {
@@ -200,6 +230,7 @@ abstract final class OxAskUserQuestion {
             'header',
             'options',
             'allow_free_text',
+            'multi_select',
           }.contains(key),
         )) {
       throw const FormatException('问题包含无效字段。');
@@ -211,12 +242,19 @@ abstract final class OxAskUserQuestion {
         allowFreeText is! bool) {
       throw const FormatException('每题最多提供 6 个选项，allow_free_text 需要布尔值。');
     }
+    final multiSelect = item.containsKey('multi_select')
+        ? item['multi_select']
+        : false;
+    if (multiSelect is! bool) {
+      throw const FormatException('multi_select 需要布尔值。');
+    }
     return OxUserQuestion(
       id: _readId(item['id']),
       question: _readText(item['question'], 'question', 480),
       header: _readText(item['header'] ?? '', 'header', 64, optional: true),
       options: options.map(_option).toList(),
       allowFreeText: allowFreeText,
+      multiSelect: multiSelect,
     );
   }
 
@@ -275,6 +313,13 @@ abstract final class OxAskUserQuestion {
               'label': question.options
                   .firstWhere((option) => option.id == id)
                   .label,
+            },
+            OxUserQuestionAnswer(optionIds: final ids?) => {
+              'option_ids': ids,
+              'labels': [
+                for (final option in question.options)
+                  if (ids.contains(option.id)) option.label,
+              ],
             },
             OxUserQuestionAnswer(:final text) => {'text': text},
           },

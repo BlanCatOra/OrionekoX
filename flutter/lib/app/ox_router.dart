@@ -19,6 +19,7 @@ enum OxSubRouteId {
   toolSettings,
   agentWorkspace,
   agentDetail,
+  agentToday,
   agentPersona,
   agentQuiz,
   agentStats,

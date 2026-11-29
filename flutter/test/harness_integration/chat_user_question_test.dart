@@ -26,6 +26,16 @@ const _text = {
   'options': [],
   'allow_free_text': true,
 };
+const _sections = {
+  'id': 'sections',
+  'question': '草稿需要包含哪些部分？',
+  'options': [
+    {'id': 'intro', 'label': '简介'},
+    {'id': 'examples', 'label': '示例'},
+    {'id': 'references', 'label': '参考资料'},
+  ],
+  'multi_select': true,
+};
 const _choiceAnswer = {'destination': OxUserQuestionAnswer.option('folder')};
 
 void _sse(HttpResponse response, Map<String, dynamic> delta) {
@@ -147,6 +157,64 @@ Future<OxPendingUserQuestion> _pending(OxChatRuntimeController runtime) async {
 }
 
 void main() {
+  test('多选题严格校验模式，并接受一项选择或自填答复', () {
+    for (final invalid in [
+      null,
+      'true',
+      1,
+      [true],
+    ]) {
+      expect(
+        () => OxAskUserQuestion.parse({
+          'questions': [
+            {..._sections, 'multi_select': invalid},
+          ],
+        }),
+        throwsFormatException,
+        reason: 'multi_select=$invalid',
+      );
+    }
+    expect(
+      () => OxAskUserQuestion.parse({
+        'questions': [
+          {..._text, 'multi_select': true},
+        ],
+      }),
+      throwsFormatException,
+    );
+    final single = OxAskUserQuestion.parse({
+      'questions': [
+        {..._choices, 'multi_select': false},
+      ],
+    });
+    expect(single.questions.single.multiSelect, isFalse);
+    expect(
+      single.validateAnswers({
+        'destination': OxUserQuestionAnswer.options(['folder']),
+      }),
+      isNull,
+    );
+
+    final multiple = OxAskUserQuestion.parse({
+      'questions': [
+        {..._sections, 'allow_free_text': true},
+      ],
+    });
+    Object? encode(OxUserQuestionAnswer answer) => jsonDecode(
+      OxAskUserQuestion.encode(
+        multiple,
+        OxUserQuestionnaireResponse.answered({'sections': answer}),
+      ),
+    )['answers']['sections'];
+    expect(encode(OxUserQuestionAnswer.options(['examples'])), {
+      'option_ids': ['examples'],
+      'labels': ['示例'],
+    });
+    expect(encode(const OxUserQuestionAnswer.freeText('  项目描述  ')), {
+      'text': '项目描述',
+    });
+  });
+
   test('关闭聊天释放待答复轮次，重新读取时显示已中断', () async {
     final fixture = await _harness((response, _) {
       _chatDelta(response, {
@@ -218,6 +286,7 @@ void main() {
     expect(firstQuestion.id, '1');
     expect(firstQuestion.question, definition.items.first.text);
     expect(firstQuestion.allowFreeText, isFalse);
+    expect(firstQuestion.multiSelect, isFalse);
     expect(
       firstQuestion.options.map((option) => option.label),
       definition.options.map((option) => option.label),
@@ -271,16 +340,16 @@ void main() {
     expect(runtime.messages.last.text, '问卷进度已保存。');
   });
 
-  test('同轮两个提问串行，按原调用 ID 返回答案与取消', () async {
+  test('同轮提问串行，按原调用 ID 返回单选、多选、自填与取消', () async {
     final fixture = await _harness((response, index) {
       if (index == 1) {
         _chatDelta(response, {
           'tool_calls': [
             _call(0, 'call-first', OxAskUserQuestion.name, {
-              'questions': [_choices, _text],
+              'questions': [_choices, _sections, _text],
             }),
             _call(1, 'call-second', OxAskUserQuestion.name, {
-              'questions': [_choices],
+              'questions': [_sections],
             }),
           ],
         });
@@ -298,16 +367,37 @@ void main() {
     expect(first.sessionId, origin);
     expect(first.agentId, 'question-agent');
     expect(fixture.requests, hasLength(1));
-    expect(
-      (fixture.requests.single['tools'] as List).any(
-        (tool) => tool['function']['name'] == OxAskUserQuestion.name,
-      ),
-      isTrue,
+    final tools = fixture.requests.single['tools'] as List;
+    final tool = tools.singleWhere(
+      (tool) => tool['function']['name'] == OxAskUserQuestion.name,
     );
-    const answer = {
+    final questionSchema =
+        tool['function']['parameters']['properties']['questions']['items']
+            as Map;
+    expect(questionSchema['properties']['multi_select']['type'], 'boolean');
+    expect(questionSchema['required'], isNot(contains('multi_select')));
+    expect(first.questions.questions[1].multiSelect, isTrue);
+    final answer = {
       ..._choiceAnswer,
-      'name': OxUserQuestionAnswer.freeText('  本地草稿甲  '),
+      'sections': OxUserQuestionAnswer.options(['references', 'intro']),
+      'name': const OxUserQuestionAnswer.freeText('  本地草稿甲  '),
     };
+    for (final invalid in [
+      OxUserQuestionAnswer.options([]),
+      OxUserQuestionAnswer.options(['intro', 'intro']),
+      OxUserQuestionAnswer.options(['intro', 'missing']),
+      const OxUserQuestionAnswer.option('intro'),
+      const OxUserQuestionAnswer.freeText('补充内容'),
+    ]) {
+      expect(
+        runtime.answerUserQuestion(first, {
+          ...answer,
+          'sections': invalid,
+        }, selectionRevision: firstRevision),
+        isFalse,
+      );
+      expect(runtime.pendingUserQuestion, same(first));
+    }
     expect(
       runtime.answerUserQuestion(first, {
         ...answer,
@@ -370,6 +460,10 @@ void main() {
       'status': 'answered',
       'answers': {
         'destination': {'option_id': 'folder', 'label': '项目目录'},
+        'sections': {
+          'option_ids': ['intro', 'references'],
+          'labels': ['简介', '参考资料'],
+        },
         'name': {'text': '本地草稿甲'},
       },
     });

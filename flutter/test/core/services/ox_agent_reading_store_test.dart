@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
@@ -29,6 +30,34 @@ void main() {
 
   void source(String body, {String name = path}) =>
       workspace.upsert(OxWorkspaceFile(path: name, content: body));
+
+  test('阅读状态只服从自己的操作，原件修订时立即结束', () async {
+    source('最早打开的资料。');
+    source('当前阅读资料。', name: 'current.md');
+    final reading = store();
+    final presence = OxAgentPresence(reading, workspace);
+    addTearDown(presence.dispose);
+    final a = await reading.enqueue(reader, path);
+    final b = await reading.enqueue(reader, 'current.md');
+    final c = await reading.enqueue(other, path);
+    final pa = (await reading.readPage(reader, itemId: a.id))!;
+    final pb = (await reading.readPage(reader, itemId: b.id))!;
+    final pc = (await reading.readPage(other, itemId: c.id))!;
+    final (first, second, otherTurn) = (Object(), Object(), Object());
+    expect(presence.readingFor(reader), isNull);
+    presence.beginReading(first, pa.item);
+    presence.beginReading(second, pb.item);
+    presence.beginReading(otherTurn, pc.item);
+    presence.end(first);
+    expect(presence.readingFor(reader)?.id, b.id);
+    expect(presence.readingFor(other)?.id, c.id);
+    source('原件改成新版本。', name: 'current.md');
+    expect(presence.readingFor(reader), isNull);
+    presence.beginReading(second, pb.item);
+    expect(presence.readingFor(reader), isNull);
+    await reading.remove(other, c.id);
+    expect(presence.readingFor(other), isNull);
+  });
 
   test('仅接受工作区就绪的 UTF-8 非空文本，并沿用字节上限', () async {
     const markdown = OxWorkspaceFile(path: path, content: '# 松树\n');

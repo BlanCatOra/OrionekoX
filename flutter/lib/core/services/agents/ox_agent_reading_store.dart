@@ -334,6 +334,22 @@ class OxAgentReadingStore extends ChangeNotifier {
       !_disposed &&
       _source(_workspace.byPath(item.path))?.digest == item._digest;
 
+  bool isReading(OxAgentReadingItem item) {
+    final db = _db;
+    if (db == null || item.startedAtMs == null || !sourceAvailable(item)) {
+      return false;
+    }
+    try {
+      final row = _find(db, item.agentId, item.id);
+      return row != null &&
+          row['digest'] == item._digest &&
+          row['started_at_ms'] == item.startedAtMs &&
+          row['finished_at_ms'] == null;
+    } on SqliteException {
+      return false;
+    }
+  }
+
   /// 核对已交付的页仍属于同一阅读条目与工作区版本。
   bool stillReadable(OxAgentReadingPage page) {
     final db = _db;

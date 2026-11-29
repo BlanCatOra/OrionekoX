@@ -11,10 +11,12 @@ import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
@@ -25,6 +27,49 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('OxShell QA 回归契约', () {
+    testWidgets('聊天顶栏的阅读状态进入原 Agent 的个人空间，停止后收回', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 760);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+      final agent = chat.activeSession.agentId;
+      providers.workspaceStore.upsert(const OxWorkspaceFile(
+        path: '状态样页.md',
+        content: '状态样页只有一段正文。',
+      ));
+      final page = (await tester.runAsync(() async {
+        final item = await providers.agentReading.enqueue(agent, '状态样页.md');
+        return providers.agentReading.readPage(agent, itemId: item.id);
+      }))!;
+      final status = find.bySemanticsLabel('正在读《状态样页.md》');
+      expect(status, findsNothing);
+      final operation = Object();
+      providers.agentPresence.beginReading(operation, page.item);
+      await tester.pumpAndSettle();
+      expect(find.text('OrionekoX'), findsOneWidget);
+      expect(status, findsOneWidget);
+      await tester.tap(status);
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.agentToday);
+      final today = tester.widget<AgentTodayPage>(find.byType(AgentTodayPage));
+      expect(today.agentId, agent);
+      expect(find.descendant(of: find.byType(AgentTodayPage), matching: status), findsOneWidget);
+      providers.agentPresence.end(operation);
+      await tester.pumpAndSettle();
+      expect(status, findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('桌面搜索快捷键保留来源并让出弹窗和终端按键', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       try {

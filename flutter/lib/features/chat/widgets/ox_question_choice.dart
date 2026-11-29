@@ -10,25 +10,33 @@ class OxQuestionChoice extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     this.description = '',
+    this.multiSelect = false,
   });
 
   final String label;
   final String description;
   final bool selected;
   final VoidCallback? onSelected;
+  final bool multiSelect;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final motion = OxMotionScope.of(context);
+    final indicator = switch ((multiSelect, selected)) {
+      (true, true) => Icons.check_box_rounded,
+      (true, false) => Icons.check_box_outline_blank_rounded,
+      (false, true) => Icons.radio_button_checked_rounded,
+      (false, false) => Icons.radio_button_unchecked_rounded,
+    };
     return OxKeyboardAction(
       onActivate: onSelected,
       child: Semantics(
         label: description.isEmpty ? label : '$label，$description',
         enabled: onSelected != null,
         checked: selected,
-        inMutuallyExclusiveGroup: true,
+        inMutuallyExclusiveGroup: !multiSelect,
         onTap: onSelected,
         excludeSemantics: true,
         child: OxSpringPress(
@@ -54,9 +62,7 @@ class OxQuestionChoice extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  selected
-                      ? Icons.radio_button_checked_rounded
-                      : Icons.radio_button_unchecked_rounded,
+                  indicator,
                   color: selected ? c.brandPrimary : c.contentSecondary,
                   size: t.components.iconMd,
                   applyTextScaling: false,

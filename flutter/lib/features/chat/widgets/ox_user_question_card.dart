@@ -56,7 +56,19 @@ class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
     if (_resolved || !identical(_question, question)) return;
     _focusNodes[question.id]?.unfocus();
     _inputs[question.id]?.clear();
-    setState(() => _answers[question.id] = OxUserQuestionAnswer.option(id));
+    setState(() {
+      if (!question.multiSelect) {
+        _answers[question.id] = OxUserQuestionAnswer.option(id);
+        return;
+      }
+      final selected = {...?_answers[question.id]?.optionIds};
+      if (!selected.remove(id)) selected.add(id);
+      if (selected.isEmpty) {
+        _answers.remove(question.id);
+      } else {
+        _answers[question.id] = OxUserQuestionAnswer.options(selected);
+      }
+    });
   }
 
   void _changeText(OxUserQuestion question, String value) {
@@ -119,12 +131,12 @@ class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: t.spacing.sm,
         children: [
-          Semantics(
-            header: true,
-            liveRegion: true,
-            child: Text(widget.questions.title, style: t.typography.cardTitle),
-          ),
           if (!_resolved) ...[
+            Semantics(
+              header: true,
+              liveRegion: true,
+              child: Text(widget.questions.title, style: t.typography.label),
+            ),
             if (widget.questions.description.isNotEmpty)
               Text(widget.questions.description, style: t.typography.bodyMuted),
             if (count > 1)
@@ -141,7 +153,9 @@ class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: t.spacing.xs,
                 children: [
-                  if (question.header.isNotEmpty)
+                  if (question.header.isNotEmpty &&
+                      question.header != question.question &&
+                      question.header != widget.questions.title)
                     Text(question.header, style: t.typography.label),
                   Semantics(
                     key: _heading,
@@ -159,7 +173,10 @@ class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
                       key: ValueKey(option.id),
                       label: option.label,
                       description: option.description,
-                      selected: answer?.optionId == option.id,
+                      multiSelect: question.multiSelect,
+                      selected:
+                          answer?.optionId == option.id ||
+                          answer?.optionIds?.contains(option.id) == true,
                       onSelected: () => _choose(question, option.id),
                     ),
                   if (question.allowFreeText)

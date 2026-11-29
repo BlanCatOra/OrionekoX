@@ -6408,6 +6408,10 @@ class OxChatRuntimeController extends ChangeNotifier {
                     }
                   }
                   clarification?.check();
+                  if (conversation.readingPages.lastOrNull?.page.item
+                      case final reading?) {
+                    providers?.agentPresence.beginReading(operation, reading);
+                  }
                 },
           onRequestSent: depth != 0
               ? null
@@ -6632,15 +6636,18 @@ class OxChatRuntimeController extends ChangeNotifier {
           enableLifecycle: !conversation.inputSource.isBackground,
           supportsToolImages: conversation.imageRecipient?.capabilitiesForModel(model).supportsVision == true,
           requestUserAnswers: conversation.supportsUserQuestions
-              ? (questions, checkCurrent) => _requestUserQuestion(
-                  questions: questions,
-                  callId: entry.trace.callId,
-                  owner: toolContext,
-                  reply: reply,
-                  recipient: conversation.imageRecipient!,
-                  model: model,
-                  checkCurrent: checkCurrent,
-                )
+              ? (questions, checkCurrent) {
+                  providers.agentPresence.end(operation);
+                  return _requestUserQuestion(
+                    questions: questions,
+                    callId: entry.trace.callId,
+                    owner: toolContext,
+                    reply: reply,
+                    recipient: conversation.imageRecipient!,
+                    model: model,
+                    checkCurrent: checkCurrent,
+                  );
+                }
               : null,
           onDeviceUsageRead: conversation.imageRecipient != null && !conversation.inputSource.isBackground
               ? conversation.deviceUsageReads.add
@@ -6876,6 +6883,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (identical(_activeOperationToken, operation)) {
       _activeOperationToken = null;
     }
+    _appProviders?.agentPresence.end(operation);
     _persistSafely();
     _notifySafely();
   }
@@ -6891,6 +6899,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (identical(_activeOperationToken, operation)) {
       _activeOperationToken = null;
     }
+    _appProviders?.agentPresence.end(operation);
   }
 
   void _pauseForToolApproval({
@@ -7614,6 +7623,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _cancelledOperations.add(cancelled);
     }
     _activeOperationToken = null;
+    if (cancelled != null) _appProviders?.agentPresence.end(cancelled);
     _attachmentPreparation = null;
     // 压缩不在这里释放：远端压缩没有取消能力，仍在执行时必须保留
     // 进行中状态与互斥，否则第二次压缩会被放行。
@@ -8343,6 +8353,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final cancelled = _activeOperationToken;
     if (cancelled != null) _cancelledOperations.add(cancelled);
     _activeOperationToken = null;
+    if (cancelled != null) _appProviders?.agentPresence.end(cancelled);
     _activeCompactToken = null;
     _activeCompactOwner = null;
     super.dispose();
