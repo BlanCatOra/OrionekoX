@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../agent_accounts/ox_agent_account_models.dart';
 import '../agent_accounts/ox_agent_accounts_service.dart';
 import '../agents/ox_agent_day_timeline.dart';
+import '../agents/ox_agent_reading_store.dart';
 import '../attachments/ox_workspace_store.dart';
 import 'ox_tool_registry.dart';
 
@@ -13,7 +14,7 @@ abstract final class OxAgentActivityTool {
 
   static const _defaultLimit = 8;
   static const _maxLimit = 15;
-  static const _kinds = ['all', 'artifact', 'community'];
+  static const _kinds = ['all', 'artifact', 'community', 'reading'];
   static const _communityActions = {
     OxAgentAccountAction.home,
     OxAgentAccountAction.draft,
@@ -26,7 +27,7 @@ abstract final class OxAgentActivityTool {
   static const spec = OxToolSpec(
     name: name,
     description:
-        '查询当前 Agent 在指定日期发布的作品和社区活动。可用于回答今天做过什么或找回已发布作品。'
+        '查询当前 Agent 在指定日期发布的作品、社区活动和阅读。可用于回答今天做过什么或找回已发布作品。'
         '社区记录的 actor 表示实际执行者，occurred_at 为 UTC 时间。'
         'community_available 为 false 时，社区记录暂不可用。',
     source: OxToolSource.builtin,
@@ -38,7 +39,7 @@ abstract final class OxAgentActivityTool {
         'kind': {
           'type': 'string',
           'enum': _kinds,
-          'description': 'artifact 查询作品，community 查询社区活动，默认 all。',
+          'description': 'artifact 查询作品，community 查询社区活动，reading 查询阅读，默认 all。',
         },
         'limit': {
           'type': 'integer',
@@ -76,6 +77,7 @@ abstract final class OxAgentActivityTool {
     required String agentId,
     required void Function() checkCurrent,
     DateTime? now,
+    OxAgentReadingStore? reading,
   }) async {
     checkCurrent();
     if (arguments.keys.any(
@@ -85,7 +87,7 @@ abstract final class OxAgentActivityTool {
     }
     final kind = arguments.containsKey('kind') ? arguments['kind'] : 'all';
     if (!_kinds.contains(kind)) {
-      throw const FormatException('kind 需为 all、artifact 或 community。');
+      throw const FormatException('kind 需为 all、artifact、community 或 reading。');
     }
     final limit = arguments.containsKey('limit')
         ? arguments['limit']
@@ -98,12 +100,14 @@ abstract final class OxAgentActivityTool {
     final day = arguments.containsKey('date')
         ? _parseDate(arguments['date'], today)
         : today;
-    final queryCommunity = kind != 'artifact';
+    final queryCommunity = kind == 'all' || kind == 'community';
+    final queryReading = (kind == 'all' || kind == 'reading') && reading != null;
     final timeline = await OxAgentDayTimeline.read(
       agentId: agentId,
       day: day,
-      workspace: kind == 'community' ? null : workspace,
+      workspace: kind == 'all' || kind == 'artifact' ? workspace : null,
       accounts: queryCommunity ? accounts : null,
+      reading: queryReading ? reading : null,
     );
     checkCurrent();
 
@@ -119,6 +123,7 @@ abstract final class OxAgentActivityTool {
       'events': events,
       'has_more': hasMore,
       if (queryCommunity) 'community_available': timeline.communityAvailable,
+      if (queryReading) 'reading_available': timeline.readingAvailable,
     });
   }
 
@@ -219,6 +224,14 @@ abstract final class OxAgentActivityTool {
           'result': activity.result.name,
           'actor': activity.actor.name,
           'occurred_at': _occurredAt(event.atMs),
+        };
+      case OxAgentDayReading(event: final reading):
+        return {
+          'type': 'reading',
+          'reading_id': reading.item.id,
+          'title': reading.item.title,
+          'state': reading.finished ? 'finished' : 'started',
+          'occurred_at': _occurredAt(reading.atMs),
         };
       default:
         return null;

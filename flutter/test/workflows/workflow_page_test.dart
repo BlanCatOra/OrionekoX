@@ -3,11 +3,29 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/automation_rules_page.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
+
+OxAppProviders _readingProviders() => OxAppProviders()
+  ..ensureBuiltinTools()
+  ..upsertProvider(
+    const OxProviderConfig(
+      id: 'catalog',
+      name: '书目模型',
+      endpoint: 'https://models.example.test/v1',
+      authType: 'none',
+      models: ['reader-model', 'text-only'],
+      selectedModel: 'reader-model',
+      modelCapabilities: {
+        'reader-model': OxModelCapabilities(),
+        'text-only': OxModelCapabilities(supportsTools: false),
+      },
+    ),
+  );
 
 void main() {
   testWidgets('窄屏大字号可选择日期和时间，并确认取消一次性提醒', (tester) async {
@@ -71,6 +89,7 @@ void main() {
     }
 
     await tapText('新建');
+    await tapText('自定义规则');
     await tapText('一次性提醒');
     await tester.enterText(find.byType(EditableText).first, '归还图书');
     await tester.enterText(find.byType(EditableText).last, '带上借阅卡。');
@@ -130,6 +149,189 @@ void main() {
     expect(find.text('带上借阅卡。'), findsOneWidget);
     expect(find.text('原定时间 ${oxReminderTimeLabel(at)}'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('闲暇阅读使用明确选择的会话和时间，并遵循已有自动运行授权', (tester) async {
+    final app = _readingProviders();
+    const agent = OxAgentSummary(
+      id: 'reader',
+      name: '读者',
+      providerId: 'catalog',
+    );
+    const bridge = OxAgentSummary(id: 'bridge', name: '助理', harness: 'codex');
+    app.upsertAgent(agent);
+    app.upsertAgent(bridge);
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    )..createSession('图书笔记', agentId: agent.id);
+    final readingSession = chat.activeSessionId;
+    chat.createSession('纯文本记录', agentId: agent.id, modelOverride: 'text-only');
+    final textSession = chat.activeSessionId;
+    chat.createSession('桥接会话', agentId: bridge.id);
+    final bridgeSession = chat.activeSessionId;
+    chat.createSession('借阅事务', agentId: 'ox');
+    final currentSession = chat.activeSessionId;
+    final store = OxWorkflowStore.open(null);
+    final runtime = OxWorkflowRuntime(store, chat);
+    addTearDown(() {
+      runtime.dispose();
+      chat.dispose();
+      app.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: app.themeController,
+          child: AutomationRulesPage(runtime: runtime),
+        ),
+      ),
+    );
+
+    Future<void> tapText(String text) async {
+      final label = find.text(text, findRichText: true).last;
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(label);
+      await tester.pumpAndSettle();
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+    }
+
+    await tapText('新建');
+    await tapText('闲暇阅读');
+    final name = find.byType(EditableText).first;
+    final timeField = find.descendant(
+      of: find.byKey(const ValueKey('daily-time')),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(name).controller.text, '闲暇阅读');
+    expect(tester.widget<EditableText>(timeField).controller.text, '20:00');
+    expect(find.text('选择所属会话'), findsOneWidget);
+    expect(find.text('请开启自动运行并允许自动写入会话。'), findsOneWidget);
+    expect(find.text('启动时'), findsNothing);
+    expect(find.text('作品发布'), findsNothing);
+    expect(store.rules(), isEmpty);
+
+    await tapText('保存规则');
+    expect(find.text('请选择执行会话并填写指令。'), findsOneWidget);
+    expect(store.rules(), isEmpty);
+    final dropdownFinder = find.byType(DropdownButton<String>);
+    final dropdown = tester.widget<DropdownButton<String>>(dropdownFinder);
+    final eligible = dropdown.items!.map((item) => item.value);
+    expect(eligible, contains(readingSession));
+    expect(eligible, isNot(contains(textSession)));
+    expect(eligible, isNot(contains(bridgeSession)));
+    await tester.ensureVisible(dropdownFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(dropdownFinder);
+    await tester.pumpAndSettle();
+    await tapText('读者 · 图书笔记');
+
+    await tester.ensureVisible(name);
+    await tester.enterText(name, '日常阅读');
+    await tester.ensureVisible(timeField);
+    await tester.enterText(timeField, '20:05');
+    FocusManager.instance.primaryFocus?.unfocus();
+    app.toolRegistry.setPolicy('agent_reading', OxToolPolicy.deny);
+    await tapText('保存规则');
+    expect(find.text('会话配置已变化，请检查 API 模型和阅读工具权限。'), findsOneWidget);
+    expect(store.rules(), isEmpty);
+    app.toolRegistry.setPolicy('agent_reading', OxToolPolicy.ask);
+    await tapText('保存规则');
+
+    final rule = store.rules().single;
+    expect(rule.name, '日常阅读');
+    expect(rule.agent, agent.id);
+    expect(rule.session, readingSession);
+    expect(rule.trigger, OxWorkflowTrigger.daily);
+    expect(rule.minutes, 20 * 60 + 5);
+    expect(rule.prompt, allOf(contains('agent_reading'), contains('感想')));
+    expect(chat.activeSessionId, currentSession);
+    expect(store.openRuns(), isEmpty);
+    final due = DateTime.fromMillisecondsSinceEpoch(rule.nextMs!);
+    expect(store.collectDue(due), isEmpty);
+    expect(store.history(rule.id), isEmpty);
+
+    await runtime.automation.updatePolicy(
+      const OxWorkflowPolicy(enabled: true, allowChat: true),
+    );
+    final run = store.run(store.collectDue(due).single)!;
+    expect(run.trigger, OxWorkflowTrigger.daily.name);
+    expect(run.agent, agent.id);
+    expect(run.session, readingSession);
+  });
+
+  testWidgets('从阅读入口安排手动规则时只可绑定该 Agent 的会话', (tester) async {
+    final app = _readingProviders();
+    const agent = OxAgentSummary(
+      id: 'reader',
+      name: '读者',
+      providerId: 'catalog',
+    );
+    app.upsertAgent(agent.copyWith(toolPolicy: 'never'));
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    )..createSession('阅读会话', agentId: agent.id);
+    final readingSession = chat.activeSessionId;
+    chat.createSession('其他会话', agentId: 'ox');
+    final store = OxWorkflowStore.open(null)
+      ..savePolicy(const OxWorkflowPolicy(enabled: true));
+    final runtime = OxWorkflowRuntime(store, chat);
+    addTearDown(() {
+      runtime.dispose();
+      chat.dispose();
+      app.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: app.themeController,
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => OxButton(
+                label: '安排阅读',
+                onPressed: () => AutomationRulesPage.showLeisureReadingPreset(
+                  context,
+                  runtime: runtime,
+                  agentId: agent.id,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('安排阅读'));
+    await tester.pumpAndSettle();
+    expect(find.text('请先为 Agent 配置支持工具调用的 API 会话，并启用阅读工具。'), findsOneWidget);
+    expect(find.text('保存规则'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    app.upsertAgent(agent);
+    await tester.tap(find.text('安排阅读'));
+    await tester.pumpAndSettle();
+    final sessions = find.byType(DropdownButton<String>);
+    expect(tester.widget<DropdownButton<String>>(sessions).value, isNull);
+    await tester.tap(sessions);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('其他会话'), findsNothing);
+    await tester.tap(find.text('读者 · 阅读会话').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('手动'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('daily-time')), findsNothing);
+    await tester.ensureVisible(find.text('保存规则'));
+    await tester.tap(find.text('保存规则'));
+    await tester.pumpAndSettle();
+
+    final rule = store.rules().single;
+    expect(rule.trigger, OxWorkflowTrigger.manual);
+    expect(rule.agent, agent.id);
+    expect(rule.session, readingSession);
+    expect(rule.nextMs, isNull);
+    expect(store.openRuns(), isEmpty);
   });
 
   testWidgets('今日的提醒详情显示实际顺延日期，历史保留完成和过期回执', (tester) async {
@@ -493,6 +695,8 @@ void main() {
     await show(page);
     expect(find.text('暂无自动化规则'), findsOneWidget);
     await tester.tap(find.text('新建'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自定义规则', findRichText: true));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('保存规则'));
     await tester.tap(find.text('保存规则'));

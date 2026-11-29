@@ -107,6 +107,7 @@ class OxToolSpec {
       const {
         'memory_search', 'memory_add', 'agent_diary_append', 'agent_accounts',
         'agent_activity', 'share_agent_artifact',
+        'agent_reading',
       }.contains(name);
 
 

@@ -2,6 +2,7 @@ import '../agent_accounts/ox_agent_account_models.dart';
 import '../agent_accounts/ox_agent_accounts_service.dart';
 import '../attachments/ox_workspace_store.dart';
 import '../diary/ox_agent_diary_store.dart';
+import 'ox_agent_reading_store.dart';
 
 sealed class OxAgentDayEvent {
   const OxAgentDayEvent(this.atMs);
@@ -29,6 +30,12 @@ final class OxAgentDayCommunity extends OxAgentDayEvent {
   final OxAgentAccountActivity activity;
 }
 
+final class OxAgentDayReading extends OxAgentDayEvent {
+  OxAgentDayReading(this.event) : super(event.atMs);
+
+  final OxAgentReadingEvent event;
+}
+
 /// 汇集本机各来源在同一日的实际活动。
 class OxAgentDayTimeline {
   const OxAgentDayTimeline._({
@@ -36,12 +43,14 @@ class OxAgentDayTimeline {
     required this.diaryProtected,
     required this.diaryAvailable,
     required this.communityAvailable,
+    required this.readingAvailable,
   });
 
   final List<OxAgentDayEvent> events;
   final bool diaryProtected;
   final bool diaryAvailable;
   final bool communityAvailable;
+  final bool readingAvailable;
 
   static Future<OxAgentDayTimeline> read({
     required String agentId,
@@ -49,6 +58,7 @@ class OxAgentDayTimeline {
     OxWorkspaceStore? workspace,
     OxAgentDiaryStore? diary,
     OxAgentAccountsService? accounts,
+    OxAgentReadingStore? reading,
   }) async {
     final localDay = day.toLocal();
     final startMs = DateTime(
@@ -61,9 +71,10 @@ class OxAgentDayTimeline {
       localDay.month,
       localDay.day + 1,
     ).millisecondsSinceEpoch;
-    final (diaryDay, communityDay) = await (
+    final (diaryDay, communityDay, readingDay) = await (
       _diary(diary, agentId, startMs, endMs),
       _community(accounts, agentId, startMs, endMs),
+      _reading(reading, agentId, startMs, endMs),
     ).wait;
     final events =
         <OxAgentDayEvent>[
@@ -78,6 +89,7 @@ class OxAgentDayTimeline {
             ...diaryDay.entries.map(OxAgentDayDiary.new),
           if (communityDay != null)
             ...communityDay.map(OxAgentDayCommunity.new),
+          if (readingDay != null) ...readingDay.map(OxAgentDayReading.new),
         ].indexed.toList()..sort((a, b) {
           final time = b.$2.atMs.compareTo(a.$2.atMs);
           return time == 0 ? a.$1.compareTo(b.$1) : time;
@@ -87,6 +99,7 @@ class OxAgentDayTimeline {
       diaryProtected: diaryDay?.isProtected == true,
       diaryAvailable: diaryDay != null,
       communityAvailable: communityDay != null,
+      readingAvailable: readingDay != null,
     );
   }
 
@@ -118,6 +131,24 @@ class OxAgentDayTimeline {
         endMs: endMs,
       );
     } on OxAgentAccountException {
+      return null;
+    }
+  }
+
+  static Future<List<OxAgentReadingEvent>?> _reading(
+    OxAgentReadingStore? reading,
+    String agentId,
+    int startMs,
+    int endMs,
+  ) async {
+    if (reading == null) return null;
+    try {
+      return await reading.activityForDay(
+        agentId,
+        startMs: startMs,
+        endMs: endMs,
+      );
+    } on OxAgentReadingException {
       return null;
     }
   }

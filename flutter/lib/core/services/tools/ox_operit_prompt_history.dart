@@ -2,6 +2,7 @@ import '../device_usage/ox_device_usage_sharing.dart';
 import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
+import 'ox_agent_reading_tool.dart';
 import 'ox_schedule_reminder_tool.dart';
 import 'ox_operit_prompt_family.dart';
 
@@ -153,6 +154,7 @@ class OxOperitPromptHistory {
     if (function is Map &&
         (function['name'] == OxAgentDiaryTool.name ||
          function['name'] == OxAgentDiaryTool.readName ||
+         function['name'] == OxAgentReadingTool.name ||
          function['name'] == OxAgentAccountsTool.name ||
          function['name'] == OxAgentActivityTool.name ||
          function['name'] == OxAgentActivityTool.shareName ||

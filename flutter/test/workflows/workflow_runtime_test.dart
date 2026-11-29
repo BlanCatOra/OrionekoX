@@ -4,11 +4,15 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
+import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
+import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
@@ -44,6 +48,24 @@ Future<void> response(
   );
   await request.response.close();
 }
+
+Future<void> readingCall(
+  HttpRequest request,
+  String id,
+  Map<String, Object> args,
+) => response(request, {
+  'tool_calls': [
+    {
+      'index': 0,
+      'id': id,
+      'type': 'function',
+      'function': {
+        'name': OxAgentReadingTool.name,
+        'arguments': jsonEncode(args),
+      },
+    },
+  ],
+}, finish: 'tool_calls');
 
 void main() {
   late Directory dir;
@@ -1048,7 +1070,15 @@ void main() {
     final tools = (requests.first['tools'] as List)
         .map((m) => m['function']['name'])
         .toSet();
-    expect(tools, {'memory_search', 'memory_add', OxAgentDiaryTool.name, OxAgentAccountsTool.name});
+    expect(tools, {
+      'memory_search',
+      'memory_add',
+      OxAgentDiaryTool.name,
+      OxAgentAccountsTool.name,
+      OxAgentActivityTool.name,
+      OxAgentActivityTool.shareName,
+      OxAgentReadingTool.name,
+    });
     expect(
       (requests.last['messages'] as List)
           .where((m) => m['role'] == 'tool')
@@ -1056,6 +1086,108 @@ void main() {
       contains('不在工作流允许'),
     );
     expect(app.toolRegistry.byName('shell_exec')!.enabled, isTrue);
+  });
+
+  test('闲暇阅读的实际工作流按页读完，在原 Agent 记录感想并保留精简回执', () async {
+    const reflection = '相邻小节分别描述水位与标尺，适合一起对照查阅。';
+    final text = "${'取样按岸边标尺记录。' * 450}\n## 日落后\n河面归于平静。";
+    app.workspaceStore.upsert(OxWorkspaceFile(
+      path: '巡查手记.md', content: text,
+    ));
+    app.workspaceStore.upsert(const OxWorkspaceFile(
+      path: '其他馆藏.md', content: '另一个 Agent 的独立记录。',
+    ));
+    final reading = app.agentReading;
+    final item = await reading.enqueue('desk', '巡查手记.md');
+    await reading.enqueue('ox', '其他馆藏.md');
+    chat.createSession('同时打开的聊天', agentId: 'ox');
+    final other = chat.activeSessionId;
+    final pages = <String>[];
+    final results = <Map<String, dynamic>>[];
+    answer = (request, number) async {
+      if (number == 1) {
+        await readingCall(request, 'read-next', {'action': 'read'});
+        return;
+      }
+      final last = (requests.last['messages'] as List).last as Map;
+      final result = jsonDecode(last['content'] as String) as Map<String, dynamic>;
+      results.add(result);
+      if (result['status'] == 'reading') {
+        pages.add(result['text'] as String);
+        final id = result['reading_id'] as String;
+        final token = result['page_token'] as String;
+        await readingCall(request, 'read-part-$number', result['has_more'] == true
+            ? {'action': 'read', 'reading_id': id, 'previous_page': token}
+            : {
+                'action': 'finish',
+                'reading_id': id,
+                'page_token': token,
+                'reflection': reflection,
+              });
+        return;
+      }
+      await response(request, {'content': '阅读已完成，感想已保存。'});
+    };
+    final run = runtime.start(rule('闲暇阅读').id);
+    await waitFor(() => store.run(run.id)?.status == OxWorkflowStatus.succeeded);
+    expect(pages.length, greaterThan(1));
+    expect(pages.join(), text);
+    expect(results.last['status'], 'finished');
+    expect(results.last['reading_id'], item.id);
+    expect(chat.messagesOf(other), isEmpty);
+    expect(chat.messagesOf(owner).last.text, '阅读已完成，感想已保存。');
+    final disk = app.persistence!;
+    await waitFor(() => jsonEncode(disk.loadSync()['chatMessages']).contains('已保存读后感'));
+    final history = jsonEncode(disk.loadSync()['chatMessages']);
+    expect(history, isNot(contains('取样按岸边标尺记录')));
+    expect(history, isNot(contains(reflection)));
+    expect(jsonEncode(requests), isNot(contains('另一个 Agent 的独立记录。')));
+    final restored = OxAgentReadingStore(disk.filePath, app.workspaceStore);
+    addTearDown(restored.dispose);
+    final saved = (await restored.find('desk', item.id))!;
+    expect(saved.progress, 100);
+    expect(saved.reflection, reflection);
+    expect(await restored.find('ox', item.id), isNull);
+    final day = DateTime.now();
+    final activity = jsonDecode(await OxAgentActivityTool.read(
+      app.workspaceStore,
+      app.agentAccounts,
+      {'kind': 'reading'},
+      agentId: 'desk',
+      checkCurrent: () {},
+      now: day,
+      reading: restored,
+    )) as Map;
+    expect((activity['events'] as List).whereType<Map>(), contains(
+      containsPair('state', 'finished'),
+    ));
+    expect(jsonEncode(activity), isNot(contains('河面归于平静')));
+  });
+
+  test('阅读资料在模型续轮前改版会阻止正文发出', () async {
+    const original = '水岸观察样记。';
+    app.workspaceStore.upsert(const OxWorkspaceFile(
+      path: '水岸.md', content: original,
+    ));
+    final item = await app.agentReading.enqueue('desk', '水岸.md');
+    answer = (request, number) => number == 1
+        ? readingCall(request, 'read-page', {'action': 'read'})
+        : response(request, {'content': '阅读完成。'});
+    var changed = false;
+    chat.addListener(() {
+      final trace = chat.messagesOf(owner).lastOrNull?.toolChain.lastOrNull;
+      if (changed || trace?.outputSummary != '已打开阅读资料') return;
+      changed = true;
+      app.workspaceStore.updateContent('水岸.md', '雨后水位观察样记。');
+    });
+    final run = runtime.start(rule('继续读手记').id);
+    await waitFor(() => store.run(run.id)?.status == OxWorkflowStatus.failed);
+    expect(changed, isTrue);
+    expect(requests, hasLength(1));
+    expect(jsonEncode(requests.single), isNot(contains(original)));
+    final saved = (await app.agentReading.find('desk', item.id))!;
+    expect(saved.progress, 0);
+    expect(app.agentReading.sourceAvailable(saved), isFalse);
   });
 
   test('无法限定本轮工具权限的 Harness 在发送前返回原因，不自动切换 Agent 或 Provider', () async {

@@ -5,11 +5,13 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import '../attachments/ox_workspace_store.dart';
+import '../agents/ox_agent_reading_store.dart';
 import '../device_usage/ox_device_usage_sharing.dart';
 import '../diary/ox_agent_diary_store.dart';
 import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
+import 'ox_agent_reading_tool.dart';
 import 'ox_ask_user_question.dart';
 import 'ox_device_usage_tool.dart';
 import 'ox_schedule_reminder_tool.dart';
@@ -40,6 +42,7 @@ class OxChatToolInvocation {
     required this.workflow,
     this.onDeviceUsageRead,
     this.sharedDiary,
+    this.onReadingPage,
   });
 
   final String turnId;
@@ -51,6 +54,7 @@ class OxChatToolInvocation {
   final bool workflow;
   final void Function(OxDeviceUsageRead)? onDeviceUsageRead;
   final OxSharedDiaryToolAccess? sharedDiary;
+  final void Function(OxAgentReadingPage)? onReadingPage;
 }
 
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
@@ -415,6 +419,10 @@ class OxToolExecutor {
         final usageRead = spec.source == OxToolSource.builtin && toolName == oxDeviceUsageToolName;
         final activityRead = spec.source == OxToolSource.builtin &&
             toolName == OxAgentActivityTool.name;
+        final readingSummary = spec.source == OxToolSource.builtin &&
+            toolName == OxAgentReadingTool.name
+            ? OxAgentReadingTool.traceSummary(out.text)
+            : null;
         final reminderStatus = spec.source == OxToolSource.builtin &&
                 toolName == OxScheduleReminderTool.name
             ? (jsonDecode(out.text) as Map)['status']
@@ -434,7 +442,7 @@ class OxToolExecutor {
               : diaryRead == 'empty' ? '暂无可以读取的共享日记'
               : reminderStatus == 'scheduled' ? '已预约提醒'
               : reminderStatus == 'recorded' ? '提醒已有记录'
-              : accountSummary ?? switch (diaryStatus) {
+              : readingSummary ?? accountSummary ?? switch (diaryStatus) {
             'saved' => '已写入日记本',
             'removed' => '日记已移除',
             _ => artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??

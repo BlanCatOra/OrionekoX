@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/agent_reading_page.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/integrations/automation_rules_page.dart';
@@ -109,6 +110,7 @@ class _AgentTodayPageState extends State<AgentTodayPage>
       providers.workspaceStore,
       providers.agentDiaryStore,
       providers.agentAccounts,
+      providers.agentReading,
     ])..addListener(_onSourceChanged);
     providers.addListener(_onAgentChanged);
     widget.workflows?.addListener(_onWorkflowChanged);
@@ -175,6 +177,7 @@ class _AgentTodayPageState extends State<AgentTodayPage>
       workspace: providers.workspaceStore,
       diary: providers.agentDiaryStore,
       accounts: providers.agentAccounts,
+      reading: providers.agentReading,
     );
     if (!mounted || request != _request) return;
     setState(() => _timeline = timeline);
@@ -266,6 +269,18 @@ class _AgentTodayPageState extends State<AgentTodayPage>
           accounts: widget.providers.agentAccounts,
           agentId: widget.agentId,
           activityId: activity.id.toString(),
+        ),
+      ),
+      OxAgentDayReading(:final event) => OxListTile(
+        title: event.item.title,
+        subtitle: '$time · ${event.finished ? '读完' : '开始阅读'}',
+        leading: const Icon(Icons.menu_book_outlined, size: 19),
+        showChevron: true,
+        onTap: () => showOxAgentReadingNote(
+          context,
+          providers: widget.providers,
+          agentId: widget.agentId,
+          itemId: event.item.id,
         ),
       ),
     };
@@ -413,6 +428,21 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     final rows = <Widget>[
       _dateHeader(context),
       ?upcoming,
+      OxCard(
+        padding: EdgeInsets.zero,
+        child: OxListTile(
+          title: '阅读清单',
+          leading: const Icon(Icons.menu_book_outlined, size: 19),
+          showChevron: true,
+          showDivider: false,
+          onTap: () => showOxAgentReading(
+            context,
+            providers: widget.providers,
+            agentId: agent.id,
+            workflows: widget.workflows,
+          ),
+        ),
+      ),
       if (timeline == null)
         const LinearProgressIndicator(semanticsLabel: '正在读取活动'),
       if (timeline != null) ...[
@@ -425,17 +455,21 @@ class _AgentTodayPageState extends State<AgentTodayPage>
             showChevron: true,
             onTap: () => _openDiary(context),
           ),
-        if (!timeline.diaryAvailable || !timeline.communityAvailable)
+        if (!timeline.diaryAvailable ||
+            !timeline.communityAvailable ||
+            !timeline.readingAvailable)
           Text(
             [
               if (!timeline.diaryAvailable) '日记暂不可读取',
               if (!timeline.communityAvailable) '社区活动暂不可读取',
+              if (!timeline.readingAvailable) '阅读活动暂不可读取',
             ].join(' · '),
             style: t.typography.bodyMuted,
           ),
         if (timeline.events.isEmpty &&
             timeline.diaryAvailable &&
             timeline.communityAvailable &&
+            timeline.readingAvailable &&
             !timeline.diaryProtected)
           Text('这一天暂无活动', style: t.typography.bodyMuted),
       ],

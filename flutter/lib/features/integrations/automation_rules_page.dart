@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
 
 import 'workflow_policy_sheet.dart';
@@ -26,6 +28,20 @@ class AutomationRulesPage extends StatelessWidget {
   final void Function(OxChatTaskRef)? openChat;
   final OxWorkflowRuntime runtime;
   final ({String agentId, String id, bool isRun})? _focus;
+
+  static const _leisureReadingName = '闲暇阅读';
+  static const _leisureReadingPrompt =
+      '用 agent_reading 列出自己的阅读清单，从可读条目中选一项，优先续读。'
+      '逐页阅读工具返回的正文。读到末页后，结合实际内容写下感想并通过工具完成该项。'
+      '未读完时保留可续读的进度。最后只留简短回执，说明材料、实际进度或遇到的问题。';
+
+  static Future<void> showLeisureReadingPreset(
+    BuildContext context, {
+    required OxWorkflowRuntime runtime,
+    String? agentId,
+  }) =>
+      AutomationRulesPage(runtime: runtime)
+          ._edit(context, leisureReading: true, readingAgentId: agentId);
 
   static Future<void> showRunDetails(
     BuildContext context, {
@@ -85,21 +101,104 @@ class AutomationRulesPage extends StatelessWidget {
     }
   }
 
-  Future<void> _edit(BuildContext context, [OxWorkflowRule? original]) async {
+  Future<void> _createRule(BuildContext context) async {
+    final leisureReading = await OxSheet.show<bool>(
+      context,
+      title: '新建自动化规则',
+      child: Builder(
+        builder: (sheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OxListTile(
+              title: '自定义规则',
+              leading: const Icon(Icons.tune_rounded),
+              onTap: () => Navigator.pop(sheet, false),
+            ),
+            OxListTile(
+              title: _leisureReadingName,
+              leading: const Icon(Icons.auto_stories_outlined),
+              showDivider: false,
+              onTap: () => Navigator.pop(sheet, true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted || leisureReading == null) return;
+    if (leisureReading) {
+      await showLeisureReadingPreset(context, runtime: runtime);
+    } else {
+      await _edit(context);
+    }
+  }
+
+  bool _canScheduleReading(OxChatSessionMeta session, String? agentId) {
+    final providers = runtime.chat.appProviders;
+    final agent = providers?.activeAgentById(session.agentId);
+    if (providers == null ||
+        agent == null ||
+        (agentId != null && agentId != session.agentId) ||
+        session.usesDesktopSettings ||
+        providers.agentUsesHarness(agent) ||
+        !agent.allowsAppToolCalls) {
+      return false;
+    }
+    final provider = providers.resolveProviderForAgent(agent);
+    final model = providers.resolveEffectiveModel(
+      agentId: agent.id,
+      modelOverride: session.modelOverride,
+    );
+    return provider != null &&
+        provider.isConfigured &&
+        model.isNotEmpty &&
+        provider.toolChoice.trim().toLowerCase() != 'none' &&
+        provider.capabilitiesForModel(model).supportsTools &&
+        providers
+            .toolsForAgent(agent)
+            .any(
+              (tool) =>
+                  tool.name == OxAgentReadingTool.name &&
+                  tool.availableToWorkflow,
+            );
+  }
+
+  Future<void> _edit(
+    BuildContext context, {
+    OxWorkflowRule? original,
+    bool leisureReading = false,
+    String? readingAgentId,
+  }) async {
     final chat = runtime.chat;
-    final choices = chat.sessions
-        .where(
-          (s) =>
-              chat.appProviders?.activeAgentById(s.agentId) != null &&
-              (original == null ||
-                  original.agent.isEmpty ||
-                  original.agent == s.agentId),
-        )
-        .toList();
-    var session = original == null ? chat.activeSessionId : original.session;
-    if (!choices.any((s) => s.id == session)) session = null;
-    var trigger = original?.trigger ?? OxWorkflowTrigger.manual;
+    final title = leisureReading
+        ? '安排闲暇阅读'
+        : (original == null ? '新建自动化规则' : '编辑自动化规则');
+    final choices = {
+      for (final s in chat.sessions)
+        if (leisureReading
+            ? _canScheduleReading(s, readingAgentId)
+            : (chat.appProviders?.activeAgentById(s.agentId) != null &&
+                  (original == null ||
+                      original.agent.isEmpty ||
+                      original.agent == s.agentId)))
+          s.id: s.agentId,
+    };
+    if (leisureReading && choices.isEmpty) {
+      await OxSheet.show<void>(
+        context,
+        title: title,
+        child: const Text('请先为 Agent 配置支持工具调用的 API 会话，并启用阅读工具。'),
+      );
+      return;
+    }
+    var session = leisureReading
+        ? null
+        : (original == null ? chat.activeSessionId : original.session);
+    if (!choices.containsKey(session)) session = null;
+    var trigger =
+        original?.trigger ??
+        (leisureReading ? OxWorkflowTrigger.daily : OxWorkflowTrigger.manual);
     final initialMinutes = original?.minutes ?? 0;
+    final defaultClock = leisureReading ? '20:00' : '09:00';
     var enabled = original?.enabled ?? true;
     var publicationEnabled =
         trigger == OxWorkflowTrigger.artifactPublished && enabled;
@@ -109,15 +208,22 @@ class AutomationRulesPage extends StatelessWidget {
     String? error;
     await OxSheet.show<void>(
       context,
-      title: original == null ? '新建自动化规则' : '编辑自动化规则',
+      title: title,
       child: OxModalControllers(
         create: () => [
-          TextEditingController(text: original?.name),
-          TextEditingController(text: original?.prompt),
           TextEditingController(
-            text: trigger == OxWorkflowTrigger.daily
+            text:
+                original?.name ?? (leisureReading ? _leisureReadingName : null),
+          ),
+          TextEditingController(
+            text:
+                original?.prompt ??
+                (leisureReading ? _leisureReadingPrompt : null),
+          ),
+          TextEditingController(
+            text: original?.trigger == OxWorkflowTrigger.daily
                 ? '${(initialMinutes ~/ 60).toString().padLeft(2, '0')}:${(initialMinutes % 60).toString().padLeft(2, '0')}'
-                : '09:00',
+                : defaultClock,
           ),
           TextEditingController(
             text: trigger == OxWorkflowTrigger.interval
@@ -131,6 +237,15 @@ class AutomationRulesPage extends StatelessWidget {
             final isReminder = trigger == OxWorkflowTrigger.once;
             final day = reminderDay;
             final time = reminderTime;
+            String? scheduleIssue;
+            if (leisureReading &&
+                enabled &&
+                trigger == OxWorkflowTrigger.daily) {
+              final policy = runtime.automation.policy;
+              scheduleIssue = policy.enabled && policy.allowChat
+                  ? runtime.automation.scheduleError
+                  : '请开启自动运行并允许自动写入会话。';
+            }
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -150,16 +265,19 @@ class AutomationRulesPage extends StatelessWidget {
                   value: session,
                   hint: const Text('选择所属会话'),
                   items: [
-                    for (final s in choices)
+                    for (final choice in choices.entries)
                       DropdownMenuItem(
-                        value: s.id,
+                        value: choice.key,
                         child: Text(
-                          _owner(s.agentId, s.id),
+                          _owner(choice.value, choice.key),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
                   ],
-                  onChanged: (v) => update(() => session = v),
+                  onChanged: (v) => update(() {
+                    session = v;
+                    error = null;
+                  }),
                 ),
                 SizedBox(height: sp.md),
                 Text('触发时机', style: OxThemeScope.of(ctx).typography.label),
@@ -171,27 +289,30 @@ class AutomationRulesPage extends StatelessWidget {
                       value: OxWorkflowTrigger.manual,
                       label: '手动',
                     ),
-                    const OxSegmentItem(
-                      value: OxWorkflowTrigger.startup,
-                      label: '启动时',
-                    ),
+                    if (!leisureReading)
+                      const OxSegmentItem(
+                        value: OxWorkflowTrigger.startup,
+                        label: '启动时',
+                      ),
                     const OxSegmentItem(
                       value: OxWorkflowTrigger.daily,
                       label: '每天',
                     ),
-                    const OxSegmentItem(
-                      value: OxWorkflowTrigger.interval,
-                      label: '间隔',
-                    ),
-                    if (original == null)
+                    if (!leisureReading) ...[
                       const OxSegmentItem(
-                        value: OxWorkflowTrigger.once,
-                        label: '一次性提醒',
+                        value: OxWorkflowTrigger.interval,
+                        label: '间隔',
                       ),
-                    const OxSegmentItem(
-                      value: OxWorkflowTrigger.artifactPublished,
-                      label: '作品发布',
-                    ),
+                      if (original == null)
+                        const OxSegmentItem(
+                          value: OxWorkflowTrigger.once,
+                          label: '一次性提醒',
+                        ),
+                      const OxSegmentItem(
+                        value: OxWorkflowTrigger.artifactPublished,
+                        label: '作品发布',
+                      ),
+                    ],
                   ],
                   selectedValue: trigger,
                   onChanged: (value) => update(() {
@@ -282,7 +403,7 @@ class AutomationRulesPage extends StatelessWidget {
                   if (trigger == OxWorkflowTrigger.daily)
                     OxTextField(
                       label: '本地时间',
-                      hint: '09:00',
+                      hint: defaultClock,
                       key: const ValueKey('daily-time'),
                       controller: ctrls[2],
                       keyboardType: TextInputType.datetime,
@@ -313,6 +434,17 @@ class AutomationRulesPage extends StatelessWidget {
                       }),
                     ),
                   ),
+                if (scheduleIssue != null)
+                  OxListTile(
+                    title: '自动运行设置',
+                    subtitle: scheduleIssue,
+                    showDivider: false,
+                    showChevron: true,
+                    onTap: () async {
+                      await showWorkflowPolicy(ctx, runtime);
+                      if (ctx.mounted) update(() {});
+                    },
+                  ),
                 SizedBox(height: sp.md),
                 OxTextField(
                   label: isReminder ? '提醒内容' : '执行指令',
@@ -333,15 +465,26 @@ class AutomationRulesPage extends StatelessWidget {
                   expanded: true,
                   onPressed: () {
                     if (isReminder && reminderSaved) return;
-                    final selected = choices
-                        .where((s) => s.id == session)
-                        .firstOrNull;
-                    if (selected == null || ctrls[1].text.trim().isEmpty) {
+                    final selected = session;
+                    final agentId = choices[selected];
+                    if (selected == null ||
+                        agentId == null ||
+                        ctrls[1].text.trim().isEmpty) {
                       update(
                         () => error = isReminder
                             ? '请选择提醒会话并填写提醒内容。'
                             : '请选择执行会话并填写指令。',
                       );
+                      return;
+                    }
+                    if (leisureReading &&
+                        !chat.sessions.any(
+                          (s) =>
+                              s.id == selected &&
+                              s.agentId == agentId &&
+                              _canScheduleReading(s, readingAgentId),
+                        )) {
+                      update(() => error = '会话配置已变化，请检查 API 模型和阅读工具权限。');
                       return;
                     }
                     try {
@@ -369,8 +512,8 @@ class AutomationRulesPage extends StatelessWidget {
                         }
                         runtime.scheduleOnce(
                           name: ctrls[0].text,
-                          agent: selected.agentId,
-                          session: selected.id,
+                          agent: agentId,
+                          session: selected,
                           prompt: ctrls[1].text,
                           at: at,
                         );
@@ -400,8 +543,8 @@ class AutomationRulesPage extends StatelessWidget {
                       runtime.save(
                         original: original,
                         name: ctrls[0].text,
-                        agent: selected.agentId,
-                        session: selected.id,
+                        agent: agentId,
+                        session: selected,
                         prompt: ctrls[1].text,
                         trigger: trigger,
                         minutes: minutes,
@@ -570,7 +713,7 @@ class AutomationRulesPage extends StatelessWidget {
     );
     if (!context.mounted || action == null) return;
     if (action == 'edit') {
-      await _edit(context, rule);
+      await _edit(context, original: rule);
       return;
     }
     await _confirmRemoval(context, rule);
@@ -745,7 +888,7 @@ class AutomationRulesPage extends StatelessWidget {
                   tone: OxButtonTone.secondary,
                   onPressed: canBind
                       ? () => rule.session == null
-                            ? _edit(context, rule)
+                            ? _edit(context, original: rule)
                             : _action(context, () => runtime.start(rule.id))
                       : null,
                 ),
@@ -834,7 +977,7 @@ class AutomationRulesPage extends StatelessWidget {
           icon: Icons.add_rounded,
           tone: OxButtonTone.ghost,
           size: OxButtonSize.compact,
-          onPressed: () => _edit(ctx),
+          onPressed: () => _createRule(ctx),
         ),
         children: [
           if (runtime.storageError case final String error) Text(error),

@@ -70,6 +70,8 @@ import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
+import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
+import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
@@ -1009,6 +1011,7 @@ class OxAppProviders extends ChangeNotifier {
   late final OxAgentDiaryStore agentDiaryStore = OxAgentDiaryStore(
     persistence?.filePath,
   );
+  late final agentReading = OxAgentReadingStore(persistence?.filePath, workspaceStore);
   final OxAgentAccountsService? _providedAgentAccounts;
   late final OxAgentAccountsService agentAccounts = _providedAgentAccounts ??
       OxAgentAccountsService(
@@ -1516,6 +1519,7 @@ class OxAppProviders extends ChangeNotifier {
                     arguments,
                     agentId: owner.agentId,
                     checkCurrent: checkCurrent,
+                    reading: agentReading,
                   )
                 : jsonEncode(OxAgentActivityTool.share(
                     workspaceStore,
@@ -1533,6 +1537,32 @@ class OxAppProviders extends ChangeNotifier {
         },
       );
     }
+    toolExecutor.registerCancellableLocalHandler(
+      OxAgentReadingTool.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        final record = invocation?.onReadingPage;
+        if (owner == null || record == null) {
+          throw const OxToolExecutionError('请在所属 Agent 的会话中使用阅读清单。');
+        }
+        try {
+          final result = await OxAgentReadingTool.execute(
+            agentReading,
+            workspaceStore,
+            arguments,
+            agentId: owner.agentId,
+            checkCurrent: checkCurrent,
+          );
+          if (result.page case final page?) record(page);
+          return (text: result.output, memorySources: null, image: null);
+        } on OxAgentReadingException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on StateError catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
+    );
     toolExecutor.registerCancellableLocalHandler(
       OxWorkspacePublish.name,
       (arguments, owner, _, checkCurrent, invocation) async {
@@ -5084,6 +5114,7 @@ class OxAppProviders extends ChangeNotifier {
     themeController.dispose();
     memoryStore.dispose();
     agentDiaryStore.dispose();
+    agentReading.dispose();
     agentAccounts.dispose();
     deviceUsage.close();
     workspaceStore.dispose();

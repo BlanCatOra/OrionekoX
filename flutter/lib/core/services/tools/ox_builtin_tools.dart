@@ -14,6 +14,7 @@ import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_device_usage_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
@@ -35,6 +36,7 @@ abstract final class OxBuiltinTools {
     OxAgentActivityTool.shareSpec,
     OxAgentDiaryTool.spec,
     OxAgentDiaryTool.readSpec,
+    OxAgentReadingTool.spec,
     OxAgentAccountsTool.spec,
     OxDeviceUsageTool.spec,
     OxScheduleReminderTool.spec,
