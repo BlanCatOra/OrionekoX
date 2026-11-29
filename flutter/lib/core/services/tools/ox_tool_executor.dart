@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
+import 'ox_ask_user_question.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
@@ -30,6 +31,23 @@ typedef OxCancellableLocalToolHandler = Future<OxLocalToolOutput> Function(
   void Function() checkCurrent,
   OxChatToolInvocation? invocation,
 );
+
+typedef OxInteractiveLocalToolHandler = Future<String> Function(
+  Map<String, dynamic> arguments,
+  OxToolContext context,
+  OxRequestUserAnswers requestUserAnswers,
+  void Function() checkCurrent,
+);
+
+enum OxUserQuestionOutcome {
+  answered,
+  cancelled,
+  cancelledAfterAnswer;
+
+  bool get hasAnswer => this != cancelled;
+  bool get wasCancelled => this != answered;
+  String get label => wasCancelled ? '提问已取消' : '已提交答复';
+}
 
 class OxToolCancellation {
   bool _cancelled = false;
@@ -81,6 +99,7 @@ class OxToolExecutionResult {
     this.error = '',
     this.deniedReason = '',
     this.needsConfirmation = false,
+    this.userQuestionOutcome,
   });
 
   /// 后端给出的稳定调用标识，用于把调用与结果配对。
@@ -107,6 +126,8 @@ class OxToolExecutionResult {
 
   /// 是否需要用户确认后才能执行。
   final bool needsConfirmation;
+
+  final OxUserQuestionOutcome? userQuestionOutcome;
 
   bool get denied => deniedReason.isNotEmpty;
 
@@ -149,6 +170,19 @@ class OxToolExecutor {
 
   /// 内置工具处理器：工具名 → 执行函数。
   final _handlers = <String, OxCancellableLocalToolHandler>{};
+  final _interactiveHandlers = <String, OxInteractiveLocalToolHandler>{};
+
+  bool requiresUserAnswers(OxToolSpec spec) =>
+      spec.source == OxToolSource.builtin && _interactiveHandlers.containsKey(spec.name);
+
+  /// 交互式工具由发起调用的聊天轮次提供答题入口。
+  void registerInteractiveLocalHandler(
+    String toolName,
+    OxInteractiveLocalToolHandler handler,
+  ) {
+    _handlers.remove(toolName);
+    _interactiveHandlers[toolName] = handler;
+  }
 
   /// 登记一个内置工具处理器。
   void registerHandler(
@@ -170,13 +204,14 @@ class OxToolExecutor {
     String toolName,
     Future<OxLocalToolOutput> Function(Map<String, dynamic>, OxToolContext?) handler,
   ) {
-    _handlers[toolName] = (args, context, _, _, _) => handler(args, context);
+    registerCancellableLocalHandler(toolName, (args, context, _, _, _) => handler(args, context));
   }
 
   void registerCancellableLocalHandler(
     String toolName,
     OxCancellableLocalToolHandler handler,
   ) {
+    _interactiveHandlers.remove(toolName);
     _handlers[toolName] = handler;
   }
 
@@ -205,6 +240,10 @@ class OxToolExecutor {
     bool Function()? ownsCall,
     OxToolCancellation? cancellation,
     OxOperitToolInvocation? lifecycle,
+    Future<OxUserQuestionnaireResponse> Function(
+      OxUserQuestionnaire questions,
+      void Function() checkCurrent,
+    )? requestUserAnswers,
   }) async {
     OxToolExecutionResult denied(String reason, {bool checked = true}) {
       if (checked) lifecycle?.permission(false, reason: reason);
@@ -254,6 +293,10 @@ class OxToolExecutor {
       return denied(reason);
     }
 
+    final interactive = spec.source == OxToolSource.builtin ? _interactiveHandlers[toolName] : null;
+    if (interactive != null && (context == null || requestUserAnswers == null)) {
+      return denied('当前入口无法接收结构化答复。');
+    }
     if ((spec.source == OxToolSource.mcp || _registry.needsConfirmation(toolName)) && !confirmed) {
       return OxToolExecutionResult(
         callId: callId,
@@ -296,17 +339,29 @@ class OxToolExecutor {
             image: null,
           )
         : _handlers[toolName];
-    if (handler != null && spec.source != OxToolSource.mcp) {
+    if ((handler != null || interactive != null) && spec.source != OxToolSource.mcp) {
       lifecycle?.started();
       try {
-        final out = await handler(
-          arguments,
-          context,
-          cancellation,
-          checkCurrent,
-          chatInvocation,
-        );
-        if (cancellation != null) checkCurrent();
+        OxUserQuestionOutcome? userQuestionOutcome;
+        Future<OxUserQuestionnaireResponse> ask(OxUserQuestionnaire questions) async {
+          checkCurrent();
+          final response = await requestUserAnswers!(questions, checkCurrent);
+          checkCurrent();
+          userQuestionOutcome = response.answers != null
+              ? OxUserQuestionOutcome.answered
+              : (userQuestionOutcome?.hasAnswer == true
+                    ? OxUserQuestionOutcome.cancelledAfterAnswer
+                    : OxUserQuestionOutcome.cancelled);
+          return response;
+        }
+        final out = interactive == null
+            ? await handler!(arguments, context, cancellation, checkCurrent, chatInvocation)
+            : (
+                text: await interactive(arguments, context!, ask, checkCurrent),
+                memorySources: null,
+                image: null,
+              );
+        if (cancellation != null || interactive != null) checkCurrent();
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
@@ -314,7 +369,8 @@ class OxToolExecutor {
           output: out.text,
           memorySources: spec.source == OxToolSource.builtin ? out.memorySources : null,
           image: spec.source == OxToolSource.builtin ? out.image : null,
-          traceOutput: out.image?.traceSummary ??
+          userQuestionOutcome: userQuestionOutcome,
+          traceOutput: userQuestionOutcome?.label ?? out.image?.traceSummary ??
               (linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null),
         );
       } on _ToolAuthorizationChanged catch (e) {

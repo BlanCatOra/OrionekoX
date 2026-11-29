@@ -397,12 +397,12 @@ void main() {
         '块 persona 目录员',
         '块 world 目录员',
         '获准的常驻偏好。',
-        'atlas 馆藏目录。',
         '块 tools 目录员',
         '块 examples 目录员',
         '块 style 目录员',
         '块 guard 目录员',
         '块 post_world 目录员',
+        'atlas 馆藏目录。',
       ];
       var pos = -1;
       for (final t in tokens) {
@@ -419,6 +419,10 @@ void main() {
         expect(first, isNot(contains(s)));
       }
       expect(frames.last, (role: 'user', text: 'atlas'));
+      expect(
+        frames.where((frame) => frame.role == 'system').map((frame) => frame.text).join(),
+        isNot(contains('atlas 馆藏目录。')),
+      );
       expect('获准的常驻偏好。'.allMatches(first), hasLength(1));
       if (summary != null) {
         expect(first, contains('atlas 保管清单在蓝色夹册。'));

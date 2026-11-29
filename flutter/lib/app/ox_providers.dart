@@ -29,6 +29,8 @@ import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
+import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
@@ -978,6 +980,9 @@ class OxAppProviders extends ChangeNotifier {
   late final OxThemeSkinService themeSkinService =
       OxThemeSkinService.fromStatePath(persistence?.filePath ?? '');
   final OxPersistenceService? persistence;
+  late final OxAssessmentStore assessmentStore = OxAssessmentStore(
+    persistence?.filePath,
+  );
   late final OxGuiHandoffDrafts guiHandoffDrafts = OxGuiHandoffDrafts(
     persistence?.filePath,
   );
@@ -1298,6 +1303,12 @@ class OxAppProviders extends ChangeNotifier {
         if (!_disposed) notifyListeners();
       },
       onMemoryMutated: notifyMemoryChanged,
+      askAssessment: (arguments, _, ask, checkCurrent) =>
+          OxAssessmentChat.ask(assessmentStore, arguments, ask, checkCurrent),
+    );
+    toolExecutor.registerHandler(
+      OxAssessmentChat.catalogTool.name,
+      (arguments) => OxAssessmentChat.read(assessmentStore, arguments),
     );
     if (OxPhoneDisplayTools.isAndroid) {
       const spec = OxPhoneDisplayTools.spec;
@@ -1472,7 +1483,15 @@ class OxAppProviders extends ChangeNotifier {
     OxWorkspaceFile file, {
     OxWorkspaceFile? expected,
     bool newCopy = false,
+    bool reuseArtifactSource = false,
   }) => _enqueueConfirmedMutation(() async {
+    if (reuseArtifactSource && file.artifactSource != null) {
+      final existing = workspaceStore.files.where(
+        (candidate) => candidate.status.usable &&
+            candidate.artifactSource == file.artifactSource,
+      ).firstOrNull;
+      if (existing != null) return existing;
+    }
     late OxWorkspaceFile next;
     Map<String, dynamic> stage() {
       if (_disposed) throw StateError('工作区已关闭');
@@ -1881,6 +1900,7 @@ class OxAppProviders extends ChangeNotifier {
     bool desktopPet = false,
     List<String>? characterBookConversation,
   }) {
+    final usesLocalTools = !agentUsesHarness(agent);
     final book = agent.activeBookEnabled && !desktopPet && !workflowTools
         ? agent.characterBook
         : null;
@@ -1897,6 +1917,7 @@ class OxAppProviders extends ChangeNotifier {
             characterBookConversation,
             variables,
             pausedEntries: agent.pausedBookEntries,
+            reserveConstantBudget: usesLocalTools,
           )
         : null;
     final modules = <({String text, List<String> notes, bool desktop})>[];
@@ -1935,7 +1956,6 @@ class OxAppProviders extends ChangeNotifier {
           ? OxPromptSyntax.roleCard
           : OxPromptSyntax.persona,
     );
-    final usesLocalTools = !agentUsesHarness(agent);
     final initialProvider = resolveProviderForAgent(agent);
     final includeCore = !desktopPet && canReadCoreMemory(agent);
 
@@ -1945,13 +1965,22 @@ class OxAppProviders extends ChangeNotifier {
           destination == null;
     }
 
+    OxProfileMatch? startingMatch;
+    var started = false;
     return (current, source, history, {excludedTools}) {
-      final match = activeProfiles.select((
+      final selected = activeProfiles.selectRule((
         provider: startContext.provider,
         model: startContext.model,
         reasoning: startContext.reasoning,
         source: source,
       ));
+      final match = source == 'tool' && started && selected?.rule.source != 'tool'
+          ? startingMatch
+          : selected?.match;
+      if (source != 'tool') {
+        startingMatch = match;
+        started = true;
+      }
 
       if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
       late final memoryRecords = memoryStore.readCurrentRecords(current.id);
@@ -2015,16 +2044,32 @@ class OxAppProviders extends ChangeNotifier {
               pausedEntries: sameSelection
                   ? paused
                   : {...agent.pausedBookEntries, ...paused},
+              reserveConstantBudget: usesLocalTools,
             );
       }
       final bookSources = lore.sources;
+      final pinned = usesLocalTools
+          ? lore.hits.where((hit) => hit.entry.constant)
+          : lore.hits;
+      final turnSections = <String>[];
+      if (usesLocalTools) {
+        for (final after in [false, true]) {
+          final text = lore.hits.where((hit) =>
+              !hit.entry.constant && hit.entry.afterCharacter == after)
+              .map((hit) => hit.text).join('\n\n');
+          if (text.isNotEmpty) {
+            turnSections.add('## 本轮角色书 · ${after ? '人设后' : '人设前'}\n$text');
+          }
+        }
+      }
+      final turnLore = turnSections.join('\n\n');
       final base = [
         for (final module in visible)
           if (module.text.isNotEmpty) module.text,
-        for (final hit in lore.hits)
+        for (final hit in pinned)
           if (!hit.entry.afterCharacter) hit.text,
         if (agentPrompt.text.isNotEmpty) agentPrompt.text,
-        for (final hit in lore.hits)
+        for (final hit in pinned)
           if (hit.entry.afterCharacter) hit.text,
         if (writing.text.isNotEmpty) writing.text,
       ].join('\n\n');
@@ -2100,6 +2145,7 @@ class OxAppProviders extends ChangeNotifier {
         endpointSupportsTools: supportsTools,
         recallRecords: recall,
         characterBookSources: bookSources,
+        turnLore: turnLore,
         values: variables,
         keepDate: keepDateVariable,
         history: history,
@@ -2107,6 +2153,7 @@ class OxAppProviders extends ChangeNotifier {
           for (final module in visible) ...module.notes,
           ...agentPrompt.notes,
           ...bookSources,
+          if (turnLore.isNotEmpty) '关键词命中的角色书随本轮输入前发送。',
           if (lore.omitted > 0) '角色书预算略去了 ${lore.omitted} 个条目。',
           ...writing.notes,
           if (activeProfiles.enabled &&

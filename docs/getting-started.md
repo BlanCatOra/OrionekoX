@@ -38,8 +38,10 @@ Android 的 Ox Linux 入口提供「现在安装」和「稍后到设置安装�
 ## 4. 人物资料与工作区
 
 - 在「个人资料」保存自己的昵称和头像。
+- 在「个人资料 → 心理测评」开始大五人格自测、续答或修改已保存的答案。 [心理测评](assessments.md)
 - 在「Agent」选择或新建角色，然后修改名称、人设和模型。 [提示词配置](prompt-profiles.md) · [角色卡](character-cards.md)
 - API Agent 可在应用工作区新建或导入资料。CLI Agent 在 Harness 连接中选择它执行命令的工作目录。
+- 对话完成后，在回复的「更多 → Markdown 预览」中点「保存为作品」。之后从「文件工作区 → 作品」打开排版、编辑版本或保存到文件。
 - 在「默认权限等级」确认工具访问范围。后续可从「权限与系统通道」调整。
 
 <img src="../flutter/assets/tutorial/android-profile-workspace.png" width="280" alt="首次配置中的人物资料、Agent、工作区和默认权限">

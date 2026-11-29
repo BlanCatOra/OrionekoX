@@ -1,13 +1,17 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 const _pane = ValueKey('chat-pane');
@@ -219,6 +223,108 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('消息操作'), findsOneWidget);
     expect(find.text('引用回复'), findsOneWidget);
+  });
+
+  testWidgets('长按回答只引用选中的单词，表情贴到原回复', (tester) async {
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    final chat = _session(providers);
+    final reply = _assistant('source', 'Alpha **Bravo** Charlie');
+    chat.messages.add(reply);
+    await _openChat(tester, chat, providers, size: const Size(390, 844));
+
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: _reply('Alpha'),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is RichText &&
+              widget.text.toPlainText() == 'Alpha Bravo Charlie',
+        ),
+      ),
+    );
+    final word = paragraph
+        .getBoxesForSelection(
+          const TextSelection(baseOffset: 6, extentOffset: 11),
+        )
+        .first
+        .toRect()
+        .center;
+    await tester.longPressAt(paragraph.localToGlobal(word));
+    await tester.pumpAndSettle();
+    expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+    await tester.tap(find.text('引用回复'));
+    await tester.pumpAndSettle();
+    expect(chat.currentQuote?.excerpt, 'Bravo');
+
+    final reaction = find.text('表情');
+    await tester.ensureVisible(reaction);
+    await tester.tap(reaction);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('❤️'));
+    await tester.pumpAndSettle();
+    expect(reply.reaction, '❤️');
+    expect(find.text('❤️'), findsOneWidget);
+  });
+
+  testWidgets('回复预览可保存为独立作品并从工作区重开', (tester) async {
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    providers.workspaceStore.upsert(
+      const OxWorkspaceFile(path: '阅读样本.md', content: '已有正文'),
+    );
+    final chat = _session(providers);
+    const markdown = '# 观察简报\n\n这里是存档正文。';
+    final reply = _assistant('report', markdown);
+    chat.messages.add(reply);
+    await _openChat(tester, chat, providers, size: const Size(390, 844));
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await tester.tap(find.text('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Markdown 预览'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('保存为作品'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('作品已保存'), findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pumpAndSettle();
+    }
+
+    final local = providers.workspaceStore.toJson();
+    final artifacts = providers.workspaceStore.files.where((f) => f.isArtifact);
+    final saved = artifacts.single;
+    expect(saved.path, '阅读样本 (2).md');
+    expect(saved.artifactSource?.sessionId, chat.activeSessionId);
+    expect(saved.artifactSource?.messageId, reply.id);
+    expect(saved.content, markdown);
+    expect(providers.workspaceStore.byPath('阅读样本.md')?.content, '已有正文');
+    final reloaded = OxWorkspaceStore()..restore(local);
+    addTearDown(reloaded.dispose);
+    expect(reloaded.byPath(saved.path)?.artifactSource, saved.artifactSource);
+
+    final backup = OxBackupWorkspace.exportSelected(local, [saved]);
+    final restored = OxBackupWorkspace.inspect(
+      {'scope': 'all'},
+      {OxBackupWorkspace.key: backup},
+    )!.files.single;
+    expect(restored.isArtifact, isTrue);
+    expect(restored.content, markdown);
+    expect(restored.artifactSource, isNull);
+
+    reply.text = '这条消息后来被修订。';
+    await tester.pumpWidget(
+      MaterialApp(home: WorkspacePage(providers: providers)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('作品'));
+    await tester.pumpAndSettle();
+    expect(find.text('阅读样本.md'), findsNothing);
+    final read = find.text('阅读作品');
+    await tester.ensureVisible(read);
+    await tester.tap(read);
+    await tester.pumpAndSettle();
+    expect(_reply('# 观察简报'), findsOneWidget);
   });
 
   testWidgets('宽窗大字号下短回复和短草稿保持居中输入轴', (tester) async {

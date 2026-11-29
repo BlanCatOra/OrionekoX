@@ -2575,7 +2575,9 @@ exports.registerToolPkg = () => {
       final proceed = Completer<void>();
       f.onHook = (event) async {
         if (event['event'] == _first) {
-          started.complete((event['eventPayload'] as _Json)['systemPrompt'] as String);
+          final payload = event['eventPayload'] as _Json;
+          started.complete(_rows(payload, 'preparedHistory')
+              .map((row) => row['content']).join('\n'));
           await proceed.future;
         }
         return null;

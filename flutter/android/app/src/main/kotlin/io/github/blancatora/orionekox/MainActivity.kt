@@ -157,6 +157,9 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getFilesDir" -> result.success(applicationContext.filesDir.absolutePath)
+                    "getAssessmentDirectory" -> result.success(
+                        applicationContext.noBackupFilesDir.resolve("assessments").absolutePath
+                    )
                     "getLegacyWorkflows" -> result.success(
                         getSharedPreferences("ox_workflows", Context.MODE_PRIVATE).all["items"] as? String
                     )

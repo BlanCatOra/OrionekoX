@@ -6,7 +6,7 @@ typedef OxChatQuotePreview = ({
   String timestamp,
 });
 
-/// 引用草稿只保存消息定位与所选片段的校验信息，正文仍由原消息提供。
+/// 引用绑定原消息。划选引用保留屏幕上选中的排版文字和原文校验值。
 class _QuoteDraft {
   const _QuoteDraft(
     this.agent,
@@ -15,9 +15,12 @@ class _QuoteDraft {
     this.selection,
     this.length,
     this.digest,
-    this.ellipsis,
-  );
+    this.ellipsis, {
+    this.excerpt,
+    this.sourceDigest,
+  });
   final String agent, session, message, selection, digest;
+  final String? excerpt, sourceDigest;
   final int length;
   final bool ellipsis;
 
@@ -29,6 +32,8 @@ class _QuoteDraft {
     'length': length,
     'digest': digest,
     'ellipsis': ellipsis,
+    if (excerpt != null) 'excerpt': excerpt,
+    if (sourceDigest != null) 'sourceDigest': sourceDigest,
   };
 
   static _QuoteDraft? read(Object? raw) {
@@ -47,8 +52,20 @@ class _QuoteDraft {
             message.isNotEmpty &&
             selection.isNotEmpty &&
             length >= 1 &&
-            length <= 140 &&
             RegExp(r'^[0-9a-f]{64}$').hasMatch(digest)) {
+      final excerpt = raw['excerpt'];
+      final sourceDigest = raw['sourceDigest'];
+      if (excerpt == null && sourceDigest == null) {
+        if (length > 140) return null;
+      } else if (excerpt is! String ||
+          excerpt.trim().isEmpty ||
+          excerpt.characters.length != length ||
+          OxHarnessDigest.sha256Hex(excerpt) != digest ||
+          sourceDigest is! String ||
+          !RegExp(r'^[0-9a-f]{64}$').hasMatch(sourceDigest) ||
+          ellipsis) {
+        return null;
+      }
       return _QuoteDraft(
         agent,
         session,
@@ -57,6 +74,8 @@ class _QuoteDraft {
         length,
         digest,
         ellipsis,
+        excerpt: excerpt as String?,
+        sourceDigest: sourceDigest as String?,
       );
     }
     return null;
@@ -85,10 +104,18 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
         .where((m) => m.id == draft.message)
         .singleOrNull;
     if (message == null) return null;
-    final prefix = _visibleQuoteText(message).characters
-        .take(draft.length)
-        .join();
-    if (OxHarnessDigest.sha256Hex(prefix) != draft.digest) return null;
+    final String excerpt;
+    if (draft.excerpt case final selected?) {
+      if (OxHarnessDigest.sha256Hex(message.text) != draft.sourceDigest)
+        return null;
+      excerpt = selected;
+    } else {
+      final prefix = _visibleQuoteText(message).characters
+          .take(draft.length)
+          .join();
+      if (OxHarnessDigest.sha256Hex(prefix) != draft.digest) return null;
+      excerpt = draft.ellipsis ? '$prefix…' : prefix;
+    }
     final greeting = message.cardGreeting;
     final author =
         message.sourceAuthorLabel ??
@@ -102,7 +129,7 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
                   greeting.name);
     return (
       author: author,
-      excerpt: draft.ellipsis ? '$prefix…' : prefix,
+      excerpt: excerpt,
       timestamp: message.timestampLabel,
     );
   }
@@ -149,7 +176,7 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
     return null;
   }
 
-  String? selectQuote(OxChatMessage message) {
+  String? selectQuote(OxChatMessage message, {String? selectedText}) {
     final owner = activeSession;
     if (owner.agentId.isEmpty) return '请先为这个会话选择 Agent。';
     if (message.id.isEmpty ||
@@ -161,7 +188,9 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
     }
     final visible = _visibleQuoteText(message).characters;
     if (visible.isEmpty) return '当前还没有可引用的正文。';
-    final prefix = visible.take(140);
+    final selected = selectedText?.trim();
+    if (selected?.isEmpty == true) return '请选择要引用的文字。';
+    final excerpt = selected ?? visible.take(140).join();
     final selection =
         '${DateTime.now().microsecondsSinceEpoch}-${math.Random.secure().nextInt(1 << 32)}';
     return _setQuote(
@@ -171,9 +200,13 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
         owner.id,
         message.id,
         selection,
-        prefix.length,
-        OxHarnessDigest.sha256Hex(prefix.join()),
-        visible.skip(140).isNotEmpty,
+        excerpt.characters.length,
+        OxHarnessDigest.sha256Hex(excerpt),
+        selected == null && visible.skip(140).isNotEmpty,
+        excerpt: selected,
+        sourceDigest: selected == null
+            ? null
+            : OxHarnessDigest.sha256Hex(message.text),
       ),
     );
   }
@@ -223,17 +256,15 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
       return false;
     }
     var accepted = false;
+    final quoted = preview == null
+        ? ''
+        : '> ${preview.author}: ${preview.excerpt.replaceAll('\n', '\n> ')}\n\n';
     await _sendConfiguredMessage(
-      preview == null ? raw : '> ${preview.author}: ${preview.excerpt}\n\n$raw',
-      composer: OxChatComposerTurn._(
-        session.id,
-        session.agentId,
-        quote,
-        () {
-          accepted = true;
-          onAccepted();
-        },
-      ),
+      '$quoted$raw',
+      composer: OxChatComposerTurn._(session.id, session.agentId, quote, () {
+        accepted = true;
+        onAccepted();
+      }),
     );
     return accepted;
   }
@@ -274,5 +305,42 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
     } catch (_) {
       return false;
     }
+  }
+}
+
+const oxChatReactionChoices = {
+  '👍': '点赞',
+  '❤️': '喜欢',
+  '😂': '大笑',
+  '😮': '惊讶',
+  '🥹': '感动',
+  '🎉': '庆祝',
+};
+
+extension OxChatMessageReactions on OxChatRuntimeController {
+  String? toggleMessageReaction(OxChatMessage message, String emoji) {
+    if (!oxChatReactionChoices.containsKey(emoji) ||
+        message.isUser ||
+        message.deliveryState == 'streaming' ||
+        message
+            .visibleTextAt(DateTime.now().millisecondsSinceEpoch)
+            .trim()
+            .isEmpty ||
+        !identical(
+          messages.where((row) => row.id == message.id).singleOrNull,
+          message,
+        )) {
+      return '这条回复已变更，请重新打开。';
+    }
+    final previous = message._reaction;
+    message._reaction = message.reaction == emoji
+        ? null
+        : (emoji: emoji, digest: OxHarnessDigest.sha256Hex(message.text));
+    if (!_persistSafely()) {
+      message._reaction = previous;
+      return '表情未保存，请重试。';
+    }
+    _notifySafely();
+    return null;
   }
 }

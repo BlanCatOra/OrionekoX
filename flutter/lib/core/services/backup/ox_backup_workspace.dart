@@ -1,7 +1,7 @@
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 
-typedef _Versions = (String, bool, String?, bool);
+typedef _Versions = (String, bool, String?, bool, bool);
 
 class OxWorkspaceBackupChanged extends FormatException {
   const OxWorkspaceBackupChanged() : super('共享工作区已更改，请核对最新预检后再导入。');
@@ -54,6 +54,7 @@ class OxBackupWorkspace {
     f.utf8Bom,
     f.hasPreviousVersion ? f.previousVersion : null,
     f.hasPreviousVersion && f.previousUtf8Bom,
+    f.isArtifact,
   );
 
   static Map<String, dynamic> exportSelected(
@@ -87,6 +88,7 @@ class OxBackupWorkspace {
         'name': displayName(file),
         'content': file.content,
         'utf8Bom': file.utf8Bom,
+        if (file.isArtifact) 'artifact': true,
         if (file.hasPreviousVersion)
           'previous': {
             'content': file.previousVersion,
@@ -141,6 +143,7 @@ class OxBackupWorkspace {
               original.utf8Bom,
               original.hasPreviousVersion ? original.previousVersion : null,
               original.previousUtf8Bom,
+              original.isArtifact,
             ),
           );
         } on FormatException {
@@ -167,6 +170,7 @@ class OxBackupWorkspace {
             row['utf8Bom'] as bool,
             previous?['content'] as String?,
             previous?['utf8Bom'] as bool? ?? false,
+            row['artifact'] == true,
           ),
         );
       }
@@ -182,6 +186,7 @@ class OxBackupWorkspace {
     bool bom,
     String? previous,
     bool previousBom,
+    bool isArtifact,
   ) {
     OxWorkspaceDocuments.validateVersion(name, content, bom: bom);
     if (previous != null) {
@@ -197,6 +202,7 @@ class OxBackupWorkspace {
       previousUtf8Bom: previous != null && previousBom,
       hasSavedPrevious: previous != null,
       origin: OxWorkspaceOrigin.snapshotReadOnly,
+      isArtifact: isArtifact,
     );
   }
 

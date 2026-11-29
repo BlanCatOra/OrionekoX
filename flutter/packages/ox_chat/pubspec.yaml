@@ -12,11 +12,13 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
+  html: ^0.15.7
   material_ui: ^1.11.0
   ox_glass:
     path: ../ox_glass
   ox_motion:
     path: ../ox_motion
+  val_latex_flutter: ^0.1.4
   xml: ^7.0.1
 
 dev_dependencies:

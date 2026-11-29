@@ -223,9 +223,16 @@ void main() {
     chat.createSession('甲', agentId: a.sourceId);
     final session = chat.activeSessionId;
     await send('请看青汐桥');
+    String loreOf(Map<String, dynamic> body) => (body['messages'] as List)
+        .where((row) => row['role'] == 'user')
+        .map((row) => row['content'])
+        .whereType<String>()
+        .where((text) => text.startsWith('## 本轮角色书'))
+        .join('\n');
     final system = systemOf(requests.last);
-    expect(system, contains('桥铭：云起七十六。'));
-    expect(system.indexOf('桥铭：'), lessThan(system.indexOf('校史员 校对旧地图。')));
+    expect(system, isNot(contains('桥铭：')));
+    expect(loreOf(requests.last), contains('本轮角色书 · 人设前\n桥铭：云起七十六。'));
+    expect((requests.last['messages'] as List).last['content'], '请看青汐桥');
     expect(system.indexOf('常驻款：'), greaterThan(system.indexOf('校史员 校对旧地图。')));
     for (final hidden in [
       '目录手记',
@@ -237,7 +244,11 @@ void main() {
       '稀有扩展原文',
       '递归触发',
     ]) {
-      expect(system, isNot(contains(hidden)), reason: hidden);
+      expect(
+        '$system\n${loreOf(requests.last)}',
+        isNot(contains(hidden)),
+        reason: hidden,
+      );
     }
     expect(
       chat.messages.last.characterBookSources,
@@ -245,8 +256,9 @@ void main() {
     );
     final firstReply = chat.messages.last.id;
     await send('到了雨水时节');
-    expect(systemOf(requests.last), contains('南塘别称：绘云巷。'));
-    expect(systemOf(requests.last), isNot(contains('桥铭：')));
+    expect(systemOf(requests.last), system);
+    expect(loreOf(requests.last), contains('南塘别称：绘云巷。'));
+    expect(loreOf(requests.last), isNot(contains('桥铭：')));
     final original = app.activeAgentById(a.sourceId)!;
     final started = app.captureTurnPrompt(
       original,
@@ -289,7 +301,7 @@ void main() {
     expect(app.activeAgentById(a.sourceId)!.pausedCharacterBookEntries, {0, 2});
     await send('普通问题');
     expect(systemOf(requests.last), contains('常驻款：校史员。'));
-    expect(systemOf(requests.last), isNot(contains('南塘别称')));
+    expect(loreOf(requests.last), isEmpty);
     chat.createSession('甲的另一册', agentId: a.sourceId);
     final attachment = File('${root.path}/notes.txt')..writeAsStringSync('青汐桥');
     chat.addPendingAttachment(
@@ -306,7 +318,7 @@ void main() {
       (requests.last['messages'] as List).last['content'],
       contains('青汐桥'),
     );
-    expect(systemOf(requests.last), isNot(contains('桥铭：')));
+    expect(loreOf(requests.last), isEmpty);
     const query = '青汐桥到了雨水时节，再查南塘';
     final sampleHistory = [
       {'role': 'user', 'content': query},
@@ -366,7 +378,7 @@ void main() {
       app.activeAgentById(b.sourceId)!.pausedCharacterBookEntries,
       isEmpty,
     );
-    expect(systemOf(requests.last), contains('桥铭：云起七十六。'));
+    expect(loreOf(requests.last), contains('桥铭：云起七十六。'));
     expect(preview.notes, contains(contains('桥铭原件')));
     expect(preview.text, isNot(contains('桥铭原件')));
     expect(systemOf(requests.last), isNot(contains('常驻款：校史员。')));
@@ -384,7 +396,7 @@ void main() {
     );
     chat.switchSession(session);
     await send('青汐桥');
-    expect(systemOf(requests.last), isNot(contains('桥铭：')));
+    expect(loreOf(requests.last), isEmpty);
     final exported = jsonDecode(
       utf8.decode(OxCharacterCard.fromAgent(updated).jsonBytes()),
     );
@@ -416,7 +428,10 @@ void main() {
       history: sampleHistory,
     );
     await send(query);
-    expect(systemOf(requests.last), restoredPreview.text);
+    expect(
+      '${systemOf(requests.last)}\n\n${loreOf(requests.last)}',
+      restoredPreview.text,
+    );
     expect(restoredPreview.text, contains('桥铭：云起七十六。'));
     expect(restoredPreview.text, isNot(contains('南塘别称：')));
     expect(chat.messages.last.characterBookSources, hasLength(2));

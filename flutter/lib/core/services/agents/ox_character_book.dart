@@ -178,6 +178,7 @@ class OxCharacterBook {
     Iterable<String> recent,
     Map<String, String> variables, {
     Set<int> pausedEntries = const {},
+    bool reserveConstantBudget = false,
   }) {
     final texts = recent.take(scanDepth).toList();
     final folded = texts.map((value) => value.toLowerCase()).toList();
@@ -256,6 +257,9 @@ class OxCharacterBook {
     }
 
     hits.sort((a, b) {
+      if (reserveConstantBudget && a.entry.constant != b.entry.constant) {
+        return a.entry.constant ? -1 : 1;
+      }
       final priority = b.entry.priority.compareTo(a.entry.priority);
       return priority == 0 ? byOrder(a, b) : priority;
     });

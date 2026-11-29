@@ -152,6 +152,24 @@ void main() {
     expect(chat.messages.where((m) => m.isUser), isEmpty);
   });
 
+  test('划选引用和表情持久化到原回复版本', () {
+    final source = row('reply', '开头 **选择这里**\n下一行');
+    expect(chat.selectQuote(source, selectedText: '选择这里\n下一行'), isNull);
+    expect(chat.toggleMessageReaction(source, '👍'), isNull);
+    chat.dispose();
+    chat = open();
+
+    final saved = chat.messages.last;
+    expect(chat.currentQuote?.excerpt, '选择这里\n下一行');
+    expect(saved.reaction, '👍');
+    expect(chat.toggleMessageReaction(saved, '👍'), isNull);
+    expect(saved.reaction, isNull);
+    expect(chat.toggleMessageReaction(saved, '❤️'), isNull);
+    chat.editMessage('reply', '修订版本');
+    expect(chat.currentQuote, isNull);
+    expect(chat.messages.last.reaction, isNull);
+  });
+
   test('本机 HTTP 确认聊天引用入历史即消费，语音与工作流沿用原输入', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

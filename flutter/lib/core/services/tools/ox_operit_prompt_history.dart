@@ -8,6 +8,8 @@ typedef OxPromptTextReplacement = void Function(
 
 /// Operit 使用文本轮次。索引指向本次请求的原消息，使保留的附件、工具标识和签名块按原样发送。
 class OxOperitPromptHistory {
+  static const privateToolResultSummaryKey = '_private_tool_result_summary';
+
   OxOperitPromptHistory(
     List<Map<String, dynamic>> messages, {
     String? rawInput,
@@ -129,7 +131,7 @@ class OxOperitPromptHistory {
     for (final m in history)
       {
         'kind': _kind(m),
-        'content': textContent(m['content']),
+        'content': _hookText(m),
         if (m['name'] case final String name) 'toolName': name,
         'metadata': {
           'oxMessageIndex': _references.idFor(m),
@@ -138,6 +140,9 @@ class OxOperitPromptHistory {
         },
       },
   ];
+
+  static String _hookText(Map<String, dynamic> message) =>
+      (message[privateToolResultSummaryKey] as String?) ?? textContent(message['content']);
 
   Map<String, dynamic> event({
     required String stage,
@@ -285,11 +290,12 @@ class OxOperitPromptHistory {
     final index = metadata is Map ? metadata['oxMessageIndex'] : null;
     final origin = _references.get(index);
     if (origin != null && _kind(origin) == kind) {
+      if (origin.containsKey(privateToolResultSummaryKey)) return origin;
       return _withText(origin, content);
     }
     // 一些包返回重新构造的对象。有唯一对应项时也保留其附件和工具元数据。
     final matches = fallback.where(
-      (m) => _kind(m) == kind && textContent(m['content']) == content,
+      (m) => _kind(m) == kind && _hookText(m) == content,
     );
     if (matches.length == 1) return matches.first;
     final role = switch (kind) {

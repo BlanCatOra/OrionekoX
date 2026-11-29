@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_match_navigation.dart';
+import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 import 'phone_display_captures_sheet.dart';
@@ -30,7 +31,7 @@ class WorkspacePage extends StatefulWidget {
 class _WorkspacePageState extends State<WorkspacePage> {
   static const _previewLimit = 32768;
   static const _sharedHint =
-      '导入的 UTF-8 文本（最多 16 MiB）可由获准的 Agent 工具在共享工作区读写。发送附件请在聊天中选择。';
+      '获准的 Agent 工具可在共享工作区读写文件。导入 UTF-8 文本的上限为 16 MiB。';
   final _editor = TextEditingController();
   String? _selectedPath;
   OxWorkspaceSearchHit? _focus;
@@ -47,6 +48,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   String _editSource = '';
   bool _editBom = false;
   bool _busy = false;
+  bool _artifactsOnly = false;
   String? _error;
   String? _measuredText;
   int _measuredBytes = 0;
@@ -90,6 +92,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
       _focus = null;
       _editBase = null;
       _view = _VersionView.current;
+      _artifactsOnly = false;
       _error = null;
     }
     if (!identical(oldWidget.searchHit, widget.searchHit) ||
@@ -275,7 +278,11 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final t = OxThemeScope.of(context);
     final store = widget.providers?.workspaceStore;
     final captures = widget.providers?.phoneDisplayCaptures;
-    final files = store?.files ?? const <OxWorkspaceFile>[];
+    final allFiles = store?.files ?? const <OxWorkspaceFile>[];
+    final hasArtifacts = allFiles.any((file) => file.isArtifact);
+    final files = _artifactsOnly && hasArtifacts
+        ? allFiles.where((file) => file.isArtifact).toList(growable: false)
+        : allFiles;
     final file =
         _editBase ??
         store?.byPath(_selectedPath ?? '') ??
@@ -326,16 +333,38 @@ class _WorkspacePageState extends State<WorkspacePage> {
         else if (files.isNotEmpty) ...[
           Text(_sharedHint, style: t.typography.bodyMuted),
           SizedBox(height: t.spacing.sm),
+          if (hasArtifacts) ...[
+            OxSegmentedControl<bool>(
+              items: const [
+                OxSegmentItem(value: false, label: '全部文件'),
+                OxSegmentItem(value: true, label: '作品'),
+              ],
+              selectedValue: _artifactsOnly,
+              onChanged: (next) async {
+                if (next == _artifactsOnly || _busy || !await _discard()) return;
+                if (mounted) {
+                  setState(() {
+                    _artifactsOnly = next;
+                    _display(null);
+                  });
+                }
+              },
+            ),
+            SizedBox(height: t.spacing.sm),
+          ],
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
                 for (final item in files)
                   OxListTile(
-                    leading: Icon(_icon(item.displayKind), size: 19),
+                    leading: Icon(
+                      item.isArtifact ? Icons.article_outlined : _icon(item.displayKind),
+                      size: 19,
+                    ),
                     title: item.path,
                     subtitle: item.status.usable
-                        ? _origin(item)
+                        ? (item.isArtifact ? '对话作品' : _origin(item))
                         : item.status.label,
                     selected: file?.path == item.path,
                     showDivider: !identical(item, files.last),
@@ -528,6 +557,23 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 size: OxButtonSize.compact,
                 onPressed: _busy ? null : () => _edit(file),
               ),
+              if (!diff && file.isArtifact)
+                OxButton(
+                  label: '阅读作品',
+                  icon: Icons.auto_stories_outlined,
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: _busy ? null : () => showOxLiveMarkdown(
+                    context,
+                    title: file.name,
+                    listenable: widget.providers!.workspaceStore,
+                    readSnapshot: () => OxLiveMarkdownSnapshot(
+                      text: content,
+                      status: OxLiveMarkdownStatus.done,
+                      statusLabel: previous ? '上一版本' : '当前版本',
+                    ),
+                  ),
+                ),
               if (partial)
                 OxButton(
                   label: _fromBeginning ? '定位匹配处' : '从头查看',

@@ -67,9 +67,20 @@ class OxProfileDelivery {
     required List<Map<String, dynamic>> history,
     required List<String> notes,
     List<String> characterBookSources = const [],
+    String turnLore = '',
   }) {
     final coreText = coreSelection?.prompt ?? core;
     final hostContext = protocol == 'harness';
+    final lastUser = history.lastIndexWhere((m) => m['role'] == 'user');
+    final insertion = lastUser < 0 ? history.length : lastUser;
+    final loreFrame = turnLore.isEmpty
+        ? null
+        : (
+            key: 'character_book',
+            role: 'user',
+            position: 'before_user',
+            text: turnLore,
+          );
     OxCoreMemoryPlacement? placement(Map<String, dynamic>? message) {
       if (message == null ||
           coreSelection == null ||
@@ -89,10 +100,20 @@ class OxProfileDelivery {
           ? null
           : <String, dynamic>{'role': 'system', 'content': text};
       return OxProfileDelivery(
-        [?system, ...history],
-        text,
+        loreFrame == null
+            ? [?system, ...history]
+            : [
+                ?system,
+                ...history.take(insertion),
+                {'role': loreFrame.role, 'content': loreFrame.text},
+                ...history.skip(insertion),
+              ],
+        [
+          text,
+          if (loreFrame != null) loreFrame.text,
+        ].where((s) => s.isNotEmpty).join('\n\n'),
         notes,
-        const [],
+        [if (loreFrame != null) loreFrame],
         characterBookSources: characterBookSources,
         corePlacement: placement(system),
         profileReceipt: OxPromptProfileReceipt.unmatched(
@@ -116,7 +137,6 @@ class OxProfileDelivery {
     ].where((s) => s.isNotEmpty).join('\n\n');
     final frames = <OxPromptFrame>[];
     final recallByBlock = <String, List<OxRecallSpan>>{};
-    final lastUser = history.lastIndexWhere((m) => m['role'] == 'user');
     final userText = lastUser < 0
         ? ''
         : _messageText(history[lastUser]['content']);
@@ -238,23 +258,41 @@ class OxProfileDelivery {
       }
       localNotes.addAll(expanded.notes);
       if (expanded.text.isEmpty) continue;
-      final pos = block.position.isEmpty ? profile.position : block.position;
+      final turnRecall =
+          block.key == 'memory_top' &&
+          block.position.isEmpty &&
+          block.role == 'auto' &&
+          profile.position == 'after_system' &&
+          profile.memoryBinding == 'query' &&
+          !hostContext;
+      final pos = turnRecall
+          ? 'before_user'
+          : block.position.isEmpty
+          ? profile.position
+          : block.position;
       final requested = block.role == 'auto' ? 'system' : block.role;
-      final role = switch ((requested, protocol, profile.endpointMode, pos)) {
-        (_, 'harness', _, _) => 'system',
-        (_, _, 'user_only', _) => 'user',
-        (
-          'system' || 'developer',
-          'anthropic' || 'gemini' || 'openai-responses',
-          _,
-          'before_user',
-        ) =>
-          'user',
-        ('developer', 'anthropic' || 'gemini' || 'openai-responses', _, _) =>
-          'system',
-        ('developer', _, 'system_only', _) => 'system',
-        _ => requested,
-      };
+      final role = turnRecall
+          ? 'user'
+          : switch ((requested, protocol, profile.endpointMode, pos)) {
+              (_, 'harness', _, _) => 'system',
+              (_, _, 'user_only', _) => 'user',
+              (
+                'system' || 'developer',
+                'anthropic' || 'gemini' || 'openai-responses',
+                _,
+                'before_user',
+              ) =>
+                'user',
+              (
+                'developer',
+                'anthropic' || 'gemini' || 'openai-responses',
+                _,
+                _,
+              ) =>
+                'system',
+              ('developer', _, 'system_only', _) => 'system',
+              _ => requested,
+            };
       if (role != requested) {
         localNotes.add('「$name」在此端点以 $role 发送，原配置为 $requested。');
       }
@@ -277,6 +315,7 @@ class OxProfileDelivery {
       );
       var total =
           cost(ordinary) +
+          cost(turnLore) +
           frames.fold<int>(0, (n, f) => n + cost(f.text)) +
           allHistory;
       for (final key in ['examples', 'post_world']) {
@@ -305,6 +344,7 @@ class OxProfileDelivery {
           '基础人设与模块': cost(ordinary),
           '历史': allHistory - inputCost,
           '本轮输入': inputCost,
+          if (turnLore.isNotEmpty) '本轮角色书': cost(turnLore),
           for (final f in frames) oxProfileBlockNames[f.key]!: cost(f.text),
         };
         final largest = costs.entries.reduce(
@@ -371,7 +411,7 @@ class OxProfileDelivery {
         sawConversation = sawConversation || f.role != 'system';
       }
     }
-    final last = at('before_user');
+    final last = [...at('before_user'), if (loreFrame != null) loreFrame];
     Map<String, dynamic>? coreMessage;
     final recallMessages =
         Map<Map<String, dynamic>, List<OxRecallSpan>>.identity();
@@ -389,7 +429,6 @@ class OxProfileDelivery {
       return message;
     }
 
-    final insertion = lastUser < 0 ? history.length : lastUser;
     final trace = [
       ...first,
       ...last,
@@ -406,7 +445,7 @@ class OxProfileDelivery {
     for (final f in trace) {
       if (f.key != 'base') {
         localNotes.add(
-          '${oxProfileBlockNames[f.key]} · ${f.role} · ${switch (f.position) {
+          '${f.key == 'character_book' ? '本轮角色书' : oxProfileBlockNames[f.key]} · ${f.role} · ${switch (f.position) {
             'before_system' => '系统指令前',
             'before_user' => '本轮输入前',
             'current_user' => '本轮输入',

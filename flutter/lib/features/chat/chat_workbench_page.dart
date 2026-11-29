@@ -21,6 +21,9 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/attachments/ox_clipboard_image.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/harness/harness_digest.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
@@ -43,6 +46,7 @@ import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart'
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
+import 'package:orionekox/features/chat/widgets/ox_user_question_card.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:ox_chat/ox_chat.dart';
 import 'package:ox_glass/ox_glass.dart'
@@ -346,7 +350,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _onRuntimeTick() {
     final sessionId = _runtime.activeSessionId;
     if (sessionId != _boundSessionId) _pasteEpoch++;
-    if (sessionId != _boundSessionId &&
+    if ((sessionId != _boundSessionId || _runtime.pendingUserQuestion != null) &&
         (_attachmentTrayOpen || _keyboardHandoff != null)) {
       _cancelKeyboardHandoff();
       if (_attachmentTrayOpen) setState(() => _attachmentTrayOpen = false);
@@ -736,13 +740,52 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         OxAgentSummary(id: source.agentId, name: source.name, archived: true);
   }
 
-  void _setPendingQuote(OxChatMessage m) {
-    final error = _runtime.selectQuote(m);
+  void _setPendingQuote(OxChatMessage m, {String? selectedText}) {
+    final error = _runtime.selectQuote(m, selectedText: selectedText);
     if (error != null) {
       OxToast.show(context, error);
     } else {
       _inputFocusNode.requestFocus();
     }
+  }
+
+  Future<void> _chooseMessageReaction(OxChatMessage message) async {
+    final revision = _runtime.sessionSelectionRevision;
+    final original = message.text;
+    final reaction = message.reaction;
+    final selected = await OxSheet.show<String>(
+      context,
+      title: '表情回应',
+      child: Builder(builder: (sheet) {
+        final spacing = OxThemeScope.of(sheet).spacing;
+        return Wrap(
+          spacing: spacing.sm,
+          runSpacing: spacing.sm,
+          alignment: WrapAlignment.center,
+          children: [
+            for (final entry in oxChatReactionChoices.entries)
+              Semantics(
+                label: entry.value,
+                selected: reaction == entry.key,
+                child: OxButton(
+                  label: entry.key,
+                  size: OxButtonSize.compact,
+                  tone: reaction == entry.key
+                      ? OxButtonTone.primary
+                      : OxButtonTone.secondary,
+                  onPressed: () => Navigator.of(sheet).pop(entry.key),
+                ),
+              ),
+          ],
+        );
+      }),
+    );
+    if (!mounted || selected == null || !widget.chatVisible ||
+        revision != _runtime.sessionSelectionRevision || original != message.text) {
+      return;
+    }
+    final error = _runtime.toggleMessageReaction(message, selected);
+    if (error != null) OxToast.show(context, error);
   }
 
   Future<void> _handleSend() async {
@@ -2192,10 +2235,21 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     label: '引用',
                     onTap: () => _setPendingQuote(m),
                   ),
+                  if (m.visibleTextAt(DateTime.now().millisecondsSinceEpoch).trim().isNotEmpty)
+                    OxMessageQuickAction(
+                      icon: Icons.add_reaction_outlined,
+                      label: m.reaction ?? '表情',
+                      onTap: () => _chooseMessageReaction(m),
+                    ),
                   OxMessageQuickAction(
                     icon: Icons.info_outline_rounded,
                     label: '详情',
                     onTap: () => _openMessageDetailSheet(m),
+                  ),
+                  OxMessageQuickAction(
+                    icon: Icons.more_horiz_rounded,
+                    label: '更多',
+                    onTap: () => _openMessageActionsSheet(m),
                   ),
                 ],
               ),
@@ -2269,19 +2323,24 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final agent = owner.agentId;
     final revision = _runtime.sessionSelectionRevision;
     final replySegments = message.replySegments;
+    final wholeReply = !message.isUser && fenceOrdinal == null && segment == null;
+    OxChatMessage? currentReply() {
+      if (!mounted ||
+          _runtime.sessionSelectionRevision != revision ||
+          _runtime.activeSessionId != owner.id ||
+          _runtime.activeSession.agentId != agent) {
+        return null;
+      }
+      return _runtime.messagesOf(owner.id)
+          .where((row) => row.id == message.id).firstOrNull;
+    }
+
     await showOxLiveMarkdown(
       context,
       listenable: Listenable.merge([_runtime, widget.providers]),
       showPlanBlocks: fenceOrdinal == null,
       readSnapshot: () {
-        if (!mounted ||
-            _runtime.sessionSelectionRevision != revision ||
-            _runtime.activeSessionId != owner.id ||
-            _runtime.activeSession.agentId != agent) {
-          return null;
-        }
-        final current = _runtime.messagesOf(owner.id)
-            .where((row) => row.id == message.id).firstOrNull;
+        final current = currentReply();
         if (current == null) return null;
         final now = DateTime.now().millisecondsSinceEpoch;
         if (segment != null &&
@@ -2302,6 +2361,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         return OxLiveMarkdownSnapshot(
           text: fence?.text ?? source,
           nextUpdateAt: nextUpdate,
+          canSaveArtifact: wholeReply &&
+              current.deliveryState == 'sent' &&
+              nextUpdate == null &&
+              source == current.text,
           status: switch (current.deliveryState) {
             'streaming' when fence?.closed == true => OxLiveMarkdownStatus.done,
             'streaming' => OxLiveMarkdownStatus.generating,
@@ -2313,6 +2376,41 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       },
       canOpenLink: (target) => _webAddress(target) != null,
       onTapLink: (source, target) => _openReplyLink(target, source: source),
+      onSaveArtifact: wholeReply
+          ? (markdown) async {
+              final current = currentReply();
+              if (current == null ||
+                  !widget.chatVisible ||
+                  current.deliveryState != 'sent' ||
+                  current.text != markdown ||
+                  current.visibleTextAt(DateTime.now().millisecondsSinceEpoch) != markdown) {
+                throw const FormatException('原回复已更改，请重新打开预览');
+              }
+              final title =
+                  owner.title.replaceAll(RegExp(r'[\x00-\x1f\x7f/\\]'), ' ').trim();
+              final base = title.isEmpty
+                  ? '对话作品'
+                  : String.fromCharCodes(title.runes.take(64));
+              final name = '$base.md';
+              OxWorkspaceDocuments.validateVersion(name, markdown, bom: false);
+              await widget.providers.saveWorkspaceFile(
+                OxWorkspaceFile(
+                  path: name,
+                  origin: OxWorkspaceOrigin.snapshotReadOnly,
+                  content: markdown,
+                  isArtifact: true,
+                  artifactSource: (
+                    agentId: agent,
+                    sessionId: owner.id,
+                    messageId: current.id,
+                    digest: OxHarnessDigest.sha256Hex(markdown),
+                  ),
+                ),
+                newCopy: true,
+                reuseArtifactSource: true,
+              );
+            }
+          : null,
     );
   }
 
@@ -2323,21 +2421,23 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     required bool streaming,
     int? segmentIndex,
   }) {
-    return OxEditorialMarkdown(
+    final rendered = OxEditorialMarkdown(
       key: const ValueKey('reply-text'),
       text: text,
       buildPlanQuestionnaire: (questions) {
         final handoff = streaming || !widget.chatVisible
             ? null
             : _runtime.planClarificationFor(message, questions);
-        return OxPlanAskCard(
-          key: ValueKey((message.id, _runtime.sessionSelectionRevision, questions.source)),
-          questions: questions,
-          streaming: streaming,
-          onSubmit: handoff == null
-              ? null
-              : (answers, onConfirmed) =>
-                  _confirmPlanClarification(handoff, questions, answers, onConfirmed),
+        return SelectionContainer.disabled(
+          child: OxPlanAskCard(
+            key: ValueKey((message.id, _runtime.sessionSelectionRevision, questions.source)),
+            questions: questions,
+            streaming: streaming,
+            onSubmit: handoff == null
+                ? null
+                : (answers, onConfirmed) =>
+                    _confirmPlanClarification(handoff, questions, answers, onConfirmed),
+          ),
         );
       },
       wrapPlanBlock: (body, markdown) {
@@ -2372,6 +2472,21 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       ),
       streaming: streaming,
       theme: buildOxReplyMarkdownTheme(t),
+    );
+    if (streaming || !widget.chatVisible || _runtime.multiSelect) return rendered;
+    final revision = _runtime.sessionSelectionRevision;
+    final source = message.text;
+    return _ReplyTextSelection(
+      key: ValueKey((message.id, revision, segmentIndex)),
+      source: source,
+      child: rendered,
+      onQuote: (excerpt) {
+        if (!mounted || !widget.chatVisible || _runtime.multiSelect ||
+            _runtime.sessionSelectionRevision != revision || message.text != source) {
+          return;
+        }
+        _setPendingQuote(message, selectedText: excerpt);
+      },
     );
   }
 
@@ -2639,6 +2754,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   Widget _buildComposerOverlay(OxThemeTokens t, double readingWidth) {
+    final question = widget.chatVisible && !_runtime.multiSelect
+        ? _runtime.pendingUserQuestion
+        : null;
     return LayoutBuilder(
       builder: (context, area) {
         final readingSpace = math.min(72.0, area.maxHeight / 3);
@@ -2657,9 +2775,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     maxHeight: area.maxHeight - readingSpace,
                   ),
                   child: SingleChildScrollView(
+                    key: ValueKey(question),
                     primary: false,
-                    reverse: true,
-                    child: _buildFloatingComposerWrap(t, readingWidth),
+                    reverse: question == null,
+                    child: question == null
+                        ? _buildFloatingComposerWrap(t, readingWidth)
+                        : _buildUserQuestionWrap(t, readingWidth, question),
                   ),
                 ),
               ),
@@ -2667,6 +2788,43 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildUserQuestionWrap(
+    OxThemeTokens t,
+    double readingWidth,
+    OxPendingUserQuestion request,
+  ) {
+    final revision = _runtime.sessionSelectionRevision;
+    bool isVisible() => mounted && widget.chatVisible &&
+        !_runtime.multiSelect && revision == _runtime.sessionSelectionRevision &&
+        identical(_runtime.pendingUserQuestion, request);
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: t.spacing.pageHorizontal,
+        vertical: t.spacing.sm,
+      ),
+      child: _onReadingAxis(
+        readingWidth,
+        OxUserQuestionCard(
+          key: ValueKey(request),
+          questions: request.questions,
+          onSubmit: (answers) => isVisible() && _runtime.answerUserQuestion(
+            request,
+            answers,
+            selectionRevision: revision,
+          ),
+          onCancel: () {
+            if (isVisible()) {
+              _runtime.cancelUserQuestion(request, selectionRevision: revision);
+            }
+          },
+          onStop: () {
+            if (isVisible()) _runtime.stopStream();
+          },
+        ),
+      ),
     );
   }
 
@@ -4855,6 +5013,55 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       );
 
 
+}
+
+class _ReplyTextSelection extends StatefulWidget {
+  const _ReplyTextSelection({
+    super.key,
+    required this.source,
+    required this.child,
+    required this.onQuote,
+  });
+
+  final String source;
+  final Widget child;
+  final ValueChanged<String> onQuote;
+
+  @override
+  State<_ReplyTextSelection> createState() => _ReplyTextSelectionState();
+}
+
+class _ReplyTextSelectionState extends State<_ReplyTextSelection> {
+  String? _selection;
+
+  @override
+  void didUpdateWidget(_ReplyTextSelection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source) _selection = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectionArea(
+    onSelectionChanged: (content) => _selection = content?.plainText.trim(),
+    contextMenuBuilder: (_, region) => AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: region.contextMenuAnchors,
+      buttonItems: [
+        if (_selection?.isNotEmpty == true)
+          ContextMenuButtonItem(
+            label: '引用回复',
+            onPressed: () {
+              final selected = _selection;
+              if (selected == null || selected.isEmpty) return;
+              region.hideToolbar();
+              region.clearSelection();
+              widget.onQuote(selected);
+            },
+          ),
+        ...region.contextMenuButtonItems,
+      ],
+    ),
+    child: widget.child,
+  );
 }
 
 class _ChatMessageEntrance extends StatelessWidget {

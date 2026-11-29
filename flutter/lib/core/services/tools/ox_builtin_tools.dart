@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
@@ -16,10 +18,11 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 /// OrionekoX 内置本机工具集合与 `OX.md` 能力清单生成器。
 ///
-/// 所有注册的工具均绑定到真实本地存储（记忆库、应用桌面、工作区、本机 Shell），
-/// 模型发起工具调用后将直接产生真实的读写结果与持久化变更。
+/// 工具由本机存储、执行器和当前聊天的答题入口提供结果。
 abstract final class OxBuiltinTools {
   static const List<OxToolSpec> specs = <OxToolSpec>[
+    OxAskUserQuestion.spec,
+    OxAssessmentChat.catalogTool,
     OxToolSpec(
       name: 'memory_search',
       description: '搜索当前 Agent 的记忆。用结果的 id 和 layer 分页核对原文。',
@@ -224,7 +227,7 @@ abstract final class OxBuiltinTools {
       if (saved == null) {
         registry.upsert(spec);
       } else if (saved.source == OxToolSource.builtin &&
-          const {'memory_search', 'memory_add'}.contains(saved.name) &&
+          const {'memory_search', 'memory_add', OxAskUserQuestion.name}.contains(saved.name) &&
           !identical(saved.inputSchema, spec.inputSchema)) {
         registry.upsert(saved.copyWith(
           description: spec.description,
@@ -246,7 +249,24 @@ abstract final class OxBuiltinTools {
     OxDreamingChatSource? Function(String agent)? readChatEvidence,
     required void Function() onMutated,
     void Function()? onMemoryMutated,
+    OxInteractiveLocalToolHandler? askAssessment,
   }) {
+    executor.registerInteractiveLocalHandler(OxAskUserQuestion.name, (
+      arguments, owner, requestUserAnswers, checkCurrent,
+    ) async {
+      try {
+        if (arguments.containsKey('assessment_id')) {
+          OxAskUserQuestion.validateAssessmentArguments(arguments);
+          if (askAssessment == null) throw const FormatException('本地问卷入口尚未就绪。');
+          return await askAssessment(arguments, owner, requestUserAnswers, checkCurrent);
+        }
+        final questions = OxAskUserQuestion.parse(arguments);
+        final response = await requestUserAnswers(questions);
+        return OxAskUserQuestion.encode(questions, response);
+      } on FormatException catch (error) {
+        throw OxToolExecutionError(error.message);
+      }
+    });
     executor.registerLocalHandler('memory_search', (args, context) async {
       final query = (args['query']?.toString() ?? '').trim();
       final limit = ((args['limit'] as num?)?.toInt() ?? 10).clamp(1, 50);

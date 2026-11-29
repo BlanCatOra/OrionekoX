@@ -22,6 +22,10 @@ redistributing, together with its corresponding source.
   translation with the OPUS-MT en→zh model (Helsinki-NLP, CC-BY-4.0).
 - Provider brand icons: [simple-icons](https://github.com/simple-icons/simple-icons)
   (CC0-1.0) and [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT).
+- The offline assessment contains public-domain IPIP-NEO-120 items by John A.
+  Johnson (2014), in the Mandarin translation provided by Zhongyang Xu.
+  [Item source](https://ipip.ori.org/Mandarin%20translation%20of%20IPIP-NEO-120.htm) ·
+  [IPIP permission](https://ipip.ori.org/newPermission.htm)
 - Provider names and logos are trademarks of their respective owners and are
   used only to identify the configured service.
 

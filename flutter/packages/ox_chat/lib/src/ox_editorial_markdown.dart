@@ -1,6 +1,9 @@
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:html/dom.dart' as html_dom;
+import 'package:html/parser.dart' as html_parser;
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_motion/ox_motion.dart';
+import 'package:val_latex_flutter/val_latex_flutter.dart' as latex;
 
 import '../ox_markdown_syntax.dart';
 import 'ox_code_diff_view.dart';
@@ -9,6 +12,8 @@ import 'ox_streaming_caret.dart';
 import 'ox_syntax_highlighter.dart';
 
 part 'ox_editorial_code_fence.dart';
+part 'ox_editorial_html.dart';
+part 'ox_editorial_math.dart';
 
 /// 纸墨编排式 Markdown 渲染主题配置。
 @immutable
@@ -55,6 +60,8 @@ class OxEditorialMarkdownTheme {
 /// - 无序/有序列表、任务复选框（`- [x]` / `- [ ]`）
 /// - 全宽自适应管道表（`| A | B | C |`）与双栏中文摘要表（`指标｜数值`）
 /// - 行内代码、粗体、斜体、删除线与可点击链接（[onTapLink]）
+/// - LaTeX 行内公式与独占多行公式，闭合后排版
+/// - HTML 围栏闭合后展示可选取的静态内容和源码
 /// - 流式输出态末尾呼吸光标（[OxStreamingCaret]）
 class OxEditorialMarkdown extends StatelessWidget {
   const OxEditorialMarkdown({
@@ -98,6 +105,11 @@ class OxEditorialMarkdown extends StatelessWidget {
       if (fence != null) {
         while (++i < lines.length && !lines.closes(fence, i)) {}
         if (i < lines.length) i++;
+        continue;
+      }
+      final math = _readDisplayMath(lines, i).block;
+      if (math != null) {
+        i = math.nextLine;
         continue;
       }
       final plan = OxMarkdownPlanBlock.at(i, lines.length, (j) => lines[j]);
@@ -182,6 +194,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     var i = 0;
     var fenceOrdinal = firstFenceOrdinal;
     var skipPlansBefore = 0;
+    var openDisplayMath = false;
     (int, OxMarkdownPlanBlock)? pendingPlan;
     _MdCheckpoint? checkpoint;
 
@@ -213,6 +226,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         if (onCheckpoint != null &&
             i < lines.length &&
             i >= skipPlansBefore &&
+            !openDisplayMath &&
             blocks.isNotEmpty) {
           checkpoint = (
             offset: lines.startOf(i),
@@ -230,6 +244,20 @@ class OxEditorialMarkdown extends StatelessWidget {
         blocks.add(code);
         fenceOrdinal++;
         i = code.nextLine;
+        continue;
+      }
+
+      if (_displayMathOpener.hasMatch(line)) {
+        final (block: math, :pending) = _readDisplayMath(lines, i);
+        if (math != null) {
+          blocks.add(math);
+          i = math.nextLine;
+        } else {
+          // 追加分片后可能闭合，检查点须保留公式起始行。
+          openDisplayMath = openDisplayMath || pending;
+          blocks.add(_MdParagraphBlock([line]));
+          i++;
+        }
         continue;
       }
 
@@ -380,6 +408,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         final t = cur.trim();
         if (t.isEmpty ||
             OxMarkdownFence.open(cur) != null ||
+            _displayMathOpener.hasMatch(cur) ||
             t.startsWith('>') ||
             RegExp(r'^(#{1,4})\s+').hasMatch(t) ||
             RegExp(r'^(-{3,}|\*{3,}|_{3,})$').hasMatch(t) ||
@@ -528,6 +557,23 @@ class OxEditorialMarkdown extends StatelessWidget {
       return KeyedSubtree(
         key: ValueKey(block.ordinal),
         child: _buildCodeFence(block, attachCaret: attachCaret),
+      );
+    }
+    if (block is _MdDisplayMath) {
+      final equation = _equationWidget(
+        block.equation,
+        theme.bodyStyle,
+        display: true,
+        block: true,
+      );
+      if (!attachCaret) return equation;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          equation,
+          const SizedBox(height: 6),
+          OxStreamingCaret(color: theme.accentColor),
+        ],
       );
     }
     if (block is _MdDividerBlock) {
@@ -764,9 +810,9 @@ class OxEditorialMarkdown extends StatelessWidget {
                         minWidth: 74,
                         maxWidth: 112,
                       ),
-                      child: Text(
+                      child: _richText(
                         table.rows[i][0],
-                        style: cellStyle.copyWith(color: theme.mutedColor),
+                        cellStyle.copyWith(color: theme.mutedColor),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -808,9 +854,9 @@ class OxEditorialMarkdown extends StatelessWidget {
                       horizontal: 10,
                       vertical: 7.5,
                     ),
-                    child: Text(
+                    child: _richText(
                       cIdx < table.headers.length ? table.headers[cIdx] : '',
-                      style: cellStyle.copyWith(
+                      cellStyle.copyWith(
                         fontWeight: FontWeight.w600,
                         fontSize: ((cellStyle.fontSize ?? 13.5) * 0.94)
                             .clamp(11.5, 18.0),
@@ -1016,10 +1062,37 @@ class OxEditorialMarkdown extends StatelessWidget {
       );
     }
 
+    if (block.isHtml &&
+        block.closed &&
+        block.end - block.start <= _HtmlFencePreview.maxSourceUnits) {
+      return _HtmlFencePreview(
+        source: block.code,
+        theme: theme,
+        builder: (preview, toggle) => _buildCodeFenceCard(
+          block,
+          attachCaret: attachCaret,
+          htmlPreview: preview,
+          toggleHtml: toggle,
+        ),
+      );
+    }
+    return _buildCodeFenceCard(block, attachCaret: attachCaret);
+  }
+
+  Widget _buildCodeFenceCard(
+    _MdCodeBlock block, {
+    required bool attachCaret,
+    Widget? htmlPreview,
+    VoidCallback? toggleHtml,
+  }) {
     final opensMarkdown = block.isMarkdown && onOpenMarkdown != null;
-    final limited = (opensMarkdown || onOpenCode != null) && block.hasMore;
-    final displayed = (limited ? block.preview : block.code)
-        .replaceAll('\r\n', '\n');
+    final limited =
+        htmlPreview == null &&
+        (opensMarkdown || onOpenCode != null) &&
+        block.hasMore;
+    final displayed = htmlPreview == null
+        ? (limited ? block.preview : block.code).replaceAll('\r\n', '\n')
+        : '';
     final visibleLines = limited
         ? 1 + '\n'.allMatches(displayed).length
         : block.lineCount;
@@ -1031,7 +1104,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     );
     final displayLang = block.isMarkdown
         ? 'Markdown'
-        : OxSyntaxHighlighter.displayLanguage(lang);
+        : OxSyntaxHighlighter.displayLanguage(block.language);
 
     return Container(
       width: double.infinity,
@@ -1062,7 +1135,7 @@ class OxEditorialMarkdown extends StatelessWidget {
                     borderRadius: BorderRadius.circular(5),
                   ),
                   child: Text(
-                    displayLang,
+                    htmlPreview != null ? 'HTML 预览' : displayLang,
                     style: theme.monoStyle.copyWith(
                       fontSize: 10.8,
                       fontWeight: FontWeight.w600,
@@ -1070,7 +1143,7 @@ class OxEditorialMarkdown extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (showLineNumbers) ...<Widget>[
+                if (showLineNumbers && htmlPreview == null) ...<Widget>[
                   const SizedBox(width: 8),
                   Text(
                     '${block.lineCount} 行',
@@ -1082,8 +1155,9 @@ class OxEditorialMarkdown extends StatelessWidget {
                 ],
                 const Spacer(),
                 OxCopyFeedbackButton(
-                  onCopy: () => Clipboard.setData(ClipboardData(text: block.code)),
-                  semanticLabel: '复制代码片段',
+                  onCopy: () =>
+                      Clipboard.setData(ClipboardData(text: block.code)),
+                  semanticLabel: block.isHtml ? '复制 HTML 源码' : '复制代码片段',
                   copiedLabel: '已复制',
                   badgeBackgroundColor: theme.copyBadgeBg,
                   badgeTextColor: theme.copyBadgeFg,
@@ -1131,59 +1205,93 @@ class OxEditorialMarkdown extends StatelessWidget {
               ],
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                if (showLineNumbers) ...<Widget>[
-                  Padding(
-                    padding: const EdgeInsets.only(right: 11),
-                    child: Text(
-                      List<String>.generate(
-                        visibleLines,
-                        (idx) => '${idx + 1}'.padLeft(
-                          visibleLines >= 10 ? 2 : 1,
-                          ' ',
+          if (htmlPreview != null)
+            htmlPreview
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (showLineNumbers) ...<Widget>[
+                    Padding(
+                      padding: const EdgeInsets.only(right: 11),
+                      child: Text(
+                        List<String>.generate(
+                          visibleLines,
+                          (idx) => '${idx + 1}'.padLeft(
+                            visibleLines >= 10 ? 2 : 1,
+                            ' ',
+                          ),
+                        ).join('\n'),
+                        textAlign: TextAlign.right,
+                        style: codeStyle.copyWith(
+                          color: theme.mutedColor.withValues(alpha: 0.62),
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
-                      ).join('\n'),
-                      textAlign: TextAlign.right,
-                      style: codeStyle.copyWith(
-                        color: theme.mutedColor.withValues(alpha: 0.62),
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
                       ),
                     ),
-                  ),
-                  Container(
-                    width: 0.8,
-                    height: visibleLines * 18.6,
-                    margin: const EdgeInsets.only(right: 11),
-                    color: theme.borderColor.withValues(alpha: 0.55),
+                    Container(
+                      width: 0.8,
+                      height: visibleLines * 18.6,
+                      margin: const EdgeInsets.only(right: 11),
+                      color: theme.borderColor.withValues(alpha: 0.55),
+                    ),
+                  ],
+                  _FenceHighlight(
+                    code: displayed,
+                    language: block.language,
+                    style: codeStyle,
+                    palette: theme.syntaxPalette,
+                    caretColor: attachCaret ? theme.accentColor : null,
                   ),
                 ],
-                _FenceHighlight(
-                  code: displayed,
-                  language: lang,
-                  style: codeStyle,
-                  palette: theme.syntaxPalette,
-                  caretColor: attachCaret ? theme.accentColor : null,
-                ),
-              ],
+              ),
             ),
-          ),
-          if (opensMarkdown || limited)
+          if (toggleHtml != null || opensMarkdown || limited)
             Align(
               alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: theme.accentColor),
-                icon: const Icon(Icons.article_outlined, size: 16),
-                label: Text(opensMarkdown ? '预览 Markdown' : '查看完整代码'),
-                onPressed: opensMarkdown
-                    ? () => onOpenMarkdown!(block.ordinal)
-                    : () => onOpenCode!(displayLang, block.code),
+              child: Wrap(
+                children: [
+                  if (toggleHtml != null)
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: theme.accentColor,
+                      ),
+                      icon: Icon(
+                        htmlPreview == null
+                            ? Icons.article_outlined
+                            : Icons.code,
+                        size: 16,
+                      ),
+                      label: Text(
+                        htmlPreview == null ? '预览 HTML' : '查看 HTML 源码',
+                      ),
+                      onPressed: toggleHtml,
+                    ),
+                  if (opensMarkdown || limited)
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: theme.accentColor,
+                      ),
+                      icon: const Icon(Icons.article_outlined, size: 16),
+                      label: Text(opensMarkdown ? '预览 Markdown' : '查看完整代码'),
+                      onPressed: opensMarkdown
+                          ? () => onOpenMarkdown!(block.ordinal)
+                          : () => onOpenCode!(displayLang, block.code),
+                    ),
+                ],
+              ),
+            ),
+          if (htmlPreview != null && attachCaret)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: OxStreamingCaret(color: theme.accentColor),
               ),
             ),
         ],
@@ -1211,36 +1319,79 @@ class OxEditorialMarkdown extends StatelessWidget {
     return Text.rich(TextSpan(style: style, children: children));
   }
 
-  static final _inlineMarkers = RegExp(r'\\.|`+|\*+|~+|\[');
+  static final _inlineMarkers = RegExp(r'\\.|`+|\*+|~+|\[|\$');
+  static final _escapedDollar = RegExp(r'(?<!\\)(?:\\\\)*\\\$');
+
+  static String _literalDollars(String text) => text.replaceAllMapped(
+    _escapedDollar,
+    (match) => '${text.substring(match.start, match.end - 2)}\$',
+  );
 
   List<InlineSpan> _parseInline(String line, TextStyle style) {
     final spans = <InlineSpan>[];
     final syntax = OxMarkdownInlineSyntax(line);
+    final markers = _inlineMarkers.allMatches(line);
+    final math = _scanInlineMath(line, markers, syntax);
     var cursor = 0;
 
-    for (final mark in _inlineMarkers.allMatches(line)) {
+    void addText(int start, int end) {
+      if (end > start) {
+        spans.add(TextSpan(text: _literalDollars(line.substring(start, end))));
+      }
+    }
+
+    TextSpan emphasized(int start, int end, TextStyle emphasis) {
+      final children = <InlineSpan>[];
+      var offset = start;
+      for (final entry in math.entries) {
+        if (entry.key < offset || entry.value.end > end) continue;
+        if (entry.key > offset) {
+          children.add(
+            TextSpan(text: _literalDollars(line.substring(offset, entry.key))),
+          );
+        }
+        children.add(_inlineEquationSpan(entry.value, emphasis));
+        offset = entry.value.end;
+      }
+      if (children.isEmpty) {
+        return TextSpan(
+          text: _literalDollars(line.substring(start, end)),
+          style: emphasis,
+        );
+      }
+      if (offset < end) {
+        children.add(
+          TextSpan(text: _literalDollars(line.substring(offset, end))),
+        );
+      }
+      return TextSpan(style: emphasis, children: children);
+    }
+
+    for (final mark in markers) {
       final start = mark.start;
       if (start < cursor) continue;
+      final formula = math[start];
+      if (formula != null) {
+        addText(cursor, start);
+        spans.add(_inlineEquationSpan(formula, style));
+        cursor = formula.end;
+        continue;
+      }
       final marker = line[start];
       var labelEnd = -1;
       int end;
       if (marker == '[') {
-        labelEnd = syntax.labelEnd(start);
-        if (labelEnd <= start + 2 ||
-            labelEnd >= line.length ||
-            line[labelEnd] != '(') {
-          continue;
-        }
-        end = syntax.destinationEnd(labelEnd);
+        final link = _readInlineLink(syntax, start);
+        if (link == null) continue;
+        labelEnd = link.labelEnd;
+        end = link.end;
       } else if (marker == '`') {
         end = syntax.codeEnd(start);
       } else {
         end = syntax.emphasisEnd(start);
       }
       if (end <= start) continue;
-      if (start > cursor) {
-        spans.add(TextSpan(text: line.substring(cursor, start)));
-      }
+      addText(cursor, start);
       final token = line.substring(start, end);
       if (marker == '`') {
         final code = line.substring(mark.end, end - (mark.end - start));
@@ -1272,18 +1423,20 @@ class OxEditorialMarkdown extends StatelessWidget {
           token.endsWith('**') &&
           token.length >= 4) {
         spans.add(
-          TextSpan(
-            text: token.substring(2, token.length - 2),
-            style: style.copyWith(fontWeight: FontWeight.w700),
+          emphasized(
+            start + 2,
+            end - 2,
+            style.copyWith(fontWeight: FontWeight.w700),
           ),
         );
       } else if (token.startsWith('~~') &&
           token.endsWith('~~') &&
           token.length >= 4) {
         spans.add(
-          TextSpan(
-            text: token.substring(2, token.length - 2),
-            style: style.copyWith(
+          emphasized(
+            start + 2,
+            end - 2,
+            style.copyWith(
               color: theme.mutedColor,
               decoration: TextDecoration.lineThrough,
             ),
@@ -1324,9 +1477,10 @@ class OxEditorialMarkdown extends StatelessWidget {
           token.endsWith('*') &&
           token.length >= 3) {
         spans.add(
-          TextSpan(
-            text: token.substring(1, token.length - 1),
-            style: style.copyWith(fontStyle: FontStyle.italic),
+          emphasized(
+            start + 1,
+            end - 1,
+            style.copyWith(fontStyle: FontStyle.italic),
           ),
         );
       } else {
@@ -1335,9 +1489,7 @@ class OxEditorialMarkdown extends StatelessWidget {
       cursor = end;
     }
 
-    if (cursor < line.length) {
-      spans.add(TextSpan(text: line.substring(cursor)));
-    }
+    addText(cursor, line.length);
     if (spans.isEmpty) {
       spans.add(const TextSpan(text: ''));
     }

@@ -87,11 +87,13 @@ class _MdCodeBlock extends _MdBlock {
     r'^(?:md|markdown)(?:\s|$)',
     caseSensitive: false,
   );
+  static final _htmlInfo = RegExp(r'^html?(?:\s|$)', caseSensitive: false);
   final String language, source;
   final int start, end, lineCount, lineLimit;
   final int ordinal, nextLine;
   final bool closed;
   bool get isMarkdown => _markdownInfo.hasMatch(language);
+  bool get isHtml => _htmlInfo.hasMatch(language);
   String get code => source.substring(start, end);
 
   _MdCodeBlock retainBody() => _MdCodeBlock(

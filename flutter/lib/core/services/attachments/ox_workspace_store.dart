@@ -82,6 +82,13 @@ enum OxWorkspaceStatus {
   }
 }
 
+typedef OxWorkspaceArtifactSource = ({
+  String agentId,
+  String sessionId,
+  String messageId,
+  String digest,
+});
+
 /// 一个工作区文件。
 class OxWorkspaceFile {
   const OxWorkspaceFile({
@@ -96,6 +103,8 @@ class OxWorkspaceFile {
     this.utf8Bom = false,
     this.previousUtf8Bom = false,
     this.hasSavedPrevious = false,
+    this.isArtifact = false,
+    this.artifactSource,
   });
 
   final String path;
@@ -107,6 +116,8 @@ class OxWorkspaceFile {
   final bool utf8Bom;
   final bool previousUtf8Bom;
   final bool hasSavedPrevious;
+  final bool isArtifact;
+  final OxWorkspaceArtifactSource? artifactSource;
   bool get hasPreviousVersion => hasSavedPrevious || previousVersion.isNotEmpty;
   String get name => sourceName ?? path.split('/').last;
 
@@ -137,6 +148,8 @@ class OxWorkspaceFile {
     bool? utf8Bom,
     bool? previousUtf8Bom,
     bool? hasPreviousVersion,
+    bool? isArtifact,
+    OxWorkspaceArtifactSource? artifactSource,
   }) {
     return OxWorkspaceFile(
       path: path ?? this.path,
@@ -150,6 +163,8 @@ class OxWorkspaceFile {
       utf8Bom: utf8Bom ?? this.utf8Bom,
       previousUtf8Bom: previousUtf8Bom ?? this.previousUtf8Bom,
       hasSavedPrevious: hasPreviousVersion ?? hasSavedPrevious,
+      isArtifact: isArtifact ?? this.isArtifact,
+      artifactSource: artifactSource ?? this.artifactSource,
     );
   }
 
@@ -165,10 +180,35 @@ class OxWorkspaceFile {
         if (utf8Bom) 'utf8Bom': true,
         if (previousUtf8Bom) 'previousUtf8Bom': true,
         if (hasPreviousVersion) 'hasPreviousVersion': true,
+        if (isArtifact) 'artifact': true,
+        if (artifactSource case final source?)
+          'artifactSource': {
+            'agentId': source.agentId,
+            'sessionId': source.sessionId,
+            'messageId': source.messageId,
+            'digest': source.digest,
+          },
       };
 
   static OxWorkspaceFile fromJson(Map<String, dynamic> json) {
     final path = json['path']?.toString() ?? '';
+    final isArtifact = json['artifact'] == true;
+    final OxWorkspaceArtifactSource? source;
+    if (json['artifactSource'] case {
+      'agentId': final String agentId,
+      'sessionId': final String sessionId,
+      'messageId': final String messageId,
+      'digest': final String digest,
+    } when isArtifact) {
+      source = (
+        agentId: agentId,
+        sessionId: sessionId,
+        messageId: messageId,
+        digest: digest,
+      );
+    } else {
+      source = null;
+    }
     return OxWorkspaceFile(
       path: path,
       kind: json['kind'] == null
@@ -183,6 +223,8 @@ class OxWorkspaceFile {
       utf8Bom: json['utf8Bom'] == true,
       previousUtf8Bom: json['previousUtf8Bom'] == true,
       hasSavedPrevious: json['hasPreviousVersion'] == true,
+      isArtifact: isArtifact,
+      artifactSource: source,
     );
   }
 }

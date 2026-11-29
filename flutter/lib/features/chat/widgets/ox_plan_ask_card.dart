@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_card.dart';
-import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
+
+import 'ox_question_choice.dart';
+
 import 'package:ox_chat/ox_chat.dart' show OxPlanQuestion, OxPlanQuestionnaire;
 
 enum _SubmitPhase { idle, confirming, sending, sent, failed }
@@ -245,7 +247,7 @@ class _OxPlanAskCardState extends State<OxPlanAskCard> {
             child: Text(question.title, style: titleStyle),
           ),
           for (final option in question.options)
-            _OxPlanChoice(
+            OxQuestionChoice(
               label: option.label,
               selected: _selected[question.id] == option.id,
               onSelected: _active
@@ -264,79 +266,6 @@ class _OxPlanAskCardState extends State<OxPlanAskCard> {
             onChanged: (value) => _changeCustom(question.id, value, index),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _OxPlanChoice extends StatelessWidget {
-  const _OxPlanChoice({
-    required this.label,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback? onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final motion = OxMotionScope.of(context);
-    return OxKeyboardAction(
-      onActivate: onSelected,
-      child: Semantics(
-        label: label,
-        enabled: onSelected != null,
-        checked: selected,
-        inMutuallyExclusiveGroup: true,
-        onTap: onSelected,
-        excludeSemantics: true,
-        child: OxSpringPress(
-          onTap: onSelected,
-          pressedScale: 0.985,
-          haptic: OxHapticKind.select,
-          triggerHaptic: true,
-          child: AnimatedContainer(
-            duration: motion.microDuration,
-            curve: OxMotionSpec.microCurve,
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: EdgeInsets.symmetric(
-              horizontal: t.spacing.sm,
-              vertical: t.spacing.xs,
-            ),
-            decoration: BoxDecoration(
-              color: selected ? c.surfaceTinted : c.surfaceSubtle,
-              borderRadius: t.radius.controlBorderRadius,
-              border: Border.all(
-                color: selected ? c.brandPrimary : c.borderSubtle,
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  selected
-                      ? Icons.radio_button_checked_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  color: selected ? c.brandPrimary : c.contentSecondary,
-                  size: t.components.iconMd,
-                  applyTextScaling: false,
-                ),
-                SizedBox(width: t.spacing.sm),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: t.typography.resolvedBodyReading.copyWith(
-                      color: c.contentPrimary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

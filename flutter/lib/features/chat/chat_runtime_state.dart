@@ -36,12 +36,14 @@ import 'package:orionekox/core/services/providers/ox_image_generation.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
+import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_estimate.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_operit_summary.dart';
@@ -61,6 +63,7 @@ part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_quote_draft.dart';
 part 'chat_plan_handoff.dart';
+part 'chat_user_question.dart';
 part 'chat_api_attachments.dart';
 part 'chat_image_generation.dart';
 part 'chat_local_compaction.dart';
@@ -375,6 +378,7 @@ class _SseConversation {
   final List<Map<String, dynamic>> messages;
   // 工具结果会随同轮历史重发，每次写入前都核对来源。
   final memoryToolResults = <_MemoryToolResult>[];
+  final userQuestionResults = <_UserQuestionAuthorization>[];
   ({String callId, OxToolImage image})? toolFrame;
   final OxProviderConfig? imageRecipient;
   final String Function(OxAgentSummary)? systemPrompt;
@@ -386,6 +390,9 @@ class _SseConversation {
   final ({OxChatPlanClarificationSubmission send, void Function() check})?
       planClarification;
   void Function()? checkInputAuthorization;
+
+  bool get supportsUserQuestions => imageRecipient != null &&
+      !inputSource.isBackground && inputSource != OxChatInputSource.voice;
 }
 
 /// 等待用户审批的工具链挂起上下文，用于审批后精确续跑当前轮次。
@@ -800,6 +807,14 @@ class OxChatMessage {
        createdAtMs = createdAtMs ?? DateTime.now().millisecondsSinceEpoch;
 
   final String id;
+  ({String emoji, String digest})? _reaction;
+  String? get reaction {
+    final stamp = _reaction;
+    return stamp != null && stamp.digest == OxHarnessDigest.sha256Hex(text)
+        ? stamp.emoji
+        : null;
+  }
+
   (String, String)? _activitySource;
   ({String owner, String binding, String bridge, String digest})? _desktopSource;
   (String, String)? _dreamingCompletion;
@@ -1054,6 +1069,8 @@ class OxChatMessage {
       },
     if (isUser && inputSource != OxChatInputSource.chat) 'inputSource': inputSource.name,
     'text': text,
+    if (_reaction case final stamp?)
+      'localReaction': {'emoji': stamp.emoji, 'digest': stamp.digest},
     'rawMarkdown': rawMarkdown,
     'thinkingText': thinkingText,
     if (characterBookSources.isNotEmpty)
@@ -1186,6 +1203,13 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
+    if (json['localReaction'] case {
+      'emoji': final String emoji,
+      'digest': final String digest,
+    } when !message.isUser && oxChatReactionChoices.containsKey(emoji) &&
+        RegExp(r'^[0-9a-f]{64}$').hasMatch(digest)) {
+      message._reaction = (emoji: emoji, digest: digest);
+    }
     if (message.isImageGenerationReply) {
       message._imageGenerationError = switch (json['imageGenerationError']) {
         _ when rawDelivery == 'streaming' => '上次图片生成已中断。',
@@ -1321,6 +1345,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       dreamingChatSource,
     );
     _appProviders?.addListener(_checkPetAgents);
+    _appProviders?.addListener(_checkPendingUserQuestion);
     if (resumeHarness) _resumeSavedHarnessTurn();
   }
 
@@ -1364,6 +1389,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 等待用户确认的工具链上下文，键为回复消息 ID。
   final Map<String, _PendingToolApproval> _pendingApprovals =
       <String, _PendingToolApproval>{};
+  OxPendingUserQuestion? _pendingUserQuestion;
 
   /// 当前进行中的 Harness 轮次句柄。
   OxHarnessTurnHandle? _activeHarnessCall;
@@ -2893,6 +2919,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
       _appProviders?.setAgent(activeSession.agentId);
     }
+    _checkPendingUserQuestion();
     _discardInvalidQuotes();
     _persistNow();
     notifyListeners();
@@ -3244,6 +3271,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   );
 
   String? inputBusyReason(String session) {
+    if (_pendingUserQuestion?.sessionId == session) return '此会话正在等待答复。';
     if (hasPendingApproval(session)) return '此会话有待审批的工具调用。';
     if (_desktopSaving) return '正在保存电脑消息。';
     if (sessions.any((row) => row.id == session && row._parkedTerminalReplay != null)) {
@@ -5967,7 +5995,10 @@ class OxChatRuntimeController extends ChangeNotifier {
         final registeredTools = <String, OxToolSpec>{
           if (supportsToolCalls && agent != null && agent.allowsAppToolCalls)
             for (final tool in providers!.toolsForAgent(agent))
-              if ((!workflow || tool.availableToWorkflow) && (conversation.pet == null || tool.availableToDesktopPet)) tool.name: tool,
+              if ((!workflow || tool.availableToWorkflow) &&
+                  (conversation.pet == null || tool.availableToDesktopPet) &&
+                  (conversation.supportsUserQuestions || !providers.toolExecutor.requiresUserAnswers(tool)))
+                tool.name: tool,
         };
         var unsupportedToolCall = false;
         List<Map<String, dynamic>> placePrompt(List<Map<String, dynamic>> history) =>
@@ -6049,6 +6080,12 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
         }
         final outgoing = adjusted?.messages ?? originalMessages;
+        if (conversation.userQuestionResults.isNotEmpty && messages.any(
+          (message) => message.containsKey(OxOperitPromptHistory.privateToolResultSummaryKey) &&
+              !outgoing.any((candidate) => identical(message, candidate)),
+        )) {
+          throw const FormatException('对话预处理移除了本轮答复。');
+        }
         final observed = conversation.toolFrame;
         final frame = observed != null && outgoing.any((message) =>
           message['role'] == 'tool' && message['tool_call_id'] == observed.callId,
@@ -6129,6 +6166,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   checkInputAuthorization == null &&
                   clarification == null &&
                   conversation.memoryToolResults.isEmpty &&
+                  conversation.userQuestionResults.isEmpty &&
                   (memoryRecords.isEmpty || providers == null)
               ? null
               : () async {
@@ -6177,6 +6215,17 @@ class OxChatRuntimeController extends ChangeNotifier {
                       owner: toolContext.agentId,
                       recipient: conversation.imageRecipient,
                       results: conversation.memoryToolResults,
+                    );
+                  }
+                  if (conversation.userQuestionResults.isNotEmpty) {
+                    if (providers == null || !ownsTurn()) {
+                      throw const FormatException('本轮对话已结束。');
+                    }
+                    _checkUserQuestionResults(
+                      providers: providers,
+                      owner: toolContext,
+                      conversation: conversation,
+                      model: model,
                     );
                   }
                   clarification?.check();
@@ -6402,6 +6451,17 @@ class OxChatRuntimeController extends ChangeNotifier {
           workflow: conversation.inputSource == OxChatInputSource.workflow,
           enableLifecycle: !conversation.inputSource.isBackground,
           supportsToolImages: conversation.imageRecipient?.capabilitiesForModel(model).supportsVision == true,
+          requestUserAnswers: conversation.supportsUserQuestions
+              ? (questions, checkCurrent) => _requestUserQuestion(
+                  questions: questions,
+                  callId: entry.trace.callId,
+                  owner: toolContext,
+                  reply: reply,
+                  recipient: conversation.imageRecipient!,
+                  model: model,
+                  checkCurrent: checkCurrent,
+                )
+              : null,
           pet: conversation.pet,
         );
 
@@ -6437,7 +6497,13 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
 
         _updateToolTraceOutcome(reply, entry.traceIndex, result,
+            explicitOutcome: result.userQuestionOutcome?.wasCancelled == true
+                ? OxToolCallOutcome.cancelled : null,
             durationMs: result.denied ? null : timer.elapsedMilliseconds);
+        final userQuestionOutcome = result.userQuestionOutcome;
+        if (userQuestionOutcome?.hasAnswer == true) {
+          conversation.userQuestionResults.add((registration: entry.registration!, confirmed: confirmed));
+        }
         if (result.memorySources case final sources?) {
           if (result.toolName == 'memory_add') {
             _persistSafely();
@@ -6451,7 +6517,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         entry.lifecycle?.finish(
           success: result.ok,
-          output: result.ok ? result.output : null,
+          output: result.ok ? userQuestionOutcome?.label ?? result.output : null,
           error: result.ok ? null : result.error,
         );
         roundResults.add(result);
@@ -6490,6 +6556,8 @@ class OxChatRuntimeController extends ChangeNotifier {
           'name': r.toolName,
           'is_error': !r.ok,
           'content': r.ok ? r.output : r.error,
+          if (r.userQuestionOutcome?.hasAnswer == true)
+            OxOperitPromptHistory.privateToolResultSummaryKey: r.userQuestionOutcome!.label,
         });
       }
       depth += 1;
@@ -6993,6 +7061,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     required bool workflow,
     required bool enableLifecycle,
     required bool supportsToolImages,
+    Future<OxUserQuestionnaireResponse> Function(
+      OxUserQuestionnaire questions,
+      void Function() checkCurrent,
+    )? requestUserAnswers,
     required OxPetBinding? pet,
   }) async {
     final trace = entry.trace;
@@ -7145,6 +7217,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         ownsCall: ownsExecution,
         cancellation: displayCancellation,
         lifecycle: lifecycle,
+        requestUserAnswers: requestUserAnswers,
       );
     } catch (_) {
       lifecycle?.finish(success: false, error: '工具执行失败。', threw: true);
@@ -7227,6 +7300,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxChatMessage? onlyReply,
     bool preserveTerminalReplay = true,
   }) {
+    _clearUserQuestion(onlyReply: onlyReply);
     final streamReply =
         onlyReply == null || identical(_streamingTarget, onlyReply)
         ? _streamingTarget
@@ -7962,6 +8036,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _activeOperitToolHook?.cancel('工具调用已取消。');
     _activePhoneDisplayCall?.cancellation.cancel();
     _activePhoneDisplayCall = null;
+    _clearUserQuestion();
     _nativeHistoryCall?.cancel();
     _disposed = true;
     _appProviders?.unbindChatMemory(this);
@@ -7971,6 +8046,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _finishedWatches.clear();
     _watchCodes.clear();
     _appProviders?.removeListener(_checkPetAgents);
+    _appProviders?.removeListener(_checkPendingUserQuestion);
     for (final pending in _pendingApprovals.values) {
       pending.conversation.pet?.onRevoked = null;
     }
