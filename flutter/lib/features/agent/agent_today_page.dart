@@ -548,7 +548,8 @@ class _AgentTodayPageState extends State<AgentTodayPage>
             ].join(' · '),
             style: t.typography.bodyMuted,
           ),
-        if (timeline.events.isEmpty &&
+        if (upcoming == null &&
+            timeline.events.isEmpty &&
             timeline.diaryAvailable &&
             timeline.communityAvailable &&
             timeline.readingAvailable &&
