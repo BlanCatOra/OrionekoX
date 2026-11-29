@@ -18,6 +18,8 @@
 
 在火山引擎机器学习平台的「模型训练 → 自定义训练」选择单机任务和 PyTorch 镜像，把样本与脚本放到你选定的存储。设置任务入口，下载产物目录。并行任务有自己的输入和产物路径。[单机训练任务](https://docs.volcengine.com/docs/ml-platform/single-node-distributed-training-task?lang=zh)
 
+使用阿里云 PAI 时，在分布式训练 DLC 创建单机 PyTorch 任务。挂载存有样本的 OSS 数据集，配置可写的产物目录，在启动命令中传入对应的挂载路径。训练结束后下载权重和分词器，按本文步骤量化和打包。[PAI 单机 PyTorch 任务](https://help.aliyun.com/zh/pai/submit-a-standalone-training-job-that-uses-pytorch)
+
 在训练环境安装依赖。
 
 ```sh
