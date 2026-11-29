@@ -11,7 +11,7 @@ Android 上的 API Agent 也可在你授权后操作本机应用的独立副屏�
 
 在 Agent 的「Harness 连接」里选择运行 CLI 的位置。远端可以填写地址和令牌，或粘贴连接码。点「读取已安装 CLI」，选择后端，再点「测试连接」和「保存」。OrionekoX 会将聊天消息发给保存的后端，并显示回复和工具事件。
 
-Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执行的受支持命令，读取时不会启动 CLI。旧主机可用「手动选择 CLI」配置后端。
+Ox Host 0.61.12 起支持读取 CLI 清单。主机根据 `PATH` 查找受支持的 CLI，读取清单时只检查安装文件。旧主机可用「手动选择 CLI」配置后端。
 
 使用 Ox Host 0.61.30 或更新版本时，在「运行参数」点工作目录右侧的文件夹，可搜索并选用主机通过 `--workdir` 和 `--allow-root` 指定的目录。列表省略完整的用户主目录。也可以直接填写项目子目录的完整路径，或留空使用主机默认目录。再点「从主机选择模型」，按名称或 ID 搜索后保存。选择「跟随默认」会清空指定模型。也可以手动填写 ID。
 
@@ -258,7 +258,14 @@ python3 tools/ox-harness-bridge.py \
   --allow-root "$HOME/agent-workspace"
 ```
 
-在 Windows 11 上安装 Python 3，将所选 CLI 的原生 `.exe` 所在目录加入 `PATH`。在 PowerShell 中使用 `Get-Command codex.exe` 检查 Codex 的位置。Host 的 CLI 清单读取 `PATH` 中的 `.exe`。
+在 Windows 11 上安装 Python 3。使用原生 CLI 时，将 `.exe` 所在目录加入 `PATH`。在 PowerShell 中使用 `Get-Command codex.exe` 检查 Codex 的位置。
+
+使用 npm 全局安装的 Pi 时，需要 Node.js 22.19 或更新版本。将 `node.exe` 和 `pi.cmd` 各自所在目录加入启动 Host 的终端的 `PATH`。Host 优先使用 `pi.exe`，也可从 `pi.cmd` 所在的 npm 全局目录定位 Pi 的官方包，由 `node.exe` 启动包内入口。[Pi 安装说明](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/README.md) · [Node.js 下载](https://nodejs.org/en/download)
+
+```powershell
+npm.cmd install -g --ignore-scripts @earendil-works/pi-coding-agent@1.6.1
+Get-Command pi.cmd, node.exe
+```
 
 从 OrionekoX 源码目录运行以下 PowerShell 命令。将 `$workspace` 换成需要开放给该 Agent 的工作区。后文的 `python3 tools/ox-harness-bridge.py` 在 PowerShell 中使用 `py -3 -X utf8 tools/ox-harness-bridge.py`，其余参数照用。
 

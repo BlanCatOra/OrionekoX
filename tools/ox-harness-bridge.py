@@ -1473,6 +1473,52 @@ def find_cli(command, *, mode=None):
     return None
 
 
+def windows_npm_pi_command(mode):
+    package_name = "@earendil-works/pi-coding-agent"
+    bin_path = "dist/bundle/cli.js"
+    search = [Path(folder.strip('"')) for folder in os.get_exec_path()]
+    search = [folder for folder in search if folder.is_absolute()]
+    for folder in search:
+        try:
+            # The shim marks the npm prefix. Use Pi's published entry from that installation.
+            if not (folder / "pi.cmd").is_file():
+                continue
+            package = folder.resolve(strict=True) / "node_modules" / package_name
+            manifest_path = package / "package.json"
+            if (not manifest_path.is_file() or
+                    manifest_path.resolve(strict=True) != manifest_path):
+                continue
+            with manifest_path.open("rb") as source:
+                payload = source.read(64 * 1024 + 1)
+            if len(payload) > 64 * 1024:
+                continue
+            manifest = json.loads(payload)
+            if not isinstance(manifest, dict) or manifest.get("name") != package_name:
+                continue
+            bins = manifest.get("bin")
+            if not isinstance(bins, dict) or bins.get("pi") != bin_path:
+                continue
+            entry = package / bin_path
+            if not entry.is_file() or entry.resolve(strict=True) != entry:
+                continue
+        except (OSError, ValueError, RuntimeError):
+            continue
+        for node_dir in (folder, *search):
+            node = find_cli(str(node_dir / "node.exe"), mode=mode)
+            if node:
+                return [node, str(entry)]
+    return None
+
+
+def find_cli_command(command, *, mode=None):
+    binary = find_cli(command, mode=mode)
+    if binary:
+        return [binary]
+    if os.name == "nt" and command == "pi":
+        return windows_npm_pi_command(mode)
+    return None
+
+
 if os.name == "nt":
     import _winapi
     import ctypes
@@ -1995,8 +2041,8 @@ class PiTurnEvents:
 
 
 def pi_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
-    binary = find_cli(sess.binary_override or "pi")
-    if not binary:
+    command = find_cli_command(sess.binary_override or "pi")
+    if not command:
         yield {"type": "error", "message": "Pi CLI not found on bridge host"}
         return
     native = sess.native or sess.id
@@ -2004,7 +2050,7 @@ def pi_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, o
         yield {"type": "error", "message": "Pi 原生会话标识无效"}
         return
     session_flag = "--session" if sess.native_ready and sess.native else "--session-id"
-    cmd = [binary, "--mode", "json", session_flag, native]
+    cmd = [*command, "--mode", "json", session_flag, native]
     if sess.model:
         cmd += ["--model", sess.model]
     with system_file_args(sess.system, "--append-system-prompt") as system_args:
@@ -2986,16 +3032,16 @@ def installed_backends() -> list[str]:
         if harness in ("fake", "generic"):
             continue
         binary = CLI_TEMPLATES.get(harness, {}).get("binary", harness)
-        path = find_cli(binary)
-        if path and os.path.isfile(path):
+        command = find_cli_command(binary)
+        if command and os.path.isfile(command[0]):
             installed.append(harness)
     return installed
 
 
-def claude_models(binary, cwd, timeout):
+def claude_models(command, cwd, timeout):
     request_id = uuid.uuid4().hex
     request = {"type": "control_request", "request_id": request_id, "request": {"subtype": "initialize"}}
-    command = [binary, "--print", "--input-format", "stream-json", "--output-format", "stream-json",
+    command = [*command, "--print", "--input-format", "stream-json", "--output-format", "stream-json",
                "--verbose", "--safe-mode", "--no-session-persistence"]
     with tempfile.TemporaryFile() as output:
         try:
@@ -3029,8 +3075,8 @@ def claude_models(binary, cwd, timeout):
     raise ValueError("Claude did not answer the model query")
 
 
-def codex_models(binary, cwd, timeout):
-    connection = CodexConnection(binary, cwd, timeout)
+def codex_models(command, cwd, timeout):
+    connection = CodexConnection(command[0], cwd, timeout)
     try:
         connection.initialize()
         params = {"limit": 100, "includeHidden": False}
@@ -3055,11 +3101,11 @@ def codex_models(binary, cwd, timeout):
         connection.close()
 
 
-def opencode_models(binary, cwd, timeout):
+def opencode_models(command, cwd, timeout):
     deadline = time.monotonic() + timeout
 
     def output(arguments):
-        proc = cli_popen([binary, "models", *arguments], cwd=cwd,
+        proc = cli_popen([*command, "models", *arguments], cwd=cwd,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, start_new_session=True,
                                 env={**os.environ, "NO_COLOR": "1"})
@@ -3084,8 +3130,8 @@ def opencode_models(binary, cwd, timeout):
             yield model, model
 
 
-def pi_models(binary, cwd, timeout):
-    connection = StdioRpcConnection([binary, "--mode", "rpc", "--no-session"], cwd, timeout, jsonrpc=False)
+def pi_models(command, cwd, timeout):
+    connection = StdioRpcConnection([*command, "--mode", "rpc", "--no-session"], cwd, timeout, jsonrpc=False)
     try:
         connection.send({"id": "models", "type": "get_available_models"})
         while True:
@@ -3125,8 +3171,8 @@ def models_command_lines(command, cwd, timeout):
         return strip_ansi(output.read().decode("utf-8")).splitlines()
 
 
-def agy_models(binary, cwd, timeout):
-    for line in models_command_lines([binary, "models"], cwd, timeout):
+def agy_models(command, cwd, timeout):
+    for line in models_command_lines([*command, "models"], cwd, timeout):
         if not line.strip():
             continue
         model, separator, label = line.partition("\t")
@@ -3135,8 +3181,8 @@ def agy_models(binary, cwd, timeout):
         yield model, label.strip() or model
 
 
-def grok_models(binary, cwd, timeout):
-    lines = models_command_lines([binary, "--no-auto-update", "models"], cwd, timeout)
+def grok_models(command, cwd, timeout):
+    lines = models_command_lines([*command, "--no-auto-update", "models"], cwd, timeout)
     try:
         start = next(i for i, line in enumerate(lines) if line.strip() == "Available models:")
     except StopIteration:
@@ -3160,11 +3206,11 @@ def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
     reader = MODEL_CATALOGS.get(harness)
     if reader is None:
         raise SessionOperationError(422, "unsupported_catalog", "CLI does not expose a model catalog")
-    binary = find_cli(harness)
-    if not binary:
+    command = find_cli_command(harness)
+    if not command:
         raise SessionOperationError(409, "missing_cli", "CLI is not installed")
     models = {}
-    with closing(reader(binary, cwd, timeout)) as entries:
+    with closing(reader(command, cwd, timeout)) as entries:
         for model, label in entries:
             if not isinstance(model, str) or not 0 < len(model) <= 200 or not model.isprintable():
                 raise ValueError("invalid CLI model identifier")
@@ -3179,10 +3225,10 @@ def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
 CLI_STARTUP_TIMEOUT = 6
 
 
-def probe_cli_startup(harness, binary):
+def probe_cli_startup(harness, command):
     flags = ["--no-auto-update", "--version"] if harness == "grok" else ["--version"]
     try:
-        proc = cli_popen([binary, *flags], stdin=subprocess.DEVNULL,
+        proc = cli_popen([*command, *flags], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         streams = [bytearray(), bytearray()]
         try:
@@ -3255,13 +3301,13 @@ def cli_login_state(harness, code, output, diagnostics):
     return "unknown"
 
 
-def probe_cli_login(harness, binary):
+def probe_cli_login(harness, command):
     commands = {"codex": ["login", "status"], "claude": ["auth", "status", "--json"]}
     if harness not in commands:
         return "unknown"
     env = {**os.environ, "NO_COLOR": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
     try:
-        proc = cli_popen([binary, *commands[harness]], stdin=subprocess.DEVNULL,
+        proc = cli_popen([*command, *commands[harness]], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          start_new_session=True, env=env)
         output, diagnostics = bytearray(), bytearray()
@@ -3286,16 +3332,16 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
         cap = dict(CAPABILITIES[harness])
         if harness == "opencode" and opencode_acp:
             cap.update(transport="acp", multimodal="path-handoff")
-        binary = None if harness == "fake" else find_cli(harness)
-        found = enable_fake if harness == "fake" else binary is not None
+        command = None if harness == "fake" else find_cli_command(harness)
+        found = enable_fake if harness == "fake" else command is not None
         version = ""
         startup = {"state": "found" if found else "missing"}
         if harness == "fake" and found:
             startup = {"state": "ready"}
         elif selected and probe_startup and harness != "fake":
-            if binary:
-                version, startup = probe_cli_startup(harness, binary)
-            elif find_cli(harness, mode=os.F_OK):
+            if command:
+                version, startup = probe_cli_startup(harness, command)
+            elif find_cli_command(harness, mode=os.F_OK):
                 startup = {"state": "failed", "reason": "not_executable"}
         cap.update({
             "found": found,
@@ -3310,8 +3356,8 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
             },
         })
         if selected and probe_startup and probe_login:
-            cap["authentication"] = (probe_cli_login(harness, binary)
-                                     if binary and startup["state"] == "ready" else "unknown")
+            cap["authentication"] = (probe_cli_login(harness, command)
+                                     if command and startup["state"] == "ready" else "unknown")
         if harness == "opencode":
             cap["capabilities"]["sessionPermissionModes"] = [OPENCODE_APPROVAL_MODE]
         out[harness] = cap
@@ -5792,7 +5838,7 @@ class Bridge:
             raise
 
     @contextmanager
-    def native_workspace_connection(self, binary, backend, cwd):
+    def native_workspace_connection(self, command, backend, cwd):
         if backend == "claude":
             sdk = claude_history_sdk()
             if sdk is None:
@@ -5803,6 +5849,7 @@ class Bridge:
         if backend == "pi":
             yield PiWorkspaceHistory(cwd), {"state": "available", "list": True, "load": True, "adopt": False}
             return
+        binary = command[0]
         if backend == "codex":
             capability = codex_workspace_capabilities(binary)
             if capability["state"] != "available":
@@ -5829,11 +5876,11 @@ class Bridge:
         cwd = self.native_workspace(body.get("cwd", ""))
         public = {"ok": True, "backend": backend, "cwd": cwd}
         state = "unsupported"
-        binary = None
+        command = None
         if backend in ACP_COMMANDS or backend == "codex" or backend in NATIVE_READ_ONLY:
-            binary = find_cli(backend)
+            command = find_cli_command(backend)
             state = "not_installed"
-        if not binary:
+        if not command:
             if action == "capabilities":
                 return {**public, "state": state, "list": False, "load": False}
             raise SessionOperationError(409, "native_" + state, "workspace-scoped native history is unavailable")
@@ -5849,7 +5896,7 @@ class Bridge:
             raise SessionOperationError(429, "native_busy", "native history lookup is busy")
         capabilities = {"list": False, "load": False}
         try:
-            with self.native_workspace_connection(binary, backend, cwd) as (connection, capabilities):
+            with self.native_workspace_connection(command, backend, cwd) as (connection, capabilities):
                 if action == "capabilities":
                     if capabilities["state"] == "available":
                         native_list_page(connection, backend, cwd, "")

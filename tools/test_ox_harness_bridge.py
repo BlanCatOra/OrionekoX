@@ -5828,6 +5828,45 @@ class WindowsCliProcessTest(unittest.TestCase):
                 binary.unlink()
                 self.assertNotIn("codex", bridge.installed_backends())
 
+    def test_windows_npm_pi_uses_the_published_entry_without_running_batch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            prefix = Path(temp, "npm 全局")
+            node_dir = Path(temp, "Node runtime")
+            node = node_dir / "node.exe"
+            package_name = "@earendil-works/pi-coding-agent"
+            package = prefix / "node_modules" / package_name
+            entry = package / "dist" / "bundle" / "cli.js"
+            manifest = package / "package.json"
+            entry.parent.mkdir(parents=True)
+            node_dir.mkdir()
+            node.touch()
+            entry.touch()
+            shim = prefix / "pi.cmd"
+            shim.write_text("@exit /b 27\n", encoding="utf-8")
+            with mock.patch.object(os, "get_exec_path", return_value=[str(node_dir), f'"{prefix}"']), \
+                    mock.patch.object(bridge.subprocess, "Popen") as launch:
+                for name, target in (("other", "dist/bundle/cli.js"), (package_name, "../../outside.js"),
+                                     (package_name, "dist/bundle/cli.cmd")):
+                    with self.subTest(name=name, target=target):
+                        manifest.write_text(json.dumps({"name": name, "bin": {"pi": target}}), encoding="utf-8")
+                        self.assertNotIn("pi", bridge.installed_backends())
+                manifest.write_text(json.dumps({"name": package_name, "bin": {"pi": "dist/bundle/cli.js"}}),
+                                    encoding="utf-8")
+                self.assertEqual(bridge.find_cli_command("pi"), [str(node), str(entry.resolve())])
+                self.assertIn("pi", bridge.installed_backends())
+                self.assertIsNone(bridge.find_cli_command(str(shim)))
+                local_node = prefix / "node.exe"
+                local_node.touch()
+                self.assertEqual(bridge.find_cli_command("pi"), [str(local_node), str(entry.resolve())])
+                native_pi = node_dir / "pi.exe"
+                native_pi.touch()
+                self.assertEqual(bridge.find_cli_command("pi"), [str(native_pi)])
+                native_pi.unlink()
+                local_node.unlink()
+                node.rename(node.with_suffix(".cmd"))
+                self.assertNotIn("pi", bridge.installed_backends())
+            launch.assert_not_called()
+
     def test_stop_reaps_job_descendant_after_cli_exit_and_leaves_other_process_running(self):
         import _winapi
 
