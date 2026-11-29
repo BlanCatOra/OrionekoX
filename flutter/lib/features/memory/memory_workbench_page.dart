@@ -88,6 +88,12 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       usable: false,
     ),
     (
+      id: OxBgePackage.graniteModel,
+      name: 'IBM Granite 97M',
+      spec: '多语言手动检索 · 384 维 · 123.5 MB',
+      usable: false,
+    ),
+    (
       id: 'nomic-embed-text-v1.5',
       name: 'nomic-embed-text-v1.5',
       spec: '未安装模型与运行器',
@@ -178,7 +184,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       return;
     }
     _resetRecall();
-    if (_tab == _MemoryViewTab.embedding) _refreshBgeState();
+    if (_tab == _MemoryViewTab.embedding) _refreshEmbeddingState();
   }
 
   @override
@@ -441,7 +447,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               ? '索引已同步（共 ${result.documents} 条记录）'
               : model == OxBgePackage.model
               ? 'BGE 索引未同步。$problem'
-              : '自训模型索引未同步。$problem',
+              : '索引未同步。$problem',
         );
       }
     } on OxMemoryStorageException catch (error) {
@@ -532,7 +538,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           onChanged: (next) {
             setState(() => _tab = next);
             if (next == _MemoryViewTab.library) _rememberLibrary();
-            if (next == _MemoryViewTab.embedding) _refreshBgeState();
+            if (next == _MemoryViewTab.embedding) _refreshEmbeddingState();
             if (next == _MemoryViewTab.recall) _refreshRecallSummaries();
           },
         ),
@@ -712,12 +718,16 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     );
   }
 
-  Future<void> _refreshBgeState() async {
+  Future<void> _refreshEmbeddingState() async {
     final path = _store?.markdownPath;
     if (path == null) return;
     final package = OxBgePackage('${File(path).parent.path}/recall');
     final selected = _model;
-    final profile = await package.inspect();
+    final granite = OxBgePackage(package.root, modelId: OxBgePackage.graniteModel);
+    final [profile, graniteProfile] = await Future.wait([
+      package.inspect(),
+      granite.inspect(verifyFiles: selected == granite.modelId),
+    ]);
     final models = profile.runtimeVersion == null
         ? const <OxBgeCustomModel>[]
         : await package.listCustomModels();
@@ -728,6 +738,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       setState(() => _readyEmbeddingModels = {
         if (profile.installed && profile.runtimeVersion != null)
           OxBgePackage.model: OxBgePackage.model,
+        if (graniteProfile.installed && graniteProfile.runtimeVersion != null)
+          granite.modelId: granite.displayName,
         for (final model in models)
           if (model.id != selected || selectedCustom?.installed == true)
             model.id: model.name,
@@ -735,7 +747,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     }
   }
 
-  Future<void> _manageBge() async {
+  Future<void> _manageEmbedding(String modelId) async {
     if (_rebuilding) return;
     final store = _store;
     final path = store?.markdownPath;
@@ -754,11 +766,15 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         previousModel == _model;
     final selected = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) => BgeModelPage(root: root, selectedModel: previousModel),
+        builder: (_) => BgeModelPage(
+          root: root,
+          modelId: modelId,
+          selectedModel: previousModel,
+        ),
       ),
     );
     if (!current()) return;
-    await _refreshBgeState();
+    await _refreshEmbeddingState();
     if (current() &&
         selected != null &&
         selected != previousModel &&
@@ -832,13 +848,14 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             children: [
               ..._embeddingModels.indexed.map((item) {
                 final (index, model) = item;
-                final localModel = model.id == OxBgePackage.model;
+                final localModel = OxBgePackage.isOfficialModel(model.id);
+                final customTile = isCustom && model.id == OxBgePackage.model;
                 final selected = selectedRow == model.id;
                 return OxListTile(
-                  title: isCustom && localModel
+                  title: customTile
                       ? selectedTitle ?? '自训 BGE 模型'
                       : model.name,
-                  subtitle: isCustom && localModel
+                  subtitle: customTile
                       ? '自训模型 · 512 维 · 管理模型'
                       : model.spec,
                   selected: selected,
@@ -854,7 +871,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                   onTap: _rebuilding || (!localModel && !model.usable)
                       ? null
                       : localModel
-                      ? _manageBge
+                      ? () => _manageEmbedding(model.id)
                       : () {
                           _indexStatus = null;
                           final providers = widget.providers;

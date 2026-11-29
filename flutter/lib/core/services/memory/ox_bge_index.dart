@@ -6,7 +6,6 @@ import 'package:ox_cpu_embedding/ox_cpu_embedding.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'ox_bge_package.dart';
-import 'ox_bge_tokenizer.dart';
 import 'ox_memory_markdown_file.dart';
 
 typedef OxBgeRow = ({String id, String layer, String content});
@@ -43,8 +42,8 @@ class OxBgeIndex {
       package.verify();
       _fingerprint = stamp;
     }
-    const dimension = OxBgePackage.dimension;
-    final model = 'onnx-cpu/$runtime/${package.modelVersion}/cls512-query-zh-1';
+    final dimension = package.embeddingDimension;
+    final model = 'onnx-cpu/$runtime/${package.modelVersion}/${package.embeddingRevision}';
     final library = [agent, model, dimension];
     final hashes = [
       for (final row in rows)
@@ -62,9 +61,9 @@ class OxBgeIndex {
         .toString();
     final db = sqlite3.open('${package.root}/embeddings.sqlite');
     OxCpuEmbeddingSession? session;
-    OxBgeTokenizer? tokenizer;
+    List<int> Function(String)? encode;
     Float32List embed(String value) {
-      final ids = (tokenizer ??= package.tokenizer()).encode(value);
+      final ids = (encode ??= package.loadEncoder())(value);
       return OxBgePackage.embed(session ??= package.open(), ids);
     }
 
@@ -170,7 +169,7 @@ class OxBgeIndex {
         }
       }
       if (query.isEmpty || vectors.isEmpty) return [];
-      final queryVector = embed('${OxBgePackage.queryInstruction}$query');
+      final queryVector = embed(package.embedQuery(query));
       final hits = <({int row, double similarity})>[];
       for (var i = 0; i < vectors.length; i++) {
         var similarity = 0.0;

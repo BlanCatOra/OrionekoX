@@ -49,11 +49,14 @@ class OxMemoryRecallComparison {
     required this.keywords,
     required this.bgeCandidates,
     required this.limit,
+    this.model = OxBgePackage.model,
   });
 
   final List<OxMemoryFtsHit> keywords;
   final List<OxMemoryFtsHit> bgeCandidates;
   final int limit;
+  final String model;
+  double get minSimilarity => OxBgePackage.minSimilarityFor(model);
 }
 
 typedef _Row = ({
@@ -450,6 +453,7 @@ class _RecallIndex {
                 keywords: keywords,
                 bgeCandidates: bgeCandidates,
                 limit: r.limit,
+                model: r.model,
               )
             : null,
         hitSources: sources,
@@ -457,6 +461,19 @@ class _RecallIndex {
     }
 
     if (OxBgePackage.isNeuralModel(r.model)) {
+      final hits = <OxMemoryFtsHit>[];
+      final keys = <(String, String)>{};
+      void add(OxMemoryFtsHit hit) {
+        if (hits.length < r.limit && keys.add((hit.id, hit.layer))) hits.add(hit);
+      }
+      for (final hit in literalMatches()) {
+        add(hit);
+        if (hits.length >= r.limit) break;
+      }
+      if (forModel && !OxBgePackage.supportsModelToolSemantics(r.model)) {
+        for (final hit in lexical) { add(hit); }
+        return finish(hits, 'SQLite 全文检索');
+      }
       OxMemoryRecallResult fallback(String problem) =>
           finish(keywords, '全文检索 · $problem', bgeProblem: problem);
       final path = r.path;
@@ -483,22 +500,15 @@ class _RecallIndex {
         final matches = eligibleRows == null
             ? ranked
             : ranked.where((match) => eligibleRows.contains(match.row)).toList();
-        final hits = <OxMemoryFtsHit>[];
-        final keys = <(String, String)>{};
-        void add(OxMemoryFtsHit hit) {
-          if (hits.length < r.limit && keys.add((hit.id, hit.layer))) hits.add(hit);
-        }
-        for (final hit in literalMatches()) {
-          add(hit);
-          if (hits.length >= r.limit) break;
-        }
         Iterable<({int row, double similarity})> candidates = matches;
         if (forModel) {
           for (final hit in lexical) { add(hit); }
-          final confident = hits.isEmpty && matches.isNotEmpty &&
+          final confident = hits.isEmpty &&
+              matches.isNotEmpty &&
               matches.first.similarity >= OxBgePackage.toolMinSimilarity &&
               (matches.length == 1 ||
-               matches.first.similarity - matches[1].similarity >= OxBgePackage.toolMinGap);
+                  matches.first.similarity - matches[1].similarity >=
+                      OxBgePackage.toolMinGap);
           candidates = confident ? matches.take(1) : const [];
         }
         OxMemoryFtsHit neuralHit(({int row, double similarity}) match) {
@@ -516,7 +526,7 @@ class _RecallIndex {
 
         for (final match in candidates) {
           if (hits.length >= r.limit ||
-              match.similarity < OxBgePackage.minSimilarity) {
+              match.similarity < package.embeddingMinSimilarity) {
             break;
           }
           add(neuralHit(match));
@@ -524,7 +534,7 @@ class _RecallIndex {
         for (final hit in lexical) { add(hit); }
         return finish(
           hits,
-          'SQLite 全文检索与 $modelName · CPU · 512 维',
+          'SQLite 全文检索与 $modelName · CPU · ${package.embeddingDimension} 维',
           bgeCandidates: compareBge
               ? matches.take(r.limit).map(neuralHit).toList()
               : const [],

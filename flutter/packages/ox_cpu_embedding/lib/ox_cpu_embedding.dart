@@ -21,6 +21,14 @@ external Pointer<Void> _open(
   Pointer<Uint8> error,
   int size,
 );
+@Native<Pointer<Void> Function(Pointer<Utf8>, Pointer<Uint8>, Size)>(
+  symbol: 'ox_embedding_open_granite',
+)
+external Pointer<Void> _openGranite(
+  Pointer<Utf8> path,
+  Pointer<Uint8> error,
+  int size,
+);
 @Native<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size)>(
   symbol: 'ox_embedding_open_bytes',
 )
@@ -52,11 +60,13 @@ external int _run(
 external void _close(Pointer<Void> model);
 
 final class OxCpuEmbeddingSession implements Finalizable {
-  OxCpuEmbeddingSession._(this._pointer) {
+  OxCpuEmbeddingSession._(this._pointer, this.outputDimension) {
     _cleanup.attach(this, _pointer, detach: this);
   }
   static const dimension = 512;
+  static const graniteDimension = 384;
   static const maxTokens = 512;
+  final int outputDimension;
   static final _cleanup = NativeFinalizer(
     Native.addressOf<NativeFunction<Void Function(Pointer<Void>)>>(_close),
   );
@@ -97,7 +107,18 @@ final class OxCpuEmbeddingSession implements Finalizable {
     final error = arena<Uint8>(512);
     final handle = _open(modelPath.toNativeUtf8(allocator: arena), error, 512);
     if (handle == nullptr) throw StateError(error.cast<Utf8>().toDartString());
-    return OxCpuEmbeddingSession._(handle);
+    return OxCpuEmbeddingSession._(handle, dimension);
+  });
+
+  factory OxCpuEmbeddingSession.openGranite(String modelPath) => using((arena) {
+    final error = arena<Uint8>(512);
+    final handle = _openGranite(
+      modelPath.toNativeUtf8(allocator: arena),
+      error,
+      512,
+    );
+    if (handle == nullptr) throw StateError(error.cast<Utf8>().toDartString());
+    return OxCpuEmbeddingSession._(handle, graniteDimension);
   });
 
   factory OxCpuEmbeddingSession.openBytes(Uint8List graph) => using((arena) {
@@ -106,7 +127,7 @@ final class OxCpuEmbeddingSession implements Finalizable {
     final error = arena<Uint8>(512);
     final handle = _openBytes(input, graph.length, error, 512);
     if (handle == nullptr) throw StateError(error.cast<Utf8>().toDartString());
-    return OxCpuEmbeddingSession._(handle);
+    return OxCpuEmbeddingSession._(handle, dimension);
   });
 
   Float32List embed(List<int> tokens) {
@@ -117,12 +138,12 @@ final class OxCpuEmbeddingSession implements Finalizable {
     return using((arena) {
       final ids = arena<Int64>(tokens.length);
       ids.asTypedList(tokens.length).setAll(0, tokens);
-      final values = arena<Float>(dimension);
+      final values = arena<Float>(outputDimension);
       final error = arena<Uint8>(512);
       if (_run(_pointer, ids, tokens.length, values, error, 512) == 0) {
         throw StateError(error.cast<Utf8>().toDartString());
       }
-      return Float32List.fromList(values.asTypedList(dimension));
+      return Float32List.fromList(values.asTypedList(outputDimension));
     });
   }
 

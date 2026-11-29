@@ -130,35 +130,6 @@ void _probeCustom(Directory stage, OxBgeCustomModel metadata) {
   }
 }
 
-void _extractCustom(ZipFileHeader entry, File target, int bytes) {
-  final mode = (entry.externalFileAttributes >> 16) & 0xf000;
-  if ((mode != 0 && mode != 0x8000) ||
-      (entry.externalFileAttributes & 0x10) != 0 ||
-      (entry.generalPurposeBitFlag & 1) != 0 ||
-      (entry.compressionMethod != 0 && entry.compressionMethod != 8) ||
-      entry.uncompressedSize != bytes) {
-    throw FormatException('自定义模型 ZIP 中的 ${entry.filename} 需要是大小正确的普通文件。');
-  }
-  final file = entry.file;
-  if (file == null ||
-      file.filename != entry.filename ||
-      file.uncompressedSize != bytes ||
-      (file.flags & 1) != 0 ||
-      file.compressionMethod !=
-          (entry.compressionMethod == 0
-              ? CompressionType.none
-              : CompressionType.deflate)) {
-    throw FormatException('${entry.filename} 的 ZIP 文件头无效。');
-  }
-  file.throwOnError = true;
-  final output = _ModelOutput(target.path, bytes);
-  try {
-    file.decompress(output);
-  } finally {
-    output.closeSync();
-  }
-}
-
 OxBgeCustomModel _publishCustom(
   OxBgePackage library,
   Directory stage,

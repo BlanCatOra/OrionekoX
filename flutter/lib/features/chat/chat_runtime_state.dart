@@ -3591,8 +3591,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     final initialMemoryScope = effectiveMemoryScope(originSession);
     final adopted = originSession.usesDesktopSettings;
     final recallModel = providersState.embeddingModel;
-    final recallWithBge = !adopted && suppliedCaption &&
-        OxBgePackage.isNeuralModel(recallModel);
+    final recallWithEmbeddings = !adopted && suppliedCaption &&
+        OxBgePackage.supportsModelToolSemantics(recallModel);
     final bookConversation = adopted ? const <String>[] : _bookConversation(
       agent,
       originSession,
@@ -4019,7 +4019,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         config,
         reqToken,
         reply,
-        prepareMemory: recallWithBge ? prepareMemory : null,
+        prepareMemory: recallWithEmbeddings ? prepareMemory : null,
         readMemory: adopted ? null : readMemory,
         promptProfile:
             agent.promptProfiles.enabled && !agent.promptProfiles.isEmpty

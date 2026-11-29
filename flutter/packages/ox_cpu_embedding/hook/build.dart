@@ -12,7 +12,7 @@ void main(List<String> args) async {
       assetName: 'ox_cpu_embedding.dart',
       sources: ['native/embedding.c'],
       includes: ['native/third_party'],
-      libraries: ['dl'],
+      libraries: ['dl', 'm'],
     ).run(input: input, output: output);
     output.dependencies.add(
       input.packageRoot.resolve('native/third_party/onnxruntime_c_api.h'),

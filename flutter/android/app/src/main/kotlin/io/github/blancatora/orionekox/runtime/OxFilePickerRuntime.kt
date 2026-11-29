@@ -96,7 +96,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             }.start()
             "importUbuntuFile", "exportUbuntuFile" -> pickDocument(call, result)
             "openThemeJson", "saveThemeJson", "openTranscript", "saveTranscript" -> pickDocument(call, result)
-            "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive",
+            "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive", "pickGraniteEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
             "openWorkspaceText", "saveWorkspaceText", "saveSharedAttachment",
             "pickUbuntuArchive" -> pickDocument(call, result)
@@ -460,6 +460,11 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 return true
             }
             Thread {
+                val embeddingLimit = when (document) {
+                    "pickEmbeddingArchive" -> 26L * 1024 * 1024
+                    "pickGraniteEmbeddingArchive" -> GRANITE_ARCHIVE_BYTES
+                    else -> null
+                }
                 try {
                     val value: Any = when (document) {
                         "importUbuntuFile" -> exchange.receive(uri, displayName(uri))
@@ -494,13 +499,11 @@ class OxFilePickerRuntime(private val activity: Activity) {
                             output.bufferedWriter(Charsets.UTF_8).use { it.write(requireNotNull(contents)) }
                             if (includeBackupName) displayName(uri).orEmpty() else true
                         }
-                        else -> OxJavaMemoryFiles.copyBackup(
-                            activity, uri, if (document == "pickEmbeddingArchive") 26L * 1024 * 1024 else null,
-                        )
+                        else -> OxJavaMemoryFiles.copyBackup(activity, uri, embeddingLimit)
                     }
                     activity.runOnUiThread { result.success(value) }
                 } catch (error: Exception) {
-                    val embedding = document == "pickEmbeddingArchive"
+                    val embedding = embeddingLimit != null
                     val archive = document == "openOxBackup" || document == "saveOxBackup"
                     activity.runOnUiThread {
                         if (document == "openThemeJson" || document == "saveThemeJson") {
@@ -645,6 +648,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
 
     companion object {
         private const val MAX_SHARED_ATTACHMENT_BYTES = 16 * 1024 * 1024
+        private const val GRANITE_ARCHIVE_BYTES = 123_549_550L + 2 * 1024 * 1024
         private val SHARED_ATTACHMENT_MIME =
             Regex("^[a-z0-9][a-z0-9!#\$&^_.+-]*/[a-z0-9][a-z0-9!#\$&^_.+-]*$")
         private const val MAX_THEME_BYTES = 16 * 1024 * 1024 + ((16 * 1024 * 1024 + 2) / 3) * 4

@@ -13,16 +13,18 @@ class BgeModelPage extends StatefulWidget {
   const BgeModelPage({
     super.key,
     required this.root,
+    this.modelId = OxBgePackage.model,
     this.selectedModel = OxBgePackage.model,
   });
-  final String root, selectedModel;
+  final String root, modelId, selectedModel;
 
   @override
   State<BgeModelPage> createState() => _BgeModelPageState();
 }
 
 class _BgeModelPageState extends State<BgeModelPage> {
-  late final _package = OxBgePackage(widget.root);
+  late final _package = OxBgePackage(widget.root, modelId: widget.modelId);
+  bool get _granite => widget.modelId == OxBgePackage.graniteModel;
   OxBgeDevice? _device;
   List<OxBgeCustomModel> _customModels = const [];
   OxBgeInstall? _operation;
@@ -47,10 +49,12 @@ class _BgeModelPageState extends State<BgeModelPage> {
     final inspection = ++_inspection;
     try {
       final device = await _package.inspect(verifyFiles: true);
-      final models = await _package.listCustomModels();
+      final models = _granite
+          ? const <OxBgeCustomModel>[]
+          : await _package.listCustomModels();
       final info = await OxBgePlatform.deviceInfo();
       String? problem;
-      if (OxBgePackage.isCustomModel(widget.selectedModel)) {
+      if (!_granite && OxBgePackage.isCustomModel(widget.selectedModel)) {
         final selected = OxBgePackage(
           widget.root,
           modelId: widget.selectedModel,
@@ -157,6 +161,8 @@ class _BgeModelPageState extends State<BgeModelPage> {
     final job = _operation;
     final ratio = _totalBytes > 0 ? _bytes / _totalBytes : null;
     final motion = OxMotionScope.of(context);
+    final modelBytes = _package.downloadBytes;
+    final size = (modelBytes / 1000000).toStringAsFixed(1);
     String gib(int bytes) =>
         '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GiB';
     final installStatus = job == null
@@ -170,7 +176,7 @@ class _BgeModelPageState extends State<BgeModelPage> {
         : '安装进度 ${(ratio * 100).floor()}%';
     final status = job != null && !_customAction
         ? installStatus!
-        : _checkingModel == OxBgePackage.model
+        : _checkingModel == widget.modelId
         ? '正在验证模型…'
         : device == null
         ? '正在检查安装状态…'
@@ -200,12 +206,10 @@ class _BgeModelPageState extends State<BgeModelPage> {
       note = null;
     } else if (!supported) {
       note = '此设备缺少 ONNX Runtime CPU，可使用全文检索或本地 LSA。';
-    } else if (!installed &&
-        (device.freeBytes ?? OxBgePackage.totalBytes) <
-            OxBgePackage.totalBytes) {
-      note = '可用存储低于 24.4 MB，建议先释放一些空间。';
+    } else if (!installed && (device.freeBytes ?? modelBytes) < modelBytes) {
+      note = '可用存储低于 $size MB。';
     } else if (_tier == 'LOW') {
-      note = '此设备运行 BGE 可能较慢。全文检索和本地 LSA 也可使用。';
+      note = '此设备生成本地向量可能较慢。';
     } else {
       note = null;
     }
@@ -213,7 +217,7 @@ class _BgeModelPageState extends State<BgeModelPage> {
     return Scaffold(
       body: SafeArea(
         child: OxPageScaffold(
-          title: 'BGE 中文向量模型',
+          title: _granite ? 'Granite 向量模型' : 'BGE 中文向量模型',
           onBack: () => Navigator.of(context).maybePop(),
           children: [
             Align(
@@ -224,16 +228,20 @@ class _BgeModelPageState extends State<BgeModelPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      OxBgePackage.model,
+                      _package.displayName,
                       style: t.typography.resolvedPageTitle,
                     ),
                     SizedBox(height: sp.xs),
                     Text(
-                      'BAAI · MIT · 512 维 · 24.4 MB',
+                      '${_granite ? 'IBM · Apache 2.0' : 'BAAI · MIT'} · '
+                      '${_package.embeddingDimension} 维 · $size MB',
                       style: t.typography.bodyMuted,
                     ),
                     SizedBox(height: sp.sm),
-                    Text('在本机按语义查找中文记忆。', style: t.typography.body),
+                    Text(
+                      _granite ? '手动查找多语言记忆。聊天自动召回使用全文检索。' : '在本机按语义查找中文记忆。',
+                      style: t.typography.body,
+                    ),
                     SizedBox(height: sp.lg),
                     OxCard(
                       child: Column(
@@ -276,7 +284,7 @@ class _BgeModelPageState extends State<BgeModelPage> {
                               onPressed: !canChoose
                                   ? null
                                   : installed
-                                  ? () => _select(OxBgePackage.model)
+                                  ? () => _select(widget.modelId)
                                   : () => _install(fromArchive: false),
                             ),
                             SizedBox(height: sp.xs),
@@ -305,56 +313,60 @@ class _BgeModelPageState extends State<BgeModelPage> {
                         ],
                       ),
                     ),
-                    SizedBox(height: sp.sm),
-                    OxCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text('自定义模型', style: t.typography.cardTitle),
-                          SizedBox(height: sp.sm),
-                          for (final model in _customModels)
-                            OxListTile(
-                              title: model.name,
-                              subtitle: _checkingModel == model.id
-                                  ? '正在验证模型…'
-                                  : 'SHA-256 ${model.sha256.substring(0, 12)}',
-                              selected: model.id == widget.selectedModel,
-                              trailing:
-                                  model.id == widget.selectedModel &&
-                                      _selectedProblem == null
-                                  ? const OxBadge(
-                                      label: '当前',
-                                      tone: OxBadgeTone.accent,
-                                    )
-                                  : null,
-                              onTap: canChoose ? () => _select(model.id) : null,
-                            ),
-                          for (final text in [
-                            _selectedProblem,
-                            if (_customAction) _message,
-                          ].nonNulls) ...[
-                            message(text),
+                    if (!_granite) ...[
+                      SizedBox(height: sp.sm),
+                      OxCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text('自定义模型', style: t.typography.cardTitle),
                             SizedBox(height: sp.sm),
+                            for (final model in _customModels)
+                              OxListTile(
+                                title: model.name,
+                                subtitle: _checkingModel == model.id
+                                    ? '正在验证模型…'
+                                    : 'SHA-256 ${model.sha256.substring(0, 12)}',
+                                selected: model.id == widget.selectedModel,
+                                trailing:
+                                    model.id == widget.selectedModel &&
+                                        _selectedProblem == null
+                                    ? const OxBadge(
+                                        label: '当前',
+                                        tone: OxBadgeTone.accent,
+                                      )
+                                    : null,
+                                onTap: canChoose
+                                    ? () => _select(model.id)
+                                    : null,
+                              ),
+                            for (final text in [
+                              _selectedProblem,
+                              if (_customAction) _message,
+                            ].nonNulls) ...[
+                              message(text),
+                              SizedBox(height: sp.sm),
+                            ],
+                            if (job != null && _customAction) ...[
+                              message(installStatus!),
+                              SizedBox(height: sp.sm),
+                              installProgress(),
+                            ] else
+                              OxButton(
+                                label: '导入自定义模型 ZIP',
+                                expanded: true,
+                                tone: OxButtonTone.secondary,
+                                onPressed: canChoose
+                                    ? () => _install(
+                                        fromArchive: true,
+                                        custom: true,
+                                      )
+                                    : null,
+                              ),
                           ],
-                          if (job != null && _customAction) ...[
-                            message(installStatus!),
-                            SizedBox(height: sp.sm),
-                            installProgress(),
-                          ] else
-                            OxButton(
-                              label: '导入自定义模型 ZIP',
-                              expanded: true,
-                              tone: OxButtonTone.secondary,
-                              onPressed: canChoose
-                                  ? () => _install(
-                                      fromArchive: true,
-                                      custom: true,
-                                    )
-                                  : null,
-                            ),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                     SizedBox(height: sp.sm),
                     OxListTile(
                       title: '设备与模型详情',
@@ -404,7 +416,9 @@ class _BgeModelPageState extends State<BgeModelPage> {
                                     SizedBox(height: sp.sm),
                                   ],
                                   Text(
-                                    'ONNX ${OxBgePackage.graphRevision.substring(0, 12)} · 分词器 ${OxBgePackage.tokenizerRevision.substring(0, 12)}',
+                                    _granite
+                                        ? 'ONNX 和分词器 ${OxBgePackage.graniteRevision.substring(0, 12)}'
+                                        : 'ONNX ${OxBgePackage.graphRevision.substring(0, 12)} · 分词器 ${OxBgePackage.tokenizerRevision.substring(0, 12)}',
                                     style: t.typography.bodyMuted,
                                   ),
                                 ],

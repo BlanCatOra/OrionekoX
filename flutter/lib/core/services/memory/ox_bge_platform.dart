@@ -30,8 +30,11 @@ class OxBgePlatform {
     String? path;
     try {
       if (Platform.isAndroid) {
+        final method = !custom && package.modelId == OxBgePackage.graniteModel
+            ? 'pickGraniteEmbeddingArchive'
+            : 'pickEmbeddingArchive';
         path = await const MethodChannel('orionekox/file_picker')
-            .invokeMethod<String>('pickEmbeddingArchive');
+            .invokeMethod<String>(method);
       } else if (Platform.isLinux) {
         path = await OxFilePickerService.pickDesktopArchive();
       } else {

@@ -120,9 +120,10 @@ class MemoryRecallPanel extends StatelessWidget {
 
     Future<void> showComparison(OxMemoryRecallComparison comparison) async {
       if (result == null) return;
+      final name = comparison.model == OxBgePackage.graniteModel ? 'Granite' : 'BGE';
       final selected = await OxSheet.show<OxMemoryFtsHit>(
         context,
-        title: 'BGE 与关键词对照',
+        title: '$name 与关键词对照',
         child: ListenableBuilder(
           listenable: Listenable.merge([recall, input, runtime]),
           builder: (sheet, _) {
@@ -251,7 +252,8 @@ class _RecallComparison extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    const threshold = OxBgePackage.minSimilarity;
+    final threshold = comparison.minSimilarity;
+    final name = comparison.model == OxBgePackage.graniteModel ? 'Granite' : 'BGE';
     final candidates = comparison.bgeCandidates;
     final passing = candidates
         .where((hit) => hit.similarity! >= threshold)
@@ -280,10 +282,10 @@ class _RecallComparison extends StatelessWidget {
             sourcesNeedingReview: sourcesNeedingReview,
           ),
         SizedBox(height: t.spacing.md),
-        Text('BGE 语义候选', style: t.typography.cardTitle),
+        Text('$name 语义候选', style: t.typography.cardTitle),
         SizedBox(height: t.spacing.sm),
         if (bgeProblem case final problem?)
-          Text('BGE 不可用。$problem', style: t.typography.bodyMuted)
+          Text('$name 不可用。$problem', style: t.typography.bodyMuted)
         else if (candidates.isEmpty)
           Text('没有可比较的向量。', style: t.typography.bodyMuted)
         else ...[

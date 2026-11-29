@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +12,8 @@
 #include <unistd.h>
 
 #define OX_EXPORT __attribute__((visibility("default")))
-#define WIDTH 512
+#define BGE_WIDTH 512
+#define GRANITE_WIDTH 384
 #define MAX_TOKENS 512
 
 static pthread_once_t initialized = PTHREAD_ONCE_INIT;
@@ -60,6 +62,7 @@ typedef struct {
     OrtEnv* env;
     OrtSession* session;
     OrtMemoryInfo* memory;
+    int granite;
 } EmbeddingSession;
 
 OX_EXPORT void ox_embedding_close(void* data) {
@@ -78,7 +81,7 @@ static int failed(OrtStatus* status, char* error, size_t capacity) {
     return 1;
 }
 
-static void* open_session(const char* path, const void* graph, size_t graph_size,
+static void* open_session(const char* path, const void* graph, size_t graph_size, int granite,
                           char* error, size_t capacity) {
     if (!ox_embedding_runtime()) {
         snprintf(error, capacity, "ONNX Runtime CPU (C API 20+) is unavailable");
@@ -89,6 +92,7 @@ static void* open_session(const char* path, const void* graph, size_t graph_size
         snprintf(error, capacity, "Out of memory");
         return NULL;
     }
+    model->granite = granite;
     OrtSessionOptions* options = NULL;
     if (failed(ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "ox-memory", &model->env), error, capacity) ||
         failed(ort->CreateSessionOptions(&options), error, capacity) ||
@@ -107,6 +111,14 @@ static void* open_session(const char* path, const void* graph, size_t graph_size
     } else if (failed(ort->CreateSession(model->env, path, options, &model->session), error, capacity)) {
         goto fail;
     }
+    if (granite) {
+        size_t inputs = 0;
+        if (failed(ort->SessionGetInputCount(model->session, &inputs), error, capacity)) goto fail;
+        if (inputs != 2) {
+            snprintf(error, capacity, "Expected two Granite inputs");
+            goto fail;
+        }
+    }
     if (failed(ort->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &model->memory), error, capacity)) goto fail;
     ort->ReleaseSessionOptions(options);
     return model;
@@ -118,11 +130,15 @@ fail:
 }
 
 OX_EXPORT void* ox_embedding_open(const char* path, char* error, size_t capacity) {
-    return open_session(path, NULL, 0, error, capacity);
+    return open_session(path, NULL, 0, 0, error, capacity);
 }
 
 OX_EXPORT void* ox_embedding_open_bytes(const uint8_t* graph, size_t size, char* error, size_t capacity) {
-    return open_session(NULL, graph, size, error, capacity);
+    return open_session(NULL, graph, size, 0, error, capacity);
+}
+
+OX_EXPORT void* ox_embedding_open_granite(const char* path, char* error, size_t capacity) {
+    return open_session(path, NULL, 0, 1, error, capacity);
 }
 
 OX_EXPORT int ox_embedding_run(EmbeddingSession* model, int64_t* ids, size_t count,
@@ -136,36 +152,55 @@ OX_EXPORT int ox_embedding_run(EmbeddingSession* model, int64_t* ids, size_t cou
     for (size_t i = 0; i < count; ++i) mask[i] = 1;
     int64_t* data[] = {ids, mask, types};
     const char* names[] = {"input_ids", "attention_mask", "token_type_ids"};
-    const char* output_name = "sentence_embedding";
+    const int input_count = model->granite ? 2 : 3;
+    const char* output_name = model->granite ? "last_hidden_state" : "sentence_embedding";
+    const size_t output_rank = model->granite ? 3 : 2;
+    const int width = model->granite ? GRANITE_WIDTH : BGE_WIDTH;
     OrtValue* inputs[3] = {NULL, NULL, NULL};
     OrtValue* output = NULL;
     OrtTensorTypeAndShapeInfo* info = NULL;
     size_t dimensions = 0;
-    int64_t sizes[2] = {0, 0};
+    int64_t sizes[3] = {0, 0, 0};
     ONNXTensorElementDataType element;
     void* values = NULL;
     int ok = 0;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < input_count; ++i) {
         if (failed(ort->CreateTensorWithDataAsOrtValue(model->memory, data[i], count * sizeof(*ids),
                     shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &inputs[i]), error, capacity)) goto done;
     }
-    if (failed(ort->Run(model->session, NULL, names, (const OrtValue* const*)inputs, 3,
+    if (failed(ort->Run(model->session, NULL, names, (const OrtValue* const*)inputs, input_count,
                         &output_name, 1, &output), error, capacity) ||
         failed(ort->GetTensorTypeAndShape(output, &info), error, capacity) ||
         failed(ort->GetTensorElementType(info, &element), error, capacity) ||
         failed(ort->GetDimensionsCount(info, &dimensions), error, capacity)) goto done;
-    if (element != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dimensions != 2 ||
-        failed(ort->GetDimensions(info, sizes, 2), error, capacity) ||
-        sizes[0] != 1 || sizes[1] != WIDTH) {
-        snprintf(error, capacity, "Expected a float32[1,512] sentence_embedding");
+    if (element != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dimensions != output_rank ||
+        failed(ort->GetDimensions(info, sizes, output_rank), error, capacity) ||
+        sizes[0] != 1 || sizes[output_rank - 1] != width ||
+        (model->granite && sizes[1] != (int64_t)count)) {
+        snprintf(error, capacity, "%s returned an unexpected tensor shape or type", output_name);
         goto done;
     }
     if (failed(ort->GetTensorMutableData(output, &values), error, capacity)) goto done;
-    memcpy(vector, values, sizeof(float) * WIDTH);
+    const float* embedding = values;
+    if (model->granite) {
+        double squared_norm = 0;
+        for (int i = 0; i < width; ++i) {
+            const double value = embedding[i];
+            squared_norm += value * value;
+        }
+        if (!isfinite(squared_norm) || squared_norm <= 0) {
+            snprintf(error, capacity, "Invalid Granite CLS vector norm");
+            goto done;
+        }
+        const double inverse_norm = 1 / sqrt(squared_norm);
+        for (int i = 0; i < width; ++i) vector[i] = (float)(embedding[i] * inverse_norm);
+    } else {
+        memcpy(vector, embedding, sizeof(float) * width);
+    }
     ok = 1;
 done:
     if (info) ort->ReleaseTensorTypeAndShapeInfo(info);
     if (output) ort->ReleaseValue(output);
-    for (int i = 0; i < 3; ++i) if (inputs[i]) ort->ReleaseValue(inputs[i]);
+    for (int i = 0; i < input_count; ++i) if (inputs[i]) ort->ReleaseValue(inputs[i]);
     return ok;
 }

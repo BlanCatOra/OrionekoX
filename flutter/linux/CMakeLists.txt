@@ -110,7 +110,9 @@ install(TARGETS ox-operit-worker RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/li
   COMPONENT Runtime)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../operit_compiler_assets/operit_compiler"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../android/app/src/main/assets/licenses/quickjs.txt"
+install(FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/../android/app/src/main/assets/licenses/quickjs.txt"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../android/app/src/main/assets/licenses/unicode-v3.txt"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/licenses" COMPONENT Runtime)
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../TMessagesProj_Terminal/src/main/cpp/libvterm/LICENSE"
