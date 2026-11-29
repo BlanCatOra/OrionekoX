@@ -112,8 +112,8 @@ void main() {
         ? 'Set OX_BGE_TEST_ZIP to run the model tool evaluation.'
         : false,
   );
-  test(
-    '普通聊天仅在模型调用记忆工具后向已配置的服务返回匹配原文',
+  void chatToolTest(String label, String? path, {bool custom = false}) => test(
+    '$label 普通聊天在模型调用记忆工具后向已配置的服务返回匹配原文',
     () async {
       final root = await Directory.systemTemp.createTemp('ox-bge-chat-');
       addTearDown(() => root.delete(recursive: true));
@@ -176,8 +176,14 @@ void main() {
       final data = OxBgePackage(
         '${File(app.memoryStore.markdownPath!).parent.path}/recall',
       );
-      await data.install(archivePath: archive!);
-      app.setEmbeddingModel(OxBgePackage.model);
+      if (custom) {
+        final model = await data.installCustomArchive(path!);
+        expect(data.installed, isFalse);
+        app.setEmbeddingModel(model.id);
+      } else {
+        await data.install(archivePath: path!);
+        app.setEmbeddingModel(OxBgePackage.model);
+      }
       app.memoryStore.upsert(
         const OxMemoryRecord(
           id: 'sift',
@@ -242,8 +248,12 @@ void main() {
       expect(jsonEncode(requests), isNot(contains('黄色筛子')));
       expect(chat.messages.last.text, '已读原文');
     },
-    skip: archive == null
-        ? 'Set OX_BGE_TEST_ZIP to run the end-to-end CPU tool test.'
-        : false,
+    skip: path == null ? '请提供对应的 BGE 模型 ZIP。' : false,
+  );
+  chatToolTest('官方模型', archive);
+  chatToolTest(
+    '自定义模型',
+    Platform.environment['OX_CUSTOM_BGE_TEST_ZIP'],
+    custom: true,
   );
 }

@@ -415,7 +415,7 @@ class _RecallIndex {
     final compareBge =
         r.compareBge &&
         !forModel &&
-        r.model == OxBgePackage.model &&
+        OxBgePackage.isNeuralModel(r.model) &&
         r.query.isNotEmpty &&
         r.limit > 0;
     OxMemoryRecallResult finish(
@@ -456,15 +456,19 @@ class _RecallIndex {
       );
     }
 
-    if (r.model == OxBgePackage.model) {
+    if (OxBgePackage.isNeuralModel(r.model)) {
       OxMemoryRecallResult fallback(String problem) =>
           finish(keywords, '全文检索 · $problem', bgeProblem: problem);
       final path = r.path;
       if (path == null) return fallback('所选向量模型不可用');
       final directory = File(path).parent.path;
       try {
+        final package = OxBgePackage('$directory/recall', modelId: r.model);
+        final modelName = r.model == OxBgePackage.model
+            ? 'BGE 中文神经向量'
+            : package.displayName;
         final ranked = await _neural.search(
-          package: OxBgePackage('$directory/recall'),
+          package: package,
           agent: r.agent,
           rows: [
             for (final row in allRows)
@@ -520,7 +524,7 @@ class _RecallIndex {
         for (final hit in lexical) { add(hit); }
         return finish(
           hits,
-          'SQLite 全文检索与 BGE 中文神经向量 · CPU · 512 维',
+          'SQLite 全文检索与 $modelName · CPU · 512 维',
           bgeCandidates: compareBge
               ? matches.take(r.limit).map(neuralHit).toList()
               : const [],

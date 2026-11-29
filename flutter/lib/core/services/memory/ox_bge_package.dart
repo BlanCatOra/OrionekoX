@@ -1,20 +1,24 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
-import 'dart:typed_data';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:ox_cpu_embedding/ox_cpu_embedding.dart';
 
+import 'ox_bge_onnx.dart';
 import 'ox_bge_tokenizer.dart';
+
+part 'ox_bge_custom_model.dart';
 
 typedef OxBgeFile = ({String name, int bytes, String hash, String url});
 
 class OxBgePackage {
-  OxBgePackage(this.root);
-  final String root;
+  OxBgePackage(this.root, {this.modelId = model});
+  final String root, modelId;
   static const model = 'bge-small-zh-v1.5';
   static const graphRevision = '9507db33464b5da99a532ac26b2a251767cbc62b';
   static const tokenizerRevision = '7999e1d3359715c523056ef9478215996d62a620';
@@ -24,6 +28,16 @@ class OxBgePackage {
   static const toolMinGap = .05;
   static const dimension = OxCpuEmbeddingSession.dimension;
   static const queryInstruction = '为这个句子生成表示以用于检索相关文章：';
+  static const _customPrefix = 'bge-custom-';
+  static final _customId = RegExp('^$_customPrefix[a-f0-9]{64}\$');
+
+  static bool isCustomModel(String id) =>
+      id.length == _customPrefix.length + 64 && _customId.hasMatch(id);
+  static bool isNeuralModel(String id) => id == model || isCustomModel(id);
+
+  String get modelVersion =>
+      modelId == model ? version : '$modelId-$tokenizerRevision';
+  String get displayName => modelId == model ? model : _readCustom().name;
   static const _graphBase =
       'https://huggingface.co/onnx-community/bge-small-zh-v1.5-ONNX/resolve/$graphRevision/onnx';
   static const _sourceBase =
@@ -49,21 +63,82 @@ class OxBgePackage {
     ),
   ];
 
-  Directory get directory => Directory('$root/models/$version');
+  Directory get _customDirectory => Directory('$root/models/custom');
+  Directory get directory {
+    if (modelId == model) return Directory('$root/models/$version');
+    if (!isCustomModel(modelId)) throw const FormatException('模型标识无效。');
+    return Directory('${_customDirectory.path}/$modelId');
+  }
+
   File _file(String name) => File('${directory.path}/$name');
+
+  OxBgeCustomModel _readCustom() {
+    if (FileSystemEntity.typeSync(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw const FormatException('自定义模型文件缺失，请重新导入 ZIP。');
+    }
+    final spec = _readCustomManifest(_file(_manifestName));
+    if (spec.id != modelId) {
+      throw const FormatException('自定义模型修订与安装记录不符，请重新导入 ZIP。');
+    }
+    return spec;
+  }
+
+  List<OxBgeFile> get _specs => modelId == model ? files : _readCustom()._files;
+  List<File> get revisionFiles => [
+    for (final spec in _specs) _file(spec.name),
+    if (modelId != model) _file(_manifestName),
+  ];
+
+  Future<List<OxBgeCustomModel>> listCustomModels() => Isolate.run(() {
+    final result = <OxBgeCustomModel>[];
+    if (!_customDirectory.existsSync()) return result;
+    for (final dir in _customDirectory.listSync(followLinks: false)) {
+      if (dir is! Directory) continue;
+      final id = dir.uri.pathSegments.where((part) => part.isNotEmpty).last;
+      if (!isCustomModel(id)) continue;
+      final candidate = OxBgePackage(root, modelId: id);
+      try {
+        final metadata = candidate._readCustom();
+        if (candidate._installed(metadata._files)) result.add(metadata);
+      } on FormatException {
+        continue;
+      } on FileSystemException {
+        continue;
+      }
+    }
+    return result..sort((a, b) {
+      final byName = a.name.compareTo(b.name);
+      return byName != 0 ? byName : a.id.compareTo(b.id);
+    });
+  });
+
   bool get installed {
-    final marker = _file('verified');
     try {
-      return FileSystemEntity.typeSync(marker.path, followLinks: false) ==
-              FileSystemEntityType.file &&
-          marker.lengthSync() == version.length &&
-          marker.readAsStringSync() == version &&
-          files.every((file) => _file(file.name).statSync().size == file.bytes);
+      return _installed(_specs);
     } on FileSystemException {
       return false;
     } on FormatException {
       return false;
     }
+  }
+
+  bool _installed(List<OxBgeFile> specs) {
+    final marker = _file('verified');
+    final revision = modelId == model ? version : modelId;
+    return FileSystemEntity.typeSync(marker.path, followLinks: false) ==
+            FileSystemEntityType.file &&
+        marker.lengthSync() == revision.length &&
+        marker.readAsStringSync() == revision &&
+        specs.every(
+          (file) =>
+              FileSystemEntity.typeSync(
+                    _file(file.name).path,
+                    followLinks: false,
+                  ) ==
+                  FileSystemEntityType.file &&
+              _file(file.name).lengthSync() == file.bytes,
+        );
   }
 
   static const totalBytes = 24381335;
@@ -91,7 +166,7 @@ class OxBgePackage {
   }
 
   void verify() {
-    for (final spec in files) {
+    for (final spec in _specs) {
       if (!_matches(_file(spec.name), spec)) {
         throw FormatException('${spec.name} 缺失或 SHA-256 校验失败，请重新安装。');
       }
@@ -100,8 +175,45 @@ class OxBgePackage {
 
   OxBgeTokenizer tokenizer() =>
       OxBgeTokenizer(_file('tokenizer.json').readAsStringSync());
-  OxCpuEmbeddingSession open() =>
-      OxCpuEmbeddingSession.open(_file('model_quantized.onnx').path);
+  OxCpuEmbeddingSession open() => modelId == model
+      ? OxCpuEmbeddingSession.open(_file('model_quantized.onnx').path)
+      : _openCustom(directory, _readCustom());
+
+  static Float32List embed(OxCpuEmbeddingSession session, List<int> tokens) {
+    final vector = session.embed(tokens);
+    final norm = vector.fold(0.0, (sum, v) => sum + v * v);
+    if (!norm.isFinite || (norm - 1).abs() > .001) {
+      throw const FormatException('模型返回的句向量未通过归一化校验。');
+    }
+    return vector;
+  }
+
+  void _probeOfficial() {
+    final tokens = tokenizer().encode('记忆');
+    try {
+      final session = open();
+      try {
+        embed(session, tokens);
+      } finally {
+        session.close();
+      }
+    } on StateError {
+      throw const FormatException('官方模型的 CPU 推理失败，请校验并修复。');
+    }
+  }
+
+  Future<void> verifyForUse() => Isolate.run(() {
+    if (OxCpuEmbeddingSession.runtimeVersion == null) {
+      throw const FormatException('当前设备没有可用的 ONNX Runtime CPU。');
+    }
+    verify();
+    if (!installed) throw const FormatException('模型未完成安装，请重新导入。');
+    if (modelId == model) {
+      _probeOfficial();
+    } else {
+      _probeCustom(directory, _readCustom());
+    }
+  });
 
   /// Publishing only verified files under an immutable revision also allows retries to reuse them.
   Future<void> install({
@@ -110,6 +222,7 @@ class OxBgePackage {
     OxBgeInstall? operation,
   }) async {
     operation?._throwIfCancelled();
+    if (modelId != model) throw const FormatException('请通过自定义模型 ZIP 安装此模型。');
     if (OxCpuEmbeddingSession.runtimeVersion == null) {
       throw const FormatException('当前设备没有可用的 ONNX Runtime CPU。');
     }
@@ -215,17 +328,7 @@ class OxBgePackage {
       }
       await Future<void>.delayed(Duration.zero);
       operation?._throwIfCancelled();
-      final tokens = tokenizer().encode('记忆');
-      final session = open();
-      try {
-        final vector = session.embed(tokens);
-        final norm = vector.fold(0.0, (sum, v) => sum + v * v);
-        if (!norm.isFinite || (norm - 1).abs() > 0.001) {
-          throw const FormatException('模型返回的句向量无效。');
-        }
-      } finally {
-        session.close();
-      }
+      _probeOfficial();
       await Future<void>.delayed(Duration.zero);
       operation?._throwIfCancelled();
       final ready = File('${stage.path}/ready')
@@ -287,12 +390,107 @@ class OxBgePackage {
     );
   });
 
-  Future<void> installInWorker({
+  Future<OxBgeCustomModel> installCustomArchive(
+    String archivePath, {
+    void Function(int, int)? progress,
+    OxBgeInstall? operation,
+  }) async {
+    operation?._throwIfCancelled();
+    if (OxCpuEmbeddingSession.runtimeVersion == null) {
+      throw const FormatException('当前设备没有可用的 ONNX Runtime CPU。');
+    }
+    final size = File(archivePath).lengthSync();
+    if (size > _archiveLimit) {
+      throw const FormatException('自定义模型 ZIP 大小上限为 26 MiB。');
+    }
+    if (size < ZipDirectory.eocdSize) {
+      throw const FormatException('无法读取自定义模型 ZIP。');
+    }
+    final stage = (_customDirectory..createSync(recursive: true))
+        .createTempSync('.import-');
+    InputFileStream? input;
+    try {
+      input = InputFileStream(archivePath);
+      if (input.readUint32() != ZipFile.zipSignature) {
+        throw const FormatException('无法读取自定义模型 ZIP。');
+      }
+      input.setPosition(0);
+      final entries = <String, ZipFileHeader>{};
+      const names = {_manifestName, _graphName, _tokenizerName};
+      for (final entry in ZipDirectory().headers(input, verify: true)) {
+        if (!names.contains(entry.filename) ||
+            entries.containsKey(entry.filename)) {
+          throw const FormatException(
+            '自定义模型 ZIP 只能包含根目录的 manifest.json、model_quantized.onnx 和 tokenizer.json。',
+          );
+        }
+        entries[entry.filename] = entry;
+      }
+      if (entries.length != names.length) {
+        throw const FormatException('自定义模型 ZIP 缺少声明、ONNX 图或分词器文件。');
+      }
+      final manifest = entries[_manifestName]!;
+      final manifestSize = manifest.uncompressedSize;
+      if (manifestSize <= 0 || manifestSize > _manifestLimit) {
+        throw const FormatException('manifest.json 大小上限为 16 KiB。');
+      }
+      final file = File('${stage.path}/$_manifestName');
+      _extractCustom(manifest, file, manifestSize);
+      final metadata = _readCustomManifest(file);
+      var done = manifestSize;
+      final total = metadata.bytes + manifestSize;
+      progress?.call(done, total);
+      for (final spec in metadata._files) {
+        await Future<void>.delayed(Duration.zero);
+        operation?._throwIfCancelled();
+        final target = File('${stage.path}/${spec.name}');
+        _extractCustom(entries[spec.name]!, target, spec.bytes);
+        if (!_matches(target, spec)) {
+          throw FormatException('${spec.name} 的大小或 SHA-256 与模型声明不符。');
+        }
+        done += spec.bytes;
+        progress?.call(done, total);
+      }
+      await Future<void>.delayed(Duration.zero);
+      operation?._throwIfCancelled();
+      _probeCustom(stage, metadata);
+      for (final name in names) {
+        OxCpuEmbeddingSession.syncPath('${stage.path}/$name');
+      }
+      await Future<void>.delayed(Duration.zero);
+      operation?._throwIfCancelled();
+      File('${stage.path}/verified')
+          .writeAsStringSync(metadata.id, flush: true);
+      OxCpuEmbeddingSession.syncPath(stage.path);
+      final installed = _publishCustom(this, stage, metadata);
+      // 同步原子重命名及首次导入时新建的目录项。
+      final recall = Directory(root);
+      for (final folder in [
+        _customDirectory,
+        _customDirectory.parent,
+        recall,
+        recall.parent,
+      ]) {
+        OxCpuEmbeddingSession.syncPath(folder.path);
+      }
+      return installed;
+    } on ArchiveException {
+      operation?._throwIfCancelled();
+      throw const FormatException('自定义模型 ZIP 已损坏或无法解压。');
+    } finally {
+      input?.closeSync();
+      if (stage.existsSync()) stage.deleteSync(recursive: true);
+    }
+  }
+
+  Future<String> installInWorker({
     String? archivePath,
+    bool custom = false,
     required OxBgeInstall operation,
     required void Function(int, int) progress,
   }) async {
-    final events = ReceivePort(), finished = Completer<void>();
+    operation._throwIfCancelled();
+    final events = ReceivePort(), finished = Completer<String>();
     final listener = events.listen((event) {
       if (event is SendPort) {
         operation._channel = event;
@@ -300,8 +498,8 @@ class OxBgePackage {
       } else if (event case (int done, int total)) {
         progress(done, total);
       } else if (!finished.isCompleted) {
-        if (event == true) {
-          finished.complete();
+        if (event case (String id,)) {
+          finished.complete(id);
         } else {
           finished.completeError(
             FormatException(event is String ? event : '模型安装进程已退出。'),
@@ -312,12 +510,12 @@ class OxBgePackage {
     try {
       await Isolate.spawn(
         _installWorker,
-        (root, archivePath, events.sendPort),
+        (root, archivePath, custom, events.sendPort),
         onError: events.sendPort,
         onExit: events.sendPort,
         debugName: 'ox-bge-install',
       );
-      await finished.future;
+      return await finished.future;
     } finally {
       operation._channel = null;
       await listener.cancel();
@@ -325,25 +523,40 @@ class OxBgePackage {
     }
   }
 
-  static Future<void> _installWorker((String, String?, SendPort) task) async {
-    final (root, archive, parent) = task;
+  static Future<void> _installWorker(
+    (String, String?, bool, SendPort) task,
+  ) async {
+    final (root, archive, custom, parent) = task;
     final requests = ReceivePort();
     final operation = OxBgeInstall();
     var last = -1024 * 1024;
     requests.listen((_) => operation.cancel());
     parent.send(requests.sendPort);
     try {
-      await OxBgePackage(root).install(
-        archivePath: archive,
-        operation: operation,
-        progress: (done, total) {
-          if (done - last >= 256 * 1024 || done == total) {
-            parent.send((done, total));
-            last = done;
-          }
-        },
-      );
-      parent.send(true);
+      void progress(int done, int total) {
+        if (done - last >= 256 * 1024 || done == total) {
+          parent.send((done, total));
+          last = done;
+        }
+      }
+
+      final package = OxBgePackage(root);
+      if (custom) {
+        if (archive == null) throw const FormatException('请先选择自定义模型 ZIP。');
+        final installed = await package.installCustomArchive(
+          archive,
+          operation: operation,
+          progress: progress,
+        );
+        parent.send((installed.id,));
+      } else {
+        await package.install(
+          archivePath: archive,
+          operation: operation,
+          progress: progress,
+        );
+        parent.send((model,));
+      }
     } on FormatException catch (error) {
       parent.send(error.message);
     } on SocketException {

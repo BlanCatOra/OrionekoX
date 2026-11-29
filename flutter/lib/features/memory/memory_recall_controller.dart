@@ -105,7 +105,7 @@ class MemoryRecallController extends ChangeNotifier {
         model: model,
         literalFallback: true,
         job: job,
-        compareBge: model == OxBgePackage.model,
+        compareBge: OxBgePackage.isNeuralModel(model),
         sessionSummaries: sessionSummaries,
       );
       if (_job != job) return;

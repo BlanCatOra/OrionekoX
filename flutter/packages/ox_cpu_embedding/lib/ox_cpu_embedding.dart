@@ -9,6 +9,8 @@ import 'package:ffi/ffi.dart';
 
 @Native<Int64 Function(Pointer<Utf8>)>(symbol: 'ox_embedding_free_space')
 external int _freeSpace(Pointer<Utf8> path);
+@Native<Int Function(Pointer<Utf8>)>(symbol: 'ox_embedding_sync_path')
+external int _syncPath(Pointer<Utf8> path);
 @Native<Pointer<Utf8> Function()>(symbol: 'ox_embedding_runtime')
 external Pointer<Utf8> _runtime();
 @Native<Pointer<Void> Function(Pointer<Utf8>, Pointer<Uint8>, Size)>(
@@ -16,6 +18,15 @@ external Pointer<Utf8> _runtime();
 )
 external Pointer<Void> _open(
   Pointer<Utf8> path,
+  Pointer<Uint8> error,
+  int size,
+);
+@Native<Pointer<Void> Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size)>(
+  symbol: 'ox_embedding_open_bytes',
+)
+external Pointer<Void> _openBytes(
+  Pointer<Uint8> bytes,
+  int length,
   Pointer<Uint8> error,
   int size,
 );
@@ -63,6 +74,15 @@ final class OxCpuEmbeddingSession implements Finalizable {
     }
   }
 
+  static void syncPath(String path) {
+    final error = using(
+      (arena) => _syncPath(path.toNativeUtf8(allocator: arena)),
+    );
+    if (error != 0) {
+      throw FileSystemException('模型文件未能同步', path, OSError('', error));
+    }
+  }
+
   static String? get runtimeVersion {
     if (!Platform.isAndroid && !Platform.isLinux) return null;
     try {
@@ -76,6 +96,15 @@ final class OxCpuEmbeddingSession implements Finalizable {
   factory OxCpuEmbeddingSession.open(String modelPath) => using((arena) {
     final error = arena<Uint8>(512);
     final handle = _open(modelPath.toNativeUtf8(allocator: arena), error, 512);
+    if (handle == nullptr) throw StateError(error.cast<Utf8>().toDartString());
+    return OxCpuEmbeddingSession._(handle);
+  });
+
+  factory OxCpuEmbeddingSession.openBytes(Uint8List graph) => using((arena) {
+    final input = arena<Uint8>(graph.length);
+    input.asTypedList(graph.length).setAll(0, graph);
+    final error = arena<Uint8>(512);
+    final handle = _openBytes(input, graph.length, error, 512);
     if (handle == nullptr) throw StateError(error.cast<Utf8>().toDartString());
     return OxCpuEmbeddingSession._(handle);
   });

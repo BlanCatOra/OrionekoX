@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/memory/ox_memory_training_export.dart';
 import 'memory_recall_panel.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -20,6 +21,7 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'bge_model_page.dart';
 import 'memory_message_source.dart';
+import 'memory_training_export_page.dart';
 
 typedef OxMemoryLibraryView = ({String query, String layer, int limit});
 
@@ -116,10 +118,11 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   String _fallbackEmbeddingModel = OxLocalLsa.model;
   String get _model =>
       widget.providers?.embeddingModel ?? _fallbackEmbeddingModel;
-  bool _rebuilding = false;
+  String? _rebuildModel;
+  bool get _rebuilding => _rebuildModel != null;
   OxMemoryRecallJob? _rebuildJob;
   String? _rebuildProgress;
-  bool _bgeInstalled = false;
+  Map<String, String> _readyEmbeddingModels = const {};
   final TextEditingController _recallCtrl = TextEditingController();
   final _recall = MemoryRecallController();
   late String _shownAgentId;
@@ -214,7 +217,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   void _resetRecall() {
     _rebuildJob?.cancel();
     _rebuildJob = null;
-    _rebuilding = false;
+    _rebuildModel = null;
     _rebuildProgress = null;
     _shownAgentId = _agentId;
     _recall.clear();
@@ -382,14 +385,15 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     _recall.refreshSummaries(_store, _agentId, _model, widget.runtime);
   }
 
-  Future<void> _rebuildIndex() async {
+  Future<void> _rebuildIndex({String? switchTo}) async {
     final store = _store;
     if (_rebuilding || store == null) return;
     final agentId = _agentId;
-    final model = _model;
+    final previousModel = _model;
+    final model = switchTo ?? previousModel;
     late final OxMemoryRecallJob job;
     bool current() => mounted && identical(_rebuildJob, job) &&
-        identical(store, _store) && agentId == _agentId && model == _model;
+        identical(store, _store) && agentId == _agentId && previousModel == _model;
     job = OxMemoryRecallJob(onProgress: (done, total) {
       if (current()) {
         setState(() => _rebuildProgress = '已建立 $done / $total 条向量');
@@ -397,19 +401,24 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     });
     _rebuildJob = job;
     setState(() {
-      _rebuilding = true;
-      _rebuildProgress = null;
+      _rebuildModel = model;
+      _rebuildProgress = switchTo == null ? null : '正在准备所选模型的索引';
     });
     try {
       final result = await store.recall(
         agentId,
         '',
         model: model,
-        rebuild: true,
+        rebuild: switchTo == null,
         job: job,
         sessionSummaries: _sessionSummaries,
       );
       if (mounted && current()) {
+        final problem = result.bgeProblem;
+        if (switchTo != null && problem != null) {
+          OxToast.show(context, problem);
+          return;
+        }
         setState(
           () => _indexStatus = (
             model: model,
@@ -417,12 +426,22 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             text: result.description,
           ),
         );
-        final problem = result.bgeProblem;
+        if (switchTo != null) {
+          final providers = widget.providers;
+          if (providers != null) {
+            providers.setEmbeddingModel(switchTo);
+          } else {
+            setState(() => _fallbackEmbeddingModel = switchTo);
+          }
+        }
+        if (!mounted) return;
         OxToast.show(
           context,
           problem == null
               ? '索引已同步（共 ${result.documents} 条记录）'
-              : 'BGE 索引未同步。$problem',
+              : model == OxBgePackage.model
+              ? 'BGE 索引未同步。$problem'
+              : '自训模型索引未同步。$problem',
         );
       }
     } on OxMemoryStorageException catch (error) {
@@ -431,11 +450,21 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       if (mounted && identical(_rebuildJob, job)) {
         setState(() {
           _rebuildJob = null;
-          _rebuilding = false;
+          _rebuildModel = null;
           _rebuildProgress = null;
         });
       }
     }
+  }
+
+  void _pauseRebuild() {
+    _rebuildJob?.cancel();
+    setState(() {
+      _rebuildJob = null;
+      _rebuildModel = null;
+      _rebuildProgress = null;
+    });
+    OxToast.show(context, '已暂停索引计算');
   }
 
   @override
@@ -686,27 +715,97 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   Future<void> _refreshBgeState() async {
     final path = _store?.markdownPath;
     if (path == null) return;
-    final profile = await OxBgePackage('${File(path).parent.path}/recall').inspect();
+    final package = OxBgePackage('${File(path).parent.path}/recall');
+    final selected = _model;
+    final profile = await package.inspect();
+    final models = profile.runtimeVersion == null
+        ? const <OxBgeCustomModel>[]
+        : await package.listCustomModels();
+    final selectedCustom = models.any((model) => model.id == selected)
+        ? await OxBgePackage(package.root, modelId: selected).inspect(verifyFiles: true)
+        : null;
     if (mounted && path == _store?.markdownPath) {
-      setState(() => _bgeInstalled = profile.installed && profile.runtimeVersion != null);
+      setState(() => _readyEmbeddingModels = {
+        if (profile.installed && profile.runtimeVersion != null)
+          OxBgePackage.model: OxBgePackage.model,
+        for (final model in models)
+          if (model.id != selected || selectedCustom?.installed == true)
+            model.id: model.name,
+      });
     }
   }
 
   Future<void> _manageBge() async {
-    final path = _store?.markdownPath;
-    if (path == null) { OxToast.show(context, '请在已保存的本机记忆库中安装模型。'); return; }
+    if (_rebuilding) return;
+    final store = _store;
+    final path = store?.markdownPath;
+    if (path == null) {
+      OxToast.show(context, '请在已保存的本机记忆库中安装模型。');
+      return;
+    }
     final root = '${File(path).parent.path}/recall';
-    final selected = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => BgeModelPage(root: root)));
-    if (!mounted || path != _store?.markdownPath) return;
-    final device = await OxBgePackage(root).inspect(verifyFiles: true);
-    if (!mounted || path != _store?.markdownPath) return;
-    setState(() { _bgeInstalled = device.installed && device.runtimeVersion != null; _indexStatus = null; });
-    if (selected == true && _bgeInstalled) widget.providers?.setEmbeddingModel(OxBgePackage.model);
+    final owner = _agentId;
+    final previousModel = _model;
+    bool current() =>
+        mounted &&
+        identical(store, _store) &&
+        owner == _agentId &&
+        path == _store?.markdownPath &&
+        previousModel == _model;
+    final selected = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => BgeModelPage(root: root, selectedModel: previousModel),
+      ),
+    );
+    if (!current()) return;
+    await _refreshBgeState();
+    if (current() &&
+        selected != null &&
+        selected != previousModel &&
+        _readyEmbeddingModels.containsKey(selected)) {
+      await _rebuildIndex(switchTo: selected);
+    }
+  }
+
+  void _openTrainingExport() {
+    final providers = widget.providers;
+    if (providers == null) return;
+    final owner = _agentId;
+    final profile = providers.activeAgentById(owner);
+    final runtime = widget.runtime;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => MemoryTrainingExportPage(
+          agentName: profile?.name ?? owner,
+          scopeChanges: providers,
+          canRead: () =>
+              mounted &&
+              identical(widget.providers, providers) &&
+              identical(widget.runtime, runtime) &&
+              _agentId == owner &&
+              providers.canEditAgentMemory(owner, requireProfile: profile != null),
+          readRecords: () => OxMemoryTrainingExport.readRecords(
+            store: providers.memoryStore,
+            agentId: owner,
+            conversationRecords: runtime == null
+                ? null
+                : () => runtime.memoryConversationRecords(owner),
+            sourceCheck: (saved) =>
+                runtime?.memorySourceCheck(owner, saved) ?? widget.sourceAvailable,
+            chatSource: () => widget.dreamingChatSource?.call(owner),
+          ),
+          readTitles: () => widget.chatTitles?.call(owner) ?? const {},
+        ),
+      ),
+    );
   }
 
   Widget _buildEmbeddingTab(OxThemeTokens t) {
     final sp = t.spacing;
     final selectedModel = _model;
+    final isCustom = OxBgePackage.isCustomModel(selectedModel);
+    final selectedRow = isCustom ? OxBgePackage.model : selectedModel;
+    final selectedTitle = _readyEmbeddingModels[selectedModel];
     final count = _allRecords.length + _sessionSummaries.length;
     final last = _indexStatus;
     final indexStatus =
@@ -719,7 +818,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               '当前使用全文检索 · $count 条记忆，满 ${OxLocalLsa.minDocuments} 条后可训练本地 LSA',
             OxLocalLsa.model => '本地 LSA 可使用 $count 条当前记忆训练',
             oxFullTextModel => 'SQLite 全文检索',
-            OxBgePackage.model when _bgeInstalled => 'ONNX Runtime CPU · BGE 中文神经向量',
+            _ when selectedTitle != null => 'ONNX Runtime CPU · $selectedTitle',
+            _ when isCustom => '自训模型不可用 · 当前使用全文检索',
             _ => '已保留偏好 $selectedModel · 当前使用全文检索',
           };
 
@@ -730,34 +830,43 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           padding: EdgeInsets.zero,
           child: Column(
             children: [
-              for (var i = 0; i < _embeddingModels.length; i++)
-                OxListTile(
-                  title: _embeddingModels[i].name,
-                  subtitle: _embeddingModels[i].spec,
-                  selected: selectedModel == _embeddingModels[i].id,
-                  showDivider: i < _embeddingModels.length - 1,
-                  trailing: selectedModel == _embeddingModels[i].id
+              ..._embeddingModels.indexed.map((item) {
+                final (index, model) = item;
+                final localModel = model.id == OxBgePackage.model;
+                final selected = selectedRow == model.id;
+                return OxListTile(
+                  title: isCustom && localModel
+                      ? selectedTitle ?? '自训 BGE 模型'
+                      : model.name,
+                  subtitle: isCustom && localModel
+                      ? '自训模型 · 512 维 · 管理模型'
+                      : model.spec,
+                  selected: selected,
+                  showDivider: index < _embeddingModels.length - 1,
+                  trailing: selected
                       ? OxBadge(
-                          label: (_embeddingModels[i].usable || (_embeddingModels[i].id == OxBgePackage.model && _bgeInstalled)) ? '当前' : '已存偏好',
+                          label: model.usable || selectedTitle != null
+                              ? '当前'
+                              : '已存偏好',
                           tone: OxBadgeTone.accent,
                         )
                       : null,
-                  onTap: _embeddingModels[i].id == OxBgePackage.model ? _manageBge : !_embeddingModels[i].usable
+                  onTap: _rebuilding || (!localModel && !model.usable)
                       ? null
+                      : localModel
+                      ? _manageBge
                       : () {
                           _indexStatus = null;
-                          final id = _embeddingModels[i].id;
-                          if (widget.providers != null) {
-                            widget.providers!.setEmbeddingModel(id);
+                          final providers = widget.providers;
+                          if (providers != null) {
+                            providers.setEmbeddingModel(model.id);
                           } else {
-                            setState(() => _fallbackEmbeddingModel = id);
+                            setState(() => _fallbackEmbeddingModel = model.id);
                           }
-                          OxToast.show(
-                            context,
-                            '已选择${_embeddingModels[i].name}',
-                          );
+                          OxToast.show(context, '已选择${model.name}');
                         },
-                ),
+                );
+              }),
             ],
           ),
         ),
@@ -766,8 +875,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           child: Row(
             children: [
               Expanded(child: Text(_rebuildProgress ?? indexStatus, style: t.typography.body)),
-              if (_rebuilding && selectedModel == OxBgePackage.model)
-                OxButton(label: '暂停', tone: OxButtonTone.secondary, size: OxButtonSize.compact, onPressed: _rebuildJob?.cancel),
+              if (OxBgePackage.isNeuralModel(_rebuildModel ?? ''))
+                OxButton(
+                  label: '暂停',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: _pauseRebuild,
+                ),
               OxButton(
                 label: _rebuilding ? '同步中…' : '重建索引',
                 tone: OxButtonTone.secondary,
@@ -778,6 +892,20 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             ],
           ),
         ),
+        if (_store != null) ...[
+          SizedBox(height: sp.md),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: '导出训练样本',
+              subtitle: '选择记忆片段，预览并保存 JSONL',
+              leading: const Icon(Icons.file_download_outlined),
+              showChevron: true,
+              showDivider: false,
+              onTap: _openTrainingExport,
+            ),
+          ),
+        ],
       ],
     );
   }

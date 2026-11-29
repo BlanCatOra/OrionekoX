@@ -3590,8 +3590,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final originAgentId = originSession.agentId;
     final initialMemoryScope = effectiveMemoryScope(originSession);
     final adopted = originSession.usesDesktopSettings;
+    final recallModel = providersState.embeddingModel;
     final recallWithBge = !adopted && suppliedCaption &&
-        providersState.embeddingModel == OxBgePackage.model;
+        OxBgePackage.isNeuralModel(recallModel);
     final bookConversation = adopted ? const <String>[] : _bookConversation(
       agent,
       originSession,
@@ -3911,7 +3912,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           provenanceAvailable: memorySourceCheck(originAgentId, records),
           conversationText: conversationText,
           onCandidate: onCandidate,
-          semanticSource: providersState.embeddingModel == OxBgePackage.model
+          semanticSource: providersState.embeddingModel == recallModel
               ? semanticSource
               : null,
         );
@@ -3924,7 +3925,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     Future<void> prepareMemory(OxHarnessCall call) async {
-      if (providersState.embeddingModel != OxBgePackage.model) return;
+      if (providersState.embeddingModel != recallModel) return;
       final candidates = <OxMemoryRecord>[];
       final selection = readMemory(onCandidate: candidates.add);
       if (selection.excerpts.isNotEmpty || candidates.isEmpty) return;
@@ -3958,7 +3959,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final result = await providersState.memoryStore.recall(
           originAgentId,
           prompt,
-          model: OxBgePackage.model,
+          model: recallModel,
           limit: 1,
           purpose: OxMemoryRecallPurpose.modelTool,
           job: job,

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -29,8 +28,7 @@ class OxBgeIndex {
     if (runtime == null) throw const FormatException('未安装兼容的 ONNX Runtime CPU');
     if (!package.installed) throw const FormatException('模型未安装或文件不完整');
     final fileVersions = [
-      for (final spec in OxBgePackage.files)
-        File('${package.directory.path}/${spec.name}').statSync(),
+      for (final file in package.revisionFiles) file.statSync(),
     ];
     final stamp = jsonEncode([
       package.directory.path,
@@ -46,7 +44,7 @@ class OxBgeIndex {
       _fingerprint = stamp;
     }
     const dimension = OxBgePackage.dimension;
-    final model = 'onnx-cpu/$runtime/${OxBgePackage.version}/cls512-query-zh-1';
+    final model = 'onnx-cpu/$runtime/${package.modelVersion}/cls512-query-zh-1';
     final library = [agent, model, dimension];
     final hashes = [
       for (final row in rows)
@@ -67,12 +65,7 @@ class OxBgeIndex {
     OxBgeTokenizer? tokenizer;
     Float32List embed(String value) {
       final ids = (tokenizer ??= package.tokenizer()).encode(value);
-      final vector = (session ??= package.open()).embed(ids);
-      final norm = vector.fold(0.0, (sum, v) => sum + v * v);
-      if (!norm.isFinite || (norm - 1).abs() > .001) {
-        throw const FormatException('模型输出未通过归一化校验');
-      }
-      return vector;
+      return OxBgePackage.embed(session ??= package.open(), ids);
     }
 
     try {

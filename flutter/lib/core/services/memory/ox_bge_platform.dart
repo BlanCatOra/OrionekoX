@@ -21,11 +21,12 @@ class OxBgePlatform {
     return (soc: null, tier: null);
   }
 
-  static Future<bool> importArchive(
+  static Future<String?> importArchive(
     OxBgePackage package,
     OxBgeInstall operation,
-    void Function(int, int) progress,
-  ) async {
+    void Function(int, int) progress, {
+    bool custom = false,
+  }) async {
     String? path;
     try {
       if (Platform.isAndroid) {
@@ -36,13 +37,13 @@ class OxBgePlatform {
       } else {
         throw const FormatException('此平台尚未提供本地模型选择器。');
       }
-      if (path == null || path.isEmpty || operation.cancelled) return false;
-      await package.installInWorker(
+      if (path == null || path.isEmpty || operation.cancelled) return null;
+      return await package.installInWorker(
         archivePath: path,
+        custom: custom,
         operation: operation,
         progress: progress,
       );
-      return true;
     } on MissingPluginException {
       throw const FormatException('当前应用未提供模型文件选择器。');
     } on PlatformException catch (e) {
