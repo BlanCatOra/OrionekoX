@@ -2,9 +2,16 @@
 
 ## 环境
 
-使用 Flutter 3.50.0（Dart 3.14.0）、JDK 17 和 Android SDK 37。Flutter 应用使用自己的 Gradle Wrapper，根目录的 Android 模块使用另一套 Wrapper。
+将 `flutter/.fvmrc` 锁定的 Flutter 3.50.0（Dart 3.14.0）加入 `PATH`，将 `JAVA_HOME` 指向 JDK 21，并设置 `ANDROID_HOME`。运行 `flutter doctor -v` 核对 SDK 和 JDK 路径。
 
-Android 应用使用 Flutter SDK 指定的 NDK，本项目的终端模块另行固定 NDK 27.2.12479018 和 CMake 3.22.1。安装相应版本后，用 `flutter doctor -v` 核对 SDK 路径。
+使用 Android SDK Manager 安装应用和终端模块所需的 SDK、NDK 和 CMake。
+
+```sh
+sdkmanager --licenses
+sdkmanager "platforms;android-37.0" "platforms;android-36" \
+  "build-tools;36.0.0" "platform-tools" \
+  "ndk;28.2.13676358" "ndk;27.2.12479018" "cmake;3.22.1"
+```
 
 Linux 桌面构建还需要 GTK 3、libsecret-1 和 OpenSSL libcrypto（1.1.1 或以上版本）的开发文件。在 `flutter/` 运行 `flutter build linux` 可生成桌面应用。文件、文件夹、图片和归档使用 GTK 系统窗口。在缺少原生选择器的旧版桌面构建中，模型和旧版记忆的导入可使用 Zenity。保存凭据时，桌面会话需要提供 Secret Service，并在系统钥匙环中设置已解锁的持久化默认集合。
 
@@ -18,13 +25,22 @@ Linux 桌面的「终端」使用当前系统用户的交互式 shell。普通�
 
 ```sh
 cd flutter
-flutter pub get
-flutter build apk --debug --target-platform android-arm64
+flutter pub get --enforce-lockfile
+flutter build apk --debug --no-pub --target-platform android-arm64
 ```
 
-产物是 `flutter/build/app/outputs/flutter-apk/app-debug.apk`。架构、包名和安装命令见[调试包](debug-build.md)。用于分发的 APK 按[发布流程](RELEASING.md)构建。
+产物是 `flutter/build/app/outputs/flutter-apk/app-debug.apk`。从仓库根目录运行 `tools/push-latest-apk.sh "$ADB_SERIAL"`，可在指定设备安装、核对并启动调试包。可在序列号后传入指定 APK 路径。单独查看本地 APK 信息可运行 `tools/verify_apk.sh`，传入 APK 路径和设备序列号可核对已安装的版本和文件。架构和包名见[调试包](debug-build.md)。用于分发的 APK 按[发布流程](RELEASING.md)构建。
 
 应用图标使用原有双耳矢量。安装 `rsvg-convert` 后，可在仓库根目录运行 `python3 tools/generate-ox-brand-icons.py --flutter`，为 Android 桌面、通知、Flutter 界面和 Linux 桌面重新导出资源。
+
+### Docker 调试包
+
+在 x86_64 Linux 上从仓库根目录运行。容器从当前提交读取源码，构建 ARM64 + x86_64 调试包，输出至 `build-artifacts/app-debug.apk`。
+
+```sh
+docker build -t orionekox-android - < Dockerfile
+docker run --rm -v "$PWD:/home/source" orionekox-android
+```
 
 ### Linux 桌面安装
 
@@ -36,34 +52,28 @@ flutter build apk --debug --target-platform android-arm64
 
 ## 测试
 
-在 Linux 上先用同一份源码运行 `flutter build linux --release`，工具包测试会使用该构建中的 `libexec/ox-operit-worker`。如已构建 Debug 版，可将 `OX_TEST_OPERIT_WORKER` 设为对应可执行文件的绝对路径。
+在仓库根目录运行 `tools/run-ci-locally.sh`。脚本执行终端 C++ 测试、评测场景结构检查、Dart 分析、Flutter 应用和组件测试、Android JVM 测试、Android lint 与调试 APK 构建。加 `--quick` 可跳过最后的 APK 构建。终端 C++ 测试需要 Clang。
 
-在 `flutter/` 运行：
+Linux 工具包测试可使用同一份源码生成的 `libexec/ox-operit-worker`。在 `flutter/` 运行 `flutter build linux --release` 后，可将 `OX_TEST_OPERIT_WORKER` 设为对应可执行文件的绝对路径。
 
-```sh
-flutter analyze packages/ox_motion packages/ox_glass packages/ox_chat lib test
-flutter test
-(cd packages/ox_motion && flutter test)
-(cd packages/ox_glass && flutter test)
-(cd packages/ox_chat && flutter test)
-```
-
-在仓库根目录验证 Android 服务、原生终端和待提交内容：
+单独执行 Android JVM 测试和 lint 时，先用 Flutter 生成 Android Gradle Wrapper 和本地构建配置。
 
 ```sh
-./gradlew :TMessagesProj:testDebugUnitTest
-bash tools/run-terminal-tests.sh
-bash tools/sanitize-scan.sh
+cd flutter
+flutter build apk --debug --config-only
+cd android
+./gradlew :app:testDebugUnitTest :app:lintDebug -Ptarget-platform=android-arm64,android-x64
 ```
+
+在仓库根目录运行 `tools/sanitize-scan.sh` 检查工作区的待提交内容。
 
 ## 模块
 
 | 目录 | 职责 |
 | --- | --- |
-| `flutter/` | Android 应用界面、对话、Agent、记忆、工具与状态管理 |
+| `flutter/` | 应用界面、对话、Agent、记忆、工具与状态管理 |
+| `flutter/android/` | Android 应用壳、平台服务、容器运行资源及 JVM 测试 |
 | `flutter/packages/` | 动效、玻璃材质和聊天组件 |
 | `TMessagesProj_Terminal/` | PTY、libvterm 与原生终端桥接 |
-| `TMessagesProj/` | Android 服务、容器、导入与相应测试 |
-| `TMessagesProj_AppStandalone/` | 旧 Android 壳模块 |
 
 [Flutter 架构](../flutter/docs/FRONTEND.md) · [原生组件许可](LICENSING.md)

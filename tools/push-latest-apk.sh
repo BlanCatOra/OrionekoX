@@ -1,38 +1,32 @@
 #!/usr/bin/env bash
-# Install the newest release/debug APKs, copy them to the emulator's Download
-# folder, and pin their icons on the emulator HOME SCREEN (outside the drawer).
-# No host-desktop copies: the user wants the VM home screen.
 set -euo pipefail
-cd "$(dirname "$0")/.."
 
-release=$(ls -t dist/OrionekoX-*-alpha-arm64-x64.apk 2>/dev/null | head -1 || true)
-debug=$(ls -t dist/OrionekoX-*-debug-arm64-x64.apk 2>/dev/null | head -1 || true)
-[ -n "$release" ] || { echo "no release APK in dist/"; exit 1; }
-
-adb install -r "$release" >/dev/null && echo "installed release: $release"
-adb push "$release" /sdcard/Download/OrionekoX-latest.apk >/dev/null
-if [ -n "$debug" ]; then
-  adb install -r "$debug" >/dev/null && echo "installed debug: $debug"
-  adb push "$debug" /sdcard/Download/OrionekoX-debug-latest.apk >/dev/null
+if [[ "$#" -lt 1 || "$#" -gt 2 || -z "$1" || "$1" == -* ]]; then
+  echo "用法 tools/push-latest-apk.sh <设备序列号> [apk路径]" >&2
+  exit 2
 fi
 
-# Pin icons to the launcher workspace (container -100 = home, not drawer).
-adb root >/dev/null 2>&1 || true
-db=/data/data/com.google.android.apps.nexuslauncher/databases/launcher_4_by_5.db
-rel_intent='#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;component=io.github.blancatora.orionekox/org.telegram.ui.LaunchActivity;end'
-dbg_intent='#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;component=io.github.blancatora.orionekox.debug/org.telegram.ui.LaunchActivity;end'
-now=$(date +%s%3N)
-adb shell "am force-stop com.google.android.apps.nexuslauncher" >/dev/null 2>&1 || true
-adb shell "sqlite3 $db \"DELETE FROM favorites WHERE container=-100 AND title LIKE 'OrionekoX%';\""
-adb shell "sqlite3 $db \"INSERT INTO favorites (title,intent,container,screen,cellX,cellY,spanX,spanY,itemType,appWidgetId,icon,appWidgetProvider,modified,restored,profileId,rank,options,appWidgetSource) VALUES('OrionekoX','$rel_intent',-100,0,0,4,1,1,0,-1,NULL,NULL,$now,0,0,0,0,-1);\""
-if [ -n "$debug" ]; then
-  adb shell "sqlite3 $db \"INSERT INTO favorites (title,intent,container,screen,cellX,cellY,spanX,spanY,itemType,appWidgetId,icon,appWidgetProvider,modified,restored,profileId,rank,options,appWidgetSource) VALUES('OrionekoX Debug','$dbg_intent',-100,0,0,3,1,1,0,-1,NULL,NULL,$now,0,0,0,0,-1);\""
-fi
-pid=$(adb shell pidof com.google.android.apps.nexuslauncher 2>/dev/null | tr -d '\r' || true)
-if [ -n "$pid" ]; then adb shell "kill -9 $pid" || true; fi
-sleep 2
-adb shell input keyevent 3
-echo "pinned OrionekoX icons on the emulator home screen"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SERIAL="$1"
+APK="${2:-$ROOT/flutter/build/app/outputs/flutter-apk/app-debug.apk}"
+: "${ANDROID_HOME:?请设置 ANDROID_HOME}"
+ADB="$ANDROID_HOME/platform-tools/adb"
 
-# Optional housekeeping: remove the old host-desktop APK copies.
-rm -f "$HOME/Desktop/OrionekoX-latest.apk" "$HOME/Desktop/OrionekoX-debug-latest.apk"
+BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK")
+PACKAGE=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$BADGING")
+case "$PACKAGE" in
+  io.github.blancatora.orionekox|io.github.blancatora.orionekox.debug) ;;
+  *)
+    echo "APK 包名不符合 OrionekoX 的构建配置" >&2
+    exit 1
+    ;;
+esac
+
+"$ADB" -s "$SERIAL" install -r "$APK"
+"$ROOT/tools/verify_apk.sh" "$APK" "$SERIAL"
+LAUNCH=$("$ADB" -s "$SERIAL" shell am start -W -n "$PACKAGE/io.github.blancatora.orionekox.MainActivity")
+printf '%s\n' "$LAUNCH"
+if ! grep -q '^Status: ok[[:space:]]*$' <<< "$LAUNCH"; then
+  echo "无法在设备 $SERIAL 启动 $PACKAGE" >&2
+  exit 1
+fi

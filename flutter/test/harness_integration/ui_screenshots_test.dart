@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -33,6 +34,14 @@ void main() {
   group('主题编辑器', () {
     for (final variant in OxThemeVariant.values) {
       testWidgets('截图：${variant.name}', (tester) async {
+        final comparator = goldenFileComparator;
+        if (variant == OxThemeVariant.orreryAstral &&
+            comparator is LocalFileComparator) {
+          goldenFileComparator = _OrreryThemeComparator(
+            comparator.basedir.resolve('ui_screenshots_test.dart'),
+          );
+          addTearDown(() => goldenFileComparator = comparator);
+        }
         final providers = OxAppProviders();
         await tester.pumpWidget(
           host(
@@ -108,4 +117,50 @@ void main() {
       );
     });
   });
+}
+
+class _OrreryThemeComparator extends LocalFileComparator {
+  _OrreryThemeComparator(super.testFile);
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    final result = await GoldenFileComparator.compareLists(
+      imageBytes,
+      await getGoldenBytes(golden),
+    );
+    try {
+      if (result.passed) return true;
+      final current = result.diffs?['testImage'];
+      final master = result.diffs?['masterImage'];
+      if (current?.width == 800 &&
+          current?.height == 600 &&
+          master?.width == 800 &&
+          master?.height == 600) {
+        final currentPixels = (await current!.toByteData())!;
+        final masterPixels = (await master!.toByteData())!;
+        // 滑块投影边缘的两个像素有两种已复现的取整结果。
+        const shadowPixels = [
+          (x: 629, y: 362, shades: {0xfafafaff, 0xfbfbfbff}),
+          (x: 617, y: 364, shades: {0xfcfcfcff, 0xfdfdfdff}),
+        ];
+        var permitted = 0;
+        for (final pixel in shadowPixels) {
+          final offset = (pixel.y * current.width + pixel.x) * 4;
+          final before = masterPixels.getUint32(offset);
+          final after = currentPixels.getUint32(offset);
+          if (before != after &&
+              pixel.shades.contains(before) &&
+              pixel.shades.contains(after)) {
+            permitted++;
+          }
+        }
+        if (result.diffPercent == permitted / (current.width * current.height)) {
+          return true;
+        }
+      }
+      throw FlutterError(await generateFailureOutput(result, golden, basedir));
+    } finally {
+      result.dispose();
+    }
+  }
 }

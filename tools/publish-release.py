@@ -128,8 +128,10 @@ def inspect_apk(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="Semantic version major.minor.patch (without leading v)")
-    parser.add_argument("dual_standalone_apk", type=Path, help="Standalone dual-ABI (arm64-v8a + x86_64) APK")
-    parser.add_argument("arm64_standalone_apk", type=Path, help="Standalone arm64-v8a APK")
+    parser.add_argument("dual_standalone_apk", metavar="dual_release_apk", type=Path,
+                        help="Release dual-ABI (arm64-v8a + x86_64) APK")
+    parser.add_argument("arm64_standalone_apk", metavar="arm64_release_apk", type=Path,
+                        help="Release arm64-v8a APK")
     parser.add_argument("dual_debug_apk", type=Path, help="Debug dual-ABI (arm64-v8a + x86_64) APK")
     parser.add_argument("arm64_debug_apk", type=Path, help="Debug arm64-v8a APK")
     parser.add_argument("checksums", type=Path, help="SHA256SUMS.txt covering all 4 APKs")

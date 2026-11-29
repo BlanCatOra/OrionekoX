@@ -7,119 +7,59 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  android:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
       - name: Sanitize scan
         run: python3 tools/sanitize_scan.py --all
 
-      - name: Contrast check
-        run: |
-          python3 tools/contrast-check.py \
-            --assets TMessagesProj/src/main/assets/oxskin/all-skins.json
-
-      - name: Java unit tests
-        run: |
-          ./gradlew :TMessagesProj:testDebugUnitTest \
-            --tests "org.telegram.ox.*" \
-            --no-daemon
-
-      - name: Install clang
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang
-
-      - name: Terminal C++ tests
-        run: ./tools/run-terminal-tests.sh
-
-      - name: Evaluation scenarios
-        run: python3 eval/tools/run.py
-
-      - name: Build debug APK
-        run: |
-          ./gradlew :TMessagesProj_AppStandalone:assembleAfatDebug \
-            --no-daemon
-
-      - name: Upload test report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-report
-          path: TMessagesProj/build/reports/tests/
-          retention-days: 7
-
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
-      - name: Android lint
+      - name: Set up Flutter
         run: |
-          ./gradlew :TMessagesProj:lintDebug \
-            --no-daemon
+          version=$(python3 -c 'import json; print(json.load(open("flutter/.fvmrc"))["flutter"])')
+          git clone --depth 1 --branch "$version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
 
-      - name: Upload lint report
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      - name: Test and build
+        run: ./tools/run-ci-locally.sh
+
+      - name: Upload Android reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: lint-report
-          path: TMessagesProj/build/reports/lint-results-debug.html
+          name: android-reports
+          path: |
+            flutter/build/app/reports/tests/
+            flutter/build/app/reports/lint-results-debug.html
           retention-days: 7
 
-  androidtest:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Run androidTest
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          script: |
-            ./gradlew :TMessagesProj:connectedDebugAndroidTest --no-daemon
-
-      - name: Upload androidTest report
-        if: always()
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: androidtest-report
-          path: TMessagesProj/build/reports/androidTests/
+          name: OrionekoX-debug
+          path: flutter/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
           retention-days: 7

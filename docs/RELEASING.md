@@ -5,27 +5,34 @@
 ## 准备
 
 1. 完成[构建与测试](DEVELOPMENT.md)，核对 Android 上的升级安装和主要功能。
-2. 配置用于应用更新的签名。Flutter 读取 `flutter/android/signing.local.properties` 和相应的 keystore，也可使用构建配置支持的环境变量。签名材料放在本机，文件路径和字段以 `flutter/android/app/build.gradle.kts` 为准。
-3. 为 `dist/release-<version>/notes.md` 写发布说明。首行为版本标题，正文按使用场景列出用户能看到的变化。
-4. 设置 `JAVA_HOME`、`ANDROID_HOME` 和 `OX_RELEASE_CERT_SHA256`，使用正式更新证书的 SHA-256 指纹。
+2. 将用于更新的 keystore 放到 `flutter/android/orioneko.keystore`。复制 `signing.local.properties.example` 到 `flutter/android/signing.local.properties` 并填写签名配置。也可使用仓库根目录的 `signing.local.properties`，或设置相同名称的环境变量。
+3. 在 `dist/release-<version>/notes.md` 编写发布说明。首行以 `OrionekoX <version>` 开头，正文按使用场景列出用户能看到的变化。
+4. 设置 `JAVA_HOME`、`ANDROID_HOME` 和 `OX_RELEASE_CERT_SHA256`，使用正式更新证书的 SHA-256 指纹。按已配置的证书核对正式包和调试包。
 
 ## 构建和发布
 
-在仓库根目录运行。将 `OX_VERSION` 设为当前构建版本：
+在仓库根目录运行，将 `OX_VERSION` 设为当前构建版本。
 
 ```sh
 bash tools/release.sh "$OX_VERSION"
 ```
 
-脚本在本地生成 ARM64 和 ARM64 + x86_64 两种架构的正式及调试 APK，同时生成 `SHA256SUMS.txt`。核对包名、版本号、ABI、调试标记和证书指纹，下载和升级时使用对应包。
+脚本在 `flutter/` 运行 Android JVM 测试和四次 APK 构建，生成 ARM64 和 ARM64 + x86_64 两种架构的正式及调试 APK，同时生成 `SHA256SUMS.txt`。
 
-验收后确认远端 `main` 指向已验证的提交，再运行：
+| APK 名称末尾 | 包名 | ABI | versionCode 末位 |
+| --- | --- | --- | --- |
+| `-arm64-v8a_x86_64.apk` | `io.github.blancatora.orionekox` | ARM64 + x86_64 | 9 |
+| `-arm64-v8a.apk` | `io.github.blancatora.orionekox` | ARM64 | 8 |
+| `-arm64-v8a_x86_64-debug.apk` | `io.github.blancatora.orionekox.debug` | ARM64 + x86_64 | 9 |
+| `-arm64-v8a-debug.apk` | `io.github.blancatora.orionekox.debug` | ARM64 | 8 |
+
+发版校验从 APK 读取包名、版本名、versionCode、ABI、调试标记和证书指纹，并核对文件 SHA-256、发布说明、可达提交历史和远端版本。发布前确认远端 `main` 指向已验收的提交。
 
 ```sh
 bash tools/release.sh "$OX_VERSION" --publish
 ```
 
-发布后核对版本 tag、四个 APK 和校验文件。可加 `--install-serial "$ADB_SERIAL"` 在指定设备验证安装。
+发布后核对版本 tag、四个 APK 和校验文件。可加 `--install-serial "$ADB_SERIAL"` 向指定设备安装正式双 ABI 包，并回读已安装版本和 APK 的 SHA-256。
 
 ## 检查 APK 内容
 
