@@ -21,6 +21,8 @@ class _BackupService extends OxHarnessService {
   int listReads = 0;
   String? saved;
   bool unreadable = false;
+  bool removalPending = false;
+  int interruptedRemovals = 0;
   final pairings = <OxHarnessPairingInvite>[];
   OxHarnessCall? pairingCall;
   Completer<void>? pairingGate;
@@ -33,11 +35,20 @@ class _BackupService extends OxHarnessService {
       active.value;
 
   @override
-  Future<String?> guiBackupEndpoint(OxHarnessConnectionConfig source) async {
+  Future<OxGuiBackupStatus?> guiBackupStatus(
+    OxHarnessConnectionConfig source,
+  ) async {
     if (unreadable) {
       throw const OxHarnessException('无法读取本机备用连接，请重新配对。');
     }
-    return saved;
+    final endpoint = saved;
+    return endpoint == null
+        ? null
+        : (
+            endpoint: endpoint,
+            removalPending: removalPending,
+            fingerprint: endpoint,
+          );
   }
 
   @override
@@ -62,11 +73,20 @@ class _BackupService extends OxHarnessService {
   @override
   Future<void> removeGuiBackup(
     OxHarnessConnectionConfig source, {
+    String? expectedFingerprint,
     required bool Function() stillCurrent,
     required OxHarnessCall call,
   }) async {
     expect(stillCurrent(), isTrue);
+    expect(expectedFingerprint, saved);
+    if (interruptedRemovals > 0) {
+      interruptedRemovals--;
+      removalPending = true;
+      active.value = null;
+      throw const OxGuiConnectionInterrupted('暂时无法联系到电脑。');
+    }
     saved = null;
+    removalPending = false;
   }
 
   @override
@@ -290,6 +310,42 @@ void main() {
     expect(_backupIcon(), findsNothing);
     await _tap(tester, find.text(_shareTitle));
     expect(_backupIcon(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('备用连接移除待确认可关闭面板后重试，保留共享对话与草稿', (tester) async {
+    final service = _BackupService()
+      ..saved = _backup
+      ..interruptedRemovals = 2;
+    await _show(tester, service, openShare: true);
+    final composer = _field('下一条消息');
+    const draft = '核对会议时间';
+    await tester.ensureVisible(composer);
+    await tester.enterText(composer, draft);
+
+    final pending = find.text('备用连接移除待确认。请恢复主连接后重试。');
+    final success = find.text('已移除备用连接。');
+    final retry = _button('重试移除');
+    await _tap(tester, _backupIcon());
+    await _tap(tester, _button('移除备用连接'));
+    expect(pending, findsOneWidget);
+    expect(success, findsNothing);
+    expect(_button('重新配对'), findsNothing);
+    expect(find.text(_backup), findsOneWidget);
+
+    await _closeBackup(tester);
+    await _tap(tester, _backupIcon());
+    expect(pending, findsOneWidget);
+    await _tap(tester, retry);
+    expect(pending, findsOneWidget);
+    expect(success, findsNothing);
+    await _tap(tester, retry);
+    expect(pending, findsNothing);
+    expect(success, findsOneWidget);
+    expect(_field(_addressLabel), findsOneWidget);
+    await _closeBackup(tester);
+    expect(find.text(_shareTitle), findsOneWidget);
+    expect(tester.widget<EditableText>(composer).controller.text, draft);
     expect(tester.takeException(), isNull);
   });
 }

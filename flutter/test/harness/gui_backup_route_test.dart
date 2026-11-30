@@ -8,13 +8,17 @@ import '../data_migration/synthetic_keyed_vault.dart';
 
 const _primaryId = 'oxd_0000000000000001';
 const _alternateId = 'oxd_0000000000000002';
+const _replacementId = 'oxd_0000000000000003';
 const _alias = 'oxg_1234567890abcdef1234567890abcdef';
 const _turn = '0123456789abcdef0123456789abcdef';
 const _approval = 'fedcba9876543210fedcba9876543210';
 final _primaryToken = 'oxdt_${'P' * 43}';
 final _alternateToken = 'oxdt_${'A' * 43}';
+final _replacementToken = 'oxdt_${'B' * 43}';
 final _ticket = 'oxgl_${'T' * 43}';
 final _receipt = 'R' * 43;
+
+enum _DeleteResponse { confirmed, lostBeforeCommit, lostAfterCommit }
 
 bool _hasOpenSsl() {
   try {
@@ -31,7 +35,17 @@ class _Host {
   late final HttpServer primary, alternate;
   var primaryOffline = false, alternateOffline = false;
   var loseAccept = false, badPrimaryProof = false, badAlternateProof = false;
-  var linked = false, submitted = false, approved = false;
+  var submitted = false, approved = false, alternateRevoked = false;
+  var pairingReplacement = false;
+  String? linkedAlternate;
+  String get alternateId => pairingReplacement ? _replacementId : _alternateId;
+  String get alternateToken =>
+      pairingReplacement ? _replacementToken : _alternateToken;
+  bool get linked => linkedAlternate == alternateId;
+  var deleteResponse = _DeleteResponse.confirmed;
+  void Function()? beforeDelete;
+  final linkReads = <bool>[];
+  final deletions = <(bool, String)>[];
   final privateRequests = <(bool, String)>[];
   int linkAccepts = 0;
 
@@ -71,7 +85,8 @@ class _Host {
     final body = raw.isEmpty
         ? <String, dynamic>{}
         : jsonDecode(raw) as Map<String, dynamic>;
-    final token = backup ? _alternateToken : _primaryToken;
+    final token = backup ? alternateToken : _primaryToken;
+    var detached = false;
     try {
       if (backup ? alternateOffline : primaryOffline) {
         response.statusCode = 503;
@@ -85,8 +100,8 @@ class _Host {
         response.write(
           jsonEncode({
             'ok': true,
-            'device': {'id': _alternateId, 'name': 'Reading phone'},
-            'token': _alternateToken,
+            'device': {'id': alternateId, 'name': 'Reading phone'},
+            'token': alternateToken,
           }),
         );
         return;
@@ -95,6 +110,10 @@ class _Host {
         request.headers.value(HttpHeaders.authorizationHeader),
         'Bearer $token',
       );
+      if (backup && alternateRevoked) {
+        response.statusCode = 401;
+        return;
+      }
       if (path == '/v1/host-identity') {
         final nonce = request.uri.queryParameters['nonce'];
         final proof = backup ? badAlternateProof : badPrimaryProof;
@@ -113,18 +132,36 @@ class _Host {
       if (path == '/v1/gui-link') {
         final data = <String, dynamic>{'ok': true};
         if (request.method == 'GET') {
+          linkReads.add(backup);
           data.addAll({
-            'device_id': backup ? _alternateId : _primaryId,
-            'primary_id': !linked && backup ? _alternateId : _primaryId,
-            'alternate_id': linked ? _alternateId : null,
+            'device_id': backup ? alternateId : _primaryId,
+            'primary_id': !linked && backup ? alternateId : _primaryId,
+            'alternate_id': backup && !linked ? null : linkedAlternate,
             'continuity_public_key': modulus,
           });
         } else {
-          expect(body, {'alternate_id': _alternateId});
           if (request.method == 'DELETE') {
-            linked = false;
+            final target = body['alternate_id'] as String;
+            deletions.add((backup, target));
+            beforeDelete?.call();
+            if (target != linkedAlternate) {
+              response.statusCode = 404;
+              response.write('{"ok":false,"code":"gui_link_unavailable"}');
+              return;
+            }
+            if (deleteResponse != _DeleteResponse.lostBeforeCommit) {
+              linkedAlternate = null;
+              alternateRevoked = target == alternateId;
+            }
+            if (deleteResponse != _DeleteResponse.confirmed) {
+              final socket = await response.detachSocket(writeHeaders: false);
+              detached = true;
+              socket.destroy();
+              return;
+            }
           } else {
             expect(backup, isFalse);
+            expect(body, {'alternate_id': alternateId});
             data['link_ticket'] = _ticket;
           }
         }
@@ -135,7 +172,7 @@ class _Host {
         expect(backup, isTrue);
         expect(body, {'link_ticket': _ticket});
         linkAccepts++;
-        linked = true;
+        linkedAlternate = alternateId;
         if (loseAccept) {
           alternateOffline = true;
           response.statusCode = 503;
@@ -197,6 +234,25 @@ class _Host {
             ],
           }),
         );
+      } else if (path.endsWith('/gui-activity')) {
+        response.write(
+          jsonEncode({
+            'ok': true,
+            'session_id': _alias,
+            'revision': (approved ? 'b' : 'a') * 64,
+            'turns': [
+              if (submitted)
+                {
+                  'turn_id': _turn,
+                  'sequence': 1,
+                  'status': approved ? 'completed' : 'waiting_for_approval',
+                  'started_at_ms': 1000,
+                  'updated_at_ms': approved ? 1100 : 1000,
+                  'can_approve': !approved,
+                },
+            ],
+          }),
+        );
       } else if (path.endsWith('/gui-permission')) {
         expect(body, {
           'receipt': _receipt,
@@ -211,7 +267,7 @@ class _Host {
         throw StateError('Unexpected shared request');
       }
     } finally {
-      await response.close();
+      if (!detached) await response.close();
     }
   }
 }
@@ -227,6 +283,16 @@ void main() {
     endpoint: host.endpoint(host.alternate),
     code: '123456',
     name: 'Reading phone',
+    stillCurrent: () => true,
+    call: OxHarnessCall(),
+  );
+
+  Future<void> remove(
+    OxHarnessService service, {
+    String? expectedFingerprint,
+  }) => service.removeGuiBackup(
+    host.source,
+    expectedFingerprint: expectedFingerprint,
     stillCurrent: () => true,
     call: OxHarnessCall(),
   );
@@ -376,6 +442,191 @@ void main() {
         host.endpoint(host.alternate),
       );
       expect(host.privateRequests, [(true, 'gui-shares')]);
+    });
+
+    test('备用地址撤销后丢失响应，冷启动用主连接确认并保留原轮审批', () async {
+      final service = app();
+      await pair(service);
+      final saved = (await service.guiBackupStatus(host.source))!;
+      final share = (await service.listGuiShares(
+        host.source,
+        call: OxHarnessCall(),
+      )).single;
+      await expectLater(
+        service.continueGuiShare(
+          host.source,
+          share,
+          after: 0,
+          turnId: _turn,
+          text: 'Review the notes',
+          call: OxHarnessCall(),
+          onText: (_) {},
+        ),
+        throwsA(isA<OxGuiConnectionInterrupted>()),
+      );
+      expect(
+        (await service.readGuiActivity(host.source, share)).turns.single.status,
+        OxGuiActivityStatus.waitingForApproval,
+      );
+      expect(
+        service.activeGuiBackupEndpoint(host.source),
+        host.endpoint(host.alternate),
+      );
+
+      final records = Directory('${root.path}/oxharness/gui-backup');
+      host.beforeDelete = () {
+        expect(service.activeGuiBackupEndpoint(host.source), isNull);
+        final record = records.listSync().single as File;
+        expect(record.path, endsWith('.removing.json'));
+        expect(record.readAsStringSync(), isNot(contains(_alternateToken)));
+      };
+      host.deleteResponse = _DeleteResponse.lostAfterCommit;
+      await expectLater(
+        remove(service),
+        throwsA(isA<OxGuiConnectionInterrupted>()),
+      );
+      expect(host.alternateRevoked, isTrue);
+      expect(host.deletions, [(true, _alternateId)]);
+
+      final restarted = app();
+      final pending = (
+        endpoint: host.endpoint(host.alternate),
+        removalPending: true,
+        fingerprint: saved.fingerprint,
+      );
+      expect(await restarted.guiBackupStatus(host.source), pending);
+      expect(await restarted.guiBackupEndpoint(host.source), isNull);
+      final linkReads = [...host.linkReads];
+      await expectLater(
+        remove(restarted),
+        throwsA(isA<OxGuiConnectionInterrupted>()),
+      );
+      expect(host.linkReads, linkReads);
+      expect(host.deletions, [(true, _alternateId)]);
+      expect(await restarted.guiBackupStatus(host.source), pending);
+
+      host.primaryOffline = false;
+      expect(
+        (await restarted.readGuiActivity(
+          host.source,
+          share,
+        )).turns.single.turnId,
+        _turn,
+      );
+      await remove(restarted, expectedFingerprint: pending.fingerprint);
+      expect(host.linkReads, [...linkReads, false]);
+      expect(host.deletions, [(true, _alternateId)]);
+      expect(await restarted.guiBackupStatus(host.source), isNull);
+      expect(records.listSync(), isEmpty);
+      await restarted.decideGuiPermission(
+        host.source,
+        share,
+        turnId: _turn,
+        approvalId: _approval,
+        allow: true,
+        call: OxHarnessCall(),
+      );
+      final after = await restarted.readGuiActivity(host.source, share);
+      expect(after.turns.single.turnId, _turn);
+      expect(after.turns.single.status, OxGuiActivityStatus.completed);
+      expect(host.privateRequests, [
+        (false, 'gui-shares'),
+        (false, 'gui-continuations'),
+        (true, 'gui-activity'),
+        (false, 'gui-activity'),
+        (false, 'gui-permission'),
+        (false, 'gui-activity'),
+      ]);
+    });
+
+    test('主连接撤销请求中断时隔离仍有效的备用凭据，重试只撤销原 ID', () async {
+      final service = app();
+      await pair(service);
+      host.deleteResponse = _DeleteResponse.lostBeforeCommit;
+      await expectLater(
+        remove(service),
+        throwsA(isA<OxGuiConnectionInterrupted>()),
+      );
+      expect(host.linked, isTrue);
+      expect(host.deletions, [(false, _alternateId)]);
+
+      final restarted = app();
+      host.primaryOffline = true;
+      final linkReads = [...host.linkReads];
+      await expectLater(
+        restarted.listGuiShares(host.source, call: OxHarnessCall()),
+        throwsA(isA<OxGuiConnectionInterrupted>()),
+      );
+      expect(host.privateRequests, isEmpty);
+      expect(host.linkReads, linkReads);
+      expect(
+        (await restarted.guiBackupStatus(host.source))?.removalPending,
+        isTrue,
+      );
+      await expectLater(pair(restarted), throwsA(isA<OxHarnessException>()));
+      expect(host.linkAccepts, 1);
+
+      host.primaryOffline = false;
+      host.deleteResponse = _DeleteResponse.confirmed;
+      await remove(restarted);
+      expect(host.deletions, [(false, _alternateId), (false, _alternateId)]);
+      expect(host.alternateRevoked, isTrue);
+      expect(await app().guiBackupStatus(host.source), isNull);
+    });
+
+    test('仅原设备和 Host 可核对待撤销记录，主连接报告新配对时保留新凭据', () async {
+      final service = app();
+      await pair(service);
+      host.deleteResponse = _DeleteResponse.lostBeforeCommit;
+      await expectLater(
+        remove(service),
+        throwsA(isA<OxGuiConnectionInterrupted>()),
+      );
+
+      final restarted = app();
+      final differentDevice = host.source.copyWith(token: 'oxdt_${'D' * 43}');
+      expect(await restarted.guiBackupStatus(differentDevice), isNull);
+      host.linkedAlternate = _replacementId;
+      host.alternateRevoked = true;
+      host.badPrimaryProof = true;
+      await expectLater(remove(restarted), throwsA(isA<OxHarnessException>()));
+      expect(
+        (await restarted.guiBackupStatus(host.source))?.removalPending,
+        isTrue,
+      );
+      expect(host.deletions, [(false, _alternateId)]);
+
+      host.badPrimaryProof = false;
+      await remove(restarted);
+      expect(await restarted.guiBackupStatus(host.source), isNull);
+      expect(host.deletions, [(false, _alternateId)]);
+      expect(host.linkedAlternate, _replacementId);
+    });
+
+    test('后台恢复同一备用地址的新配对后，旧面板无法移除新凭据', () async {
+      final service = app();
+      await pair(service);
+      host.pairingReplacement = true;
+      host.loseAccept = true;
+      await expectLater(
+        pair(service),
+        throwsA(isA<OxGuiConnectionInterrupted>()),
+      );
+      final previous = (await service.guiBackupStatus(host.source))!;
+
+      host.alternateOffline = false;
+      host.primaryOffline = true;
+      await service.listGuiShares(host.source, call: OxHarnessCall());
+      final current = (await service.guiBackupStatus(host.source))!;
+      expect(current.endpoint, previous.endpoint);
+      expect(current.fingerprint, isNot(previous.fingerprint));
+      await expectLater(
+        remove(service, expectedFingerprint: previous.fingerprint),
+        throwsA(isA<OxHarnessException>()),
+      );
+      expect(host.deletions, isEmpty);
+      expect(host.linkedAlternate, _replacementId);
+      expect(await service.guiBackupStatus(host.source), current);
     });
   }, skip: !_hasOpenSsl());
 }

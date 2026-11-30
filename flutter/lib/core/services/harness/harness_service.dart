@@ -17,6 +17,13 @@ import 'harness_types.dart';
 
 part 'harness_gui_routes.dart';
 
+/// 备用地址、移除状态及面板操作绑定的本机记录指纹。
+typedef OxGuiBackupStatus = ({
+  String endpoint,
+  bool removalPending,
+  String fingerprint,
+});
+
 /// Harness 服务的对外门面。
 ///
 /// 聊天侧只需要一个入口：给连接配置、对话归属与本轮输入，拿回可取消的
@@ -271,8 +278,13 @@ class OxHarnessService {
 
   Listenable get guiBackupRouteChanges => _guiRoutes;
 
-  Future<String?> guiBackupEndpoint(OxHarnessConnectionConfig source) =>
-      _guiRoutes.savedEndpoint(source);
+  Future<OxGuiBackupStatus?> guiBackupStatus(OxHarnessConnectionConfig source) =>
+      _guiRoutes.status(source);
+
+  Future<String?> guiBackupEndpoint(OxHarnessConnectionConfig source) async {
+    final status = await guiBackupStatus(source);
+    return status == null || status.removalPending ? null : status.endpoint;
+  }
 
   String? activeGuiBackupEndpoint(OxHarnessConnectionConfig source) =>
       _guiRoutes.activeEndpoint(source);
@@ -286,10 +298,17 @@ class OxHarnessService {
   }) => _guiRoutes.pair(source, endpoint: endpoint, code: code, name: name,
       stillCurrent: stillCurrent, call: call);
 
-  Future<void> removeGuiBackup(OxHarnessConnectionConfig source, {
+  Future<void> removeGuiBackup(
+    OxHarnessConnectionConfig source, {
+    String? expectedFingerprint,
     required bool Function() stillCurrent,
     required OxHarnessCall call,
-  }) => _guiRoutes.remove(source, stillCurrent: stillCurrent, call: call);
+  }) => _guiRoutes.remove(
+    source,
+    expectedFingerprint: expectedFingerprint,
+    stillCurrent: stillCurrent,
+    call: call,
+  );
 
   Future<OxGuiHistoryPage> readGuiHistory(
     OxHarnessConnectionConfig config, OxGuiShare share, {

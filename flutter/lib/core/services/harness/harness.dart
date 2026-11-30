@@ -17,7 +17,7 @@ export 'harness_terminal.dart' show OxHarnessTerminalConflict, OxHarnessTerminal
 export 'harness_digest.dart' show OxHarnessDigest, OxSha256;
 export 'harness_ndjson.dart'
     show OxHarnessEventStream, OxHarnessStreamOutcome, OxNdjsonLineDecoder;
-export 'harness_service.dart' show OxHarnessService;
+export 'harness_service.dart' show OxGuiBackupStatus, OxHarnessService;
 export 'harness_sessions.dart'
     show
         OxHarnessConversation,

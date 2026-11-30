@@ -28,7 +28,9 @@ class OxGuiBackupConnectionSheet extends StatefulWidget {
 
 class _OxGuiBackupConnectionSheetState
     extends State<OxGuiBackupConnectionSheet> {
-  late Future<String?> _saved = widget.service.guiBackupEndpoint(widget.source);
+  late Future<OxGuiBackupStatus?> _saved = widget.service.guiBackupStatus(
+    widget.source,
+  );
   OxHarnessPairingInvite? _invite;
   String? _editingAddress;
   String? _notice;
@@ -59,7 +61,7 @@ class _OxGuiBackupConnectionSheetState
   void _reload({String? notice}) {
     if (!widget.stillCurrent()) return;
     setState(() {
-      _saved = widget.service.guiBackupEndpoint(widget.source);
+      _saved = widget.service.guiBackupStatus(widget.source);
       _invite = null;
       _editingAddress = null;
       _notice = notice;
@@ -95,7 +97,7 @@ class _OxGuiBackupConnectionSheetState
     }
   }
 
-  Future<void> _remove() async {
+  Future<void> _remove(String fingerprint) async {
     if (_call != null || !widget.stillCurrent()) return;
     final call = OxHarnessCall();
     final current = _operationGuard(call);
@@ -107,17 +109,18 @@ class _OxGuiBackupConnectionSheetState
       if (!current()) return;
       await widget.service.removeGuiBackup(
         widget.source,
+        expectedFingerprint: fingerprint,
         stillCurrent: current,
         call: call,
       );
       if (current()) _reload(notice: '已移除备用连接。');
     } on Exception catch (error) {
       if (current()) {
-        setState(() {
-          _notice = error is OxHarnessException
+        _reload(
+          notice: error is OxHarnessException
               ? error.message
-              : '无法移除备用连接，请重试。';
-        });
+              : '无法确认备用连接的移除结果，请重试。',
+        );
       }
     } finally {
       if (mounted && identical(_call, call)) setState(() => _call = null);
@@ -173,7 +176,7 @@ class _OxGuiBackupConnectionSheetState
       onPopInvokedWithResult: (popped, _) {
         if (popped) _cancelOperation();
       },
-      child: FutureBuilder<String?>(
+      child: FutureBuilder<OxGuiBackupStatus?>(
         future: _saved,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
@@ -182,8 +185,7 @@ class _OxGuiBackupConnectionSheetState
           final error = snapshot.error;
           final saved = snapshot.data;
           final busy = _call != null;
-          final editing = saved == null || _editingAddress != null;
-          if (editing) {
+          if (saved == null || _editingAddress != null) {
             final field = OxBackupEndpointField(
               primary: widget.source.endpoint,
               initialAddress: _editingAddress ?? '',
@@ -224,6 +226,7 @@ class _OxGuiBackupConnectionSheetState
                 ? editor
                 : OxSheetBackStep(onBack: back, child: editor);
           }
+          final removalPending = saved.removalPending;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -231,27 +234,29 @@ class _OxGuiBackupConnectionSheetState
               Text('备用地址', style: t.typography.label),
               Semantics(
                 liveRegion: true,
-                child: SelectableText(saved, style: t.typography.mono),
+                child: SelectableText(saved.endpoint, style: t.typography.mono),
               ),
               SizedBox(height: t.spacing.sm),
+              if (removalPending) notice('备用连接移除待确认。请恢复主连接后重试。'),
               Wrap(
                 spacing: t.spacing.xs,
                 children: [
+                  if (!removalPending)
+                    OxButton(
+                      label: '重新配对',
+                      tone: OxButtonTone.secondary,
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              _editingAddress = saved.endpoint;
+                              _notice = null;
+                            }),
+                    ),
                   OxButton(
-                    label: '重新配对',
-                    tone: OxButtonTone.secondary,
-                    onPressed: busy
-                        ? null
-                        : () => setState(() {
-                            _editingAddress = saved;
-                            _notice = null;
-                          }),
-                  ),
-                  OxButton(
-                    label: '移除备用连接',
+                    label: removalPending ? '重试移除' : '移除备用连接',
                     tone: OxButtonTone.ghost,
                     busy: busy,
-                    onPressed: busy ? null : _remove,
+                    onPressed: busy ? null : () => _remove(saved.fingerprint),
                   ),
                 ],
               ),

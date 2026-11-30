@@ -2,6 +2,16 @@ part of 'harness_service.dart';
 
 typedef _SavedGuiBackup = ({String endpoint, String sealed});
 
+enum _GuiBackupRecord {
+  saved(''),
+  pairing('.pending'),
+  removal('.removing');
+
+  const _GuiBackupRecord(this.suffix);
+
+  final String suffix;
+}
+
 class _GuiBackup {
   const _GuiBackup({
     required this.endpoint,
@@ -23,8 +33,7 @@ class _GuiBackupRouter extends ChangeNotifier {
   final OxHarnessTransport _transport;
   final OxVaultClient _vault;
   final Directory? _directory;
-  final _memory = <String, _SavedGuiBackup>{};
-  final _pendingMemory = <String, _SavedGuiBackup>{};
+  final _memory = <(String, _GuiBackupRecord), _SavedGuiBackup>{};
   final _active = <String, String>{};
   final _opened = <String, ({_SavedGuiBackup row, _GuiBackup backup})>{};
   final _hostKeys = <String, String>{};
@@ -40,25 +49,38 @@ class _GuiBackupRouter extends ChangeNotifier {
         : OxHarnessDigest.sha256Hex(jsonEncode([address, token]));
   }
 
-  Future<String?> savedEndpoint(OxHarnessConnectionConfig source) async {
+  static String _fingerprint(_SavedGuiBackup record) =>
+      OxHarnessDigest.sha256Hex(record.sealed);
+
+  Future<OxGuiBackupStatus?> status(OxHarnessConnectionConfig source) async {
     final scope = _scope(source);
-    return scope == null
-        ? null
-        : (await _reconcilePending(source, scope, OxHarnessCall()))?.endpoint;
+    if (scope == null) return null;
+    final saved = await _reconcilePending(source, scope, OxHarnessCall());
+    final removal = await _saved(scope, _GuiBackupRecord.removal);
+    final record = removal ?? saved;
+    if (record == null) return null;
+    return (
+      endpoint: record.endpoint,
+      removalPending: removal != null,
+      fingerprint: _fingerprint(record),
+    );
   }
 
   String? activeEndpoint(OxHarnessConnectionConfig source) =>
       _active[_scope(source)];
 
-  File? _file(String scope, {bool pending = false}) => _directory == null
+  File? _file(String scope, _GuiBackupRecord kind) => _directory == null
       ? null
       : File(
-          '${_directory.path}${Platform.pathSeparator}$scope${pending ? '.pending' : ''}.json',
+          '${_directory.path}${Platform.pathSeparator}$scope${kind.suffix}.json',
         );
 
-  Future<_SavedGuiBackup?> _saved(String scope, {bool pending = false}) async {
-    final file = _file(scope, pending: pending);
-    if (file == null) return (pending ? _pendingMemory : _memory)[scope];
+  Future<_SavedGuiBackup?> _saved(
+    String scope, [
+    _GuiBackupRecord kind = _GuiBackupRecord.saved,
+  ]) async {
+    final file = _file(scope, kind);
+    if (file == null) return _memory[(scope, kind)];
     try {
       if (!await file.exists()) return null;
       if (await file.length() <= 16 * 1024) {
@@ -152,10 +174,10 @@ class _GuiBackupRouter extends ChangeNotifier {
     _SavedGuiBackup row,
     void Function() current,
   ) async {
-    final file = _file(scope, pending: true);
+    final file = _file(scope, _GuiBackupRecord.pairing);
     if (file == null) {
       current();
-      _pendingMemory[scope] = row;
+      _memory[(scope, _GuiBackupRecord.pairing)] = row;
       return;
     }
     await _directory!.create(recursive: true);
@@ -175,16 +197,24 @@ class _GuiBackupRouter extends ChangeNotifier {
     }
   }
 
-  Future<void> _promote(String scope, _SavedGuiBackup row) async {
-    final file = _file(scope);
+  Future<void> _moveRecord(
+    String scope,
+    _SavedGuiBackup row,
+    _GuiBackupRecord from,
+    _GuiBackupRecord to,
+  ) async {
+    final file = _file(scope, from);
     if (file == null) {
-      _memory[scope] = row;
-      _pendingMemory.remove(scope);
+      _memory[(scope, to)] = row;
+      _memory.remove((scope, from));
     } else {
-      await _file(scope, pending: true)!.rename(file.path);
+      await file.rename(_file(scope, to)!.path);
     }
     _configurationChanged(scope);
   }
+
+  Future<void> _promote(String scope, _SavedGuiBackup row) =>
+      _moveRecord(scope, row, _GuiBackupRecord.pairing, _GuiBackupRecord.saved);
 
   Future<_SavedGuiBackup?> _reconcilePending(
     OxHarnessConnectionConfig source,
@@ -193,7 +223,8 @@ class _GuiBackupRouter extends ChangeNotifier {
   ) async {
     if (!_editing.add(scope)) return _saved(scope);
     try {
-      final pending = await _saved(scope, pending: true);
+      if (await _saved(scope, _GuiBackupRecord.removal) != null) return null;
+      final pending = await _saved(scope, _GuiBackupRecord.pairing);
       if (pending != null) {
         final candidate = await _openSaved(scope, pending);
         await _verifyLink(candidate.connection(source), candidate, call);
@@ -233,6 +264,11 @@ class _GuiBackupRouter extends ChangeNotifier {
   }
 
   Future<_GuiBackup?> _configured(String scope, {_SavedGuiBackup? row}) async {
+    final removal = await _saved(scope, _GuiBackupRecord.removal);
+    if (removal != null) {
+      _hostKeys[scope] ??= (await _openSaved(scope, removal)).hostKey;
+      return null;
+    }
     final saved = row ?? await _saved(scope);
     if (saved == null) return null;
     final opened = _opened[scope];
@@ -330,6 +366,9 @@ class _GuiBackupRouter extends ChangeNotifier {
       throw const OxHarnessException('请填写电脑上的另一条局域网 IP 或 HTTPS 共享地址。');
     }
     await _edit(scope, stillCurrent, call, (current) async {
+      if (await _saved(scope, _GuiBackupRecord.removal) != null) {
+        throw const OxHarnessException('备用连接移除待确认，请先重试移除。');
+      }
       final identity = await _transport.readGuiLink(source, call: call);
       if (identity.deviceId != identity.primaryId) {
         throw const OxHarnessException('请从主连接设置备用地址。');
@@ -374,42 +413,60 @@ class _GuiBackupRouter extends ChangeNotifier {
 
   Future<void> remove(
     OxHarnessConnectionConfig source, {
+    String? expectedFingerprint,
     required bool Function() stillCurrent,
     required OxHarnessCall call,
   }) async {
     final scope = _scope(source);
     if (scope == null) throw const OxHarnessException('请核对原电脑的配对连接。');
-    await _reconcilePending(source, scope, call);
     await _edit(scope, stillCurrent, call, (current) async {
-      final record = await _saved(scope);
+      final pending = await _saved(scope, _GuiBackupRecord.removal);
+      final record = pending ?? await _saved(scope);
+      if (expectedFingerprint != null &&
+          (record == null || _fingerprint(record) != expectedFingerprint)) {
+        throw const OxHarnessException('备用连接已更新，请核对地址后重试。');
+      }
       if (record == null) return;
       final backup = await _openSaved(scope, record);
       current();
+      var route = source;
+      var linked = true;
       try {
         final identity = await _verifyPrimary(source, backup, call);
-        current();
-        if (identity.alternateId == backup.alternateId) {
-          await _transport.deleteGuiLink(
-            source,
-            backup.alternateId,
-            call: call,
-          );
-        }
-      } on OxGuiLinkUnavailable {
-        // The Host already removed this exact alternate link.
+        linked = identity.alternateId == backup.alternateId;
       } on OxGuiConnectionInterrupted {
-        final route = backup.connection(source);
-        await _verifyLink(route, backup, call);
+        if (pending != null) rethrow;
         current();
-        await _transport.deleteGuiLink(route, backup.alternateId, call: call);
+        route = backup.connection(source);
+        await _verifyLink(route, backup, call);
       }
-      final file = _file(scope);
+      current();
+      _hostKeys[scope] = backup.hostKey;
+      if (pending == null) {
+        // 发送撤销请求前持久化原配对，并停止选择这条备用连接。
+        await _moveRecord(
+          scope,
+          record,
+          _GuiBackupRecord.saved,
+          _GuiBackupRecord.removal,
+        );
+      }
+      current();
+      if (linked) {
+        try {
+          await _transport.deleteGuiLink(route, backup.alternateId, call: call);
+        } on OxGuiLinkUnavailable {
+          current();
+          final identity = await _verifyPrimary(source, backup, call);
+          if (identity.alternateId == backup.alternateId) rethrow;
+        }
+      }
+      final file = _file(scope, _GuiBackupRecord.removal);
       if (file == null) {
-        _memory.remove(scope);
-      } else if (await file.exists()) {
+        _memory.remove((scope, _GuiBackupRecord.removal));
+      } else {
         await file.delete();
       }
-      _configurationChanged(scope);
     });
   }
 
