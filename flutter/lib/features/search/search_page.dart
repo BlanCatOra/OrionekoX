@@ -129,6 +129,7 @@ class _SearchPageState extends State<SearchPage> {
         : null,
     _query,
     ownerId: widget.providers?.currentAgentId ?? '',
+    documentIndex: widget.providers?.workspaceDocumentIndex,
   );
 
   @override
@@ -421,7 +422,7 @@ class _SearchPageState extends State<SearchPage> {
         for (final file in _workspace.hits) {
           hits.add(
             SearchResultHit(
-              id: 'workspace_${file.file.ownerId.length}:${file.file.ownerId}:${file.file.path}',
+              id: 'workspace_${file.file.ownerId.length}:${file.file.ownerId}:${file.file.path.length}:${file.file.path}:${file.documentSection ?? -1}',
               scope: SearchScope.file,
               title: file.title,
               locationPath: file.file.ownerId.isEmpty

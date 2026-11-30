@@ -37,6 +37,8 @@ import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_document_index.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_original_files.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_workspaces.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_group_history.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_groups.dart' show oxLegacyGroupHistoryKey;
@@ -2067,6 +2069,12 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 工作区存储：文件对象、来源状态与选中摘录。
   final OxWorkspaceStore workspaceStore = OxWorkspaceStore();
+  late final OxWorkspaceOriginalFiles? workspaceOriginalFiles = persistence == null
+      ? null
+      : OxWorkspaceOriginalFiles(persistence!.filePath);
+  late final OxWorkspaceDocumentIndex? workspaceDocumentIndex = workspaceOriginalFiles == null
+      ? null
+      : OxWorkspaceDocumentIndex(workspaceOriginalFiles!);
   OxAgentSummary? workspaceAgent(String id) =>
       _agents.where((agent) => agent.id == id).firstOrNull;
   late final OxPhoneDisplayCaptureStore? phoneDisplayCaptures =
@@ -2182,19 +2190,99 @@ class OxAppProviders extends ChangeNotifier {
         publish: publish,
       );
     }
+    if (expected.original case final original? when original.imported) {
+      await _discardUnreferencedWorkspaceOriginal(original);
+    }
     if (!_disposed) notifyListeners();
   });
+
+  Future<OxWorkspaceFile> importWorkspaceOriginal({
+    required String path,
+    required String name,
+    required String ownerId,
+    void Function()? checkCurrent,
+  }) => _enqueueConfirmedMutation(() async {
+    checkCurrent?.call();
+    final disk = persistence;
+    final originals = workspaceOriginalFiles;
+    if (disk == null || originals == null) {
+      throw const FormatException('打开本机工作区后可导入文档原件。');
+    }
+    final filename = OxWorkspaceDocuments.filename(name);
+    final kind = OxWorkspaceFileKind.fromPath(filename);
+    if (kind.isText || (ownerId.isNotEmpty && workspaceAgent(ownerId) == null)) {
+      throw const OxWorkspaceConflict();
+    }
+    final original = await originals.importFile(path, ownerId);
+    var saved = false;
+    try {
+      late OxWorkspaceFile next;
+      await disk.saveWorkspaceConfirmed(
+        _composeStateMap(),
+        workspaceAtCommit: () {
+          checkCurrent?.call();
+          if (_disposed || (ownerId.isNotEmpty && workspaceAgent(ownerId) == null)) {
+            throw const OxWorkspaceConflict();
+          }
+          next = OxWorkspaceFile(
+            path: workspaceStore.availablePath(filename, ownerId: ownerId),
+            ownerId: ownerId,
+            sourceName: filename,
+            original: original,
+            kind: kind,
+          );
+          return workspaceStore.toJson(replacing: next);
+        },
+        publish: () => workspaceStore.upsert(next),
+      );
+      saved = true;
+      workspaceDocumentIndex?.prepare(next).ignore();
+      if (!_disposed) notifyListeners();
+      return next;
+    } finally {
+      if (!saved) await _discardUnreferencedWorkspaceOriginal(original);
+    }
+  });
+
+  Future<void> _discardUnreferencedWorkspaceOriginal(OxWorkspaceOriginal original) async {
+    if (workspaceStore.allFiles.any((file) =>
+      file.original?.imported == true && file.original?.sha256 == original.sha256,
+    )) {
+      return;
+    }
+    try {
+      await workspaceOriginalFiles?.discard(original);
+    } on FileSystemException {
+      // 原件清单已经提交，可在之后清理残留文件。
+    } on FormatException {
+      // 目录异常时保留待清理原件。
+    }
+    workspaceDocumentIndex?.forget(original).ignore();
+  }
+
+  bool _currentWorkspaceOriginal(OxWorkspaceFile file) =>
+      !_disposed &&
+      (file.ownerId.isEmpty || workspaceAgent(file.ownerId) != null) &&
+      identical(workspaceStore.byPath(file.path, ownerId: file.ownerId), file);
+
+  Future<File?> resolveImportedWorkspaceOriginal(OxWorkspaceFile file) async {
+    if (file.original case final source? when source.imported && _currentWorkspaceOriginal(file)) {
+      final original = await workspaceOriginalFiles?.resolve(source);
+      if (_currentWorkspaceOriginal(file)) return original;
+    }
+    return null;
+  }
 
   Future<bool> exportWorkspaceOriginal(OxWorkspaceFile file) async {
     final source = file.original;
     final disk = persistence;
-    bool current() =>
-        !_disposed &&
-        file.ownerId.isNotEmpty &&
-        workspaceAgent(file.ownerId) != null &&
-        identical(workspaceStore.byPath(file.path, ownerId: file.ownerId), file);
-    if (source == null || disk == null || !current()) {
+    if (source == null || disk == null || !_currentWorkspaceOriginal(file)) {
       throw const OxWorkspaceConflict();
+    }
+    if (source.imported) {
+      final verified = await resolveImportedWorkspaceOriginal(file);
+      if (verified == null) throw const FormatException('原件已更改或无法读取。');
+      return OxWorkspaceDocuments.exportOriginal(file.name, source, verified);
     }
     final root = source.fromArchive
         ? File(disk.filePath).absolute.parent.path
@@ -2213,7 +2301,7 @@ class OxAppProviders extends ChangeNotifier {
     if (verified == null) {
       throw const FormatException('原件已更改或无法读取。');
     }
-    if (!current()) throw const OxWorkspaceConflict();
+    if (!_currentWorkspaceOriginal(file)) throw const OxWorkspaceConflict();
     return OxWorkspaceDocuments.exportOriginal(file.name, source, verified);
   }
 

@@ -1,0 +1,47 @@
+package io.github.blancatora.orionekox.runtime
+
+import android.content.Context
+import android.net.Uri
+import java.io.File
+import java.util.Locale
+
+internal object OxWorkspaceFileDocument {
+    const val MAX_BYTES = 128L * 1024 * 1024
+
+    private val originalExtensions = setOf(
+        "pdf", "docx", "pptx", "xlsx", "odt", "odp", "ods", "zip", "tar", "tgz",
+        "png", "jpg", "jpeg", "webp", "gif",
+    )
+
+    fun read(context: Context, uri: Uri, name: String?): Map<String, Any> {
+        require(OxWorkspaceTextDocument.validName(name)) { "所选文件缺少有效的文件名。" }
+        val validName = requireNotNull(name)
+        val lower = validName.lowercase(Locale.ROOT)
+        if (lower.substringAfterLast('.', "") !in originalExtensions && !lower.endsWith(".tar.gz")) {
+            return OxWorkspaceTextDocument.read(context.contentResolver, uri, validName)
+        }
+
+        val temporary = File.createTempFile("ox-workspace-import-", ".tmp", context.cacheDir)
+        try {
+            val source = context.contentResolver.openInputStream(uri) ?: error("无法读取所选文件。")
+            source.use { input ->
+                temporary.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count.toLong()
+                        require(total <= MAX_BYTES) { "文件超过 128 MiB。" }
+                        output.write(buffer, 0, count)
+                    }
+                    require(total > 0L) { "所选文件为空。" }
+                }
+            }
+            return mapOf("name" to validName, "path" to temporary.absolutePath)
+        } catch (error: Exception) {
+            temporary.delete()
+            throw error
+        }
+    }
+}

@@ -5,7 +5,9 @@ enum OxWorkspaceFileKind {
   code('代码'),
   image('图片'),
   pdf('PDF'),
-  html('HTML');
+  html('HTML'),
+  document('文档'),
+  archive('压缩包');
 
   const OxWorkspaceFileKind(this.label);
 
@@ -31,6 +33,13 @@ enum OxWorkspaceFileKind {
       return OxWorkspaceFileKind.image;
     }
     if (lower.endsWith('.pdf')) return OxWorkspaceFileKind.pdf;
+    final extension = lower.contains('.') ? lower.split('.').last : '';
+    if (const {'docx', 'pptx', 'xlsx', 'odt', 'odp', 'ods'}.contains(extension)) {
+      return OxWorkspaceFileKind.document;
+    }
+    if (const {'zip', 'tar', 'tgz'}.contains(extension) || lower.endsWith('.tar.gz')) {
+      return OxWorkspaceFileKind.archive;
+    }
     if (lower.endsWith('.html') || lower.endsWith('.htm')) {
       return OxWorkspaceFileKind.html;
     }
@@ -151,6 +160,7 @@ class OxWorkspaceOriginal {
     this.modifiedAt,
     this.sha256,
     this.fromArchive = false,
+    this.imported = false,
   });
 
   final String sourceAgentId;
@@ -161,9 +171,12 @@ class OxWorkspaceOriginal {
   final int? modifiedAt;
   final String? sha256;
   final bool fromArchive;
+  final bool imported;
 
   static const archiveDirectory = 'oxworkspace-imports';
   static const archiveFileLimit = 8 * 1024 * 1024;
+  static const documentDirectory = 'oxworkspace-documents';
+  static const documentFileLimit = 128 * 1024 * 1024;
   static final _archiveOwner = RegExp(r'^oxagent-[a-f0-9]{64}$');
 
   static bool validArchiveOwner(String value) => _archiveOwner.hasMatch(value);
@@ -181,10 +194,16 @@ class OxWorkspaceOriginal {
       value.split('/').every(_validComponent);
 
   bool get isValid =>
-      sourceAgentId.isNotEmpty &&
       OxWorkspaceFile.validOwnerId(sourceAgentId) &&
       validRelativePath(relativePath) &&
       byteCount >= 0 &&
+      (imported
+          ? !fromArchive &&
+                sha256 == relativePath &&
+                byteCount > 0 &&
+                byteCount <= documentFileLimit &&
+                modifiedAt == null
+          : sourceAgentId.isNotEmpty) &&
       (!fromArchive ||
           (validArchiveOwner(sourceAgentId) &&
               sha256 != null &&
@@ -200,6 +219,7 @@ class OxWorkspaceOriginal {
     'modifiedAt': ?modifiedAt,
     'sha256': ?sha256,
     if (fromArchive) 'fromArchive': true,
+    if (imported) 'imported': true,
   };
 
   static OxWorkspaceOriginal? read(Object? raw) {
@@ -213,7 +233,8 @@ class OxWorkspaceOriginal {
       final digest = map['sha256'];
       if ((map.containsKey('modifiedAt') && modified is! int) ||
           (map.containsKey('sha256') && digest is! String) ||
-          (map.containsKey('fromArchive') && map['fromArchive'] is! bool)) {
+          (map.containsKey('fromArchive') && map['fromArchive'] is! bool) ||
+          (map.containsKey('imported') && map['imported'] is! bool)) {
         return null;
       }
       final original = OxWorkspaceOriginal(
@@ -223,6 +244,7 @@ class OxWorkspaceOriginal {
         modifiedAt: modified as int?,
         sha256: digest as String?,
         fromArchive: map['fromArchive'] == true,
+        imported: map['imported'] == true,
       );
       if (original.isValid) return original;
     }
@@ -368,7 +390,9 @@ class OxWorkspaceFile {
       throw const FormatException('工作区文件归属无效。');
     }
     final original = OxWorkspaceOriginal.read(json['original']);
-    if (json.containsKey('original') && (ownerId.isEmpty || original == null)) {
+    if (json.containsKey('original') &&
+        (original == null ||
+            (original.imported ? original.sourceAgentId != ownerId : ownerId.isEmpty))) {
       throw const FormatException('工作区原件记录无效。');
     }
     final isArtifact = json['artifact'] == true;
@@ -451,8 +475,14 @@ class OxWorkspaceStore extends ChangeNotifier {
   bool _valid(OxWorkspaceFile file) =>
       file.path.trim().isNotEmpty &&
       OxWorkspaceFile.validOwnerId(file.ownerId) &&
-      (file.original == null ||
-          (file.ownerId.isNotEmpty && file.original!.isValid));
+      _validOriginal(file);
+
+  static bool _validOriginal(OxWorkspaceFile file) {
+    final original = file.original;
+    if (original == null) return true;
+    return original.isValid &&
+        (original.imported ? original.sourceAgentId == file.ownerId : file.ownerId.isNotEmpty);
+  }
 
   /// 登记或更新一个文件。
   void upsert(OxWorkspaceFile file) {

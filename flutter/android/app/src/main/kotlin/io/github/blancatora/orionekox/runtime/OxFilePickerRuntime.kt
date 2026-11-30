@@ -100,8 +100,9 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "openLegacyLocalBackup" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive", "pickGraniteEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
-            "openWorkspaceText", "saveWorkspaceText", "saveSharedAttachment", "exportWorkspaceOriginal",
+            "openWorkspaceText", "openWorkspaceFile", "saveWorkspaceText", "saveSharedAttachment", "exportWorkspaceOriginal",
             "exportLegacyGroupAttachment", "pickUbuntuArchive" -> pickDocument(call, result)
+            "readWorkspacePdf" -> OxWorkspacePdfText.read(activity, call.arguments, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -240,7 +241,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             return
         }
         val intent = when (method) {
-            "openWorkspaceText", "importUbuntuFile" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            "openWorkspaceText", "openWorkspaceFile", "importUbuntuFile" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
             }
@@ -542,6 +543,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                         }
                         "pickJavaMemoryDirectory" -> OxJavaMemoryFiles.readDirectory(activity, uri)
                         "openWorkspaceText" -> OxWorkspaceTextDocument.read(activity.contentResolver, uri, displayName(uri))
+                        "openWorkspaceFile" -> OxWorkspaceFileDocument.read(activity, uri, displayName(uri))
                         "openCharacterCard" -> OxJavaMemoryFiles.copyBackup(activity, uri, 8L * 1024 * 1024)
                         "saveWorkspaceText", "saveCharacterCard", "saveSharedAttachment" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
@@ -572,7 +574,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "openCharacterCard" || document == "saveCharacterCard" -> "CHARACTER_CARD_DOCUMENT"
                                 document == "importUbuntuFile" || document == "exportUbuntuFile" -> "EXCHANGE_FILE"
                                 document == "openTranscript" || document == "saveTranscript" -> "TRANSCRIPT_DOCUMENT"
-                                document == "openWorkspaceText" || document == "saveWorkspaceText" -> "WORKSPACE_DOCUMENT"
+                                document == "openWorkspaceText" || document == "openWorkspaceFile" ||
+                                    document == "saveWorkspaceText" -> "WORKSPACE_DOCUMENT"
                                 document == "saveSharedAttachment" -> "SHARED_ATTACHMENT_DOCUMENT"
                                 document == "exportWorkspaceOriginal" -> "WORKSPACE_ORIGINAL"
                                 document == "exportLegacyGroupAttachment" -> "LEGACY_GROUP_ATTACHMENT_DOCUMENT"
@@ -582,7 +585,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 else -> "JAVA_MEMORY_READ"
                             },
                             when {
-                                document == "openWorkspaceText" -> if (error is IllegalArgumentException) error.message else "无法读取所选文件"
+                                document == "openWorkspaceText" || document == "openWorkspaceFile" ->
+                                    if (error is IllegalArgumentException) error.message else "无法读取所选文件"
                                 document == "saveWorkspaceText" -> "无法保存文件，请检查目标位置"
                                 document == "saveSharedAttachment" -> "无法保存附件副本，请检查保存位置。"
                                 document == "exportWorkspaceOriginal" -> "无法导出原件，请检查原件和保存位置。"

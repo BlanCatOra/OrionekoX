@@ -12,10 +12,15 @@ internal class OxWorkspaceOriginalExport private constructor(
     private val modifiedAt: Long?,
     private val sha256: String?,
     private val fromArchive: Boolean,
+    private val imported: Boolean,
 ) {
     private fun source(files: File): File {
-        val root = File(files.canonicalFile, if (fromArchive) "oxworkspace-imports" else "oxworkspace")
-        val original = File(File(root, sourceAgentId), if (fromArchive) requireNotNull(sha256) else relativePath)
+        val base = files.canonicalFile
+        val original = when {
+            imported -> File(File(base, "oxworkspace-documents"), relativePath)
+            fromArchive -> File(File(File(base, "oxworkspace-imports"), sourceAgentId), requireNotNull(sha256))
+            else -> File(File(File(base, "oxworkspace"), sourceAgentId), relativePath)
+        }
         require(original.absoluteFile == original.canonicalFile &&
             original.isFile && original.length() == byteCount &&
             (modifiedAt == null || original.lastModified() == modifiedAt))
@@ -51,15 +56,19 @@ internal class OxWorkspaceOriginalExport private constructor(
             val modifiedAt = integer(args["modifiedAt"])
             val sha256 = args["sha256"] as? String
             val archive = args["fromArchive"] as? Boolean
-            if (!segment(name) || !segment(agent) || path.length > 4096 ||
+            val imported = args["imported"] as? Boolean
+            if (!segment(name) || (!segment(agent) && !(imported == true && agent.isEmpty())) || path.length > 4096 ||
                 path.split('/').any { !segment(it) } || size < 0L ||
                 (args.containsKey("modifiedAt") && modifiedAt == null) ||
                 (args.containsKey("sha256") && (sha256 == null || !digestPattern.matches(sha256))) ||
                 (args.containsKey("fromArchive") && archive == null) ||
+                (args.containsKey("imported") && imported == null) ||
+                (imported == true && (archive == true || sha256 != path || modifiedAt != null ||
+                    size !in 1L..OxWorkspaceFileDocument.MAX_BYTES)) ||
                 (archive == true && (!archiveOwner.matches(agent) || sha256 == null || size > 8L * 1024 * 1024))) {
                 return null
             }
-            return OxWorkspaceOriginalExport(name, agent, path, size, modifiedAt, sha256, archive == true)
+            return OxWorkspaceOriginalExport(name, agent, path, size, modifiedAt, sha256, archive == true, imported == true)
         }
     }
 }

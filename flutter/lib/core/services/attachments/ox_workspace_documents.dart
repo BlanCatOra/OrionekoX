@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart'
@@ -9,6 +10,24 @@ import 'package:flutter/services.dart';
 import '../ox_linux_document_writer.dart';
 import 'ox_attachment_bytes.dart';
 import 'ox_workspace_store.dart';
+
+final class OxPickedWorkspaceFile {
+  const OxPickedWorkspaceFile._(this.name, {this.text, this.path, this.temporary = false});
+
+  final String name;
+  final OxWorkspaceFile? text;
+  final String? path;
+  final bool temporary;
+
+  Future<void> release() async {
+    if (!temporary) return;
+    try {
+      await File(path!).delete();
+    } on FileSystemException {
+      // 系统缓存会回收已关闭的选择副本。
+    }
+  }
+}
 
 abstract final class OxWorkspaceDocuments {
   static const _channel = MethodChannel('orionekox/file_picker');
@@ -137,6 +156,47 @@ abstract final class OxWorkspaceDocuments {
       }
       return decode(name, bytes);
     }
+    final path = await _pickLinux(extensions: extensions);
+    return path == null ? null : _readText(File(path));
+  }
+
+  static Future<OxPickedWorkspaceFile?> pick() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final data = await _channel.invokeMapMethod<String, Object?>('openWorkspaceFile');
+      if (data == null) return null;
+      final name = data['name'];
+      final path = data['path'];
+      final bytes = data['bytes'];
+      if (name is String) {
+        if (path is String && File(path).isAbsolute) {
+          final picked = OxPickedWorkspaceFile._(name, path: path, temporary: true);
+          try {
+            filename(name);
+            if (OxWorkspaceFileKind.fromPath(name).isText) {
+              throw const FormatException('未能读取所选文本。');
+            }
+            return picked;
+          } catch (_) {
+            await picked.release();
+            rethrow;
+          }
+        }
+        if (bytes is Uint8List) {
+          return OxPickedWorkspaceFile._(name, text: decode(name, bytes));
+        }
+      }
+      throw const FormatException('未能读取所选文件的名称和内容。');
+    }
+    final path = await _pickLinux();
+    if (path == null) return null;
+    final file = File(path);
+    final name = filename(file.uri.pathSegments.last);
+    return OxWorkspaceFileKind.fromPath(name).isText
+        ? OxPickedWorkspaceFile._(name, text: await _readText(file))
+        : OxPickedWorkspaceFile._(name, path: path);
+  }
+
+  static Future<String?> _pickLinux({List<String>? extensions}) async {
     if (defaultTargetPlatform != TargetPlatform.linux) {
       throw const FormatException('当前平台没有文本文件选择器');
     }
@@ -144,10 +204,11 @@ abstract final class OxWorkspaceDocuments {
       'allowMultiple': false,
       'extensions': ?extensions,
     });
-    final path = paths?.firstOrNull;
-    if (path == null) return null;
-    final file = File(path);
-    if (await FileSystemEntity.type(path) != FileSystemEntityType.file) {
+    return paths?.firstOrNull;
+  }
+
+  static Future<OxWorkspaceFile> _readText(File file) async {
+    if (await FileSystemEntity.type(file.path) != FileSystemEntityType.file) {
       throw const FormatException('请选择可读取的普通文件');
     }
     final handle = await file.open();
@@ -204,22 +265,35 @@ abstract final class OxWorkspaceDocuments {
     File verified,
   ) async {
     filename(name);
-    if (defaultTargetPlatform == TargetPlatform.linux && source.fromArchive) {
+    if (defaultTargetPlatform == TargetPlatform.linux && (source.fromArchive || source.imported)) {
       final path = await _channel.invokeMethod<String>('saveFile', {
         'suggestedName': name,
       });
       if (path == null) return false;
-      final bytes = BytesBuilder(copy: false);
-      final digest = await readAttachmentDigest(
-        path: verified.path,
-        expectedBytes: source.byteCount,
-        checkSize: (_) {},
-        onChunk: bytes.add,
-      );
-      if (digest != source.sha256) {
-        throw const FormatException('原件已更改或无法读取。');
+      final staging = await File(path).parent.createTemp('.ox-document-');
+      try {
+        final prepared = '${staging.path}/original';
+        await Isolate.run(() async {
+          final output = await File(prepared).open(mode: FileMode.writeOnly);
+          try {
+            final digest = await readAttachmentDigest(
+              path: verified.path,
+              expectedBytes: source.byteCount,
+              checkSize: (_) {},
+              onChunk: output.writeFromSync,
+            );
+            if (digest != source.sha256) {
+              throw const FormatException('原件已更改或无法读取。');
+            }
+            await output.flush();
+          } finally {
+            await output.close();
+          }
+        });
+        await OxLinuxDocumentWriter.commitPrepared(path, prepared);
+      } finally {
+        await staging.delete(recursive: true);
       }
-      await OxLinuxDocumentWriter.write(path, bytes.takeBytes());
       return true;
     }
     if (defaultTargetPlatform != TargetPlatform.android) {
@@ -233,6 +307,7 @@ abstract final class OxWorkspaceDocuments {
       'modifiedAt': ?source.modifiedAt,
       'sha256': ?source.sha256,
       if (source.fromArchive) 'fromArchive': true,
+      if (source.imported) 'imported': true,
     }) ?? false;
   }
 }

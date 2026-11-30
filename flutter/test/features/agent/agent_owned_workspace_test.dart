@@ -88,7 +88,7 @@ void main() {
     const channel = MethodChannel('orionekox/file_picker');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'openWorkspaceText');
+      expect(call.method, 'openWorkspaceFile');
       return {'name': _name, 'bytes': Uint8List.fromList(utf8.encode('导入正文'))};
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -105,7 +105,7 @@ void main() {
     expect(_body(_sharedFile.content), findsNothing);
     expect(_body(_southFile.content), findsNothing);
 
-    await _tap(tester, find.text('导入文本'));
+    await _tap(tester, find.text('导入文件'));
     const imported = 'notes (2).txt';
     expect(store.byPath(imported, ownerId: _north.id)?.content, '导入正文');
     expect(store.byPath(imported), isNull);

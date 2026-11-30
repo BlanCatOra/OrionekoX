@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show File;
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
@@ -8,13 +9,16 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_document_index.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
+import 'package:orionekox/core/services/settings/ox_data_usage.dart' show formatBytes;
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_match_navigation.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
 import 'package:ox_chat/ox_chat.dart';
 
@@ -22,6 +26,7 @@ import 'phone_display_captures_sheet.dart';
 
 part 'workspace_artifact_preview.dart';
 part 'workspace_csv_table.dart';
+part 'workspace_document_preview.dart';
 
 enum _VersionView { current, previous, diff }
 
@@ -49,7 +54,7 @@ class WorkspacePage extends StatefulWidget {
 
 class _WorkspacePageState extends State<WorkspacePage> {
   static const _previewLimit = 32768;
-  static const _importHint = '导入 UTF-8 文本的上限为 16 MiB。';
+  static const _importHint = '支持 UTF-8 文本、Office 文档、PDF、图片和 ZIP、TAR。';
   static const _sharedHint = '获准的 Agent 工具可在共享工作区读写文件。$_importHint';
   final _editor = TextEditingController();
   String? _selectedPath;
@@ -175,7 +180,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   bool get _canPick =>
       widget.providers != null && OxWorkspaceDocuments.supported;
   bool _canExportOriginal(OxWorkspaceOriginal original) =>
-      _canPick && (original.fromArchive || defaultTargetPlatform == TargetPlatform.android);
+      _canPick && (original.imported || original.fromArchive || defaultTargetPlatform == TargetPlatform.android);
   bool get _dirty => _editBase != null && _editor.text != _editSource;
   bool get _hasFocus => _focus != null || _focusedArtifact != null;
 
@@ -241,42 +246,69 @@ class _WorkspacePageState extends State<WorkspacePage> {
       _action((owner, agentId) async {
         if (_editBase != null && !await _discard()) return;
         if (!_active(owner, agentId)) return;
-        final doc = await OxWorkspaceDocuments.open();
-        if (doc == null ||
-            !mounted ||
-            !_active(owner, agentId) ||
-            ModalRoute.of(context)?.isCurrent == false) {
-          return;
+        final picked = missing == null ? await OxWorkspaceDocuments.pick() : null;
+        try {
+          if (picked?.path case final path?) {
+            if (!mounted || !_active(owner, agentId) || ModalRoute.of(context)?.isCurrent == false) return;
+            final saved = await owner.importWorkspaceOriginal(
+              path: path,
+              name: picked!.name,
+              ownerId: _ownerId,
+              checkCurrent: () {
+                if (!_active(owner, agentId)) throw const OxWorkspaceConflict();
+              },
+            );
+            if (_active(owner, agentId)) setState(() => _display(saved.path));
+            return;
+          }
+          final doc = missing == null ? picked?.text : await OxWorkspaceDocuments.open();
+          await _saveImportedText(owner, agentId, doc, missing);
+        } finally {
+          await picked?.release();
         }
-        if (missing != null && doc.name != missing.name) {
-          final confirm = await OxDialog.confirm(
-            context,
-            title: '使用所选文件？',
-            message: '将「${doc.name}」的内容读入工作区的「${missing.path}」。',
-            confirmLabel: '使用此文件',
-          );
-          if (!confirm || !_active(owner, agentId)) return;
-        }
-        final file = OxWorkspaceFile(
-          ownerId: agentId ?? '',
-          path: missing?.path ?? doc.path,
-          kind: doc.kind,
-          origin: doc.origin,
-          status: doc.status,
-          content: doc.content,
-          sourceName: doc.sourceName,
-          utf8Bom: doc.utf8Bom,
-          previousVersion: missing?.previousVersion ?? '',
-          previousUtf8Bom: missing?.previousUtf8Bom ?? false,
-          hasSavedPrevious: missing?.hasPreviousVersion ?? false,
-        );
-        final saved = await owner.saveWorkspaceFile(
-          file,
-          expected: missing,
-          newCopy: missing == null,
-        );
-        if (_active(owner, agentId)) setState(() => _display(saved.path));
       });
+
+  Future<void> _saveImportedText(
+    OxAppProviders owner,
+    String? agentId,
+    OxWorkspaceFile? doc,
+    OxWorkspaceFile? missing,
+  ) async {
+    if (doc == null ||
+        !mounted ||
+        !_active(owner, agentId) ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    if (missing != null && doc.name != missing.name) {
+      final confirm = await OxDialog.confirm(
+        context,
+        title: '使用所选文件？',
+        message: '将「${doc.name}」的内容读入工作区的「${missing.path}」。',
+        confirmLabel: '使用此文件',
+      );
+      if (!confirm || !_active(owner, agentId)) return;
+    }
+    final file = OxWorkspaceFile(
+      ownerId: agentId ?? '',
+      path: missing?.path ?? doc.path,
+      kind: doc.kind,
+      origin: doc.origin,
+      status: doc.status,
+      content: doc.content,
+      sourceName: doc.sourceName,
+      utf8Bom: doc.utf8Bom,
+      previousVersion: missing?.previousVersion ?? '',
+      previousUtf8Bom: missing?.previousUtf8Bom ?? false,
+      hasSavedPrevious: missing?.hasPreviousVersion ?? false,
+    );
+    final saved = await owner.saveWorkspaceFile(
+      file,
+      expected: missing,
+      newCopy: missing == null,
+    );
+    if (_active(owner, agentId)) setState(() => _display(saved.path));
+  }
 
   void _startEditing(OxWorkspaceFile file, {required bool previous}) {
     _selectedPath = file.path;
@@ -377,6 +409,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
       OxWorkspaceFileKind.html => Icons.language_rounded,
       OxWorkspaceFileKind.image => Icons.image_outlined,
       OxWorkspaceFileKind.pdf => Icons.picture_as_pdf_outlined,
+      OxWorkspaceFileKind.document => Icons.description_outlined,
+      OxWorkspaceFileKind.archive => Icons.folder_zip_outlined,
     };
   }
 
@@ -386,13 +420,17 @@ class _WorkspacePageState extends State<WorkspacePage> {
       ? '导入副本'
       : file.origin.label;
 
-  String _fileTitle(OxWorkspaceFile file) => file.original == null
+  String _fileTitle(OxWorkspaceFile file) => file.original == null || file.original!.imported
       ? file.path
       : OxWorkspaceDocuments.displayName(file) ?? '原件';
 
   String _fileSubtitle(OxWorkspaceFile file) {
     if (!file.status.usable) return file.status.label;
-    if (file.original case final original?) return '${original.byteCount} 字节';
+    if (file.original case final original?) {
+      return original.imported
+          ? '${file.displayKind.label} · ${formatBytes(original.byteCount)}'
+          : '${original.byteCount} 字节';
+    }
     return file.isArtifact ? '对话作品' : _origin(file);
   }
 
@@ -423,7 +461,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
         : store?.byPath(_selectedPath ?? '', ownerId: _ownerId);
     final file = _editBase ?? selected ?? (_hasFocus ? null : files.firstOrNull);
     final importing = OxButton(
-      label: '导入文本',
+      label: '导入文件',
       icon: Icons.file_open_outlined,
       size: OxButtonSize.compact,
       onPressed: !_busy && _canPick ? _import : null,
@@ -510,7 +548,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     title: _fileTitle(item),
                     subtitle: _fileSubtitle(item),
                     selected: file?.path == item.path,
-                    trailing: agentId != null && file?.path == item.path
+                    trailing: (agentId != null || item.original?.imported == true) && file?.path == item.path
                         ? IconButton(
                             tooltip: '移除文件',
                             icon: const Icon(Icons.delete_outline, size: 19),
@@ -610,7 +648,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
             Text(_fileTitle(file), style: t.typography.cardTitle),
             SizedBox(height: t.spacing.xs),
             Text(
-              '${original.byteCount} 字节 · ${file.status.usable ? '只读原件' : file.status.label}',
+              original.imported
+                  ? _fileSubtitle(file)
+                  : '${original.byteCount} 字节 · ${file.status.usable ? '只读原件' : file.status.label}',
               style: t.typography.bodyMuted,
             ),
             SizedBox(height: t.spacing.md),
@@ -622,6 +662,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   ? () => _exportOriginal(file)
                   : null,
             ),
+            if (original.imported && file.status.usable && widget.providers != null) ...[
+              SizedBox(height: t.spacing.md),
+              _WorkspaceDocumentPreview(
+                key: ObjectKey(file),
+                file: file,
+                providers: widget.providers!,
+                initialSection: identical(_focus?.file, file) ? _focus?.documentSection : null,
+                query: identical(_focus?.file, file) ? _focus!.query : '',
+              ),
+            ],
           ],
         ),
       );

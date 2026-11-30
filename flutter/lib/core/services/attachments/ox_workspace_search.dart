@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../chat_features/ox_search_text.dart';
+import 'ox_workspace_document_index.dart';
 import 'ox_workspace_documents.dart';
 import 'ox_workspace_store.dart';
 
@@ -34,12 +35,14 @@ class OxWorkspaceSearchHit {
     this.start,
     this.end, {
     this.query = '',
+    this.documentSection,
   });
   final OxWorkspaceFile file;
   final String title, location, snippet;
   final bool readable;
   final int? start, end;
   final String query;
+  final int? documentSection;
 }
 
 List<OxWorkspaceSearchRow> _find(_Input input) {
@@ -90,6 +93,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
   OxWorkspaceSearch({OxWorkspaceSearchRunner run = _run}) : _runSearch = run;
   final OxWorkspaceSearchRunner _runSearch;
   OxWorkspaceStore? _store;
+  OxWorkspaceDocumentIndex? _documentIndex;
   String _query = '';
   String _ownerId = '';
   int _generation = 0;
@@ -99,13 +103,18 @@ class OxWorkspaceSearch extends ChangeNotifier {
   bool pending = false;
   String? error;
 
-  void update(OxWorkspaceStore? store, String query, {String ownerId = ''}) {
+  void update(OxWorkspaceStore? store, String query, {
+    String ownerId = '',
+    OxWorkspaceDocumentIndex? documentIndex,
+  }) {
     query = query.trim();
-    if (identical(store, _store) && query == _query && ownerId == _ownerId) {
+    if (identical(store, _store) && identical(documentIndex, _documentIndex) &&
+        query == _query && ownerId == _ownerId) {
       return;
     }
     _store?.removeListener(_queue);
     _store = store;
+    _documentIndex = documentIndex;
     _query = query;
     _ownerId = ownerId;
     if (query.isNotEmpty) _store?.addListener(_queue);
@@ -132,6 +141,8 @@ class OxWorkspaceSearch extends ChangeNotifier {
     if (_running || _disposed || !pending) return;
     _running = true;
     final generation = _generation;
+    final query = _query;
+    final index = _documentIndex;
     final files = [
       ..._store!.files,
       if (_ownerId.isNotEmpty) ..._store!.filesForOwner(_ownerId),
@@ -156,7 +167,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
       ordinals.add(counts[key] = (counts[key] ?? 0) + 1);
     }
     try {
-      final rows = await _runSearch(_query, docs);
+      final rows = await _runSearch(query, docs);
       if (_disposed || generation != _generation) return;
       hits = [
         for (final row in rows)
@@ -172,9 +183,31 @@ class OxWorkspaceSearch extends ChangeNotifier {
             row.readable,
             row.start,
             row.end,
-            query: _query,
+            query: query,
           ),
       ];
+      if (index != null && files.any(OxWorkspaceDocumentIndex.supports)) {
+        if (hits.isNotEmpty) notifyListeners();
+        final documentHits = await index.search(files, query);
+        if (_disposed || generation != _generation) return;
+        final positions = {for (final (i, file) in files.indexed) file: i};
+        hits = [
+          ...hits,
+          for (final hit in documentHits)
+            if (positions[hit.file] case final i?)
+              OxWorkspaceSearchHit(
+                hit.file,
+                docs[i].name,
+                '${_location(docs[i], ordinals[i], counts[(docs[i].name, docs[i].keyName)]!)} · ${hit.location}',
+                hit.snippet,
+                true,
+                null,
+                null,
+                query: query,
+                documentSection: hit.section,
+              ),
+        ];
+      }
     } catch (_) {
       if (!_disposed && generation == _generation) {
         error = '工作区文件搜索未完成，请重新输入关键词。';
