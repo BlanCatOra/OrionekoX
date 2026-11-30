@@ -315,6 +315,13 @@ void main() {
       ),
     );
     await _tap(tester, _text(title));
+    final partialText = find.textContaining(partial, findRichText: true);
+    await _until(
+      tester,
+      () => partialText.evaluate().isNotEmpty,
+      '未读到初次打开的流式正文',
+    );
+    expect(replay, hasLength(1));
     await _until(tester, () => _text('在今天显示').evaluate().isNotEmpty, '缺少关注入口');
     await _tap(tester, _text('在今天显示'));
     await _until(
@@ -371,7 +378,6 @@ void main() {
     await _until(tester, () => responding.evaluate().isNotEmpty, '未恢复生成状态');
     final beforeOpen = listedWith.length;
     await _tap(tester, responding);
-    final partialText = find.textContaining(partial, findRichText: true);
     await _until(
       tester,
       () => partialText.evaluate().isNotEmpty,
