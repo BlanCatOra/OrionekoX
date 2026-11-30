@@ -72,4 +72,26 @@ class OxWorkspaceOriginalExportTest {
         assertThrows(IllegalArgumentException::class.java) { export.snapshot(files, cache) }
         assertEquals(0, cache.listFiles()!!.size)
     }
+
+    @Test fun copiesArchiveBytesFromTheImportDirectory() {
+        val files = temporary.newFolder("files")
+        val cache = temporary.newFolder("cache")
+        val owner = "oxagent-" + "a".repeat(64)
+        val digest = MessageDigest.getInstance("SHA-256").digest(contents)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val original = File(files, "oxworkspace-imports/$owner/$digest").apply {
+            parentFile!!.mkdirs()
+            writeBytes(contents)
+        }
+        val archiveRequest = request(original) + mapOf(
+            "name" to "source.bin",
+            "sourceAgentId" to owner,
+            "relativePath" to "library/source.bin",
+            "fromArchive" to true,
+        )
+        val export = requireNotNull(OxWorkspaceOriginalExport.parse(archiveRequest))
+        assertArrayEquals(contents, export.snapshot(files, cache).readBytes())
+        assertNull(OxWorkspaceOriginalExport.parse(archiveRequest - "sha256"))
+        assertNull(OxWorkspaceOriginalExport.parse(archiveRequest + ("sourceAgentId" to "reader")))
+    }
 }

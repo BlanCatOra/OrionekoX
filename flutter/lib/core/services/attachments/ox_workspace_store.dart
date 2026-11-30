@@ -150,6 +150,7 @@ class OxWorkspaceOriginal {
     required this.byteCount,
     this.modifiedAt,
     this.sha256,
+    this.fromArchive = false,
   });
 
   final String sourceAgentId;
@@ -159,6 +160,13 @@ class OxWorkspaceOriginal {
   /// 原件最后修改时间，Unix 毫秒。
   final int? modifiedAt;
   final String? sha256;
+  final bool fromArchive;
+
+  static const archiveDirectory = 'oxworkspace-imports';
+  static const archiveFileLimit = 8 * 1024 * 1024;
+  static final _archiveOwner = RegExp(r'^oxagent-[a-f0-9]{64}$');
+
+  static bool validArchiveOwner(String value) => _archiveOwner.hasMatch(value);
 
   static final _unsafeComponent = RegExp(r'[\x00-\x1f\x7f/\\]');
   static const _maxDateTimeMs = 8640000000000000;
@@ -177,6 +185,10 @@ class OxWorkspaceOriginal {
       OxWorkspaceFile.validOwnerId(sourceAgentId) &&
       validRelativePath(relativePath) &&
       byteCount >= 0 &&
+      (!fromArchive ||
+          (validArchiveOwner(sourceAgentId) &&
+              sha256 != null &&
+              byteCount <= archiveFileLimit)) &&
       (modifiedAt == null ||
           (modifiedAt! >= -_maxDateTimeMs && modifiedAt! <= _maxDateTimeMs)) &&
       (sha256 == null || OxWorkspacePublication._digest.hasMatch(sha256!));
@@ -187,6 +199,7 @@ class OxWorkspaceOriginal {
     'byteCount': byteCount,
     'modifiedAt': ?modifiedAt,
     'sha256': ?sha256,
+    if (fromArchive) 'fromArchive': true,
   };
 
   static OxWorkspaceOriginal? read(Object? raw) {
@@ -199,7 +212,8 @@ class OxWorkspaceOriginal {
       final modified = map['modifiedAt'];
       final digest = map['sha256'];
       if ((map.containsKey('modifiedAt') && modified is! int) ||
-          (map.containsKey('sha256') && digest is! String)) {
+          (map.containsKey('sha256') && digest is! String) ||
+          (map.containsKey('fromArchive') && map['fromArchive'] is! bool)) {
         return null;
       }
       final original = OxWorkspaceOriginal(
@@ -208,6 +222,7 @@ class OxWorkspaceOriginal {
         byteCount: bytes,
         modifiedAt: modified as int?,
         sha256: digest as String?,
+        fromArchive: map['fromArchive'] == true,
       );
       if (original.isValid) return original;
     }

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 
 import '../ox_linux_document_writer.dart';
+import 'ox_attachment_bytes.dart';
 import 'ox_workspace_store.dart';
 
 abstract final class OxWorkspaceDocuments {
@@ -197,8 +198,30 @@ abstract final class OxWorkspaceDocuments {
     return true;
   }
 
-  static Future<bool> exportOriginal(String name, OxWorkspaceOriginal source) async {
+  static Future<bool> exportOriginal(
+    String name,
+    OxWorkspaceOriginal source,
+    File verified,
+  ) async {
     filename(name);
+    if (defaultTargetPlatform == TargetPlatform.linux && source.fromArchive) {
+      final path = await _channel.invokeMethod<String>('saveFile', {
+        'suggestedName': name,
+      });
+      if (path == null) return false;
+      final bytes = BytesBuilder(copy: false);
+      final digest = await readAttachmentDigest(
+        path: verified.path,
+        expectedBytes: source.byteCount,
+        checkSize: (_) {},
+        onChunk: bytes.add,
+      );
+      if (digest != source.sha256) {
+        throw const FormatException('原件已更改或无法读取。');
+      }
+      await OxLinuxDocumentWriter.write(path, bytes.takeBytes());
+      return true;
+    }
     if (defaultTargetPlatform != TargetPlatform.android) {
       throw const FormatException('原件保存在原 Android 设备。');
     }
@@ -209,6 +232,7 @@ abstract final class OxWorkspaceDocuments {
       'byteCount': source.byteCount,
       'modifiedAt': ?source.modifiedAt,
       'sha256': ?source.sha256,
+      if (source.fromArchive) 'fromArchive': true,
     }) ?? false;
   }
 }

@@ -25,7 +25,7 @@ class OxWorkspaceBackupCounts {
       retainedLocal == other.retainedLocal;
 
   String get summary => [
-    '工作区文本将新增 $added 份',
+    '工作区将新增 $added 份文件',
     if (copies > 0) '其中 $copies 份重名，另存副本并保留本机版本',
     if (duplicates > 0) '$duplicates 份已有相同版本',
     if (unavailable > 0) '跳过 $unavailable 条缺少可用文本的旧记录',
@@ -118,8 +118,14 @@ class OxBackupWorkspace {
     };
   }
 
-  static OxBackupWorkspace? inspect(Map envelope, Map data) {
-    if (!data.containsKey(key) && !data.containsKey(localKey)) return null;
+  static OxBackupWorkspace? inspect(
+    Map envelope,
+    Map data, {
+    List<OxWorkspaceFile> originals = const [],
+  }) {
+    if (!data.containsKey(key) && !data.containsKey(localKey)) {
+      return originals.isEmpty ? null : OxBackupWorkspace._(originals, 0);
+    }
     final legacy = data.containsKey(localKey);
     final section = data[legacy ? localKey : key];
     final scoped = !legacy && section is Map && section['version'] == 2;
@@ -137,7 +143,7 @@ class OxBackupWorkspace {
         (!legacy && !scoped && section['version'] != 1)) {
       throw const FormatException('备份中的工作区文本清单无效。');
     }
-    final files = <OxWorkspaceFile>[];
+    final files = <OxWorkspaceFile>[...originals];
     final profiles = data['agents'];
     final owners = {
       if (profiles is List)
@@ -298,7 +304,8 @@ class OxBackupWorkspace {
     var added = 0, copies = 0, duplicates = 0;
     for (final file in files) {
       final name = _documentName(file, file.name);
-      if (!(known[(file.ownerId, name)] ??= {}).add(_versions(file))) {
+      if (file.original == null &&
+          !(known[(file.ownerId, name)] ??= {}).add(_versions(file))) {
         duplicates++;
         continue;
       }

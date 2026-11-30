@@ -197,7 +197,7 @@ Future<OxLegacyWorkspaces> oxPlanLegacyWorkspaces({
   );
 }
 
-/// 返回仍与原件记录一致的普通文件。每层目录均在旧版角色工作区内校验。
+/// 返回同一 Agent 下与记录相符的旧版工作区原件。
 Future<File?> oxResolveLegacyWorkspaceOriginal({
   required Directory files,
   required OxWorkspaceFile document,
@@ -208,17 +208,27 @@ Future<File?> oxResolveLegacyWorkspaceOriginal({
       !original.isValid ||
       document.ownerId.isEmpty ||
       !OxWorkspaceFile.validOwnerId(document.ownerId) ||
-      agentIds[original.sourceAgentId] != document.ownerId ||
-      _internalPath(original.relativePath)) {
+      (original.fromArchive
+          ? original.sourceAgentId != document.ownerId
+          : agentIds[original.sourceAgentId] != document.ownerId ||
+                _internalPath(original.relativePath))) {
     return null;
   }
   try {
-    final root = await _workspaceRoot(files);
+    final root = await _workspaceRoot(
+      files,
+      directory: original.fromArchive
+          ? OxWorkspaceOriginal.archiveDirectory
+          : 'oxworkspace',
+    );
     if (root == null) return null;
     var path = root;
     final components = [
       original.sourceAgentId,
-      ...original.relativePath.split('/'),
+      if (original.fromArchive)
+        original.sha256!
+      else
+        ...original.relativePath.split('/'),
     ];
     for (final component in components.take(components.length - 1)) {
       path = _append(path, component);
@@ -280,7 +290,10 @@ bool _internalPath(String path) {
       _attachmentPartial.hasMatch(parts.last);
 }
 
-Future<String?> _workspaceRoot(Directory files) async {
+Future<String?> _workspaceRoot(
+  Directory files, {
+  String directory = 'oxworkspace',
+}) async {
   var path = files.absolute.path;
   final separator = Platform.pathSeparator;
   while (path.length > 1 && path.endsWith(separator)) {
@@ -290,10 +303,7 @@ Future<String?> _workspaceRoot(Directory files) async {
       FileSystemEntityType.directory) {
     return null;
   }
-  final root = _append(
-    await Directory(path).resolveSymbolicLinks(),
-    'oxworkspace',
-  );
+  final root = _append(await Directory(path).resolveSymbolicLinks(), directory);
   return await _directDirectory(root) ? root : null;
 }
 

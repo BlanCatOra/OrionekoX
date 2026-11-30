@@ -8,6 +8,8 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_avatars.dart';
 import 'package:orionekox/core/services/backup/ox_backup_chat_assets.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
+import 'package:orionekox/core/services/backup/ox_backup_workspace_originals.dart';
+import 'package:orionekox/core/services/backup/ox_legacy_agent_backup.dart' show oxLegacyAgentSource;
 import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
@@ -214,6 +216,7 @@ typedef OxBackupImportPlan = ({
   OxBackupWallpaperPlan wallpaper,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
+  OxBackupWorkspaceOriginals? workspaceOriginals,
   OxBackupWaifu? waifu,
   bool restoresChatSessions,
   Map<String, String> chatSourceCopies,
@@ -236,11 +239,13 @@ typedef _ArchiveInput = ({
 typedef _ArchiveData = ({
   Map data,
   bool external,
+  String? legacyAgent,
   OxBackupAvatarPlan avatars,
   OxBackupChatAssets chatAssets,
   OxBackupWallpaperPlan wallpaper,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
+  OxBackupWorkspaceOriginals? workspaceOriginals,
   OxBackupWaifu? waifu,
 });
 
@@ -496,6 +501,12 @@ class OxBackupService {
     var foreignSessions = 0;
     try {
       _checkScope(decoded, data);
+      final legacyAgent = _legacyAgentOwner(decoded, data);
+      _checkNewArchiveAgent(legacyAgent, current);
+      final originals = OxBackupWorkspaceOriginals.inspect(data, owner: legacyAgent);
+      if (originals != null && _avatars.statePath == null) {
+        throw const FormatException('请打开本机资料目录后导入工作区原件。');
+      }
       final localMemory = _localMemory(current, data);
       chatSources = OxBackupChatSources.plan(current, data, localMemory);
       memoryDeletion = OxBackupMemoryDeletionImpact._inspect(
@@ -503,7 +514,9 @@ class OxBackupService {
         chatSources.data['memoryStore'],
       );
       waifu = OxBackupWaifu.inspect(decoded, data)?.review(_waifu);
-      workspace = OxBackupWorkspace.inspect(decoded, data)?.merge(current[OxBackupWorkspace.localKey]).counts;
+      workspace = OxBackupWorkspace.inspect(
+        decoded, data, originals: originals?.files ?? const [],
+      )?.merge(current[OxBackupWorkspace.localKey]).counts;
       avatars = _avatars.inspect(data, current);
       chatAssets = OxBackupChatAssets.inspect(data);
       wallpaper = OxBackupWallpaper.inspect(data);
@@ -650,19 +663,24 @@ class OxBackupService {
       throw const FormatException('Agent 的停用工具列表格式有误');
     }
     _checkScope(parsed, data);
+    final legacyAgent = _legacyAgentOwner(parsed, data);
+    final originals = OxBackupWorkspaceOriginals.inspect(data, owner: legacyAgent);
     return (
       data: data,
       external: const {'kelivo', 'rikkaHub'}.contains(parsed['source']),
+      legacyAgent: legacyAgent,
       avatars: OxBackupAvatars(input.statePath).inspect(data, input.current),
       chatAssets: OxBackupChatAssets.inspect(data),
       wallpaper: OxBackupWallpaper.inspect(data),
       waifu: OxBackupWaifu.inspect(parsed, data),
       workflows: _workflows(parsed, data),
-      workspace: OxBackupWorkspace.inspect(parsed, data),
+      workspace: OxBackupWorkspace.inspect(parsed, data, originals: originals?.files ?? const []),
+      workspaceOriginals: originals,
     );
   }
 
   OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
+    _checkNewArchiveAgent(archive.legacyAgent, current);
     final merged = Map<String, dynamic>.of(current);
     final localMemory = _localMemory(current, archive.data);
     final chatSources = OxBackupChatSources.plan(current, archive.data, localMemory);
@@ -681,7 +699,9 @@ class OxBackupService {
       final key = entry.key.toString();
       if (key == OxPersistenceService.legacyAndroidImportKey) continue;
       if (key == OxBackupChatAssets.key) continue;
-      if (key == OxBackupWaifu.key || key == OxWorkflowBackup.key || key == OxBackupWorkspace.key || key == OxBackupWorkspace.localKey) continue;
+      if (key == OxBackupWaifu.key || key == OxWorkflowBackup.key ||
+          key == OxBackupWorkspace.key || key == OxBackupWorkspace.localKey ||
+          key == OxBackupWorkspaceOriginals.key) continue;
       final incoming = key == 'mcpServers' && entry.value is List
           ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]
           : entry.value;
@@ -746,6 +766,7 @@ class OxBackupService {
     return (
       state: merged,
       workspace: workspace,
+      workspaceOriginals: archive.workspaceOriginals,
       waifu: archive.waifu,
       avatars: archive.avatars,
       chatAssets: archive.chatAssets,
@@ -802,6 +823,57 @@ class OxBackupService {
       if (foreign.contains(replay['owner'])) filtered.remove('chatHarnessReplay');
     }
     return (data: filtered, foreign: foreign);
+  }
+
+  static String? _legacyAgentOwner(Map envelope, Map data) {
+    if (envelope['source'] != oxLegacyAgentSource) return null;
+    const invalid = FormatException('旧版归档与 Agent 的归属不符。');
+    if (envelope['scope'] != 'all' ||
+        data.keys.any((key) => !const {
+          'agents', 'providers', 'memoryStore',
+          OxBackupWorkspace.key, OxBackupWorkspaceOriginals.key,
+        }.contains(key))) {
+      throw invalid;
+    }
+    final String id;
+    switch (data['agents']) {
+      case [{'id': final String value}] when OxWorkspaceOriginal.validArchiveOwner(value):
+        id = value;
+      default:
+        throw invalid;
+    }
+    if (data.containsKey('providers')) {
+      switch (data['providers']) {
+        case [{'id': final String provider}] when provider == '$id-provider':
+          break;
+        default:
+          throw invalid;
+      }
+    }
+    if (data[OxBackupWorkspace.key] case {'files': final List documents}) {
+      if (documents.any((row) => row is! Map || row['ownerId'] != id)) {
+        throw invalid;
+      }
+    }
+    if (data.containsKey('memoryStore')) {
+      final memory = data['memoryStore'];
+      if (memory is! Map || memory.length != 1 ||
+          memory['agents'] is! Map || memory['agents'].length != 1 ||
+          memory['agents'][id] is! List) {
+        throw invalid;
+      }
+    }
+    return id;
+  }
+
+  static void _checkNewArchiveAgent(String? id, Map current) {
+    if (id == null) return;
+    bool containsId(Object? rows, String candidate) =>
+        rows is List && rows.whereType<Map>().any((row) => row['id'] == candidate);
+    if (containsId(current['agents'], id) ||
+        containsId(current['providers'], '$id-provider')) {
+      throw const FormatException('这份 Agent 归档已导入。');
+    }
   }
 
   static void _checkScope(Map envelope, Map data) {

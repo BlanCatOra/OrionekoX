@@ -79,6 +79,8 @@ Agent 发来提问卡时，选好答案再点「提交答复」。多选题可�
 
 ## 从备份迁入
 
-在「数据、备份与隐私 → 备份与导入导出」点「导入其他应用」，选择 Kelivo / Chatbox 或 RikkaHub。预检列出备份中的 Agent、Provider、会话及可恢复的文件。确认后，会话出现在相应 Agent 的历史中，已导入的 Streamable HTTP MCP 可在设置中启用。
+在「数据、备份与隐私 → 备份与导入导出」点「导入其他格式」，选择备份来源。Kelivo / Chatbox 和 RikkaHub 的会话会导入相应 Agent 的历史，已导入的 Streamable HTTP MCP 可在设置中启用。
 
 Kelivo 支持 SQLite 备份 ZIP 和旧版 JSON 会话。早期 OrionekoX 导出的 Chatbox v2 归档也可使用同一入口。RikkaHub 支持设置 JSON 和包含完整 SQLite 快照的 ZIP。
+
+选择「旧版 OrionekoX Agent」可读取 `.oxagent` 的 JSON 或 ZIP 归档。确认后，资料、头像、旧记忆和工作区文件归入新增的 Agent。同名归档各自保存，图片、二进制和无法预览的文本可从工作区导出原件。

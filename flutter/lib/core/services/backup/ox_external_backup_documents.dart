@@ -6,14 +6,19 @@ import 'package:archive/archive_io.dart' as zip;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
+import '../attachments/ox_workspace_store.dart';
+import '../migration/ox_legacy_profiles.dart';
 import '../settings/ox_data_usage.dart' show formatBytes;
 import 'ox_backup_chat_assets.dart';
+import 'ox_backup_workspace_originals.dart';
 import 'ox_kelivo_backup.dart';
+import 'ox_legacy_agent_backup.dart';
 import 'ox_rikkahub_backup.dart';
 
 enum OxExternalBackupSource {
   kelivo('Kelivo / Chatbox'),
-  rikkaHub('RikkaHub');
+  rikkaHub('RikkaHub'),
+  legacyAgent('旧版 OrionekoX Agent');
 
   const OxExternalBackupSource(this.label);
 
@@ -28,6 +33,8 @@ typedef OxExternalBackupDocument = ({
   int mcpServers,
   int attachments,
   int skills,
+  String? agentName,
+  bool hasLegacyMemory,
 });
 
 /// 读取用户选中的归档，以现有备份预检格式交接给保存流程。
@@ -35,6 +42,7 @@ abstract final class OxExternalBackupDocuments {
   static const _channel = MethodChannel('orionekox/file_picker');
   static const _maxBytes = 64 * 1024 * 1024;
   static const _maxJsonBytes = 16 * 1024 * 1024;
+  static const _legacyAvatar = '_legacyAvatar';
   static final _kelivoSession = RegExp(r'^sessions/(?:[^/]+/)?[^/]+\.json$');
   static final _skill = RegExp(r'^skills/[^/]+/SKILL\.md$');
 
@@ -47,7 +55,11 @@ abstract final class OxExternalBackupDocuments {
       path = await _channel.invokeMethod<String>('openTranscript');
     } else if (Platform.isLinux) {
       final paths = await _channel.invokeListMethod<String>('pickFiles', {
-        'extensions': ['zip', 'json'],
+        'extensions': [
+          if (source == OxExternalBackupSource.legacyAgent) 'oxagent',
+          'zip',
+          'json',
+        ],
         'allowMultiple': false,
       });
       path = paths?.singleOrNull;
@@ -71,9 +83,16 @@ abstract final class OxExternalBackupDocuments {
   static Future<OxExternalBackupDocument> read(
     String path,
     OxExternalBackupSource source,
-  ) => Isolate.run(() => _read(path, source));
+  ) async {
+    final data = await Isolate.run(() => _read(path, source));
+    if (data.remove(_legacyAvatar) case final Uint8List bytes) {
+      final avatar = await oxNormalizeLegacyArchiveAvatar(bytes);
+      (data['agents'] as List).single['avatar'] = avatar;
+    }
+    return Isolate.run(() => _document(data, source));
+  }
 
-  static OxExternalBackupDocument _read(
+  static Map<String, dynamic> _read(
     String path,
     OxExternalBackupSource source,
   ) {
@@ -96,7 +115,7 @@ abstract final class OxExternalBackupDocuments {
         bytes[0] == 0x50 &&
         bytes[1] == 0x4b &&
         (bytes[2] == 3 && bytes[3] == 4 || bytes[2] == 5 && bytes[3] == 6);
-    final data = archive
+    return archive
         ? _readArchive(bytes, source)
         : switch (source) {
             OxExternalBackupSource.kelivo => oxConvertKelivoBackup({
@@ -105,7 +124,17 @@ abstract final class OxExternalBackupDocuments {
             OxExternalBackupSource.rikkaHub => oxConvertRikkaBackup(
               _settings(_decodeJson(bytes)),
             ),
+            OxExternalBackupSource.legacyAgent => oxConvertLegacyAgentBackup(
+              _decodeJson(bytes),
+              fingerprint: sha256.convert(bytes).toString(),
+            ),
           };
+  }
+
+  static OxExternalBackupDocument _document(
+    Map<String, dynamic> data,
+    OxExternalBackupSource source,
+  ) {
     int count(String key) => (data[key] as List?)?.length ?? 0;
     final agents = count('agents');
     final providers = count('providers');
@@ -134,6 +163,12 @@ abstract final class OxExternalBackupDocuments {
       mcpServers: mcpServers,
       attachments: (data[OxBackupChatAssets.key] as Map?)?.length ?? 0,
       skills: skills,
+      agentName: source == OxExternalBackupSource.legacyAgent
+          ? (data['agents'] as List).single['name'] as String
+          : null,
+      hasLegacyMemory:
+          source == OxExternalBackupSource.legacyAgent &&
+          data.containsKey('memoryStore'),
     );
   }
 
@@ -288,6 +323,54 @@ abstract final class OxExternalBackupDocuments {
           }
         }
         return importAttachments(oxConvertKelivoBackup(documents));
+      }
+
+      if (source == OxExternalBackupSource.legacyAgent) {
+        if (!isFile('agent.json')) {
+          throw const FormatException('归档中缺少 agent.json。');
+        }
+        final profile = _decodeJson(readEntry('agent.json', _maxJsonBytes));
+        var remaining = OxBackupWorkspaceOriginals.maxBytes;
+        Uint8List readAsset(String path) {
+          if (!isFile(path)) {
+            throw const FormatException('归档缺少头像或工作区原件。');
+          }
+          final bytes = readEntry(
+            path,
+            remaining < OxWorkspaceOriginal.archiveFileLimit
+                ? remaining
+                : OxWorkspaceOriginal.archiveFileLimit,
+          );
+          remaining -= bytes.length;
+          return bytes;
+        }
+
+        Uint8List? avatar;
+        if (profile case {'avatar_name': final String name}
+            when name.isNotEmpty) {
+          if (!RegExp(r'^avatar\.[a-z0-9]{1,5}$').hasMatch(name)) {
+            throw const FormatException('归档中的头像路径无效。');
+          }
+          avatar = readAsset(name);
+        }
+        const prefix = 'workspace/';
+        final workspace = entries.values
+            .map((header) => header.filename)
+            .where((name) => name.startsWith(prefix) && !name.endsWith('/'))
+            .toList();
+        if (workspace.length > OxBackupWorkspaceOriginals.maxFiles) {
+          throw const FormatException('归档包含超过 200 份工作区文件。');
+        }
+        final data = oxConvertLegacyAgentBackup(
+          profile,
+          fingerprint: sha256.convert(bytes).toString(),
+          files: {
+            for (final path in workspace)
+              path.substring(prefix.length): readAsset(path),
+          },
+        );
+        if (avatar != null) data[_legacyAvatar] = avatar;
+        return data;
       }
 
       final settingsPath = _archiveEntry(entries, 'settings.json');

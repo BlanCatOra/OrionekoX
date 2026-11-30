@@ -197,45 +197,17 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
           usedAgents,
           preferred: source.id,
         );
-        final temperature = _number(json['temperature']);
-        final topP = _number(json['top_p']);
-        final topK = _int(json['top_k']);
-        final emoji = _text(json['emoji'], '🤖').trim();
-        final agent = OxAgentSummary(
+        final agent = _legacyAgent(
+          json,
           id: id,
           name: name,
-          avatar: avatar ?? (emoji.isEmpty ? '' : 'emoji:$emoji'),
+          prompt: source.prompt,
+          avatar: avatar,
           providerId: providerId,
           model: model,
-          systemPrompt: source.prompt,
-          characterCardJson: _cardMetadata(json),
-          promptModules: _personaModules(json['persona']),
-          disabledTools: {
-            for (final entry in _map(json['tools_policy']).entries)
-              if (entry.value == 'deny') entry.key,
-          },
-          pinned: _flag(json['pinned']),
           builtIn: builtIn,
-          archived: _flag(json['archived']),
-          harness: harness.isEmpty ? oxHarnessApiBackend : harness,
-          harnessEndpoint: _text(json['harness_endpoint']).trim(),
-          harnessToken: token,
-          harnessAuthType: _text(json['harness_auth_type'], 'bearer'),
-          harnessHeaderName: _text(json['harness_header_name']),
-          harnessCustomHeaders: _text(json['harness_custom_headers']),
-          harnessKeyPool: _text(json['harness_key_pool']),
-          harnessTransport: _text(json['harness_transport']),
-          harnessCwd: _text(json['harness_cwd']),
-          harnessModel: _text(json['harness_model']),
-          harnessAgent: _text(json['harness_agent']),
-          harnessCompactCommand: _text(json['harness_compact_command']),
-          temperature:
-              temperature != null && temperature >= 0 && temperature <= 2
-              ? temperature
-              : null,
-          maxTokens: _int(json['max_tokens']),
-          topPOverride: topP != null && topP >= 0 && topP <= 1 ? topP : null,
-          topKOverride: topK > 0 ? topK : null,
+          harness: harness,
+          token: token,
         );
         if (provider != null) providers.add(provider.toJson());
         agents.add(agent.toJson());
@@ -298,6 +270,120 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
   );
 }
 
+/// 将独立归档映射为本机的 Agent 和专属 Provider。
+({OxAgentSummary agent, OxProviderConfig? provider})
+oxProjectLegacyAgentArchive(Map<String, dynamic> json, {required String id}) {
+  final name = _text(json['name']).trim();
+  if (name.isEmpty) throw const FormatException('归档中缺少 Agent 名称。');
+  final prompt = _text(json['agents_md']);
+  final harness = _text(json['harness']).trim();
+  var model = _text(json['model']).trim();
+  OxProviderConfig? provider;
+  if (harness.isEmpty || harness == oxHarnessApiBackend) {
+    final global = _GlobalConfig(const {});
+    final target = _apiTarget(
+      (id: id, json: json, prompt: prompt),
+      global,
+      dedicatedKey: '',
+      globalKey: '',
+      builtIn: false,
+      allowUnselectedModel: true,
+    );
+    model = target.model;
+    if (target.endpoint.isNotEmpty) {
+      provider = _legacyProvider(
+        id: '$id-provider',
+        name: name,
+        endpoint: target.endpoint,
+        key: '',
+        model: model,
+        models: target.models,
+        global: global,
+        json: json,
+        headers: target.headers,
+      );
+    }
+  }
+  return (
+    agent: _legacyAgent(
+      json,
+      id: id,
+      name: name,
+      prompt: prompt,
+      avatar: null,
+      providerId: provider?.id ?? oxLegacyOfflineProviderId,
+      model: model,
+      builtIn: false,
+      harness: harness,
+      token: '',
+      portable: true,
+    ),
+    provider: provider,
+  );
+}
+
+Future<String> oxNormalizeLegacyArchiveAvatar(Uint8List bytes) async {
+  final png = await _avatarPng(bytes);
+  if (png == null) throw const FormatException('无法读取归档中的头像。');
+  return 'data:image/png;base64,${base64Encode(png)}';
+}
+
+OxAgentSummary _legacyAgent(
+  Map<String, dynamic> json, {
+  required String id,
+  required String name,
+  required String prompt,
+  required String? avatar,
+  required String providerId,
+  required String model,
+  required bool builtIn,
+  required String harness,
+  required String token,
+  bool portable = false,
+}) {
+  final temperature = _number(json['temperature']);
+  final topP = _number(json['top_p']);
+  final topK = _int(json['top_k']);
+  final emoji = _text(json['emoji'], '🤖').trim();
+  return OxAgentSummary(
+    id: id,
+    name: name,
+    avatar: avatar ?? (emoji.isEmpty ? '' : 'emoji:$emoji'),
+    providerId: providerId,
+    model: model,
+    systemPrompt: prompt,
+    characterCardJson: _cardMetadata(json),
+    promptModules: _personaModules(json['persona']),
+    disabledTools: {
+      for (final entry in _map(json['tools_policy']).entries)
+        if (entry.value == 'deny') entry.key,
+    },
+    pinned: _flag(json['pinned']),
+    builtIn: builtIn,
+    archived: _flag(json['archived']),
+    harness: harness.isEmpty ? oxHarnessApiBackend : harness,
+    harnessEndpoint: _text(json['harness_endpoint']).trim(),
+    harnessToken: token,
+    harnessAuthType: _text(json['harness_auth_type'], 'bearer'),
+    harnessHeaderName: _text(json['harness_header_name']),
+    harnessCustomHeaders: _text(json['harness_custom_headers']),
+    harnessKeyPool: _text(json['harness_key_pool']),
+    harnessTransport: _text(json['harness_transport']),
+    harnessCwd: portable ? '' : _text(json['harness_cwd']),
+    harnessModel: _text(json['harness_model']),
+    harnessAgent: _text(json['harness_agent']),
+    harnessCompactCommand: portable
+        ? ''
+        : _text(json['harness_compact_command']),
+    temperature: temperature != null && temperature >= 0 && temperature <= 2
+        ? temperature
+        : null,
+    maxTokens: _int(json['max_tokens']),
+    topPOverride: topP != null && topP >= 0 && topP <= 1 ? topP : null,
+    topKOverride: topK > 0 ? topK : null,
+  );
+}
+
 class _GlobalConfig {
   _GlobalConfig(Map<String, Object?> prefs)
     : preset = _text(prefs['ox.provider.id'], 'deepseek').trim(),
@@ -344,6 +430,7 @@ _ApiTarget _apiTarget(
   required String dedicatedKey,
   required String? globalKey,
   required bool builtIn,
+  bool allowUnselectedModel = false,
 }) {
   final json = source.json;
   final ownEndpoint = _endpoint(_configString(json, 'base_url'));
@@ -374,7 +461,7 @@ _ApiTarget _apiTarget(
   final extraBody = _text(json['extra_body']);
   if (endpoint.isNotEmpty && model.isEmpty) {
     model = _extraModel(extraBody);
-    if (model.isEmpty) throw const FormatException();
+    if (model.isEmpty && !allowUnselectedModel) throw const FormatException();
   }
   final models = [
     for (final value in {

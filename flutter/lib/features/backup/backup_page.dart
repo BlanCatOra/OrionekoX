@@ -386,7 +386,11 @@ class _BackupPageState extends State<BackupPage> {
           fromFile: true,
           label: '${external.label} 备份',
           externalSummary: [
-            if (document.agents > 0) '${document.agents} 个 Agent',
+            if (document.agentName case final name?)
+              name
+            else if (document.agents > 0)
+              '${document.agents} 个 Agent',
+            if (document.hasLegacyMemory) '1 份旧记忆',
             if (document.providers > 0) '${document.providers} 个 Provider',
             if (document.conversations > 0) '${document.conversations} 段会话',
             if (document.mcpServers > 0) '${document.mcpServers} 个停用的 MCP',
@@ -740,7 +744,7 @@ class _BackupPageState extends State<BackupPage> {
                                     ? null : () => _selectDocument(save: false),
                               ),
                               OxButton(
-                                label: '导入其他应用',
+                                label: '导入其他格式',
                                 icon: Icons.move_to_inbox_outlined,
                                 tone: OxButtonTone.ghost,
                                 size: OxButtonSize.compact,

@@ -174,8 +174,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
 
   bool get _canPick =>
       widget.providers != null && OxWorkspaceDocuments.supported;
-  bool get _canExportOriginal =>
-      _canPick && defaultTargetPlatform == TargetPlatform.android;
+  bool _canExportOriginal(OxWorkspaceOriginal original) =>
+      _canPick && (original.fromArchive || defaultTargetPlatform == TargetPlatform.android);
   bool get _dirty => _editBase != null && _editor.text != _editSource;
   bool get _hasFocus => _focus != null || _focusedArtifact != null;
 
@@ -618,7 +618,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
               label: '导出原件',
               icon: Icons.save_alt_rounded,
               size: OxButtonSize.compact,
-              onPressed: !_busy && _canExportOriginal && file.status.usable
+              onPressed: !_busy && _canExportOriginal(original) && file.status.usable
                   ? () => _exportOriginal(file)
                   : null,
             ),

@@ -9,7 +9,7 @@ import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, FileSystemException;
+import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
@@ -2192,20 +2192,25 @@ class OxAppProviders extends ChangeNotifier {
     if (source == null || disk == null || !current()) {
       throw const OxWorkspaceConflict();
     }
-    final root = await OxPersistenceService.queryNativeFilesDir();
+    final root = source.fromArchive
+        ? File(disk.filePath).absolute.parent.path
+        : await OxPersistenceService.queryNativeFilesDir();
     if (root == null) throw const FormatException('无法定位旧版工作区。');
-    final aliases = OxPersistenceService.legacyAndroidAgentIds(
-      disk.loadSync()[OxPersistenceService.legacyAndroidImportKey],
-    );
-    if (await oxResolveLegacyWorkspaceOriginal(
+    final aliases = source.fromArchive
+        ? const <String, String>{}
+        : OxPersistenceService.legacyAndroidAgentIds(
+          disk.loadSync()[OxPersistenceService.legacyAndroidImportKey],
+        );
+    final verified = await oxResolveLegacyWorkspaceOriginal(
       files: Directory(root),
       document: file,
       agentIds: aliases,
-    ) == null) {
+    );
+    if (verified == null) {
       throw const FormatException('原件已更改或无法读取。');
     }
     if (!current()) throw const OxWorkspaceConflict();
-    return OxWorkspaceDocuments.exportOriginal(file.name, source);
+    return OxWorkspaceDocuments.exportOriginal(file.name, source, verified);
   }
 
 
@@ -4404,6 +4409,7 @@ class OxAppProviders extends ChangeNotifier {
         if (plan.avatars.count > 0) await plan.avatars.write(merged);
         await plan.wallpaper.write(persistence?.filePath, merged);
         await plan.chatAssets.write(persistence?.filePath, merged);
+        await plan.workspaceOriginals?.write(persistence?.filePath);
         final svc = persistence;
         if (svc != null) {
           final current = svc.loadSync();
@@ -4506,7 +4512,11 @@ class OxAppProviders extends ChangeNotifier {
           try {
             await plan.avatars.rollback();
           } finally {
-            await plan.chatAssets.rollback();
+            try {
+              await plan.chatAssets.rollback();
+            } finally {
+              await plan.workspaceOriginals?.rollback();
+            }
           }
         }
       }
