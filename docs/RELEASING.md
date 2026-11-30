@@ -26,13 +26,13 @@ bash tools/release.sh "$OX_VERSION"
 | `-arm64-v8a_x86_64-debug.apk` | `io.github.blancatora.orionekox.debug` | ARM64 + x86_64 | 9 |
 | `-arm64-v8a-debug.apk` | `io.github.blancatora.orionekox.debug` | ARM64 | 8 |
 
-发版校验从 APK 读取包名、版本名、versionCode、ABI、调试标记和证书指纹，并核对文件 SHA-256、发布说明、可达提交历史和远端版本。发布前确认远端 `main` 指向已验收的提交。
+发版校验从 APK 读取包名、版本名、versionCode、ABI、调试标记和证书指纹，并核对 16 KiB 对齐、文件 SHA-256、发布说明、可达提交历史和远端版本。发布前确认远端 `main` 指向已验收的提交。
 
 ```sh
 bash tools/release.sh "$OX_VERSION" --publish
 ```
 
-发布后核对版本 tag、四个 APK 和校验文件。可加 `--install-serial "$ADB_SERIAL"` 向指定设备安装正式双 ABI 包，并回读已安装版本和 APK 的 SHA-256。
+发布脚本可从同一提交、发布说明和附件的现有草稿继续上传。校验远端四个 APK 和 `SHA256SUMS.txt` 的 SHA-256 后发布，并回读正式版本的附件与 tag。可加 `--install-serial "$ADB_SERIAL"` 向指定设备安装正式双 ABI 包，并回读已安装版本和 APK 的 SHA-256。
 
 ## 检查 APK 内容
 

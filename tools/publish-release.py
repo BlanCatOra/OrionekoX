@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Validate the 4-APK + SHA256SUMS release candidate matrix; only --publish creates the tag and Release (never clobbers)."""
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -7,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from sanitize_scan import scan
@@ -40,14 +43,23 @@ def resolve_build_tools(repo_root: Path) -> Path:
             )
     require(bool(sdk), "Set ANDROID_HOME or local.properties sdk.dir")
     bt_36 = Path(sdk) / "build-tools" / "36.0.0"
-    if (bt_36 / "aapt2").is_file() and (bt_36 / "apksigner").is_file():
+    required = ("aapt2", "apksigner", "zipalign")
+    if all((bt_36 / tool).is_file() for tool in required):
         return bt_36
     bt_root = Path(sdk) / "build-tools"
     if bt_root.is_dir():
         for cand in sorted(bt_root.iterdir(), reverse=True):
-            if (cand / "aapt2").is_file() and (cand / "apksigner").is_file():
+            if all((cand / tool).is_file() for tool in required):
                 return cand
-    raise SystemExit(f"No usable build-tools (aapt2 + apksigner) found under {sdk}")
+    raise SystemExit(f"No usable build-tools (aapt2, apksigner, zipalign) found under {sdk}")
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for block in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def parse_checksums(checksums_path: Path) -> dict[str, str]:
@@ -110,7 +122,7 @@ def inspect_apk(
         actual_cert == expected_cert_sha256,
         f"Signing certificate mismatch in {apk_path.name}: got {actual_cert}, expected {expected_cert_sha256}",
     )
-    sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    run_cmd(build_tools, str(build_tools / "zipalign"), "-c", "-P", "16", "4", str(resolved))
     return {
         "path": resolved,
         "name": apk_path.name,
@@ -121,8 +133,32 @@ def inspect_apk(
         "debuggable": is_debuggable,
         "abis": sorted(actual_abis),
         "certSha256": actual_cert,
-        "sha256": sha256,
+        "sha256": sha256_file(resolved),
     }
+
+
+def remote_tag_commit(repo_root: Path, tag: str) -> str | None:
+    ref = f"refs/tags/{tag}"
+    result = run_cmd(repo_root, "git", "ls-remote", "origin", ref, f"{ref}^{{}}")
+    refs = {name: sha for sha, name in (line.split() for line in result.splitlines())}
+    return refs.get(f"{ref}^{{}}", refs.get(ref))
+
+
+def require_remote_main(repo_root: Path, head: str) -> None:
+    remote_main = run_cmd(repo_root, "git", "ls-remote", "origin", "refs/heads/main")
+    require(bool(remote_main) and remote_main.split()[0] == head, "Local HEAD must equal pushed origin/main commit")
+
+
+def inspect_release_assets(release: dict, expected: dict[str, str], *, complete: bool) -> set[str]:
+    seen = set()
+    for asset in release["assets"]:
+        name = asset["name"]
+        require(name in expected and name not in seen, f"Unexpected remote asset: {name}")
+        require(asset.get("digest") == f"sha256:{expected[name]}", f"Remote asset digest mismatch: {name}")
+        seen.add(name)
+    if complete:
+        require(seen == expected.keys(), f"Missing remote assets: {', '.join(sorted(expected.keys() - seen))}")
+    return seen
 
 
 def main() -> None:
@@ -161,16 +197,25 @@ def main() -> None:
     tag = "v" + args.version
     require(not run_cmd(repo_root, "git", "tag", "-l", tag), f"Local version tag already exists: {tag}")
 
+    existing_draft = False
     if not args.skip_remote_check:
-        remote_main = run_cmd(repo_root, "git", "ls-remote", "origin", "refs/heads/main")
-        require(bool(remote_main) and remote_main.split()[0] == head, "Local HEAD must equal pushed origin/main commit")
-        require(not run_cmd(repo_root, "git", "ls-remote", "origin", f"refs/tags/{tag}"), f"Remote version tag already exists: {tag}")
+        require_remote_main(repo_root, head)
         repo_info = json.loads(run_cmd(repo_root, "gh", "api", f"repos/{REPOSITORY}"))
-        require(bool(repo_info.get("private")) and not bool(repo_info.get("fork")), "Expected a private standalone repository")
-        releases = json.loads(run_cmd(repo_root, "gh", "api", "--paginate", "--slurp", f"repos/{REPOSITORY}/releases"))
         require(
-            not any(r.get("tag_name") == tag for page in releases for r in page),
-            f"GitHub Release already exists for {tag} (overwriting/clobbering is prohibited)",
+            repo_info.get("private") and not repo_info.get("fork") and repo_info.get("default_branch") == "main",
+            "Expected a private standalone repository with main as its default branch",
+        )
+        releases = json.loads(run_cmd(repo_root, "gh", "api", "--paginate", "--slurp", f"repos/{REPOSITORY}/releases"))
+        matching = [r for page in releases for r in page if r.get("tag_name") == tag]
+        require(
+            not matching or (len(matching) == 1 and matching[0].get("draft")),
+            f"Conflicting GitHub Release for {tag}",
+        )
+        existing_draft = bool(matching)
+        tag_commit = remote_tag_commit(repo_root, tag)
+        require(
+            tag_commit is None or (existing_draft and tag_commit == head),
+            f"Conflicting remote version tag: {tag}",
         )
 
     # 2. Full reachable commit history sanitization scan
@@ -200,6 +245,9 @@ def main() -> None:
 
     # 4. SHA256SUMS.txt 1-to-1 verification over all 4 APKs
     manifest_map = parse_checksums(args.checksums)
+    require(args.checksums.name == "SHA256SUMS.txt", "Expected the manifest filename SHA256SUMS.txt")
+    require(args.checksums.name not in names, "The manifest and APK filenames must be distinct")
+    checksum_digest = sha256_file(args.checksums)
     for item in inspected:
         fname = item["name"]
         require(fname in manifest_map, f"APK missing from SHA256SUMS.txt: {fname}")
@@ -241,6 +289,7 @@ def main() -> None:
             for item in inspected
         ],
         "checksumsFile": args.checksums.name,
+        "checksumsSha256": checksum_digest,
         "validated": True,
         "publishRequested": args.publish,
     }
@@ -249,73 +298,53 @@ def main() -> None:
     if not args.publish:
         return
 
-    # 发布：先建草稿，再逐个上传并核对 digest，最后解除草稿。
-    #
-    # 2026-11-13 实测：`gh release create` 一次带 4 个 APK（约 50 MB）会整条失败，
-    # 留下只有 SHA256SUMS 的半成品草稿，脚本却已退出。逐个上传 + 断点续传 +
-    # 服务端 digest 比对，才能保证「要么全在，要么明确报错」，也不会覆盖已有资产。
-    assets = [(str(item["path"]), item["name"], item["sha256"]) for item in inspected]
-    sums_path = args.checksums.resolve()
-    sums_name = args.checksums.name
-    local_sums = {}
-    for line in sums_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
+    assets = [(item["path"], item["name"], item["sha256"]) for item in inspected]
+    assets.append((args.checksums.resolve(), args.checksums.name, checksum_digest))
+    expected = {name: digest for _, name, digest in assets}
+
+    def read_release(*, draft: bool) -> dict:
+        release = json.loads(run_cmd(
+            repo_root, "gh", "release", "view", tag, "--repo", REPOSITORY,
+            "--json", "tagName,targetCommitish,isDraft,isPrerelease,name,body,assets,url",
+        ))
+        require(
+            release["tagName"] == tag and release["targetCommitish"] == head
+            and release["isDraft"] == draft and not release["isPrerelease"]
+            and release["name"] == title_line and release["body"].strip() == notes_text,
+            f"Release metadata differs from the verified candidate: {tag}",
+        )
+        return release
+
+    if not existing_draft:
+        run_cmd(repo_root, "gh", "release", "create", tag, "--repo", REPOSITORY,
+                "--draft", "--target", head, "--title", title_line, "--notes-file", str(args.notes.resolve()))
+    have = inspect_release_assets(read_release(draft=True), expected, complete=False)
+    for path, name, _ in assets:
+        if name in have:
             continue
-        digest, _, fname = line.partition("  ")
-        local_sums[fname.strip()] = digest.strip()
-    assets.append((str(sums_path), sums_name, local_sums.get(sums_name, "")))
+        for attempt in range(1, 4):
+            upload = subprocess.run(
+                ["gh", "release", "upload", tag, str(path), "--repo", REPOSITORY],
+                cwd=repo_root, text=True, capture_output=True,
+            )
+            if upload.returncode == 0:
+                print(f"[uploaded] {name}", flush=True)
+                break
+            have = inspect_release_assets(read_release(draft=True), expected, complete=False)
+            if name in have:
+                break
+            error = (upload.stderr or upload.stdout).strip()
+            require(attempt < 3, f"Asset upload failed: {name}. Draft retained. {error}")
+            time.sleep(2 * attempt)
 
-    def gh(*argv, check=True):
-        return subprocess.run(["gh", *argv], cwd=repo_root, text=True,
-                              capture_output=True, check=check)
-
-    def remote_assets():
-        out = gh("release", "view", tag, "--repo", REPOSITORY, "--json", "assets")
-        import json as _json
-        return {a["name"]: (a.get("digest") or "") for a in _json.loads(out.stdout)["assets"]}
-
-    # 已有同名草稿则续传（不覆盖已上传资产）
-    existing = gh("release", "view", tag, "--repo", REPOSITORY, "--json", "isDraft", check=False)
-    if existing.returncode == 0:
-        import json as _json
-        if not _json.loads(existing.stdout).get("isDraft"):
-            raise SystemExit(f"Release {tag} 已发布存在，禁止覆盖")
-        print(f"[resume] 继续未完成的草稿 {tag}", flush=True)
-    else:
-        gh("release", "create", tag, "--repo", REPOSITORY, "--draft",
-           "--target", head, "--title", title_line,
-           "--notes-file", str(args.notes))
-
-    for attempt in range(3):
-        have = remote_assets()
-        missing = [(path, name, digest) for path, name, digest in assets if name not in have]
-        if not missing:
-            break
-        for path, name, _digest in missing:
-            for retry in range(3):
-                r = gh("release", "upload", tag, path, "--repo", REPOSITORY, check=False)
-                if r.returncode == 0:
-                    break
-                err = (r.stderr or r.stdout or "").strip()
-                if "already exists" in err:
-                    break
-                print(f"[retry {retry + 1}] 上传 {name} 失败: {err[:200]}", flush=True)
-                import time as _time
-                _time.sleep(2 * (retry + 1))
-            else:
-                raise SystemExit(f"资产上传失败且重试耗尽: {name}（草稿保留，可重跑脚本续传）")
-
-    # 服务端 digest 必须与本地一致
-    have = remote_assets()
-    for _path, name, digest in assets:
-        if name not in have:
-            raise SystemExit(f"上传后仍缺失资产: {name}（草稿保留，可重跑续传）")
-        if digest and not have[name].endswith(digest):
-            raise SystemExit(f"远端 digest 与本地不符: {name} local={digest} remote={have[name]}")
-
-    gh("release", "edit", tag, "--repo", REPOSITORY, "--draft=false")
-    print(f"[published] https://github.com/{REPOSITORY}/releases/tag/{tag}", flush=True)
+    inspect_release_assets(read_release(draft=True), expected, complete=True)
+    require_remote_main(repo_root, head)
+    require(remote_tag_commit(repo_root, tag) in (None, head), f"Conflicting remote version tag: {tag}")
+    run_cmd(repo_root, "gh", "release", "edit", tag, "--repo", REPOSITORY, "--draft=false")
+    published = read_release(draft=False)
+    inspect_release_assets(published, expected, complete=True)
+    require(remote_tag_commit(repo_root, tag) == head, f"Published tag does not point to {head}")
+    print(f"[published] {published['url']}", flush=True)
 
 
 if __name__ == "__main__":
