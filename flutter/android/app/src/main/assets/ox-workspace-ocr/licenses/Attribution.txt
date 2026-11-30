@@ -1,0 +1,13 @@
+Tesseract4Android 4.9.0
+Copyright 2019 Adaptech s.r.o., Robert Pösel
+https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0
+
+Tesseract 5.5.1 and tessdata_fast 4.1.0
+https://github.com/tesseract-ocr/tesseract/tree/5.5.1
+https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0
+
+Tesseract4Android, Tesseract and the bundled data use the Apache License,
+Version 2.0. See Apache-2.0.txt. Leptonica and libpng license texts are
+included in this directory.
+
+This software is based in part on the work of the Independent JPEG Group.

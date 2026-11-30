@@ -5717,6 +5717,7 @@ class OxAppProviders extends ChangeNotifier {
     agentAccounts.dispose();
     deviceUsage.close();
     workspaceStore.dispose();
+    workspaceDocumentIndex?.dispose();
     if (_desktopHost case final host?) unawaited(host.close());
     if (_ownsHarnessService) {
       _harnessService = null;

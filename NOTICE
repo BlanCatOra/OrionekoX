@@ -55,7 +55,15 @@ License texts ship with the corresponding application assets.
 | Unicode Character Database 16.0.0 | Unicode License v3 | [Granite tokenizer character classes](https://www.unicode.org/Public/16.0.0/ucd/) |
 | Shizuku API | MIT | [Android secondary display authorization](https://github.com/RikkaApps/Shizuku-API/blob/master/LICENSE) |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
+| [Tesseract4Android 4.9.0](https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0), copyright 2019 Adaptech s.r.o. and Robert Pösel | Apache-2.0 | Android OCR |
+| [Tesseract 5.5.1](https://github.com/tesseract-ocr/tesseract/tree/5.5.1) and [tessdata_fast 4.1.0](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0) | Apache-2.0 | OCR engine and bundled Simplified Chinese and English models |
+| [Leptonica 1.85.0](https://github.com/DanBloomberg/leptonica/tree/1.85.0) | BSD-2-Clause | OCR image processing |
+| [libpng 1.6.48](https://github.com/pnggroup/libpng/tree/v1.6.48) | PNG Reference Library License v2 | OCR PNG processing |
+| [Independent JPEG Group libjpeg v9f](https://www.ijg.org/) | IJG License | OCR JPEG processing |
 | org.json | JSON License | JSON parsing in unit tests |
+
+This software is based in part on the work of the Independent JPEG Group.
+OCR model and native-library license notices are included in the Android OCR assets.
 
 The component licenses and copyright notices apply to the corresponding
 components. See LICENSE for the terms of OrionekoX.

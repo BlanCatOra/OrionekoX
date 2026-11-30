@@ -103,6 +103,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "openWorkspaceText", "openWorkspaceFile", "saveWorkspaceText", "saveSharedAttachment", "exportWorkspaceOriginal",
             "exportLegacyGroupAttachment", "pickUbuntuArchive" -> pickDocument(call, result)
             "readWorkspacePdf" -> OxWorkspacePdfText.read(activity, call.arguments, result)
+            "readWorkspaceOcr" -> OxWorkspaceOcr.read(activity, call.arguments, result)
+            "renderWorkspacePdfPage" -> OxWorkspaceOcr.render(activity, call.arguments, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io' show File;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
@@ -10,6 +11,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_document_index.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_ocr.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
@@ -472,7 +474,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
       showSubtitle: agent != null,
       trailing: files.isNotEmpty && _canPick ? importing : null,
       children: [
-        if (captures != null) ...[
+        if (captures != null && !_hasFocus) ...[
           OxCard(
             padding: EdgeInsets.zero,
             child: OxListTile(
@@ -669,6 +671,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 file: file,
                 providers: widget.providers!,
                 initialSection: identical(_focus?.file, file) ? _focus?.documentSection : null,
+                initialPage: identical(_focus?.file, file) ? _focus?.documentPage : null,
                 query: identical(_focus?.file, file) ? _focus!.query : '',
               ),
             ],

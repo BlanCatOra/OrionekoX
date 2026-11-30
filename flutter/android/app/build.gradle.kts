@@ -268,6 +268,8 @@ dependencies {
     implementation("org.hjson:hjson:3.1.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.18")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     if (sherpaEngineAar != null) debugImplementation(files(sherpaEngineAar))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.mockito:mockito-core:5.20.0")

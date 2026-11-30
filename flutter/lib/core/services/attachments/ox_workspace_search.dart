@@ -36,13 +36,14 @@ class OxWorkspaceSearchHit {
     this.end, {
     this.query = '',
     this.documentSection,
+    this.documentPage,
   });
   final OxWorkspaceFile file;
   final String title, location, snippet;
   final bool readable;
   final int? start, end;
   final String query;
-  final int? documentSection;
+  final int? documentSection, documentPage;
 }
 
 List<OxWorkspaceSearchRow> _find(_Input input) {
@@ -103,21 +104,29 @@ class OxWorkspaceSearch extends ChangeNotifier {
   bool pending = false;
   String? error;
 
-  void update(OxWorkspaceStore? store, String query, {
+  void update(
+    OxWorkspaceStore? store,
+    String query, {
     String ownerId = '',
     OxWorkspaceDocumentIndex? documentIndex,
   }) {
     query = query.trim();
-    if (identical(store, _store) && identical(documentIndex, _documentIndex) &&
-        query == _query && ownerId == _ownerId) {
+    if (identical(store, _store) &&
+        identical(documentIndex, _documentIndex) &&
+        query == _query &&
+        ownerId == _ownerId) {
       return;
     }
     _store?.removeListener(_queue);
+    _documentIndex?.removeListener(_queue);
     _store = store;
     _documentIndex = documentIndex;
     _query = query;
     _ownerId = ownerId;
-    if (query.isNotEmpty) _store?.addListener(_queue);
+    if (query.isNotEmpty) {
+      _store?.addListener(_queue);
+      _documentIndex?.addListener(_queue);
+    }
     _queue();
   }
 
@@ -205,6 +214,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
                 null,
                 query: query,
                 documentSection: hit.section,
+                documentPage: hit.page,
               ),
         ];
       }
@@ -240,6 +250,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
     _disposed = true;
     _debounce?.cancel();
     _store?.removeListener(_queue);
+    _documentIndex?.removeListener(_queue);
     super.dispose();
   }
 }

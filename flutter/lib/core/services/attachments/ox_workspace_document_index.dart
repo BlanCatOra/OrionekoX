@@ -3,13 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show ChangeNotifier, compute;
 import 'package:flutter/services.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../chat_features/ox_search_text.dart';
 import 'ox_attachment_bytes.dart';
 import 'ox_document_extract.dart';
+import 'ox_workspace_ocr.dart';
 import 'ox_workspace_original_files.dart';
 import 'ox_workspace_store.dart';
 
@@ -18,17 +19,28 @@ typedef OxWorkspaceDocumentSection = ({
   String text,
   String? memberPath,
   int? page,
+  OxWorkspaceOcrPage? ocr,
 });
 
-typedef OxWorkspaceDocumentPreview = ({
-  List<OxWorkspaceDocumentSection> sections,
-  bool partial,
-  String? error,
-});
+final class OxWorkspaceDocumentPreview {
+  const OxWorkspaceDocumentPreview({
+    this.sections = const [],
+    this.partial = false,
+    this.error,
+    this.ocrPageCount,
+    this.sourceTextPartial = false,
+  });
+
+  final List<OxWorkspaceDocumentSection> sections;
+  final bool partial, sourceTextPartial;
+  final String? error;
+  final int? ocrPageCount;
+}
 
 typedef OxWorkspaceDocumentHit = ({
   OxWorkspaceFile file,
   int section,
+  int? page,
   String location,
   String snippet,
 });
@@ -42,21 +54,31 @@ typedef _Source = ({
   int modified,
   int changed,
   bool pdf,
+  bool image,
 });
 
-typedef _Match = ({String key, int section, String location, String snippet});
+typedef _Match = ({
+  String key,
+  int section,
+  int? page,
+  String location,
+  String snippet,
+});
 
 /// 可从原件重建的全文索引。调用方提供本次查询可见的工作区文件。
-final class OxWorkspaceDocumentIndex {
+final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   OxWorkspaceDocumentIndex(this._originals);
 
   final OxWorkspaceOriginalFiles _originals;
   Future<void> _tail = Future.value();
+  bool _disposed = false;
+  static const _ocrBatch = 4;
   String get _dbPath => '${_originals.statePath}.workspace-search-v1.sqlite3';
 
   static bool supports(OxWorkspaceFile file) =>
       file.original?.imported == true &&
       (file.displayKind == OxWorkspaceFileKind.pdf ||
+          file.displayKind == OxWorkspaceFileKind.image ||
           OxDocumentExtract.supportsName(file.name));
 
   Future<void> prepare(OxWorkspaceFile file) async {
@@ -76,6 +98,68 @@ final class OxWorkspaceDocumentIndex {
         }
         return extract;
       });
+
+  static Set<int> _indexedPdfPages(OxWorkspaceDocumentPreview preview) => {
+    for (final section in preview.sections)
+      if (section.page case final page?
+          when section.ocr != null || section.text.isNotEmpty)
+        page,
+  };
+
+  static int pendingOcrPages(OxWorkspaceDocumentPreview preview) {
+    final count = preview.ocrPageCount;
+    if (count == null) return 0;
+    return count -
+        _indexedPdfPages(preview).where((page) => page <= count).length;
+  }
+
+  Future<OxWorkspaceDocumentPreview> continueOcr(OxWorkspaceFile file) =>
+      _serialize(() async {
+        final source = await _source(file);
+        if (source == null || !source.pdf) {
+          throw const FormatException('请重新打开 PDF 原件。');
+        }
+        final path = _dbPath;
+        final previous = await compute(_read, (path: path, source: source));
+        if (previous == null) throw const FormatException('请重新打开 PDF 后识别正文。');
+        if (pendingOcrPages(previous) == 0) return previous;
+        final indexed = _indexedPdfPages(previous);
+        final pages = <int>[];
+        for (
+          var page = 1;
+          page <= previous.ocrPageCount! && pages.length < _ocrBatch;
+          page++
+        ) {
+          if (!indexed.contains(page)) pages.add(page);
+        }
+        await _verifySource(source);
+        final result = await _scanOcr(source, pages: pages);
+        if (result.pages.isEmpty) throw const FormatException('未能识别这批页面，请重试。');
+        final preview = _mergePdfOcr(previous, result);
+        await compute(_write, (path: path, source: source, preview: preview));
+        if (!_disposed) notifyListeners();
+        return preview;
+      });
+
+  Future<Uint8List> renderPdfPage(OxWorkspaceFile file, int page) async {
+    final source = await _source(file);
+    if (source == null || !source.pdf || page <= 0) {
+      throw const FormatException('无法打开这页原件。');
+    }
+    await _verifySource(source);
+    return OxWorkspaceOcr.renderPdfPage(
+      path: source.path,
+      digest: source.digest,
+      byteCount: source.bytes,
+      page: page,
+    );
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   Future<List<OxWorkspaceDocumentHit>> search(
     List<OxWorkspaceFile> files,
@@ -118,6 +202,9 @@ final class OxWorkspaceDocumentIndex {
           (
             file: file,
             section: match.section,
+            page: file.displayKind == OxWorkspaceFileKind.pdf
+                ? match.page
+                : null,
             location: match.location,
             snippet: match.snippet,
           ),
@@ -156,6 +243,7 @@ final class OxWorkspaceDocumentIndex {
         modified: stat.modified.microsecondsSinceEpoch,
         changed: stat.changed.microsecondsSinceEpoch,
         pdf: file.displayKind == OxWorkspaceFileKind.pdf,
+        image: file.displayKind == OxWorkspaceFileKind.image,
       );
     } on FileSystemException {
       return null;
@@ -166,9 +254,12 @@ final class OxWorkspaceDocumentIndex {
 
   Future<OxWorkspaceDocumentPreview> _extract(_Source source) async {
     try {
-      if (source.pdf) return await _pdfText(source);
+      if (source.pdf || source.image) {
+        await _verifySource(source);
+        return source.pdf ? await _readPdf(source) : await _readImage(source);
+      }
       final document = await compute(_readArchive, source);
-      return (
+      return OxWorkspaceDocumentPreview(
         sections: [
           for (final item in document.sections)
             (
@@ -176,10 +267,10 @@ final class OxWorkspaceDocumentIndex {
               text: item.text,
               memberPath: item.memberPath,
               page: item.page,
+              ocr: null,
             ),
         ],
         partial: document.partial,
-        error: null,
       );
     } on FormatException catch (error) {
       return _unavailable(error.message);
@@ -229,14 +320,44 @@ final class OxWorkspaceDocumentIndex {
           location, member, text, tokenize='trigram'
         )
       ''');
+      _prepareOcrSchema(db);
       return operation(db);
     } finally {
       db.close();
     }
   }
 
+  static void _prepareOcrSchema(Database db) {
+    int version() =>
+        db.select('PRAGMA user_version').single['user_version'] as int;
+    if (version() >= 2) return;
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      if (version() < 2) {
+        db.execute('ALTER TABLE documents ADD COLUMN ocr_page_count INTEGER');
+        db.execute(
+          'ALTER TABLE documents ADD COLUMN text_partial INTEGER NOT NULL DEFAULT 0',
+        );
+        db.execute('''
+          CREATE TABLE IF NOT EXISTS ocr_pages (
+            document_key TEXT NOT NULL, ordinal INTEGER NOT NULL, content TEXT NOT NULL,
+            PRIMARY KEY (document_key, ordinal)
+          )
+        ''');
+        db.execute("DELETE FROM sections WHERE document_key LIKE '%.pdf'");
+        db.execute("DELETE FROM documents WHERE key LIKE '%.pdf'");
+        db.execute('PRAGMA user_version = 2');
+      }
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
   static Row? _version(Database db, _Source source) => db.select(
-    'SELECT partial FROM documents WHERE key = ? AND bytes = ? AND modified = ? AND changed = ?',
+    'SELECT partial, ocr_page_count, text_partial FROM documents '
+    'WHERE key = ? AND bytes = ? AND modified = ? AND changed = ?',
     [source.key, source.bytes, source.modified, source.changed],
   ).firstOrNull;
 
@@ -256,21 +377,36 @@ final class OxWorkspaceDocumentIndex {
     final version = _version(db, source);
     if (version == null) return null;
     final rows = db.select(
-      'SELECT location, member, page, text FROM sections WHERE document_key = ? ORDER BY ordinal',
+      'SELECT s.location, s.member, s.page, s.text, ocr_pages.content AS ocr '
+      'FROM sections AS s LEFT JOIN ocr_pages ON ocr_pages.document_key = s.document_key '
+      'AND ocr_pages.ordinal = s.ordinal WHERE s.document_key = ? ORDER BY s.ordinal',
       [source.key],
     );
-    return (
-      sections: [for (final row in rows) _section(row)],
+    return OxWorkspaceDocumentPreview(
+      sections: [
+        for (final row in rows)
+          _section(
+            row,
+            row['ocr'] is String
+                ? OxWorkspaceOcrPage.read(jsonDecode(row['ocr'] as String))
+                : null,
+          ),
+      ],
       partial: version['partial'] == 1,
-      error: null,
+      ocrPageCount: version['ocr_page_count'] as int?,
+      sourceTextPartial: version['text_partial'] == 1,
     );
   });
 
-  static OxWorkspaceDocumentSection _section(Row row) => (
+  static OxWorkspaceDocumentSection _section(
+    Row row, [
+    OxWorkspaceOcrPage? ocr,
+  ]) => (
     location: row['location'] as String,
     memberPath: row['member'] as String?,
     page: row['page'] as int?,
     text: row['text'] as String,
+    ocr: ocr,
   );
 
   static void _write(
@@ -281,14 +417,20 @@ final class OxWorkspaceDocumentIndex {
     db.execute('BEGIN IMMEDIATE');
     try {
       db.execute('DELETE FROM sections WHERE document_key = ?', [source.key]);
-      db.execute('INSERT OR REPLACE INTO documents VALUES (?, ?, ?, ?, ?, ?)', [
-        source.key,
-        source.digest,
-        source.bytes,
-        source.modified,
-        source.changed,
-        preview.partial ? 1 : 0,
-      ]);
+      db.execute('DELETE FROM ocr_pages WHERE document_key = ?', [source.key]);
+      db.execute(
+        'INSERT OR REPLACE INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          source.key,
+          source.digest,
+          source.bytes,
+          source.modified,
+          source.changed,
+          preview.partial ? 1 : 0,
+          preview.ocrPageCount,
+          preview.sourceTextPartial ? 1 : 0,
+        ],
+      );
       final insert = db.prepare(
         'INSERT INTO sections VALUES (?, ?, ?, ?, ?, ?)',
       );
@@ -302,6 +444,13 @@ final class OxWorkspaceDocumentIndex {
             item.memberPath,
             item.text,
           ]);
+          if (item.ocr case final ocr?) {
+            db.execute('INSERT INTO ocr_pages VALUES(?, ?, ?)', [
+              source.key,
+              ordinal,
+              jsonEncode(ocr.toJson()),
+            ]);
+          }
         }
       } finally {
         insert.close();
@@ -319,6 +468,10 @@ final class OxWorkspaceDocumentIndex {
         try {
           db.execute(
             'DELETE FROM sections WHERE document_key IN (SELECT key FROM documents WHERE digest = ?)',
+            [input.digest],
+          );
+          db.execute(
+            'DELETE FROM ocr_pages WHERE document_key IN (SELECT key FROM documents WHERE digest = ?)',
             [input.digest],
           );
           db.execute('DELETE FROM documents WHERE digest = ?', [input.digest]);
@@ -367,6 +520,7 @@ final class OxWorkspaceDocumentIndex {
           found.add((
             key: row['document_key'] as String,
             section: row['ordinal'] as int,
+            page: section.page,
             location: sectionLocation(section),
             snippet: match != null
                 ? OxSearchText.snippet(section.text, match)
@@ -386,17 +540,120 @@ final class OxWorkspaceDocumentIndex {
   }
 
   static OxWorkspaceDocumentPreview _unavailable(String error) =>
-      (sections: const [], partial: false, error: error);
+      OxWorkspaceDocumentPreview(error: error);
 
-  static Future<OxWorkspaceDocumentPreview> _pdfText(_Source source) async {
+  static Future<void> _verifySource(_Source source) async {
     final digest = await readAttachmentDigest(
       path: source.path,
       expectedBytes: source.bytes,
       checkSize: (_) {},
     );
     if (digest != source.digest) {
-      throw const FormatException('PDF 原件已更改，请重新导入。');
+      throw const FormatException('原件已更改，请重新导入。');
     }
+  }
+
+  static Future<OxWorkspaceOcrResult> _scanOcr(
+    _Source source, {
+    List<int>? pages,
+  }) => OxWorkspaceOcr.read(
+    path: source.path,
+    digest: source.digest,
+    byteCount: source.bytes,
+    pdf: source.pdf,
+    pages: pages,
+  );
+
+  static OxWorkspaceDocumentSection _ocrSection(
+    OxWorkspaceOcrPage page, {
+    required bool pdf,
+  }) => (
+    location: pdf ? '第 ${page.number} 页 · 识别文字' : '图中文字',
+    text: page.text,
+    memberPath: null,
+    page: pdf ? page.number : null,
+    ocr: page,
+  );
+
+  static Future<OxWorkspaceDocumentPreview> _readImage(_Source source) async {
+    final scanned = await _scanOcr(source);
+    return OxWorkspaceDocumentPreview(
+      sections: [
+        for (final page in scanned.pages) _ocrSection(page, pdf: false),
+      ],
+      partial: scanned.partial,
+    );
+  }
+
+  static Future<OxWorkspaceDocumentPreview> _readPdf(_Source source) async {
+    OxWorkspaceDocumentPreview native;
+    try {
+      native = await _pdfText(source);
+    } on FormatException catch (error) {
+      native = _unavailable(error.message);
+    }
+    final blank = native.sections
+        .where((section) => section.text.isEmpty)
+        .map((section) => section.page!)
+        .take(_ocrBatch)
+        .toList(growable: false);
+    if (native.error == null &&
+        native.sections.isNotEmpty &&
+        blank.isEmpty &&
+        !native.partial) {
+      return native;
+    }
+    try {
+      final scanned = await _scanOcr(
+        source,
+        pages: native.sections.isEmpty ? null : blank,
+      );
+      return _mergePdfOcr(native, scanned);
+    } on FormatException catch (error) {
+      if (native.sections.isEmpty) return _unavailable(error.message);
+      return OxWorkspaceDocumentPreview(
+        sections: native.sections,
+        partial: true,
+        ocrPageCount: native.sections.last.page,
+        sourceTextPartial: native.sourceTextPartial,
+      );
+    }
+  }
+
+  static OxWorkspaceDocumentPreview _mergePdfOcr(
+    OxWorkspaceDocumentPreview previous,
+    OxWorkspaceOcrResult scanned,
+  ) {
+    final pages = {
+      for (final section in previous.sections) section.page!: section,
+    };
+    for (final page in scanned.pages) {
+      final current = pages[page.number];
+      if (current == null || current.text.isEmpty && current.ocr == null) {
+        pages[page.number] = _ocrSection(page, pdf: true);
+      }
+    }
+    final ordered = pages.values.toList()
+      ..sort((a, b) => a.page!.compareTo(b.page!));
+    final ready = ordered
+        .where(
+          (section) =>
+              section.page! <= scanned.pageCount &&
+              (section.text.isNotEmpty || section.ocr != null),
+        )
+        .length;
+    return OxWorkspaceDocumentPreview(
+      sections: ordered,
+      partial:
+          previous.sourceTextPartial ||
+          scanned.partial ||
+          ready < scanned.pageCount,
+      ocrPageCount: scanned.pageCount,
+      sourceTextPartial: previous.sourceTextPartial,
+    );
+  }
+
+  static Future<OxWorkspaceDocumentPreview> _pdfText(_Source source) async {
     final (List<String>, bool) result;
     if (Platform.isAndroid) {
       const channel = MethodChannel('orionekox/file_picker');
@@ -423,7 +680,7 @@ final class OxWorkspaceDocumentIndex {
       return _unavailable('当前设备暂无法提取 PDF 正文。');
     }
 
-    return (
+    return OxWorkspaceDocumentPreview(
       sections: [
         for (final (index, text) in result.$1.indexed)
           (
@@ -431,10 +688,11 @@ final class OxWorkspaceDocumentIndex {
             text: text.trim(),
             memberPath: null,
             page: index + 1,
+            ocr: null,
           ),
       ],
       partial: result.$2,
-      error: null,
+      sourceTextPartial: result.$2,
     );
   }
 

@@ -2,6 +2,15 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "Tesseract4Android"
+                    url = uri("https://jitpack.io")
+                }
+            }
+            filter { includeModule("cz.adaptech.tesseract4android", "tesseract4android") }
+        }
     }
 }
 
