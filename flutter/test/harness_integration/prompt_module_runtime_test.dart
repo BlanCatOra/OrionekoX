@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -146,12 +147,11 @@ void main() {
     Map<String, dynamic> request,
     String preview,
   ) {
-    const diaryTool = OxAgentDiaryTool.readName;
+    // 按测试会话的日记分享范围和动效视口状态核对清单。
+    const sessionOnly = [OxAgentDiaryTool.readName, OxChatEffectTool.name];
     final oxMdStart = preview.indexOf('# OX.md');
     expect(oxMdStart, greaterThanOrEqualTo(0));
-    final diaryEntry = preview.substring(oxMdStart).split('\n').singleWhere(
-      (line) => line.startsWith('- `$diaryTool`'),
-    );
+    final previewTools = preview.substring(oxMdStart).split('\n');
     final messages = (request['messages'] as List).cast<Map<String, dynamic>>();
     final systemMessage = messages.singleWhere(
       (message) => message['role'] == 'system',
@@ -162,9 +162,14 @@ void main() {
       (tool) => (tool['function'] as Map<String, dynamic>)['name'] as String,
     );
 
-    expect(system, isNot(contains('`$diaryTool`')));
-    expect(toolNames, isNot(contains(diaryTool)));
-    expect(system, preview.replaceFirst('$diaryEntry\n', '', oxMdStart));
+    var expected = preview;
+    for (final name in sessionOnly) {
+      final entry = previewTools.singleWhere((line) => line.startsWith('- `$name`'));
+      expect(system, isNot(contains('`$name`')));
+      expect(toolNames, isNot(contains(name)));
+      expected = expected.replaceFirst('$entry\n', '', oxMdStart);
+    }
+    expect(system, expected);
     return system;
   }
 

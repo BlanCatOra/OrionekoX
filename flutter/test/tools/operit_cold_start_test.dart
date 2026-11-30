@@ -266,7 +266,8 @@ void main() {
       expect(function['description'], '换算单位');
       final system = (bodies.single['messages'] as List)
           .singleWhere((message) => message['role'] == 'system')['content'] as String;
-      expect(system, contains('换算单位'));
+      expect(system.split('\n'), contains('- `$activeName` [需确认]'));
+      expect(system, isNot(contains(function['description'] as String)));
       expect(store.find(active.key)!.indexVersion, greaterThan(0));
       expect(store.find(hidden.key)!.indexVersion, 0);
       expect(
