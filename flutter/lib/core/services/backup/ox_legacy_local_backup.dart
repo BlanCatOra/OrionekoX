@@ -90,7 +90,7 @@ Future<OxLegacyLocalBackup> oxReadLegacyLocalBackup(String path) async {
   final directory = await Directory.systemTemp.createTemp('ox-local-backup-');
   var retain = false;
   try {
-    final root = directory.path;
+    final root = await directory.resolveSymbolicLinks();
     final fingerprint = await Isolate.run(() => _extract(path, root));
     final files = Directory('$root/files');
     final configuration = await Isolate.run(

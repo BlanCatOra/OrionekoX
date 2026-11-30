@@ -865,6 +865,7 @@ class _BackupPageState extends State<BackupPage> {
                             OxListTile(
                               title: _inputLabel,
                               subtitle: _externalSummary,
+                              subtitleMaxLines: null,
                               trailing: OxButton(
                                 label: '清除',
                                 tone: OxButtonTone.ghost,
