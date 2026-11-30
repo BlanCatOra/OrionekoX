@@ -339,11 +339,20 @@ extension OxChatMessageReactions on OxChatRuntimeController {
     message._reaction = message.reaction == emoji
         ? null
         : (emoji: emoji, digest: OxHarnessDigest.sha256Hex(message.text));
-    _stageChatFeedback(session, message, 'reaction', message.reaction ?? '');
+    final recorded = _stageChatFeedback(
+      session, message, 'reaction', message.reaction ?? '',
+    );
     if (!_persistSafely()) {
       message._reaction = previous;
       session._pendingChatFeedback = previousFeedback;
       return '表情未保存，请重试。';
+    }
+    if (recorded) {
+      if (message.reaction == null) {
+        _cancelChatFeedbackProbe();
+      } else {
+        _scheduleChatFeedback(session);
+      }
     }
     _notifySafely();
     return null;

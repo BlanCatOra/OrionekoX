@@ -51,10 +51,14 @@ void picker(
   });
 }
 
-Future<void> showAgent(WidgetTester tester, OxAppProviders pv, String id) =>
-    tester.pumpWidget(
-      wrap(WaifuRulesPage(providers: pv, agent: pv.resolveAgent(id))),
-    );
+Future<void> showAgent(WidgetTester tester, OxAppProviders pv, String id) async {
+  await tester.pumpWidget(
+    wrap(WaifuRulesPage(providers: pv, agent: pv.resolveAgent(id))),
+  );
+  if (find.text('编辑 waifu.md').evaluate().isNotEmpty) {
+    await tap(tester, '编辑 waifu.md');
+  }
+}
 
 Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
   for (int i = 0; i < 120 && !ready(); i++) {
@@ -114,6 +118,7 @@ void main() {
     });
     await tester.pumpWidget(wrap(AgentWorkspacePage(providers: pv)));
     await tap(tester, '切句规则');
+    await tap(tester, '编辑 waifu.md');
     const edited = '# 正在编辑\n$template';
     await tester.enterText(editor(), edited);
     await tap(tester, '导入 waifu.md');
@@ -126,7 +131,8 @@ void main() {
     await tap(tester, '替换草稿');
     expect(draft(tester), document.substring(1));
     expect(pv.waifuStore.readDocument('ox'), template);
-    await tap(tester, '预览当前草稿');
+    await tester.tap(find.bySemanticsLabel('预览当前草稿').first);
+    await tester.pumpAndSettle();
     expect(find.text('当前草稿 · 按行切分'), findsOneWidget);
     await tester.enterText(editor('待切回复'), '第一句。第二句。');
     await tester.pump();
@@ -159,6 +165,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tap(tester, '切句规则');
+    await tap(tester, '编辑 waifu.md');
     expect(draft(tester), expected.substring(1));
     await tap(tester, '导出 waifu.md');
     expect(exports.last, utf8.encode(expected));

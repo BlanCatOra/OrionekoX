@@ -456,9 +456,6 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   Widget _buildAgentCard(OxThemeTokens t, OxAgentSummary agent, int index) {
     final sp = t.spacing;
     final active = agent.id == _selectedId;
-    final promptPreview = agent.systemPrompt.trim().isEmpty
-        ? '未设置系统提示词'
-        : agent.systemPrompt.trim();
 
     return OxCard(
       highlighted: active,
@@ -499,13 +496,6 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 tone: active ? OxBadgeTone.accent : OxBadgeTone.neutral,
               ),
             ],
-          ),
-          SizedBox(height: sp.sm),
-          Text(
-            promptPreview,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: t.typography.bodyMuted,
           ),
           SizedBox(height: sp.sm),
           Divider(height: 1, color: t.colors.borderSubtle),

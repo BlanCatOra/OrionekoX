@@ -413,53 +413,60 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     );
   }
 
-  Widget _moduleCard(
+  Widget _moduleRow(
     BuildContext context,
     OxPromptModule module, {
     String? agentId,
+    bool showDivider = true,
   }) {
     final t = OxThemeScope.of(context);
-    final sp = t.spacing;
     final switchKey = (agentId, module.id);
     final saving = _pendingModuleSwitches.contains(switchKey);
     final protocol = module.isOxMd;
     final title = protocol ? 'OX.md' : module.title;
-    return OxCard(
+    final toggle = OxSwitch(
+      value: module.enabled,
+      semanticLabel: '启用 $title',
+      onChanged: saving
+          ? null
+          : (enabled) async {
+              setState(() => _pendingModuleSwitches.add(switchKey));
+              final p = widget.providers;
+              final saved = p == null
+                  ? await _writeModule(
+                      module.copyWith(enabled: enabled),
+                      agentId: agentId,
+                    )
+                  : await p.setPromptModuleEnabled(
+                      module.id,
+                      enabled,
+                      agentId: agentId,
+                    );
+              if (!mounted) return;
+              setState(() => _pendingModuleSwitches.remove(switchKey));
+              if (!saved) {
+                OxToast.show(this.context, '无法保存提示词模块，请重试');
+              }
+            },
+    );
+    return OxListTile(
+      title: title,
+      leading: Icon(
+        protocol ? Icons.code_rounded : Icons.extension_outlined,
+        size: 19,
+        color: t.colors.contentSecondary,
+      ),
+      showDivider: showDivider,
       onTap: saving
           ? null
           : protocol
           ? _openOxMdSheet
           : () => _openModuleEditor(existing: module, agentId: agentId),
-      padding: EdgeInsets.all(sp.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.cardTitle,
-                      ),
-                    ),
-                    if (!protocol) ...[
-                      SizedBox(width: sp.xs),
-                      OxBadge(
-                        label: module.category,
-                        tone: module.enabled
-                            ? OxBadgeTone.accent
-                            : OxBadgeTone.neutral,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (protocol)
+      showChevron: true,
+      trailing: protocol
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 OxButton(
                   label: '编辑',
                   size: OxButtonSize.compact,
@@ -468,44 +475,10 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                       ? null
                       : () => _openModuleEditor(existing: module, agentId: agentId),
                 ),
-              OxSwitch(
-                value: module.enabled,
-                semanticLabel: '启用 $title',
-                onChanged: saving
-                    ? null
-                    : (enabled) async {
-                        setState(() => _pendingModuleSwitches.add(switchKey));
-                        final p = widget.providers;
-                        final saved = p == null
-                            ? await _writeModule(
-                                module.copyWith(enabled: enabled),
-                                agentId: agentId,
-                              )
-                            : await p.setPromptModuleEnabled(
-                                module.id,
-                                enabled,
-                                agentId: agentId,
-                              );
-                        if (!mounted) return;
-                        setState(() => _pendingModuleSwitches.remove(switchKey));
-                        if (!saved) {
-                          OxToast.show(this.context, '无法保存提示词模块，请重试');
-                        }
-                      },
-              ),
-            ],
-          ),
-          if (!protocol) ...[
-            SizedBox(height: sp.xs),
-            Text(
-              module.description.isEmpty ? module.content : module.description,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: t.typography.bodyMuted,
-            ),
-          ],
-        ],
-      ),
+                toggle,
+              ],
+            )
+          : toggle,
     );
   }
 
@@ -554,6 +527,70 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
       null,
       if (widget.agentId == null && agent != null) agent,
     ];
+    final providers = widget.providers;
+
+    Widget group(OxAgentSummary? owner) {
+      final entries = (owner?.promptModules ?? modules)
+          .where((entry) => entry.writingStyle == null && !entry.isOxMd)
+          .toList(growable: false);
+      final rows = [
+        if (owner != null && providers != null)
+          OxListTile(
+            title: '高级提示词配置',
+            leading: const Icon(Icons.tune_rounded, size: 19),
+            showChevron: true,
+            onTap: () => Navigator.of(context).push(
+              OxPageRoute<void>(
+                builder: (_) => OxPromptProfilesPage(
+                  providers: providers,
+                  agentId: owner.id,
+                  sourceAvailable: widget.sourceAvailable,
+                ),
+              ),
+            ),
+          ),
+        if (providers != null)
+          OxListTile(
+            title: owner == null ? '全局写作风格' : '此 Agent 的写作风格',
+            leading: const Icon(Icons.edit_note_rounded, size: 19),
+            showDivider: entries.isNotEmpty,
+            showChevron: true,
+            onTap: () => showOxWritingStyles(
+              context,
+              globalModules: providers.promptModules,
+              agentModules: owner?.promptModules,
+              agentName: owner?.name,
+              save: (changes, texts) => providers.saveWritingStyles(
+                changes, agentId: owner?.id, texts: texts,
+              ),
+            ),
+          ),
+        for (final (index, module) in entries.indexed)
+          _moduleRow(
+            context,
+            module,
+            agentId: owner?.id,
+            showDivider: index + 1 < entries.length,
+          ),
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OxSectionHeader(
+            title: owner == null ? '全局模块' : '${owner.name} 的模块',
+            trailing: OxButton(
+              label: owner == null ? '新增' : '添加模块',
+              icon: Icons.add_rounded,
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () => _openModuleEditor(agentId: owner?.id),
+            ),
+          ),
+          if (rows.isNotEmpty)
+            OxCard(padding: EdgeInsets.zero, child: Column(children: rows)),
+        ],
+      );
+    }
 
     return OxPageScaffold(
       title: '人设与资料',
@@ -565,50 +602,12 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
       ),
       children: [
         if (modules.where((module) => module.isOxMd).firstOrNull case final protocol?) ...[
-          _moduleCard(context, protocol),
+          OxCard(padding: EdgeInsets.zero, child: _moduleRow(context, protocol, showDivider: false)),
           SizedBox(height: sp.md),
         ],
-        for (final owner in groups) ...[
-          OxSectionHeader(
-            title: owner == null ? '全局模块' : '${owner.name} 的模块',
-            trailing: OxButton(
-              label: owner == null ? '新增' : '添加模块',
-              tone: OxButtonTone.ghost,
-              size: OxButtonSize.compact,
-              onPressed: () => _openModuleEditor(agentId: owner?.id),
-            ),
-          ),
-          if (owner != null && widget.providers != null)
-            OxListTile(
-              title: '高级提示词配置',
-              onTap: () => Navigator.of(context).push(
-                OxPageRoute<void>(
-                  builder: (_) => OxPromptProfilesPage(
-                    providers: widget.providers!,
-                    agentId: owner.id,
-                    sourceAvailable: widget.sourceAvailable,
-                  ),
-                ),
-              ),
-            ),
-          if (widget.providers case final providers?)
-            OxListTile(
-              title: owner == null ? '全局写作风格' : '此 Agent 的写作风格',
-              onTap: () => showOxWritingStyles(
-                context,
-                globalModules: providers.promptModules,
-                agentModules: owner?.promptModules,
-                agentName: owner?.name,
-                save: (changes, texts) => providers.saveWritingStyles(
-                  changes, agentId: owner?.id, texts: texts,
-                ),
-              ),
-            ),
-          for (final module in (owner?.promptModules ?? modules)
-              .where((entry) => entry.writingStyle == null && !entry.isOxMd)) ...[
-            _moduleCard(context, module, agentId: owner?.id),
-            SizedBox(height: sp.sm),
-          ],
+        for (final (index, owner) in groups.indexed) ...[
+          if (index > 0) SizedBox(height: sp.lg),
+          group(owner),
         ],
       ],
     );

@@ -104,7 +104,6 @@ class OxTutorialPage extends StatelessWidget {
               OxListTile(
                 leading: const Icon(Icons.open_in_new_rounded),
                 title: '在 GitHub 阅读',
-                subtitle: '需仓库访问权限',
                 showDivider: false,
                 onTap: () => openOxHelpLink(context, oxTutorialWebUrl),
               ),

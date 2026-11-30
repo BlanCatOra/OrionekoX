@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -31,7 +32,7 @@ class OxReplyNotifications(
 ) {
     private val channel = MethodChannel(messenger, "orionekox/chat_notifications")
     private val manager = activity.getSystemService(NotificationManager::class.java)
-    private val prefs = activity.getSharedPreferences("ox_reply_notice", Context.MODE_PRIVATE)
+    private val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var permissionResult: MethodChannel.Result? = null
     private var attached = true
 
@@ -187,8 +188,11 @@ class OxReplyNotifications(
         ensureChannel()
         if (permission() != "allowed") return false
         val old = read("record")
-        val nonce = if (old != null && old.optString("nonce").isNotEmpty() && OWNER_FIELDS.all { old.optString(it) == owner[it] }) old.getString("nonce")
-                    else UUID.randomUUID().toString()
+        val previous = old?.takeIf { record ->
+            record.optString("nonce").isNotEmpty() && OWNER_FIELDS.all { record.optString(it) == owner[it] }
+        }
+        if (previous?.optBoolean("dismissed") == true) return false
+        val nonce = previous?.getString("nonce") ?: UUID.randomUUID().toString()
         val record = JSONObject(owner).put("status", status).put("nonce", nonce)
         val opening = intent(OPEN, nonce)
         val progress = STAGES[stage] ?: "生成中"
@@ -201,6 +205,7 @@ class OxReplyNotifications(
             .setOnlyAlertOnce(true)
             .setOngoing(status == "running")
             .setAutoCancel(status != "running")
+            .setDeleteIntent(dismissIntent(nonce))
             .setContentIntent(opening)
         if (status == "running") {
             val stop = Notification.Action.Builder(null, "停止本轮", intent(STOP, nonce)).build()
@@ -296,6 +301,32 @@ class OxReplyNotifications(
         return PendingIntent.getActivity(activity, nonce.hashCode(), target, PendingIntent.FLAG_IMMUTABLE)
     }
 
+    private fun dismissIntent(nonce: String): PendingIntent {
+        val target = Intent(activity, DismissReceiver::class.java)
+            .setData(Uri.parse("orionekox:reply/$nonce"))
+            .putExtra("nonce", nonce)
+        return PendingIntent.getBroadcast(activity, 0, target, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    class DismissReceiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val nonce = intent.getStringExtra("nonce") ?: return
+            val result = goAsync()
+            worker.execute {
+                try {
+                    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    val record = runCatching { prefs.getString("record", null)?.let(::JSONObject) }.getOrNull()
+                    if (record?.optString("nonce") == nonce) {
+                        record.put("dismissed", true)
+                        prefs.edit().putString("record", record.toString()).commit()
+                    }
+                } finally {
+                    result.finish()
+                }
+            }
+        }
+    }
+
     fun detach() {
         attached = false
         permissionResult?.success(permission())
@@ -306,6 +337,7 @@ class OxReplyNotifications(
     companion object {
         // 文件落盘、通知发布和点击确认按序执行。空闲后释放线程。
         private val worker = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>())
+        private const val PREFS = "ox_reply_notice"
         private const val CHANNEL = "ox_chat_replies"
         private const val EXTRA_PROMOTE = "android.requestPromotedOngoing"
         private const val EXTRA_SHORT_TEXT = "android.shortCriticalText"

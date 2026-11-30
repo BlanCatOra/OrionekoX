@@ -918,9 +918,10 @@ class OxChatSessionMeta {
 }
 
 enum OxChatInputSource {
-  chat, voice, workflow, desktopPet, planImplementation, planClarification, followUp, group;
+  chat, voice, workflow, desktopPet, planImplementation, planClarification, followUp, group, interaction;
 
-  bool get isBackground => this == workflow || this == desktopPet || this == followUp;
+  bool get isBackground =>
+      this == workflow || this == desktopPet || this == followUp || this == interaction;
 }
 
 enum _TerminalStopState {
@@ -1043,6 +1044,7 @@ class OxChatMessage {
       !isTranscriptSummary &&
       !isHistoricalOnly &&
       inputSource != OxChatInputSource.followUp &&
+      inputSource != OxChatInputSource.interaction &&
       imageGenerationRequest == null;
   OxLocalCompaction? _localCompaction;
   bool get isLocalSummary => _localCompaction != null ||
@@ -1619,6 +1621,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   final OxPersistenceService? _persistence;
   final _uncommittedReplies = <OxChatMessage>{};
   final OxChatStreamService _streamService;
+  Timer? _chatFeedbackTimer;
+  OxChatStreamService? _chatFeedbackProbe;
   final OxHarnessService _harnessService;
   OxImageGenerationCall? _activeImageGeneration;
 
@@ -1816,6 +1820,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   String get activeSessionId => _selectedSession;
   set activeSessionId(String value) {
     if (value == _selectedSession) return;
+    _cancelChatFeedbackProbe();
     _selectedSession = value;
     _sessionSelectionRevision++;
     if (_pendingCredentialRequest case final request?
@@ -3841,6 +3846,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           : null) ?? const <OxChatAttachment>[],
     );
     if (trimmed.isEmpty && pendingNow.isEmpty) return false;
+    _cancelChatFeedbackProbe();
     final effectivePrompt = trimmed.isNotEmpty ? trimmed : oxAttachmentOnlyPrompt;
 
     final providersState = _appProviders;
@@ -9418,6 +9424,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelChatFeedbackProbe();
     if (_activeCompactToken case OxOperitSummaryRun run) run.cancel();
     _activeHarnessPrompt?.cancel();
     _activeOperitRun?.cancel();

@@ -195,12 +195,12 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
       agentId: targetAgentId,
       modelOverride: session?.agentId == targetAgentId ? session!.modelOverride : '',
     ) ?? '';
+    final modelLabel = targetAgent?.usesHarness == true
+        ? targetAgent!.harnessModel
+        : model;
     final isDark = t.brightness == Brightness.dark;
     return OxPageScaffold(
       title: 'Agent 详情',
-      subtitle: targetAgent == null
-          ? '未选择助手'
-          : '${targetAgent.name} · ${targetAgent.usesHarness ? oxHarnessLabel(targetAgent.harness) : '本地模型'}',
       children: [
         OxMaterialBevelFrame(
           backgroundColor: t.colors.surfaceElevated,
@@ -243,25 +243,12 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(maxWidth: 140),
                                 child: OxBadge(
-                                  label: targetAgent?.model.isNotEmpty == true
-                                      ? targetAgent!.model
-                                      : '未指定模型',
+                                  label: modelLabel.isEmpty ? '未指定模型' : modelLabel,
                                   tone: OxBadgeTone.accent,
                                 ),
                               ),
                             ),
                           ],
-                        ),
-                        SizedBox(height: sp.xxs),
-                        Text(
-                          targetAgent == null
-                              ? '未选择助手'
-                              : (targetAgent.systemPrompt.isEmpty
-                                  ? '未设置系统提示词 · 点击头像可自定义形象'
-                                  : _firstLine(targetAgent.systemPrompt)),
-                          style: t.typography.bodyMuted,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ],
                     ),
@@ -620,11 +607,4 @@ String _toolPolicyLabel(String policy) {
     default:
       return '自动';
   }
-}
-
-/// 取系统提示的第一行作为简介；过长时截断。
-String _firstLine(String prompt) {
-  final line = prompt.trim().split('\n').first.trim();
-  if (line.length <= 40) return line;
-  return '${line.substring(0, 40)}…';
 }

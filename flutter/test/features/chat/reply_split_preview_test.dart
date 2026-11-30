@@ -33,9 +33,16 @@ Finder _field(String name) => find.descendant(
 );
 
 Future<void> _openPreview(WidgetTester tester) async {
-  final open = find.text('预览当前草稿');
+  final open = find.bySemanticsLabel('预览当前草稿').first;
   await tester.ensureVisible(open);
   await tester.tap(open);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openDocument(WidgetTester tester) async {
+  final button = find.text('编辑 waifu.md');
+  await tester.ensureVisible(button);
+  await tester.tap(button);
   await tester.pumpAndSettle();
 }
 
@@ -84,9 +91,10 @@ void main() {
     final saved = state.readAsBytesSync();
     final session = chat.activeSessionId;
     await tester.pumpWidget(_page(app));
+    await _openDocument(tester);
     await tester.enterText(_field('waifu.md'), _rules('inherit'));
     await _openPreview(tester);
-    expect(find.text('当前草稿 · 一行一句'), findsOneWidget);
+    expect(find.text('当前草稿 · 按行切分'), findsOneWidget);
     expect(
       tester.widget<OxButton>(find.widgetWithText(OxButton, '生成预览')).onPressed,
       isNull,
@@ -143,6 +151,7 @@ void main() {
     final app = OxAppProviders();
     addTearDown(app.dispose);
     await tester.pumpWidget(_page(app));
+    await _openDocument(tester);
     const draft =
         '# 备注 🌿\r\n~~~ox-waifu\r\n{\r\n  "version": 1,\r\n  "max_segments": 0\r\n}\r\n~~~';
     final editor = _field('waifu.md');

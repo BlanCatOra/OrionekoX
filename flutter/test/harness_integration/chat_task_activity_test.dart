@@ -46,6 +46,101 @@ Future<void> _sendChunk(
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('对话互动可静默确认或单独回应，保留现有会话正文', () {
+    return HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final requests = <Map<String, dynamic>>[];
+      server.listen((request) async {
+        final body = jsonDecode(
+          await utf8.decoder.bind(request).join(),
+        ) as Map<String, dynamic>;
+        requests.add(body);
+        final text = switch (requests.length) {
+          1 => '这是前一轮的正文。',
+          2 => '<skip/>',
+          _ => '收到你的表情啦。',
+        };
+        final response = request.response
+          ..headers.contentType = ContentType(
+            'text',
+            'event-stream',
+            charset: 'utf-8',
+          );
+        await _sendChunk(response, {'content': text});
+        response.write('data: [DONE]\n\n');
+        await response.close();
+      });
+      final folder = await Directory.systemTemp.createTemp('ox-feedback-');
+      final store = OxPersistenceService(filePath: '${folder.path}/state.json');
+      final app = OxAppProviders();
+      app.upsertProvider(
+        OxProviderConfig(
+          id: 'fixture',
+          name: 'Fixture',
+          protocol: 'openai',
+          endpoint: 'http://127.0.0.1:${server.port}/v1',
+          models: const ['fixture-model'],
+          selectedModel: 'fixture-model',
+        ),
+      );
+      final runtime = OxChatRuntimeController(
+        appProviders: app,
+        persistence: store,
+        seedInitialDemo: false,
+        seedCardGreeting: false,
+      );
+      addTearDown(() async {
+        runtime.dispose();
+        app.dispose();
+        await server.close(force: true);
+        await folder.delete(recursive: true);
+      });
+
+      expect(await runtime.sendMessageWithActiveConfig('记录今天的对话'), isTrue);
+      final original = runtime.messages.last;
+      final originalIds = runtime.messages.map((row) => row.id).toList();
+      expect(runtime.recordChatPat(original), isNull);
+      final elapsed = Stopwatch()..start();
+      List<dynamic> pending() {
+        final sessions = store.loadSync()['chatSessions'] as List;
+        final session = sessions.singleWhere(
+          (row) => row['id'] == runtime.activeSessionId,
+        );
+        return session['pendingChatFeedback'] as List? ?? const [];
+      }
+
+      expect(pending(), hasLength(1));
+      while ((requests.length < 2 || pending().isNotEmpty) &&
+          elapsed.elapsed < _limit) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(requests, hasLength(2));
+      expect(pending(), isEmpty);
+      expect(runtime.messages.map((row) => row.id), originalIds);
+
+      expect(runtime.toggleMessageReaction(original, '❤️'), isNull);
+      await _when(
+        runtime,
+        () => runtime.messages.length == originalIds.length + 1,
+      );
+      expect(runtime.messages.last.text, '收到你的表情啦。');
+      expect(runtime.messages.last.inputSource, OxChatInputSource.interaction);
+      expect(runtime.messages.where((row) => row.isUser), hasLength(1));
+      expect(pending(), isEmpty);
+      for (final (index, body) in requests.skip(1).indexed) {
+        expect(body['tools'], anyOf(isNull, isEmpty));
+        final message = (body['messages'] as List).last['content'] as String;
+        expect(
+          message,
+          contains(index == 0 ? '"kind":"pat"' : '"kind":"reaction"'),
+        );
+        expect(message, contains(original.text));
+      }
+    }, _LoopbackHttp());
+  });
+
   test('API 阶段随原会话，重复分片只更新消息，取消后清理任务', () {
     return HttpOverrides.runWithHttpOverrides(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

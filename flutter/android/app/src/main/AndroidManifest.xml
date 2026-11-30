@@ -45,6 +45,8 @@
         </service>
         <service android:name=".runtime.OxWirelessPairingService"
             android:exported="false" android:foregroundServiceType="shortService" />
+        <receiver android:name=".runtime.OxReplyNotifications$DismissReceiver"
+            android:exported="false" />
         <service
             android:name=".runtime.OxWorkflowJob"
             android:exported="true"

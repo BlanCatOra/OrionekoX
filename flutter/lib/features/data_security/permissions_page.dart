@@ -242,7 +242,6 @@ class _PermissionsPageState extends State<PermissionsPage>
                   color: c.contentSecondary,
                 ),
                 title: '写入工作区文件',
-                subtitle: '允许 Agent 修改指定目录代码与文档',
                 trailing: OxSwitch(
                   value: _fsWriteValue,
                   semanticLabel: '写入工作区文件',
@@ -256,7 +255,6 @@ class _PermissionsPageState extends State<PermissionsPage>
                   color: c.contentSecondary,
                 ),
                 title: '访问外部网络',
-                subtitle: '允许执行公开网页检索与模型接口调用',
                 trailing: OxSwitch(
                   value: _netAccessValue,
                   semanticLabel: '访问外部网络',
@@ -270,7 +268,6 @@ class _PermissionsPageState extends State<PermissionsPage>
                   color: _execCmdValue ? c.statusWarning : c.contentSecondary,
                 ),
                 title: '执行终端命令',
-                subtitle: '高风险：允许运行本机沙箱 Shell',
                 showDivider: false,
                 trailing: OxSwitch(
                   value: _execCmdValue,
@@ -291,7 +288,8 @@ class _PermissionsPageState extends State<PermissionsPage>
                 leading: Icon(
                   Icons.wifi_tethering_rounded,
                   size: 20,
-                  color: pairing?.state == OxWirelessState.connected
+                  color: _wireless?.paired == true ||
+                          pairing?.state == OxWirelessState.connected
                       ? c.statusSuccess
                       : c.contentSecondary,
                 ),
@@ -333,7 +331,7 @@ class _PermissionsPageState extends State<PermissionsPage>
             alignment: Alignment.centerRight,
             child: OxButton(
               label: '清除无线调试记录',
-              tone: OxButtonTone.ghost,
+              tone: OxButtonTone.danger,
               size: OxButtonSize.compact,
               onPressed: _clearWirelessRecord,
             ),

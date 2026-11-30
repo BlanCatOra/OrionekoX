@@ -268,7 +268,6 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
                 ),
               OxListTile(
                 title: '导出脱敏配置快照',
-                subtitle: '生成真实 JSON 文件并同步到剪贴板，自动掩码全部密钥',
                 showChevron: true,
                 showDivider: rt != null,
                 onTap: _exportConfigSnapshot,
