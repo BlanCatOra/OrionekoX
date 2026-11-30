@@ -292,9 +292,23 @@ void main() {
     typography.onChanged(typography.config.copyWith(lineHeight: 1.48));
     await tester.pumpAndSettle();
     final save = tester.widget<OxButton>(find.widgetWithText(OxButton, '保存方案'));
-    await tester.runAsync(
-      () async => (save.onPressed! as Future<void> Function())(),
-    );
+    await tester.runAsync(() async {
+      final confirmed = Completer<void>();
+      void observe() {
+        if (!identical(service.savedSnapshot, previous) &&
+            !confirmed.isCompleted) {
+          confirmed.complete();
+        }
+      }
+
+      service.addListener(observe);
+      try {
+        save.onPressed!();
+        await confirmed.future.timeout(const Duration(seconds: 5));
+      } finally {
+        service.removeListener(observe);
+      }
+    });
     await tester.pumpAndSettle();
 
     final updated = service.savedSnapshot!;

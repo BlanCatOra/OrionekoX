@@ -15,17 +15,16 @@ typedef OxSkinImportFile = ({String json, OxLegacyThemeArchive? package});
 abstract final class OxSkinDocuments {
   static const _channel = MethodChannel('orionekox/file_picker');
 
-  static Future<String?> open([OxFilePickerService? picker]) async {
-    final file = await openFile(picker);
-    if (file?.package != null) {
-      throw const OxSkinImportException('请选择 JSON 文件。');
-    }
-    return file?.json;
-  }
+  static Future<String?> open([OxFilePickerService? picker]) async =>
+      (await _open(picker, allowPackage: false))?.json;
 
-  static Future<OxSkinImportFile?> openFile([
-    OxFilePickerService? picker,
-  ]) async {
+  static Future<OxSkinImportFile?> openFile([OxFilePickerService? picker]) =>
+      _open(picker, allowPackage: true);
+
+  static Future<OxSkinImportFile?> _open(
+    OxFilePickerService? picker, {
+    required bool allowPackage,
+  }) async {
     File? copy;
     Future<void> Function()? release;
     try {
@@ -51,7 +50,7 @@ abstract final class OxSkinDocuments {
       } else {
         final paths = await _channel.invokeListMethod<String>('pickFiles', {
           'allowMultiple': false,
-          'extensions': ['json', 'oxtheme'],
+          'extensions': ['json', if (allowPackage) 'oxtheme'],
         });
         path = paths?.firstOrNull;
       }
@@ -72,6 +71,9 @@ abstract final class OxSkinDocuments {
       }
       final bytes = input.takeBytes();
       if (bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b) {
+        if (!allowPackage) {
+          throw const OxSkinImportException('请选择 JSON 文件。');
+        }
         final package = await Isolate.run(
           () => oxReadLegacyThemeArchive(bytes),
         );

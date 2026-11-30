@@ -386,23 +386,23 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   Future<void> _commitSave(BuildContext toastContext) async {
     OxSkinSavedSnapshot? saved;
     await _withAssets((config) {
-        final res = _service.saveCommitted(
-          variant: _draftVariant,
-          config: config,
-          document: _draftDocument,
-          controller: widget.themeController,
-        );
-        if (!res.ok || res.snapshot == null) {
-          final err = res.error ?? '保存失败';
-          setState(() {
-            _importNotice = err;
-            _importNoticeIsWarning = true;
-          });
-          OxToast.show(toastContext, err);
-          return false;
-        }
-        saved = res.snapshot;
-        return true;
+      final res = _service.saveCommitted(
+        variant: _draftVariant,
+        config: config,
+        document: _draftDocument,
+        controller: widget.themeController,
+      );
+      if (!res.ok || res.snapshot == null) {
+        final err = res.error ?? '保存失败';
+        setState(() {
+          _importNotice = err;
+          _importNoticeIsWarning = true;
+        });
+        OxToast.show(toastContext, err);
+        return false;
+      }
+      saved = res.snapshot;
+      return true;
     });
     final committed = saved;
     if (!mounted || committed == null) return;

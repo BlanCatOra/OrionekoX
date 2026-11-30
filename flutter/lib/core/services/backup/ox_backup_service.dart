@@ -701,7 +701,9 @@ class OxBackupService {
       if (key == OxBackupChatAssets.key) continue;
       if (key == OxBackupWaifu.key || key == OxWorkflowBackup.key ||
           key == OxBackupWorkspace.key || key == OxBackupWorkspace.localKey ||
-          key == OxBackupWorkspaceOriginals.key) continue;
+          key == OxBackupWorkspaceOriginals.key) {
+        continue;
+      }
       final incoming = key == 'mcpServers' && entry.value is List
           ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]
           : entry.value;
