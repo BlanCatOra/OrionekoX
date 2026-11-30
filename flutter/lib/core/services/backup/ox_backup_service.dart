@@ -10,15 +10,19 @@ import 'package:orionekox/core/services/backup/ox_backup_chat_assets.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace_originals.dart';
 import 'package:orionekox/core/services/backup/ox_legacy_agent_backup.dart' show oxLegacyAgentSource;
+import 'package:orionekox/core/services/backup/ox_legacy_local_backup.dart';
 import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/settings/ox_legacy_skin_presets.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
 import '../memory/ox_memory_deleted_lineages.dart';
 import '../memory/ox_memory_record.dart';
+import '../migration/ox_legacy_groups.dart' show oxLegacyGroupHistoryKey;
+import '../migration/ox_legacy_life.dart';
 import 'ox_backup_chat_sources.dart';
 
 /// 备份导出范围。
@@ -214,6 +218,7 @@ typedef OxBackupImportPlan = ({
   OxBackupAvatarPlan avatars,
   OxBackupChatAssets chatAssets,
   OxBackupWallpaperPlan wallpaper,
+  OxLegacySkinPresets? appearance,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
   OxBackupWorkspaceOriginals? workspaceOriginals,
@@ -235,14 +240,18 @@ typedef _ArchiveInput = ({
   String raw,
   Map<String, dynamic> current,
   String? statePath,
+  OxStagedLegacyLocalBackup? stagedBackup,
 });
 typedef _ArchiveData = ({
   Map data,
   bool external,
   String? legacyAgent,
+  String? legacyLocalBackup,
+  Map<String, Object?> legacyHomePreferences,
   OxBackupAvatarPlan avatars,
   OxBackupChatAssets chatAssets,
   OxBackupWallpaperPlan wallpaper,
+  OxLegacySkinPresets? appearance,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
   OxBackupWorkspaceOriginals? workspaceOriginals,
@@ -258,6 +267,7 @@ class OxBackupService {
     required this.readState,
     this.readMemory,
     this.ensureWorkflows,
+    this.readLegacyAppearance,
     String? statePath,
     OxWaifuStore? waifuStore,
   }) : _avatars = OxBackupAvatars(statePath),
@@ -270,6 +280,7 @@ class OxBackupService {
   final Map<String, dynamic> Function() readState;
   final Map<String, dynamic> Function()? readMemory;
   final void Function()? ensureWorkflows;
+  final List<Map<String, dynamic>> Function()? readLegacyAppearance;
 
   /// 按范围生成导出快照。
   ///
@@ -281,14 +292,21 @@ class OxBackupService {
     _embedWaifu(snapshot, _waifu);
     _embedPhotos(snapshot, _avatars);
     OxBackupWallpaper(_avatars.statePath).embed(snapshot['data'] as Map);
+    _embedLegacyAppearance(snapshot, _appearanceSnapshot(scope), _avatars.statePath);
     return snapshot;
   }
 
   Future<OxBackupDocument> exportDocument(OxBackupScope scope, {String agentId = '', List<OxWorkspaceFile> workspaceFiles = const []}) async {
     final snapshot = _scopedSnapshot(scope, agentId, workspaceFiles);
     if (_avatars.statePath == null) _embedWaifu(snapshot, _waifu);
-    final task = (snapshot: snapshot, statePath: _avatars.statePath);
-    if (workspaceFiles.isNotEmpty || _avatars.hasPhotos(snapshot['data'] as Map) ||
+    final task = (
+      snapshot: snapshot,
+      statePath: _avatars.statePath,
+      appearance: _appearanceSnapshot(scope),
+    );
+    if (task.appearance.isNotEmpty ||
+        workspaceFiles.isNotEmpty ||
+        _avatars.hasPhotos(snapshot['data'] as Map) ||
         OxBackupWallpaper.hasPhoto(snapshot['data'] as Map) ||
         (scope != OxBackupScope.settingsOnly &&
             (OxWorkflowBackup.exists(_avatars.statePath) || OxBackupWaifu.hasWorkspace(_avatars.statePath)))) {
@@ -298,12 +316,17 @@ class OxBackupService {
   }
 
   static OxBackupDocument _encodeDocument(
-    ({Map<String, dynamic> snapshot, String? statePath}) task,
+    ({
+      Map<String, dynamic> snapshot,
+      String? statePath,
+      List<Map<String, dynamic>> appearance,
+    }) task,
   ) {
     OxBackupWorkspace.inspect(task.snapshot, task.snapshot['data'] as Map);
     _embedWorkflows(task.snapshot, task.statePath);
     final missing = _embedPhotos(task.snapshot, OxBackupAvatars(task.statePath));
     final missingWallpaper = OxBackupWallpaper(task.statePath).embed(task.snapshot['data'] as Map);
+    _embedLegacyAppearance(task.snapshot, task.appearance, task.statePath);
     if (task.snapshot['scope'] != OxBackupScope.settingsOnly.name && OxBackupWaifu.hasWorkspace(task.statePath)) {
       _embedWaifu(task.snapshot, OxWaifuStore(task.statePath));
     }
@@ -317,6 +340,21 @@ class OxBackupService {
       waifuFiles: (rules?['files'] as Map?)?.length ?? 0,
       unavailableWaifu: (rules?['unavailable'] as Map?)?.length ?? 0,
     );
+  }
+
+  List<Map<String, dynamic>> _appearanceSnapshot(OxBackupScope scope) =>
+      scope == OxBackupScope.selectedAgent ? const [] : readLegacyAppearance?.call() ?? const [];
+
+  static void _embedLegacyAppearance(
+    Map snapshot,
+    List<Map<String, dynamic>> presets,
+    String? statePath,
+  ) {
+    if (presets.isEmpty) return;
+    final payload = OxLegacySkinPresets.exportForBackup(presets, statePath: statePath);
+    if (payload != null) {
+      (snapshot['data'] as Map)[OxLegacySkinPresets.backupKey] = payload;
+    }
   }
 
   static void _embedWaifu(Map snapshot, OxWaifuStore store) {
@@ -347,6 +385,7 @@ class OxBackupService {
     final raw = Map<String, dynamic>.of(readState());
     final workspace = raw.remove(OxBackupWorkspace.localKey);
     raw.remove(OxPersistenceService.legacyAndroidImportKey);
+    raw..remove(oxLegacyLocalBackupReceipts)..remove(OxLegacySkinPresets.stateKey);
     raw.remove(OxBackupChatAssets.key);
     raw..remove(OxBackupWorkspace.key)..remove(OxBackupWaifu.key)..remove(OxBackupWaifu.pendingKey);
     final state = OxStateSecretCodec.sanitizeForBackupExport(raw);
@@ -417,7 +456,11 @@ class OxBackupService {
   // 短文本实时预检，含照片的大归档在工作 isolate 中解析和校验。
   static const _inlineLimit = 32 * 1024;
 
-  _ArchiveInput _archiveInput(String raw, {bool includeMemory = false}) {
+  _ArchiveInput _archiveInput(
+    String raw, {
+    bool includeMemory = false,
+    OxStagedLegacyLocalBackup? stagedBackup,
+  }) {
     final current = readState();
     return (
       raw: raw,
@@ -425,15 +468,22 @@ class OxBackupService {
           ? {...current, 'memoryStore': readMemory!()}
           : current,
       statePath: _avatars.statePath,
+      stagedBackup: stagedBackup,
     );
   }
 
-  Future<OxBackupPreflight> preflightDocument(String raw) async {
+  Future<OxBackupPreflight> preflightDocument(
+    String raw, {
+    OxStagedLegacyLocalBackup? stagedBackup,
+  }) async {
     late final ({OxBackupPreflight preview, OxBackupWallpaperPlan? wallpaper}) inspected;
     try {
       inspected = raw.length <= _inlineLimit || _avatars.statePath == null
-          ? _inspectDocument(raw)
-          : await compute(_preflightDocument, _archiveInput(raw, includeMemory: true));
+          ? _inspectDocument(raw, stagedBackup: stagedBackup)
+          : await compute(
+              _preflightDocument,
+              _archiveInput(raw, includeMemory: true, stagedBackup: stagedBackup),
+            );
     } on Exception {
       return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
     }
@@ -449,12 +499,20 @@ class OxBackupService {
 
   static ({OxBackupPreflight preview, OxBackupWallpaperPlan? wallpaper})
       _preflightDocument(_ArchiveInput input) {
-    return OxBackupService(readState: () => input.current, statePath: input.statePath)._inspectDocument(input.raw);
+    return OxBackupService(readState: () => input.current, statePath: input.statePath)
+        ._inspectDocument(input.raw, stagedBackup: input.stagedBackup);
   }
 
-  ({OxBackupPreflight preview, OxBackupWallpaperPlan? wallpaper}) _inspectDocument(String raw) {
+  ({OxBackupPreflight preview, OxBackupWallpaperPlan? wallpaper}) _inspectDocument(
+    String raw, {
+    OxStagedLegacyLocalBackup? stagedBackup,
+  }) {
     OxBackupWallpaperPlan? photo;
-    final preview = _preflight(raw, onWallpaper: (plan) => photo = plan);
+    final preview = _preflight(
+      raw,
+      onWallpaper: (plan) => photo = plan,
+      stagedBackup: stagedBackup,
+    );
     return (preview: preview, wallpaper: photo);
   }
 
@@ -462,6 +520,7 @@ class OxBackupService {
 
   OxBackupPreflight _preflight(String rawJson, {
     void Function(OxBackupWallpaperPlan)? onWallpaper,
+    OxStagedLegacyLocalBackup? stagedBackup,
   }) {
     if (rawJson.trim().isEmpty) {
       return const OxBackupPreflight(ok: false, message: '备份内容为空');
@@ -492,6 +551,7 @@ class OxBackupService {
     late OxBackupAvatarPlan avatars;
     late OxBackupChatAssets chatAssets;
     late OxBackupWallpaperPlan wallpaper;
+    OxLegacySkinPresets? appearance;
     OxWorkflowBackup? workflow;
     OxWorkflowBackupCounts? workflowCounts;
     OxWorkspaceBackupCounts? workspace;
@@ -501,6 +561,8 @@ class OxBackupService {
     var foreignSessions = 0;
     try {
       _checkScope(decoded, data);
+      final legacyLocalBackup = _legacyLocalBackupId(decoded, stagedBackup);
+      _checkNewLocalBackup(legacyLocalBackup, current, data);
       final legacyAgent = _legacyAgentOwner(decoded, data);
       _checkNewArchiveAgent(legacyAgent, current);
       final originals = OxBackupWorkspaceOriginals.inspect(data, owner: legacyAgent);
@@ -518,8 +580,12 @@ class OxBackupService {
         decoded, data, originals: originals?.files ?? const [],
       )?.merge(current[OxBackupWorkspace.localKey]).counts;
       avatars = _avatars.inspect(data, current);
-      chatAssets = OxBackupChatAssets.inspect(data);
+      chatAssets = OxBackupChatAssets.inspect(
+        data,
+        stagedFiles: stagedBackup?.files ?? const {},
+      );
       wallpaper = OxBackupWallpaper.inspect(data);
+      appearance = _appearanceImport(data, stagedBackup);
       if (wallpaper.hasImage) onWallpaper?.call(wallpaper);
       workflow = _workflows(decoded, chatSources.data);
       final filtered = _ownedChatData(current, chatSources.data);
@@ -535,13 +601,26 @@ class OxBackupService {
     } on Exception {
       return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
     }
-    var entries = avatars.count + chatAssets.count + (wallpaper.hasImage ? 1 : 0) + (workspace?.added ?? 0) + (waifu?.added ?? 0);
+    var entries = avatars.count +
+        chatAssets.count +
+        (wallpaper.hasImage ? 1 : 0) +
+        (workspace?.added ?? 0) +
+        (waifu?.added ?? 0) +
+        (appearance?.count ?? 0);
     var conflicts = 0;
     var preserved = (workspace?.retainedLocal ?? 0) + (waifu?.retained ?? 0);
-    var missing = avatars.missing + (wallpaper.missing ? 1 : 0) + (waifu?.unavailable ?? 0);
+    var missing = avatars.missing +
+        (wallpaper.missing ? 1 : 0) +
+        (waifu?.unavailable ?? 0) +
+        (appearance?.unavailableAssets ?? 0);
 
     final settingsOnly = decoded['scope'] == OxBackupScope.settingsOnly.name;
-    for (final key in _settingKeys.where(data.containsKey)) {
+    final reviewedSettings = [
+      ..._settingKeys,
+      if (decoded['source'] == oxLegacyLocalBackupSource) ...['chatSplitMode', 'userNickname'],
+    ];
+    for (final key in reviewedSettings.where(data.containsKey)) {
+      if (key == OxLegacySkinPresets.backupKey) continue;
       entries++;
       final next = _mergeValue(current[key], data[key], [key]);
       if (!OxStateSecretCodec.deepEquals(current[key], next)) conflicts++;
@@ -616,6 +695,7 @@ class OxBackupService {
         if (wallpaper.hasImage) '含自定义壁纸',
         if (wallpaper.missing) '缺少壁纸原图，将保留本机壁纸',
         if (avatars.count > 0) '含 ${avatars.count} 张照片头像',
+        if (appearance != null && appearance.count > 0) '含 ${appearance.count} 个外观预设',
         if (avatars.missing > 0) '${avatars.missing} 张头像缺少原图，将保留本机头像',
       ].join('，'),
       conflicts: conflicts,
@@ -635,14 +715,22 @@ class OxBackupService {
   /// 返回合并后的状态；调用方负责写回。冲突项以备份为准，本地新增保留。
   Map<String, dynamic> merge(String rawJson) => prepareImport(rawJson).state;
 
-  OxBackupImportPlan prepareImport(String rawJson) {
-    final input = _archiveInput(rawJson);
+  OxBackupImportPlan prepareImport(
+    String rawJson, {
+    OxStagedLegacyLocalBackup? stagedBackup,
+  }) {
+    final input = _archiveInput(rawJson, stagedBackup: stagedBackup);
     return _mergeArchive(input.current, _parseArchive(input));
   }
 
-  Future<OxBackupImportPlan> prepareDocument(String raw) async {
-    if (raw.length <= _inlineLimit) return prepareImport(raw);
-    final input = _archiveInput(raw);
+  Future<OxBackupImportPlan> prepareDocument(
+    String raw, {
+    OxStagedLegacyLocalBackup? stagedBackup,
+  }) async {
+    if (raw.length <= _inlineLimit) {
+      return prepareImport(raw, stagedBackup: stagedBackup);
+    }
+    final input = _archiveInput(raw, stagedBackup: stagedBackup);
     final parsed = await compute(_parseArchive, input);
     return _mergeArchive(readState(), parsed);
   }
@@ -664,14 +752,23 @@ class OxBackupService {
     }
     _checkScope(parsed, data);
     final legacyAgent = _legacyAgentOwner(parsed, data);
+    final localBackup = _legacyLocalBackupId(parsed, input.stagedBackup);
     final originals = OxBackupWorkspaceOriginals.inspect(data, owner: legacyAgent);
     return (
       data: data,
       external: const {'kelivo', 'rikkaHub'}.contains(parsed['source']),
       legacyAgent: legacyAgent,
+      legacyLocalBackup: localBackup,
+      legacyHomePreferences: localBackup == null
+          ? const {}
+          : _legacyHomePreferences(parsed),
       avatars: OxBackupAvatars(input.statePath).inspect(data, input.current),
-      chatAssets: OxBackupChatAssets.inspect(data),
+      chatAssets: OxBackupChatAssets.inspect(
+        data,
+        stagedFiles: input.stagedBackup?.files ?? const {},
+      ),
       wallpaper: OxBackupWallpaper.inspect(data),
+      appearance: _appearanceImport(data, input.stagedBackup),
       waifu: OxBackupWaifu.inspect(parsed, data),
       workflows: _workflows(parsed, data),
       workspace: OxBackupWorkspace.inspect(parsed, data, originals: originals?.files ?? const []),
@@ -681,6 +778,7 @@ class OxBackupService {
 
   OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
     _checkNewArchiveAgent(archive.legacyAgent, current);
+    _checkNewLocalBackup(archive.legacyLocalBackup, current, archive.data);
     final merged = Map<String, dynamic>.of(current);
     final localMemory = _localMemory(current, archive.data);
     final chatSources = OxBackupChatSources.plan(current, archive.data, localMemory);
@@ -698,7 +796,9 @@ class OxBackupService {
     for (final entry in data.entries) {
       final key = entry.key.toString();
       if (key == OxPersistenceService.legacyAndroidImportKey) continue;
+      if (key == oxLegacyLocalBackupReceipts) continue;
       if (key == OxBackupChatAssets.key) continue;
+      if (key == OxLegacySkinPresets.backupKey) continue;
       if (key == OxBackupWaifu.key || key == OxWorkflowBackup.key ||
           key == OxBackupWorkspace.key || key == OxBackupWorkspace.localKey ||
           key == OxBackupWorkspaceOriginals.key) {
@@ -765,6 +865,21 @@ class OxBackupService {
     if (workspace != null && workspace.files.isNotEmpty) {
       merged[OxBackupWorkspace.localKey] = workspace.merge(current[OxBackupWorkspace.localKey]).state;
     }
+    if (archive.legacyLocalBackup case final fingerprint?) {
+      if (archive.legacyHomePreferences.isNotEmpty) {
+        final life = oxPlanLegacyLife(
+          current: merged,
+          preferences: archive.legacyHomePreferences,
+        );
+        for (final key in ['homeAppsStore', 'lifeStore']) {
+          if (life.state.containsKey(key)) merged[key] = life.state[key];
+        }
+      }
+      merged[oxLegacyLocalBackupReceipts] = [
+        if (current[oxLegacyLocalBackupReceipts] case final List imports) ...imports,
+        fingerprint,
+      ];
+    }
     return (
       state: merged,
       workspace: workspace,
@@ -773,6 +888,7 @@ class OxBackupService {
       avatars: archive.avatars,
       chatAssets: archive.chatAssets,
       wallpaper: archive.wallpaper,
+      appearance: archive.appearance,
       workflows: workflows,
       restoresChatSessions: data['chatSessions'] is List && (data['chatSessions'] as List).isNotEmpty,
       chatSourceCopies: chatSources.copies,
@@ -868,6 +984,64 @@ class OxBackupService {
     return id;
   }
 
+  static OxLegacySkinPresets? _appearanceImport(
+    Map data,
+    OxStagedLegacyLocalBackup? staged,
+  ) {
+    if (!data.containsKey(OxLegacySkinPresets.backupKey)) return staged?.appearance;
+    if (staged != null) {
+      throw const FormatException('备份包含不同来源的外观预设。');
+    }
+    return OxLegacySkinPresets.fromBackup(data[OxLegacySkinPresets.backupKey]);
+  }
+
+  static String? _legacyLocalBackupId(
+    Map envelope,
+    OxStagedLegacyLocalBackup? staged,
+  ) {
+    if (envelope['source'] != oxLegacyLocalBackupSource) {
+      if (staged != null) {
+        throw const FormatException('原件与所选备份来源不匹配。');
+      }
+      return null;
+    }
+    final fingerprint = envelope['archiveFingerprint'];
+    if (envelope['scope'] != 'all' ||
+        fingerprint is! String ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(fingerprint) ||
+        (staged != null && staged.fingerprint != fingerprint)) {
+      throw const FormatException('旧版备份的来源记录无效。');
+    }
+    return fingerprint;
+  }
+
+  static Map<String, Object?> _legacyHomePreferences(Map envelope) {
+    final raw = envelope['legacyHomePreferences'];
+    if (raw is! Map) return const {};
+    return {
+      for (final key in ['layout', 'start_date'])
+        if (raw[key] case final String value) key: value,
+    };
+  }
+
+  static void _checkNewLocalBackup(String? fingerprint, Map current, Map incoming) {
+    if (fingerprint == null) return;
+    const duplicate = FormatException('这份旧版备份已导入。');
+    if (current[oxLegacyLocalBackupReceipts] case final List imports
+        when imports.contains(fingerprint)) {
+      throw duplicate;
+    }
+    for (final key in const ['agents', 'providers', 'chatSessions', oxLegacyGroupHistoryKey]) {
+      final local = current[key];
+      final archived = incoming[key];
+      if (local is! List || archived is! List) continue;
+      final ids = local.whereType<Map>().map((row) => row['id']).whereType<String>().toSet();
+      if (archived.whereType<Map>().any((row) => ids.contains(row['id']))) {
+        throw duplicate;
+      }
+    }
+  }
+
   static void _checkNewArchiveAgent(String? id, Map current) {
     if (id == null) return;
     bool containsId(Object? rows, String candidate) =>
@@ -879,6 +1053,10 @@ class OxBackupService {
   }
 
   static void _checkScope(Map envelope, Map data) {
+    if (data.containsKey(oxLegacyLocalBackupReceipts) ||
+        data.containsKey(OxLegacySkinPresets.stateKey)) {
+      throw const FormatException('备份包含设备内部的恢复记录。');
+    }
     if (data.containsKey(OxWorkflowBackup.pendingKey) || data.containsKey(OxBackupWaifu.pendingKey)) {
       throw const FormatException('备份包含设备内部的恢复记录。');
     }
@@ -1093,6 +1271,7 @@ class OxBackupService {
   }
 
   static const List<String> _settingKeys = <String>[
+    OxLegacySkinPresets.backupKey,
     'theme',
     'defaultStartupRoot',
     'activeProviderId',

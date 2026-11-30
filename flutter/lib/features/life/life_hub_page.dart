@@ -269,6 +269,17 @@ class _LifeHubPageState extends State<LifeHubPage> {
     });
   }
 
+  void _toggleDone(_LifeEntry item) {
+    final providers = widget.providers;
+    if (providers != null) {
+      providers.lifeStore.toggleDone(item.id);
+      providers.persistNow();
+    } else {
+      item.done = !item.done;
+    }
+    setState(() {});
+  }
+
   void _deleteSelected() {
     final providers = widget.providers;
     if (providers != null) {
@@ -615,7 +626,7 @@ class _LifeHubPageState extends State<LifeHubPage> {
                     if (_module == _LifeModule.todos)
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () => setState(() => item.done = !item.done),
+                        onTap: () => _toggleDone(item),
                         child: Padding(
                           padding: EdgeInsets.only(right: sp.sm),
                           child: Icon(
@@ -740,6 +751,33 @@ class _LifeHubPageState extends State<LifeHubPage> {
                     onPressed: () {
                       final title = titleCtrl.text.trim();
                       if (title.isEmpty) return;
+                      final providers = widget.providers;
+                      if (providers != null) {
+                        final now = DateTime.now().millisecondsSinceEpoch;
+                        final store = providers.lifeStore;
+                        final original = store.entries
+                            .where((entry) => entry.id == existing?.id)
+                            .firstOrNull;
+                        if (existing == null || original != null) {
+                          final saved = original ?? OxLifeEntry(
+                            id: 'life_${DateTime.now().microsecondsSinceEpoch}',
+                            module: OxLifeModule.fromKey(_module.name),
+                            title: title,
+                            timestampLabel: '刚刚',
+                            createdAtMs: now,
+                          );
+                          store.upsert(saved.copyWith(
+                            title: title,
+                            detail: detailCtrl.text.trim(),
+                            metaTag: tagCtrl.text.trim(),
+                            editedAtMs: now,
+                          ));
+                          providers.persistNow();
+                          setState(() {});
+                        }
+                        Navigator.of(sheetCtx).pop();
+                        return;
+                      }
                       setState(() {
                         if (existing == null) {
                           _entries.insert(

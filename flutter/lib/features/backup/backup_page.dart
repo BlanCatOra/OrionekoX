@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show compute;
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_documents.dart';
+import 'package:orionekox/core/services/backup/ox_legacy_local_backup.dart';
 import 'package:orionekox/core/services/backup/ox_external_backup_documents.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
@@ -117,6 +119,7 @@ class _BackupPageState extends State<BackupPage> {
   String? _loadedArchive;
   String _inputLabel = '';
   String? _externalSummary;
+  OxStagedLegacyLocalBackup? _stagedBackup;
   bool _choosingDocument = false;
   static const _maxEditorLength = 32 * 1024;
   // 给 Android 剪贴板的 UTF-16 文本和 Binder 包装预留空间。
@@ -125,8 +128,17 @@ class _BackupPageState extends State<BackupPage> {
 
   @override
   void dispose() {
+    _replaceStagedBackup(null);
     _backupCtrl.dispose();
     super.dispose();
+  }
+
+  void _replaceStagedBackup(OxStagedLegacyLocalBackup? backup) {
+    final previous = _stagedBackup;
+    _stagedBackup = backup;
+    if (previous != null && !identical(previous, backup)) {
+      unawaited(previous.close());
+    }
   }
 
   OxAgentSummary? _exportAgent(OxAppProviders app) =>
@@ -291,9 +303,11 @@ class _BackupPageState extends State<BackupPage> {
     required bool fromFile,
     String? label,
     String? externalSummary,
+    OxStagedLegacyLocalBackup? stagedBackup,
   }) {
     _importDone = false;
     _externalSummary = externalSummary;
+    _replaceStagedBackup(stagedBackup);
     if (fromFile || raw.length > _maxEditorLength) {
       _loadedArchive = raw;
       _inputLabel = label ?? (fromFile ? '已读取备份文件' : '已粘贴快照');
@@ -353,6 +367,46 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
+  Future<OxExternalBackupDocument?> _openExternalSource(
+    OxExternalBackupSource source,
+  ) async {
+    if (source != OxExternalBackupSource.legacyLocalBackup) {
+      return OxExternalBackupDocuments.open(source);
+    }
+    final local = await OxExternalBackupDocuments.listLegacyLocalBackups();
+    if (!mounted) return null;
+    if (local.isEmpty) return OxExternalBackupDocuments.open(source);
+    final path = await OxSheet.show<String>(
+      context,
+      title: '本机旧备份',
+      child: Builder(
+        builder: (sheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OxListTile(
+              title: '从文件选择 ZIP',
+              leading: const Icon(Icons.folder_open_outlined),
+              showChevron: true,
+              onTap: () => Navigator.of(sheet).pop(''),
+            ),
+            for (final backup in local)
+              OxListTile(
+                title: backup.name,
+                subtitle: formatBytes(backup.bytes),
+                leading: const Icon(Icons.archive_outlined),
+                showChevron: true,
+                onTap: () => Navigator.of(sheet).pop(backup.path),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (path == null || !mounted) return null;
+    return path.isEmpty
+        ? OxExternalBackupDocuments.open(source)
+        : OxExternalBackupDocuments.read(path, source);
+  }
+
   Future<void> _selectDocument({
     required bool save,
     OxExternalBackupSource? external,
@@ -379,12 +433,19 @@ class _BackupPageState extends State<BackupPage> {
           OxToast.show(context, feedback);
         }
       } else if (external != null) {
-        final document = await OxExternalBackupDocuments.open(external);
-        if (document == null || !mounted || widget.providers != provider) return;
+        final document = await _openExternalSource(external);
+        if (document == null) return;
+        if (!mounted || widget.providers != provider) {
+          await document.stagedFiles?.close();
+          return;
+        }
         _loadArchive(
           document.json,
           fromFile: true,
-          label: '${external.label} 备份',
+          label: external == OxExternalBackupSource.legacyLocalBackup
+              ? external.label
+              : '${external.label} 备份',
+          stagedBackup: document.stagedFiles,
           externalSummary: [
             if (document.agentName case final name?)
               name
@@ -393,8 +454,21 @@ class _BackupPageState extends State<BackupPage> {
             if (document.hasLegacyMemory) '1 份旧记忆',
             if (document.providers > 0) '${document.providers} 个 Provider',
             if (document.conversations > 0) '${document.conversations} 段会话',
+            if (document.groups > 0) '${document.groups} 个旧群聊',
+            if (document.memoryRecords > 0) '${document.memoryRecords} 条旧记忆',
+            if (document.hasHomeLayout) '含首页布局',
+            if (document.appearancePresets > 0)
+              '${document.appearancePresets} 个外观预设',
+            if (document.unavailableAppearanceAssets > 0)
+              '${document.unavailableAppearanceAssets} 项外观素材缺少原件',
             if (document.mcpServers > 0) '${document.mcpServers} 个停用的 MCP',
             if (document.attachments > 0) '${document.attachments} 份附件原件',
+            if (document.missingAttachments > 0)
+              '${document.missingAttachments} 份附件缺少原件',
+            if (document.unavailableCredentials > 0)
+              '${document.unavailableCredentials} 项凭据需重新配置',
+            for (final entry in document.unreadableSections)
+              '$entry读取失败',
             if (document.skills > 0) '${document.skills} 个技能',
           ].join(' · '),
         );
@@ -430,7 +504,10 @@ class _BackupPageState extends State<BackupPage> {
       _preflighting = true;
       _preflight = null;
     });
-    final result = await providers.backupService.preflightDocument(input);
+    final result = await providers.backupService.preflightDocument(
+      input,
+      stagedBackup: _stagedBackup,
+    );
     if (!mounted || revision != _previewRevision) return;
     setState(() {
       _preflight = result;
@@ -533,12 +610,14 @@ class _BackupPageState extends State<BackupPage> {
     try {
       final importRes = await providers.importBackupJson(
         raw,
+        stagedBackup: _stagedBackup,
         reviewedWorkspace: preflight.workspace,
         reviewedWaifu: preflight.waifu,
         reviewedChatSources: preflight.chatSourceCopies,
         reviewedMemoryDeletion: preflight.memoryDeletion,
       );
       if (!mounted) return;
+      _replaceStagedBackup(null);
       setState(() {
         _importing = false;
         _importDone = true;
@@ -795,6 +874,7 @@ class _BackupPageState extends State<BackupPage> {
                                     : () => setState(() {
                                         _loadedArchive = null;
                                         _externalSummary = null;
+                                        _replaceStagedBackup(null);
                                         _previewRevision++;
                                         _preflighting = false;
                                         _preflight = null;

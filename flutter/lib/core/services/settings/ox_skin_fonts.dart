@@ -30,7 +30,7 @@ final class OxSkinFont {
     }
     final snapshot = Uint8List.fromList(bytes).asUnmodifiableView();
     final digest = await Isolate.run(() {
-      if (!_validFont(snapshot)) {
+      if (!validBytes(snapshot)) {
         throw const OxSkinImportException('主题包中的字体格式无效。');
       }
       return sha256.convert(snapshot).toString();
@@ -56,30 +56,82 @@ final class OxSkinFont {
   static Directory _root(String statePath) =>
       Directory('$statePath.theme-fonts').absolute;
 
-  static Future<bool> restoreManaged(String? statePath, String? path) async {
+  static bool isManagedPath(String? statePath, String? path) =>
+      _managedLocation(statePath, path) != null;
+
+  static ({Directory root, File file, String digest})? _managedLocation(
+    String? statePath,
+    String? path,
+  ) {
     if (statePath == null ||
+        statePath.isEmpty ||
         path == null ||
-        _managedFamilies.containsKey(path)) {
-      return false;
+        path.isEmpty) {
+      return null;
     }
     final root = _root(statePath);
     final file = File(path);
     final directory = file.parent;
-    final name = file.uri.pathSegments.last;
+    final name = path.split(Platform.pathSeparator).last;
     if (directory.parent.path != root.path ||
         !directory.path
             .split(Platform.pathSeparator)
             .last
             .startsWith('import-') ||
-        !_shaName.hasMatch(name)) {
+        !_shaName.hasMatch(name) ||
+        path != '${directory.path}${Platform.pathSeparator}$name') {
+      return null;
+    }
+    return (root: root, file: file, digest: name.substring(0, 64));
+  }
+
+  static ({String digest, Uint8List bytes})? readManagedForBackup(
+    String? statePath,
+    String? path,
+  ) {
+    final source = _managedLocation(statePath, path);
+    if (source == null) return null;
+    try {
+      final file = source.file;
+      if (FileSystemEntity.typeSync(source.root.path, followLinks: false) !=
+              FileSystemEntityType.directory ||
+          FileSystemEntity.typeSync(file.parent.path, followLinks: false) !=
+              FileSystemEntityType.directory ||
+          FileSystemEntity.typeSync(file.path, followLinks: false) !=
+              FileSystemEntityType.file) {
+        return null;
+      }
+      final input = file.openSync();
+      try {
+        final size = input.lengthSync();
+        if (size < 12 || size > _fontSize) return null;
+        final bytes = input.readSync(size + 1);
+        if (bytes.length != size ||
+            !validBytes(bytes) ||
+            sha256.convert(bytes).toString() != source.digest) {
+          return null;
+        }
+        return (digest: source.digest, bytes: bytes);
+      } finally {
+        input.closeSync();
+      }
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static Future<bool> restoreManaged(String? statePath, String? path) async {
+    final source = _managedLocation(statePath, path);
+    if (source == null || _managedFamilies.containsKey(source.file.path)) {
       return false;
     }
+    final file = source.file;
     try {
-      if (await FileSystemEntity.type(root.path, followLinks: false) !=
+      if (await FileSystemEntity.type(source.root.path, followLinks: false) !=
               FileSystemEntityType.directory ||
-          await FileSystemEntity.type(directory.path, followLinks: false) !=
+          await FileSystemEntity.type(file.parent.path, followLinks: false) !=
               FileSystemEntityType.directory ||
-          await FileSystemEntity.type(path, followLinks: false) !=
+          await FileSystemEntity.type(file.path, followLinks: false) !=
               FileSystemEntityType.file) {
         return false;
       }
@@ -90,11 +142,11 @@ final class OxSkinFont {
       }
       final bytes = data.takeBytes();
       if (await Isolate.run(() => sha256.convert(bytes).toString()) !=
-          name.substring(0, 64)) {
+          source.digest) {
         return false;
       }
       final font = await preview(bytes);
-      _managedFamilies[path] = font.family;
+      _managedFamilies[file.path] = font.family;
       return true;
     } on FileSystemException {
       return false;
@@ -103,7 +155,7 @@ final class OxSkinFont {
     }
   }
 
-  static bool _validFont(Uint8List bytes) {
+  static bool validBytes(Uint8List bytes) {
     if (bytes.length < 12 || bytes.length > _fontSize) return false;
     final data = ByteData.sublistView(bytes);
     final length = data.lengthInBytes;

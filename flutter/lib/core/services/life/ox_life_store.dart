@@ -33,6 +33,9 @@ class OxLifeEntry {
     this.detail = '',
     this.metaTag = '',
     this.timestampLabel = '',
+    this.eventAtMs,
+    this.createdAtMs,
+    this.editedAtMs,
     this.done = false,
     this.agentProposal = '',
   });
@@ -43,6 +46,14 @@ class OxLifeEntry {
   final String detail;
   final String metaTag;
   final String timestampLabel;
+  final int? eventAtMs;
+  final int? createdAtMs;
+  final int? editedAtMs;
+
+  DateTime? get eventDate {
+    final millis = _millis(eventAtMs);
+    return millis == null ? null : DateTime.fromMillisecondsSinceEpoch(millis);
+  }
 
   /// 是否已完成；仅待办模块有意义。
   final bool done;
@@ -57,6 +68,9 @@ class OxLifeEntry {
     String? detail,
     String? metaTag,
     String? timestampLabel,
+    int? eventAtMs,
+    int? createdAtMs,
+    int? editedAtMs,
     bool? done,
     String? agentProposal,
   }) {
@@ -67,6 +81,9 @@ class OxLifeEntry {
       detail: detail ?? this.detail,
       metaTag: metaTag ?? this.metaTag,
       timestampLabel: timestampLabel ?? this.timestampLabel,
+      eventAtMs: eventAtMs ?? this.eventAtMs,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      editedAtMs: editedAtMs ?? this.editedAtMs,
       done: done ?? this.done,
       agentProposal: agentProposal ?? this.agentProposal,
     );
@@ -79,6 +96,9 @@ class OxLifeEntry {
         'detail': detail,
         'metaTag': metaTag,
         'timestampLabel': timestampLabel,
+        'eventAtMs': ?eventAtMs,
+        'createdAtMs': ?createdAtMs,
+        'editedAtMs': ?editedAtMs,
         'done': done,
         'agentProposal': agentProposal,
       };
@@ -91,10 +111,16 @@ class OxLifeEntry {
       detail: json['detail']?.toString() ?? '',
       metaTag: json['metaTag']?.toString() ?? '',
       timestampLabel: json['timestampLabel']?.toString() ?? '',
+      eventAtMs: _millis(json['eventAtMs']),
+      createdAtMs: _millis(json['createdAtMs']),
+      editedAtMs: _millis(json['editedAtMs']),
       done: json['done'] == true,
       agentProposal: json['agentProposal']?.toString() ?? '',
     );
   }
+
+  static int? _millis(Object? value) =>
+      value is int && value > 0 && value <= 8640000000000000 ? value : null;
 }
 
 /// 生活条目存储：按模块保存待办、日历、天气与倒数日。

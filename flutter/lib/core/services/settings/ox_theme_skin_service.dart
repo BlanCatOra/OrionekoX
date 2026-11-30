@@ -12,6 +12,7 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
+import 'package:orionekox/core/services/settings/ox_legacy_skin_presets.dart';
 import 'package:orionekox/core/services/settings/ox_legacy_theme_archive.dart';
 import 'package:orionekox/core/services/settings/ox_skin_documents.dart';
 import 'package:orionekox/core/services/settings/ox_skin_fonts.dart';
@@ -415,6 +416,8 @@ class OxThemeSkinService extends ChangeNotifier {
 
   OxSkinSavedSnapshot? _savedSnapshot;
   final List<OxAppearancePreset> _presets = <OxAppearancePreset>[];
+  final _legacyPresetIds = <String>{};
+  static const _deletedLegacyPreset = 'deletedLegacyPreset';
   String? _lastRestoreWarning;
   List<OxSkinAssetNotice> _lastRestoreAssetNotices =
       const <OxSkinAssetNotice>[];
@@ -474,7 +477,7 @@ class OxThemeSkinService extends ChangeNotifier {
   }
 
   /// 从持久化存储恢复已保存的当前皮肤与自定义改版预设。
-  void restore({OxThemeController? controller}) {
+  void restore({OxThemeController? controller, Object? legacyPresets}) {
     if (controller != null) {
       _boundController = controller;
       _controllerBindings[controller] = this;
@@ -485,10 +488,28 @@ class OxThemeSkinService extends ChangeNotifier {
 
     // 恢复预设列表
     _presets.clear();
+    _legacyPresetIds.clear();
+    final hidden = <String>{};
     for (final rawPreset in _store.loadAllPresets()) {
+      final id = rawPreset['id'];
+      if (rawPreset[_deletedLegacyPreset] == true &&
+          OxLegacySkinPresets.isLegacyId(id)) {
+        hidden.add(id as String);
+        continue;
+      }
       try {
         _presets.add(_parsePresetPayload(rawPreset));
       } catch (_) {}
+    }
+    final visible = _presets.map((preset) => preset.id).toSet();
+    for (final preset in OxLegacySkinPresets.stored(
+      legacyPresets,
+      statePath: statePath,
+    )) {
+      _legacyPresetIds.add(preset.id);
+      if (!hidden.contains(preset.id) && visible.add(preset.id)) {
+        _presets.add(preset);
+      }
     }
 
     // 恢复当前生效皮肤
@@ -542,7 +563,9 @@ class OxThemeSkinService extends ChangeNotifier {
     OxSkinDocument? baseDocument,
     OxLegacyThemeArchive? package,
   }) async {
-    final portable = await OxSkinTransfer.prepareImport(package?.json ?? rawJson);
+    final portable = await OxSkinTransfer.prepareImport(
+      package?.json ?? rawJson,
+    );
     final brightness = switch (baseDocument?.meta['mode']) {
       'dark' => Brightness.dark,
       'light' => Brightness.light,
@@ -670,7 +693,9 @@ class OxThemeSkinService extends ChangeNotifier {
     required bool Function(OxAppearanceConfig) publish,
   }) async {
     if (!current()) return;
-    final staged = fonts == null ? null : await OxStagedSkinFonts.write(statePath, fonts);
+    final staged = fonts == null
+        ? null
+        : await OxStagedSkinFonts.write(statePath, fonts);
     var accepted = false;
     try {
       var config = draft.copyWith(
@@ -811,7 +836,11 @@ class OxThemeSkinService extends ChangeNotifier {
   }
 
   bool deletePreset(String id) {
-    final ok = _store.deletePreset(id);
+    final legacy = _legacyPresetIds.contains(id);
+    final ok = legacy
+        ? _store.savePreset(id, {'id': id, _deletedLegacyPreset: true})
+        : _store.deletePreset(id);
+    if (legacy && !ok) return false;
     final before = _presets.length;
     _presets.removeWhere((p) => p.id == id);
     if (ok || _presets.length != before) {
@@ -820,6 +849,12 @@ class OxThemeSkinService extends ChangeNotifier {
     }
     return false;
   }
+
+  /// 仅快照当前可见的已保存旧预设，原件由备份序列化阶段读取。
+  List<Map<String, dynamic>> snapshotLegacyPresets() => [
+    for (final preset in _presets)
+      if (_legacyPresetIds.contains(preset.id)) preset.toJson(),
+  ];
 
   /// 备份当前已生效皮肤至独立 `backups/` 目录（不污染 `presets/`）。
   String? backupCurrent({int? timestampMs}) {

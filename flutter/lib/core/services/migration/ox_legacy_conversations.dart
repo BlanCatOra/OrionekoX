@@ -35,7 +35,11 @@ Future<OxLegacyConversations> oxPlanLegacyConversations({
   required Map<String, String> agentIds,
   required Set<String> completedSourceIds,
   String? sourceActiveAgentId,
+  String? archiveFingerprint,
 }) async {
+  String sessionFor(String source) => archiveFingerprint == null
+      ? _sessionId(source)
+      : _sessionId('$archiveFingerprint\u0000$source');
   final completed = Set<String>.of(completedSourceIds);
   final sessions = current['chatSessions'] is List
       ? List<dynamic>.of(current['chatSessions'] as List)
@@ -63,7 +67,10 @@ Future<OxLegacyConversations> oxPlanLegacyConversations({
 
   if (candidates.isNotEmpty) {
     try {
-      final root = await _LegacyRoot.open(files);
+      final root = await _LegacyRoot.open(
+        files,
+        fromArchive: archiveFingerprint != null,
+      );
       final sourceIds = {...agentIds.keys, ...root.agentDirectories};
       final draftOwners = <String, String?>{};
       for (final sourceId in sourceIds) {
@@ -73,7 +80,7 @@ Future<OxLegacyConversations> oxPlanLegacyConversations({
       for (final candidate in candidates) {
         final source = candidate.key;
         final target = candidate.value;
-        final sessionId = _sessionId(source);
+        final sessionId = sessionFor(source);
         if (byId[sessionId] case final existing?) {
           if (existing['agentId'] == target) {
             changed = completed.add(source) || changed;
@@ -149,7 +156,7 @@ Future<OxLegacyConversations> oxPlanLegacyConversations({
     final target = agentIds[source];
     final selectedAgent = current['agentId'];
     final currentOwner = agents[selectedAgent];
-    final selected = byId[_sessionId(source)];
+    final selected = byId[sessionFor(source)];
     final canSelectMigrated =
         completed.contains(source) &&
         target != null &&
@@ -260,6 +267,12 @@ Set<String> oxLegacyFilesAliases(Directory files, String path) {
   return aliases;
 }
 
+/// 旧 Android 原件路径只用于在所选备份中定位相同的相对条目。
+String? oxLegacyArchiveRelativePath(String path) =>
+    RegExp(r'^/data/(?:data|user/[0-9]+)/[A-Za-z0-9_.]+/files/(.+)$')
+        .firstMatch(path)
+        ?.group(1);
+
 List<Map<String, dynamic>> oxDecodeLegacyChatJournal(String snapshot) {
   final raw = jsonDecode(snapshot);
   if (raw is! List || raw.any((row) => row is! Map<String, dynamic>)) {
@@ -284,17 +297,27 @@ Future<List<Map<String, dynamic>>?> oxReadLegacyChatJournal(String dir) async {
 }
 
 class _LegacyRoot {
-  const _LegacyRoot(this.path, this.aliases, this.agents, this.drafts);
+  const _LegacyRoot(
+    this.path,
+    this.aliases,
+    this.agents,
+    this.drafts,
+    this.fromArchive,
+  );
 
   final String path;
   final Set<String> aliases;
   final Map<String, FileSystemEntity> agents, drafts;
+  final bool fromArchive;
 
   Iterable<String> get agentDirectories => agents.entries
       .where((entry) => entry.value is Directory)
       .map((e) => e.key);
 
-  static Future<_LegacyRoot> open(Directory files) async {
+  static Future<_LegacyRoot> open(
+    Directory files, {
+    required bool fromArchive,
+  }) async {
     final path = await files.resolveSymbolicLinks();
     final entries = await _readDirectory(path);
     return _LegacyRoot(
@@ -306,6 +329,7 @@ class _LegacyRoot {
       entries.containsKey('oxdrafts')
           ? await _readDirectory('$path/oxdrafts')
           : {},
+      fromArchive,
     );
   }
 
@@ -334,8 +358,13 @@ class _LegacyRoot {
     final alias = aliases
         .where((root) => storedPath.startsWith('$root/'))
         .firstOrNull;
-    if (alias == null) return null;
-    final parts = storedPath.substring(alias.length + 1).split('/');
+    final relative = alias != null
+        ? storedPath.substring(alias.length + 1)
+        : fromArchive
+        ? oxLegacyArchiveRelativePath(storedPath)
+        : null;
+    if (relative == null) return null;
+    final parts = relative.split('/');
     if (parts.length < 4 ||
         !parts.every(oxLegacySafePathComponent) ||
         parts[1] != source) {
@@ -463,8 +492,11 @@ String oxLegacySourceMessageId(Map<String, dynamic> raw) {
   return sha1.convert(javaUtf8).toString().substring(0, 16);
 }
 
-String oxLegacyMessageId(String conversation, String sourceId, int occurrence) =>
-    'legacy-msg-${_sha256(jsonEncode([conversation, sourceId, occurrence]))}';
+String oxLegacyMessageId(
+  String conversation,
+  String sourceId,
+  int occurrence,
+) => 'legacy-msg-${_sha256(jsonEncode([conversation, sourceId, occurrence]))}';
 
 class _LegacyTurn {
   _LegacyTurn(this.user);

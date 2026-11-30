@@ -40,6 +40,9 @@ class OxDeletedMemoryLineages {
   Iterable<String> get owners => _byOwner.keys;
   int get count => _byOwner.values.fold(0, (sum, ids) => sum + ids.length);
 
+  bool containsId(String owner, String id) =>
+      _byOwner[owner]?.containsKey(id) == true;
+
   Map<String, List<Map<String, Object>>> toJson() => {
     for (final owner in _byOwner.entries)
       owner.key: [

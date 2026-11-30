@@ -50,12 +50,14 @@ import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/backup/ox_legacy_local_backup.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
 import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
+import 'package:orionekox/core/services/settings/ox_legacy_skin_presets.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/services/container/ox_container_service.dart';
@@ -2302,6 +2304,7 @@ class OxAppProviders extends ChangeNotifier {
       return state;
     },
     readMemory: memoryStore.backupSnapshot,
+    readLegacyAppearance: themeSkinService.snapshotLegacyPresets,
     ensureWorkflows: ensureWorkflowBackupRestored,
   );
 
@@ -3882,7 +3885,10 @@ class OxAppProviders extends ChangeNotifier {
           hapticsEnabled: motion['hapticsEnabled'] != false,
         );
       }
-      themeSkinService.restore(controller: themeController);
+      themeSkinService.restore(
+        controller: themeController,
+        legacyPresets: data?[OxLegacySkinPresets.stateKey],
+      );
       final skin = themeController.committedConfig;
       if (!motionOnly && skin != null) {
         // 旧存档可能只在皮肤文件中保存壁纸。用户主动清除的空路径仍然有效。
@@ -4371,13 +4377,18 @@ class OxAppProviders extends ChangeNotifier {
   /// 导入备份 JSON：校验并加密凭据后再原子落盘，不让明文或他机损坏密文破坏本机数据。
   Future<OxVaultImportResult> importBackupJson(
     String rawJson, {
+    OxStagedLegacyLocalBackup? stagedBackup,
     OxWorkspaceBackupCounts? reviewedWorkspace,
     OxWaifuBackupReview? reviewedWaifu,
     Map<String, String>? reviewedChatSources,
     OxBackupMemoryDeletionImpact? reviewedMemoryDeletion,
   }) {
-    return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
-      final plan = await backupService.prepareDocument(rawJson);
+    Future<OxVaultImportResult> commitBackup() =>
+        _enqueueConfirmedMutation<OxVaultImportResult>(() async {
+      final plan = await backupService.prepareDocument(
+        rawJson,
+        stagedBackup: stagedBackup,
+      );
       if (reviewedChatSources != null && !mapEquals(reviewedChatSources, plan.chatSourceCopies)) {
         throw const OxBackupChatSourcesChanged();
       }
@@ -4405,11 +4416,20 @@ class OxAppProviders extends ChangeNotifier {
         return result.state;
       }
       var saved = false;
+      OxLegacySkinPresetStage? appearanceStage;
       try {
         if (plan.avatars.count > 0) await plan.avatars.write(merged);
         await plan.wallpaper.write(persistence?.filePath, merged);
         await plan.chatAssets.write(persistence?.filePath, merged);
         await plan.workspaceOriginals?.write(persistence?.filePath);
+        appearanceStage = await plan.appearance?.stage(
+          statePath: persistence?.filePath,
+          merged: merged,
+        );
+        final unavailableAppearanceAssets = appearanceStage?.unavailableAssets ?? 0;
+        final appearanceWarning = unavailableAppearanceAssets > 0
+            ? '$unavailableAppearanceAssets 项外观素材缺少可用原件。'
+            : null;
         final svc = persistence;
         if (svc != null) {
           final current = svc.loadSync();
@@ -4474,12 +4494,15 @@ class OxAppProviders extends ChangeNotifier {
             _lastCredentialError = res.warningMessage;
             if (!_disposed) notifyListeners();
           }
-          if (waifu != null && _waifuRetained > 0) {
+          final retainedWaifu = waifu != null && _waifuRetained > 0;
+          if (retainedWaifu || appearanceWarning != null) {
             return OxVaultImportResult(
               skippedUnreadableSecrets: res.skippedUnreadableSecrets,
               warningMessage: [
                 if (res.warningMessage != null) res.warningMessage!,
-                '切句规则写入时已变更，保留了 $_waifuRetained 份本机原件。',
+                if (retainedWaifu)
+                  '切句规则写入时已变更，保留了 $_waifuRetained 份本机原件。',
+                ?appearanceWarning,
               ].join('\n'),
             );
           }
@@ -4506,7 +4529,10 @@ class OxAppProviders extends ChangeNotifier {
         saved = true;
         if (plan.restoresChatSessions) onWorkflowBackupRestored?.call(hydrated);
         if (!_disposed) notifyListeners();
-        return const OxVaultImportResult(skippedUnreadableSecrets: 0);
+        return OxVaultImportResult(
+          skippedUnreadableSecrets: 0,
+          warningMessage: appearanceWarning,
+        );
       } finally {
         if (!saved) {
           try {
@@ -4515,12 +4541,17 @@ class OxAppProviders extends ChangeNotifier {
             try {
               await plan.chatAssets.rollback();
             } finally {
-              await plan.workspaceOriginals?.rollback();
+              try {
+                await plan.workspaceOriginals?.rollback();
+              } finally {
+                await appearanceStage?.rollback();
+              }
             }
           }
         }
       }
     });
+    return stagedBackup?.use(commitBackup) ?? commitBackup();
   }
 
   /// 在已确认的写入队列中新增资料。已有同标识的在用或归档 Agent 均保留。

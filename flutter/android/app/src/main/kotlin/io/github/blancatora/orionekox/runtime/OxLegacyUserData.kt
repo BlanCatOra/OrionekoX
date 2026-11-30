@@ -32,6 +32,8 @@ internal object OxLegacyUserData {
     fun attach(context: Context, messenger: BinaryMessenger, vault: OxVaultRuntime) {
         val file = preferenceFile(context)
         val groupFile = File(context.applicationInfo.dataDir, "shared_prefs/ox_groups.xml")
+        val homeFile = File(context.applicationInfo.dataDir, "shared_prefs/ox_home_cards.xml")
+        val togetherFile = File(context.applicationInfo.dataDir, "shared_prefs/ox_together.xml")
         MethodChannel(messenger, CHANNEL, StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue())
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -49,6 +51,11 @@ internal object OxLegacyUserData {
                         result.success(readGroupPreferences(groupFile))
                     } catch (_: Exception) {
                         result.error("LEGACY_GROUP_PREFERENCES_READ_FAILED", "无法读取旧版群组配置。", null)
+                    }
+                    "readHomePreferences" -> try {
+                        result.success(readHomePreferences(homeFile, togetherFile))
+                    } catch (_: Exception) {
+                        result.error("LEGACY_HOME_PREFERENCES_READ_FAILED", "无法读取旧版桌面排布。", null)
                     }
                     "unwrapCredentials" -> {
                         val raw = (call.arguments as? Map<*, *>)?.get("values") as? Map<*, *>
@@ -86,6 +93,13 @@ internal object OxLegacyUserData {
         tag == expectedTag && id.toLongOrNull() != null
     }
 
+    fun readHomePreferences(layout: File, together: File): Map<String, Any> =
+        readSnapshot(layout, 8L * 1024 * 1024) { name, tag ->
+            tag == "string" && name == "layout"
+        } + readSnapshot(together, 64L * 1024) { name, tag ->
+            tag == "string" && name == "start_date"
+        }
+
     fun readChatSplitMode(context: Context): String? =
         readSnapshot(preferenceFile(context)) { name, tag ->
             name == "chat_split_mode" && tag == "string"
@@ -104,11 +118,23 @@ internal object OxLegacyUserData {
         }
     }.mapKeys { (key, _) -> key.removePrefix(WORKFLOW_PREFIX) }
 
-    private fun readSnapshot(file: File, accepts: (String, String) -> Boolean): Map<String, Any> {
+    private fun readSnapshot(
+        file: File,
+        maxBytes: Long? = null,
+        accepts: (String, String) -> Boolean,
+    ): Map<String, Any> {
         // SharedPreferences 会把备份改名到主文件。直接读取已提交的快照，保留两个文件。
         val backup = File("${file.path}.bak")
         val source = if (backup.exists()) backup else file
         if (!source.exists()) return emptyMap()
+        if (maxBytes != null) {
+            val parent = source.absoluteFile.parentFile?.canonicalFile
+                ?: throw SAXException("Invalid preference file")
+            if (!source.isFile || source.length() > maxBytes ||
+                source.canonicalFile != File(parent, source.name)) {
+                throw SAXException("Invalid preference file")
+            }
+        }
 
         val values = linkedMapOf<String, Any>()
         val handler = object : DefaultHandler2() {

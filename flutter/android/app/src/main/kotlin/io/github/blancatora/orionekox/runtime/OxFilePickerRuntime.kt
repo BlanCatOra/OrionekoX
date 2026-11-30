@@ -96,7 +96,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 }
             }.start()
             "importUbuntuFile", "exportUbuntuFile" -> pickDocument(call, result)
-            "openThemeJson", "saveThemeJson", "openTranscript", "saveTranscript" -> pickDocument(call, result)
+            "openThemeJson", "saveThemeJson", "openTranscript", "saveTranscript",
+            "openLegacyLocalBackup" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive", "pickGraniteEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
             "openWorkspaceText", "saveWorkspaceText", "saveSharedAttachment", "exportWorkspaceOriginal",
@@ -322,6 +323,11 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     putExtra(Intent.EXTRA_TITLE, call.argument<String>("suggestedName"))
                 }
             }
+            "openLegacyLocalBackup" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            }
             "openThemeJson", "openTranscript" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
@@ -526,6 +532,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 "release" to release.label)
                         }
                         "openTranscript" -> OxJavaMemoryFiles.copyBackup(activity, uri, 64L * 1024 * 1024)
+                        "openLegacyLocalBackup" -> OxJavaMemoryFiles.copyBackup(activity, uri, 512L * 1024 * 1024)
                         "openThemeJson" -> OxJavaMemoryFiles.copyBackup(activity, uri, MAX_THEME_BYTES.toLong())
                         "saveThemeJson", "saveTranscript" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
@@ -553,7 +560,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     activity.runOnUiThread { result.success(value) }
                 } catch (error: Exception) {
                     val embedding = embeddingLimit != null
-                    val archive = document == "openOxBackup" || document == "saveOxBackup"
+                    val archive = document == "openOxBackup" || document == "saveOxBackup" ||
+                        document == "openLegacyLocalBackup"
                     activity.runOnUiThread {
                         if (document == "openThemeJson" || document == "saveThemeJson") {
                             result.error("THEME_DOCUMENT", "主题文件无法读写或超过大小上限", null)

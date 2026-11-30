@@ -1144,6 +1144,16 @@ class OxMemoryStore {
             (source.agent, source.publicId),
       };
       final bodies = known.map((row) => row.content.trim()).toSet();
+      final sqliteBodies = bodies
+          .map(OxJavaMemorySource.comparableFact)
+          .toSet();
+      final javaHashes = {
+        for (final row in known)
+          if (row.javaSource case final source?)
+            if (source.metadata['hash'] case final String hash
+                when hash.isNotEmpty)
+              (source.agent, hash),
+      };
       for (final row in entry.value) {
         final source = row.javaSource;
         if (!row.isLongTerm ||
@@ -1151,6 +1161,15 @@ class OxMemoryStore {
             ids.contains(row.id) ||
             origins.contains((source.agent, source.publicId)) ||
             _deleted.contains(row, includeHistory: true) ||
+            source.file == OxJavaMemorySource.sqliteFile &&
+                (_deleted.containsId(row.agentId, row.id) ||
+                    javaHashes.contains((
+                      source.agent,
+                      source.metadata['hash'],
+                    )) ||
+                    sqliteBodies.contains(
+                      OxJavaMemorySource.comparableFact(row.content),
+                    )) ||
             source.file == 'memory.txt' &&
                 (bodies.contains(row.content) ||
                     bodies.contains('用户：${row.content}'))) {
@@ -1160,6 +1179,11 @@ class OxMemoryStore {
         ids.add(row.id);
         origins.add((source.agent, source.publicId));
         bodies.add(row.content);
+        sqliteBodies.add(OxJavaMemorySource.comparableFact(row.content));
+        if (source.metadata['hash'] case final String hash
+            when hash.isNotEmpty) {
+          javaHashes.add((source.agent, hash));
+        }
       }
       if (rows.isNotEmpty) next[entry.key] = rows;
     }

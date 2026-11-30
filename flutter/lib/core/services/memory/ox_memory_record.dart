@@ -192,6 +192,13 @@ class OxJavaMemorySource {
   final String agent;
   final String file;
   final Map<String, dynamic> metadata;
+  static const sqliteFile = 'oxmemory.db';
+
+  static String comparableFact(String input) {
+    final text = input.replaceAll('\r\n', '\n').trim();
+    return text.startsWith('用户：') ? text.substring('用户：'.length).trim() : text;
+  }
+
   String get publicId => metadata['id'] as String? ?? '';
   String get channel => metadata['source'] as String? ?? '';
   bool get sourceDeleted => metadata['source_deleted'] == true;
@@ -216,7 +223,12 @@ class OxJavaMemorySource {
     if (value == null) return null;
     if (value is Map &&
         value['agent'] is String &&
-        const {'memory.md', 'core.md', 'memory.txt'}.contains(value['file']) &&
+        const {
+          'memory.md',
+          'core.md',
+          'memory.txt',
+          sqliteFile,
+        }.contains(value['file']) &&
         value['metadata'] is Map<String, dynamic>) {
       final meta = value['metadata'] as Map<String, dynamic>;
       if ((meta['id'] is String) &&

@@ -20,42 +20,8 @@ class OxBackupWallpaper {
   static bool hasPhoto(Map data) =>
       data[_pathKey] is String && (data[_pathKey] as String).isNotEmpty;
 
-  ({String digest, Uint8List bytes})? _readManaged(String path) {
-    final state = statePath;
-    if (state == null || state.isEmpty || !path.endsWith('.img')) return null;
-    final root = Directory('$state.wallpapers').absolute;
-    final file = File(path);
-    final name = file.uri.pathSegments.last;
-    final digest = name.substring(0, name.length - 4);
-    if (!_digest.hasMatch(digest) ||
-        path != '${root.path}${Platform.pathSeparator}$name') {
-      return null;
-    }
-    try {
-      if (FileSystemEntity.typeSync(root.path, followLinks: false) !=
-              FileSystemEntityType.directory ||
-          FileSystemEntity.typeSync(path, followLinks: false) !=
-              FileSystemEntityType.file) {
-        return null;
-      }
-      final stream = file.openSync();
-      try {
-        final size = stream.lengthSync();
-        if (size <= 0 || size > _maxBytes) return null;
-        final bytes = stream.readSync(size + 1);
-        if (bytes.length != size ||
-            !OxSkinAssetAuditor.looksLikeWallpaper(bytes) ||
-            sha256.convert(bytes).toString() != digest) {
-          return null;
-        }
-        return (digest: digest, bytes: bytes);
-      } finally {
-        stream.closeSync();
-      }
-    } on FileSystemException {
-      return null;
-    }
-  }
+  ({String digest, Uint8List bytes})? _readManaged(String path) =>
+      OxWallpaperPhoto.readManagedForBackup(statePath, path);
 
   bool containsCurrentImage(Map current, OxBackupWallpaperPlan plan) {
     final digest = plan.digest;

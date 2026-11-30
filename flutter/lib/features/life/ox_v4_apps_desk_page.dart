@@ -1269,6 +1269,20 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     final c = t.colors;
     final today = _todayNoon;
     final motion = OxMotionScope.of(context);
+    const calendarModules = {
+      OxLifeModule.todos,
+      OxLifeModule.thisWeek,
+      OxLifeModule.anniversary,
+    };
+    final plans = <DateTime, List<OxLifeEntry>>{};
+    DateTime dayKey(DateTime date) => DateTime(date.year, date.month, date.day);
+    for (final entry in _lifeStore.entries) {
+      final date = entry.eventDate;
+      if (date != null && calendarModules.contains(entry.module)) {
+        (plans[dayKey(date)] ??= []).add(entry);
+      }
+    }
+    final selectedPlans = plans[dayKey(_selectedDate)] ?? const <OxLifeEntry>[];
     final midWeek = _visibleDay(3);
     final displayYear = _calendarExpanded ? _focusedMonth.year : midWeek.year;
     final displayMonth = _calendarExpanded ? _focusedMonth.month : midWeek.month;
@@ -1293,12 +1307,31 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     Widget dayCell(DateTime day, {bool dim = false}) {
       final selected = _sameDay(day, _selectedDate);
       final isToday = _sameDay(day, today);
+      final count = plans[dayKey(day)]?.length ?? 0;
+      final number = Text(
+        '${day.day}',
+        style: t.typography.resolvedBodyReading.copyWith(
+          fontSize: t.typography.sp(13, max: 17.9),
+          height: 1.1,
+          fontWeight: (selected || isToday)
+              ? FontWeight.w600
+              : FontWeight.w400,
+          color: selected
+              ? c.accentOn
+              : (isToday
+                  ? c.brandPrimary
+                  : (dim
+                      ? c.contentSecondary.withValues(alpha: 0.42)
+                      : c.inkPrimary)),
+        ),
+      );
       return Expanded(
         child: Center(
           child: Semantics(
             button: true,
             selected: selected,
             label: '${day.month}月${day.day}日',
+            value: count > 0 ? '$count 项安排' : null,
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: _store.isEditing
@@ -1328,23 +1361,25 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                       : null,
                 ),
                 alignment: Alignment.center,
-                child: Text(
-                  '${day.day}',
-                  style: t.typography.resolvedBodyReading.copyWith(
-                    fontSize: t.typography.sp(13, max: 17.9),
-                    height: 1.1,
-                    fontWeight: (selected || isToday)
-                        ? FontWeight.w600
-                        : FontWeight.w400,
-                    color: selected
-                        ? c.accentOn
-                        : (isToday
-                            ? c.brandPrimary
-                            : (dim
-                                ? c.contentSecondary.withValues(alpha: 0.42)
-                                : c.inkPrimary)),
-                  ),
-                ),
+                child: count == 0
+                    ? number
+                    : Stack(
+                        alignment: Alignment.center,
+                        fit: StackFit.expand,
+                        children: [
+                          Center(child: number),
+                          Positioned(
+                            bottom: 3,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: selected ? c.accentOn : c.brandPrimary,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const SizedBox.square(dimension: 3),
+                            ),
+                          ),
+                        ],
+                      ),
               ),
             ),
           ),
@@ -1570,6 +1605,27 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                   }),
                 ),
         ),
+        if (selectedPlans.isNotEmpty)
+          OxButton(
+            label: '${selectedPlans.length} 项安排',
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.ghost,
+            onPressed: _store.isEditing ? null : () => OxSheet.show<void>(
+              context,
+              title: '${_selectedDate.month}月${_selectedDate.day}日的安排',
+              bodyHandlesScroll: true,
+              child: ListView.builder(
+                itemCount: selectedPlans.length,
+                itemBuilder: (context, index) {
+                  final entry = selectedPlans[index];
+                  return OxListTile(
+                    title: entry.title,
+                    subtitle: [entry.timestampLabel, if (entry.done) '已完成'].join(' · '),
+                  );
+                },
+              ),
+            ),
+          ),
         const SizedBox(height: 4),
       ],
     );

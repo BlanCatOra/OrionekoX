@@ -8,17 +8,20 @@ import 'package:flutter/services.dart';
 
 import '../attachments/ox_workspace_store.dart';
 import '../migration/ox_legacy_profiles.dart';
+import '../ox_persistence_service.dart';
 import '../settings/ox_data_usage.dart' show formatBytes;
 import 'ox_backup_chat_assets.dart';
 import 'ox_backup_workspace_originals.dart';
 import 'ox_kelivo_backup.dart';
 import 'ox_legacy_agent_backup.dart';
+import 'ox_legacy_local_backup.dart';
 import 'ox_rikkahub_backup.dart';
 
 enum OxExternalBackupSource {
   kelivo('Kelivo / Chatbox'),
   rikkaHub('RikkaHub'),
-  legacyAgent('旧版 OrionekoX Agent');
+  legacyAgent('旧版 OrionekoX Agent'),
+  legacyLocalBackup('旧版 OrionekoX 本机备份');
 
   const OxExternalBackupSource(this.label);
 
@@ -35,7 +38,17 @@ typedef OxExternalBackupDocument = ({
   int skills,
   String? agentName,
   bool hasLegacyMemory,
+  OxStagedLegacyLocalBackup? stagedFiles,
+  int groups,
+  int memoryRecords,
+  int missingAttachments,
+  int unavailableCredentials,
+  int appearancePresets,
+  int unavailableAppearanceAssets,
+  bool hasHomeLayout,
+  List<String> unreadableSections,
 });
+typedef OxLocalBackupEntry = ({String path, String name, int bytes});
 
 /// 读取用户选中的归档，以现有备份预检格式交接给保存流程。
 abstract final class OxExternalBackupDocuments {
@@ -45,6 +58,30 @@ abstract final class OxExternalBackupDocuments {
   static const _legacyAvatar = '_legacyAvatar';
   static final _kelivoSession = RegExp(r'^sessions/(?:[^/]+/)?[^/]+\.json$');
   static final _skill = RegExp(r'^skills/[^/]+/SKILL\.md$');
+  static final _legacyLocalName = RegExp(r'^\d{8}-\d{6}\.zip$');
+
+  static Future<List<OxLocalBackupEntry>> listLegacyLocalBackups() async {
+    if (!Platform.isAndroid) return const [];
+    final files = await OxPersistenceService.queryNativeFilesDir();
+    if (files == null) return const [];
+    final directory = Directory('$files/backups');
+    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return const [];
+    }
+
+    final entries = <OxLocalBackupEntry>[];
+    await for (final entity in directory.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if (!_legacyLocalName.hasMatch(name)) continue;
+      final stat = await entity.stat();
+      if (stat.type == FileSystemEntityType.file && stat.size > 0) {
+        entries.add((path: entity.path, name: name, bytes: stat.size));
+      }
+    }
+    return entries..sort((a, b) => b.name.compareTo(a.name));
+  }
 
   static Future<OxExternalBackupDocument?> open(
     OxExternalBackupSource source,
@@ -52,13 +89,17 @@ abstract final class OxExternalBackupDocuments {
     final android = Platform.isAndroid;
     final String? path;
     if (android) {
-      path = await _channel.invokeMethod<String>('openTranscript');
+      path = await _channel.invokeMethod<String>(
+        source == OxExternalBackupSource.legacyLocalBackup
+            ? 'openLegacyLocalBackup'
+            : 'openTranscript',
+      );
     } else if (Platform.isLinux) {
       final paths = await _channel.invokeListMethod<String>('pickFiles', {
         'extensions': [
           if (source == OxExternalBackupSource.legacyAgent) 'oxagent',
           'zip',
-          'json',
+          if (source != OxExternalBackupSource.legacyLocalBackup) 'json',
         ],
         'allowMultiple': false,
       });
@@ -84,6 +125,17 @@ abstract final class OxExternalBackupDocuments {
     String path,
     OxExternalBackupSource source,
   ) async {
+    if (source == OxExternalBackupSource.legacyLocalBackup) {
+      final backup = await oxReadLegacyLocalBackup(path);
+      try {
+        return await Isolate.run(
+          () => _document(backup.data, source, local: backup),
+        );
+      } catch (_) {
+        await backup.stagedFiles?.close();
+        rethrow;
+      }
+    }
     final data = await Isolate.run(() => _read(path, source));
     if (data.remove(_legacyAvatar) case final Uint8List bytes) {
       final avatar = await oxNormalizeLegacyArchiveAvatar(bytes);
@@ -128,25 +180,52 @@ abstract final class OxExternalBackupDocuments {
               _decodeJson(bytes),
               fingerprint: sha256.convert(bytes).toString(),
             ),
+            OxExternalBackupSource.legacyLocalBackup =>
+              throw const FormatException('请选择旧版 OrionekoX 的 ZIP 备份。'),
           };
   }
 
   static OxExternalBackupDocument _document(
     Map<String, dynamic> data,
-    OxExternalBackupSource source,
-  ) {
+    OxExternalBackupSource source, {
+    OxLegacyLocalBackup? local,
+  }) {
     int count(String key) => (data[key] as List?)?.length ?? 0;
     final agents = count('agents');
     final providers = count('providers');
     final conversations = count('chatSessions');
     final mcpServers = count('mcpServers');
+    final groups = count('legacyAndroidGroups');
+    final memoryStore = data['memoryStore'];
+    final memories = memoryStore is Map ? memoryStore['agents'] : null;
+    final memoryRecords = memories is Map
+        ? memories.values.whereType<List>().fold<int>(
+            0,
+            (total, rows) => total + rows.length,
+          )
+        : 0;
+    final homePreferences = {
+      if (local != null)
+        for (final key in ['layout', 'start_date'])
+          if (local.homePreferences[key] case final String value) key: value,
+    };
     final skills =
         (data['skillStore'] is Map
                 ? (data['skillStore'] as Map)['skills'] as List?
                 : null)
             ?.length ??
         0;
-    if (agents + providers + conversations + mcpServers + skills == 0) {
+    final appearancePresets = local?.stagedFiles?.appearance.count ?? 0;
+    if (agents +
+                providers +
+                conversations +
+                mcpServers +
+                groups +
+                memoryRecords +
+                skills +
+                appearancePresets ==
+            0 &&
+        (local == null || (data.isEmpty && homePreferences.isEmpty))) {
       throw const FormatException('备份中没有可导入的资料。');
     }
     return (
@@ -155,13 +234,19 @@ abstract final class OxExternalBackupDocuments {
         'version': 1,
         'scope': 'all',
         'source': source.name,
+        if (local != null) 'archiveFingerprint': local.fingerprint,
+        if (homePreferences.isNotEmpty)
+          'legacyHomePreferences': homePreferences,
         'data': data,
       }),
       agents: agents,
       providers: providers,
       conversations: conversations,
       mcpServers: mcpServers,
-      attachments: (data[OxBackupChatAssets.key] as Map?)?.length ?? 0,
+      attachments:
+          local?.stagedFiles?.files.length ??
+          (data[OxBackupChatAssets.key] as Map?)?.length ??
+          0,
       skills: skills,
       agentName: source == OxExternalBackupSource.legacyAgent
           ? (data['agents'] as List).single['name'] as String
@@ -169,6 +254,15 @@ abstract final class OxExternalBackupDocuments {
       hasLegacyMemory:
           source == OxExternalBackupSource.legacyAgent &&
           data.containsKey('memoryStore'),
+      stagedFiles: local?.stagedFiles,
+      groups: groups,
+      memoryRecords: local == null ? 0 : memoryRecords,
+      missingAttachments: local?.missingAttachments ?? 0,
+      unavailableCredentials: local?.unavailableCredentials ?? 0,
+      appearancePresets: appearancePresets,
+      unavailableAppearanceAssets: local?.unavailableAppearanceAssets ?? 0,
+      hasHomeLayout: homePreferences.containsKey('layout'),
+      unreadableSections: local?.unreadableSections ?? const [],
     );
   }
 

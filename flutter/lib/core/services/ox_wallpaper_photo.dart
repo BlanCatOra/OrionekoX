@@ -20,6 +20,11 @@ class OxWallpaperPhoto {
   static const maxSide = 8192;
   static const maxPixels = 12 * 1024 * 1024;
   static const _maxAnimatedPixels = 64 * 1024 * 1024;
+  static const presetDirectoryPrefix = 'preset-import-';
+  static final _digestName = RegExp(r'^[a-f0-9]{64}\.img$');
+  static final _presetDirectory = RegExp(
+    '^$presetDirectoryPrefix[a-zA-Z0-9_-]+\$',
+  );
 
   static Future<OxWallpaperPhoto?> pick(OxFilePickerService picker) async {
     final result = await picker.pickWallpaperSource();
@@ -70,14 +75,11 @@ class OxWallpaperPhoto {
 
   /// 读取当前资料库中按原始内容摘要命名的壁纸，用于用户主动导出。
   static Future<Uint8List?> readManaged(String? statePath, String path) async {
-    if (statePath == null || statePath.isEmpty || path.isEmpty) return null;
-    final root = Directory('$statePath.wallpapers');
-    final name = path.split(Platform.pathSeparator).last;
-    if (!RegExp(r'^[a-f0-9]{64}\.img$').hasMatch(name) ||
-        path != '${root.path}${Platform.pathSeparator}$name') {
-      return null;
-    }
-    if (await FileSystemEntity.type(root.path, followLinks: false) !=
+    final source = managedLocation(statePath, path);
+    if (source == null) return null;
+    if (await FileSystemEntity.type(source.root, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        await FileSystemEntity.type(source.directory, followLinks: false) !=
             FileSystemEntityType.directory ||
         await FileSystemEntity.type(path, followLinks: false) !=
             FileSystemEntityType.file) {
@@ -85,11 +87,72 @@ class OxWallpaperPhoto {
     }
     final data = await _readBounded(File(path));
     final digest = await Isolate.run(() => sha256.convert(data).toString());
-    if ('$digest.img' != name) {
+    if (digest != source.digest) {
       throw const FormatException('壁纸文件已更改，请重新选图。');
     }
     await validate(data);
     return data;
+  }
+
+  static ({String root, String directory, String digest})? managedLocation(
+    String? statePath,
+    String path,
+  ) {
+    if (statePath == null || statePath.isEmpty || path.isEmpty) return null;
+    final root = Directory('$statePath.wallpapers').absolute.path;
+    final file = File(path);
+    final directory = file.parent;
+    final name = path.split(Platform.pathSeparator).last;
+    if (!_digestName.hasMatch(name) ||
+        path != '${directory.path}${Platform.pathSeparator}$name') {
+      return null;
+    }
+    if (directory.path != root &&
+        (directory.parent.path != root ||
+            !_presetDirectory.hasMatch(
+              directory.uri.pathSegments.where((p) => p.isNotEmpty).last,
+            ))) {
+      return null;
+    }
+    return (
+      root: root,
+      directory: directory.path,
+      digest: name.substring(0, 64),
+    );
+  }
+
+  static ({String digest, Uint8List bytes})? readManagedForBackup(
+    String? statePath,
+    String path,
+  ) {
+    final source = managedLocation(statePath, path);
+    if (source == null) return null;
+    try {
+      if (FileSystemEntity.typeSync(source.root, followLinks: false) !=
+              FileSystemEntityType.directory ||
+          FileSystemEntity.typeSync(source.directory, followLinks: false) !=
+              FileSystemEntityType.directory ||
+          FileSystemEntity.typeSync(path, followLinks: false) !=
+              FileSystemEntityType.file) {
+        return null;
+      }
+      final file = File(path).openSync();
+      try {
+        final size = file.lengthSync();
+        if (size <= 0 || size > maxBytes) return null;
+        final bytes = file.readSync(size + 1);
+        if (bytes.length != size ||
+            !OxSkinAssetAuditor.looksLikeWallpaper(bytes) ||
+            sha256.convert(bytes).toString() != source.digest) {
+          return null;
+        }
+        return (digest: source.digest, bytes: bytes);
+      } finally {
+        file.closeSync();
+      }
+    } on FileSystemException {
+      return null;
+    }
   }
 
   static Future<void> validate(Uint8List bytes) async {

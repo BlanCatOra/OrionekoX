@@ -8,6 +8,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 
+import 'ox_legacy_conversations.dart' show oxLegacyArchiveRelativePath;
+
 class OxLegacyProfiles {
   const OxLegacyProfiles({
     required this.state,
@@ -15,6 +17,8 @@ class OxLegacyProfiles {
     required this.globalProviderId,
     required this.hasPending,
     required this.changed,
+    this.unavailableCredentials = 0,
+    this.alternatePrompts = const {},
   });
 
   final Map<String, dynamic> state;
@@ -24,6 +28,8 @@ class OxLegacyProfiles {
   final String? globalProviderId;
   final bool hasPending;
   final bool changed;
+  final int unavailableCredentials;
+  final Map<String, String> alternatePrompts;
 }
 
 const _maxProfileBytes = 1024 * 1024;
@@ -47,7 +53,11 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
   required Future<Map<String, String?>> Function(Map<String, String>)
   unwrapCredentials,
   String? priorGlobalProviderId,
+  String? archiveFingerprint,
 }) async {
+  final portable = archiveFingerprint != null;
+  String identity(String source) =>
+      _digest(portable ? '$archiveFingerprint\u0000$source' : source);
   final state = Map<String, dynamic>.of(current);
   final agents = List<dynamic>.of(_list(current['agents']));
   final providers = List<dynamic>.of(_list(current['providers']));
@@ -63,10 +73,16 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
   var globalProviderId = priorGlobalProviderId;
   var pending = false;
   var changed = false;
+  var unavailableCredentials = 0;
+  final alternatePrompts = <String, String>{};
   var globalKey = global.rawKey;
   if (globalKey != null && globalKey.startsWith(oxVaultPrefix)) {
     final unlocked = await _unwrap({_globalKey: globalKey}, unwrapCredentials);
     globalKey = _unwrapped(globalKey, unlocked[_globalKey]);
+  }
+  if (portable && global.rawKey != null && globalKey == null) {
+    globalKey = '';
+    unavailableCredentials++;
   }
   if (globalProviderId == null && global.hasConnection) {
     final endpoint = global.endpoint;
@@ -74,12 +90,17 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
     if (endpoint == null ||
         endpoint.isEmpty ||
         model == null ||
-        model.isEmpty ||
+        (!portable && model.isEmpty) ||
         globalKey == null ||
         !_canAppend(current['providers'])) {
       pending = true;
     } else {
-      final id = _allocateId('${oxLegacyProviderPrefix}global', usedProviders);
+      final id = _allocateId(
+        portable
+            ? '$oxLegacyProviderPrefix${identity('global')}'
+            : '${oxLegacyProviderPrefix}global',
+        usedProviders,
+      );
       providers.add(
         _legacyProvider(
           id: id,
@@ -111,6 +132,7 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
         files,
         statePath,
         _text(preferences['avatar_path']),
+        fromArchive: portable,
       );
       if (avatar != null) {
         state['userAvatar'] = avatar;
@@ -137,11 +159,23 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
         final json = source.json;
         final rawKey = _configCredential(json, 'api_key');
         final rawToken = _configCredential(json, 'harness_token');
-        final key = _unwrapped(rawKey, unlocked['${source.id}:api_key']);
-        final token = _unwrapped(
+        var key = _unwrapped(rawKey, unlocked['${source.id}:api_key']);
+        var token = _unwrapped(
           rawToken,
           unlocked['${source.id}:harness_token'],
         );
+        if (portable &&
+            key == null &&
+            rawKey?.startsWith(oxVaultPrefix) == true) {
+          unavailableCredentials++;
+          key = '';
+        }
+        if (portable &&
+            token == null &&
+            rawToken?.startsWith(oxVaultPrefix) == true) {
+          unavailableCredentials++;
+          token = '';
+        }
         if (key == null || token == null) throw const FormatException();
         final harness = _configString(json, 'harness');
         if (harness == null) throw const FormatException();
@@ -157,6 +191,7 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
             dedicatedKey: key,
             globalKey: globalKey,
             builtIn: builtIn,
+            allowUnselectedModel: portable,
           );
           model = target.model;
           if (target.endpoint.isNotEmpty) {
@@ -168,7 +203,7 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
                 throw const FormatException();
               }
               providerId = _allocateId(
-                '$oxLegacyProviderPrefix${_digest(source.id)}',
+                '$oxLegacyProviderPrefix${identity(source.id)}',
                 usedProviders,
               );
               provider = _legacyProvider(
@@ -191,11 +226,12 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
           statePath,
           _text(json['avatar_path']),
           sourceId: source.id,
+          fromArchive: portable,
         );
         final id = _allocateId(
-          '$_agentIdPrefix${_digest(source.id)}',
+          '$_agentIdPrefix${identity(source.id)}',
           usedAgents,
-          preferred: source.id,
+          preferred: portable ? null : source.id,
         );
         final agent = _legacyAgent(
           json,
@@ -205,12 +241,19 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
           avatar: avatar,
           providerId: providerId,
           model: model,
-          builtIn: builtIn,
+          builtIn: !portable && builtIn,
           harness: harness,
           token: token,
+          portable: portable,
         );
         if (provider != null) providers.add(provider.toJson());
         agents.add(agent.toJson());
+        final embeddedPrompt = _text(json['agents_md']);
+        if (portable &&
+            embeddedPrompt.trim().isNotEmpty &&
+            embeddedPrompt != source.prompt) {
+          alternatePrompts[id] = embeddedPrompt;
+        }
         agentIds[source.id] = id;
       } on FormatException {
         pending = true;
@@ -231,7 +274,7 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
         final id = folder.uri.pathSegments.where((s) => s.isNotEmpty).last;
         if (agentIds.containsKey(id) || !_safeAgentId.hasMatch(id)) continue;
         try {
-          final source = await _readSource(folder, id);
+          final source = await _readSource(folder, id, fromArchive: portable);
           if (source == null) continue;
           if (!_canAppend(current['agents'])) throw const FormatException();
           batch.add(source);
@@ -267,6 +310,8 @@ Future<OxLegacyProfiles> oxPlanLegacyProfiles({
     globalProviderId: globalProviderId,
     hasPending: pending,
     changed: changed,
+    unavailableCredentials: unavailableCredentials,
+    alternatePrompts: alternatePrompts,
   );
 }
 
@@ -617,7 +662,11 @@ Map<String, String> _legacyHeaders(Object? raw) {
   return Map.fromEntries(entries.values);
 }
 
-Future<_Source?> _readSource(Directory folder, String id) async {
+Future<_Source?> _readSource(
+  Directory folder,
+  String id, {
+  required bool fromArchive,
+}) async {
   final file = File.fromUri(folder.uri.resolve('agent.json'));
   final type = await FileSystemEntity.type(file.path, followLinks: false);
   if (type == FileSystemEntityType.notFound) return null;
@@ -633,7 +682,8 @@ Future<_Source?> _readSource(Directory folder, String id) async {
   final mirror = File.fromUri(folder.uri.resolve('AGENTS.md'));
   if (await FileSystemEntity.type(mirror.path, followLinks: false) ==
           FileSystemEntityType.file &&
-      (await mirror.lastModified()).isAfter(await file.lastModified())) {
+      (fromArchive ||
+          (await mirror.lastModified()).isAfter(await file.lastModified()))) {
     final text = utf8.decode(await _readBounded(mirror, _maxProfileBytes));
     if (text.trim().isNotEmpty) prompt = text;
   }
@@ -733,6 +783,7 @@ Future<String?> _managedAvatar(
   String statePath,
   String raw, {
   String? sourceId,
+  bool fromArchive = false,
 }) async {
   final path = raw.trim();
   if (path.isEmpty) return null;
@@ -747,7 +798,11 @@ Future<String?> _managedAvatar(
         ];
   for (final relative in relativePaths) {
     final file = File.fromUri(root.resolve(relative));
-    if (path != file.path && path != _androidFilesAlias(file.path)) continue;
+    if (path != file.path &&
+        path != _androidFilesAlias(file.path) &&
+        (!fromArchive || oxLegacyArchiveRelativePath(path) != relative)) {
+      continue;
+    }
     var parentsAreSafe = true;
     var parent = file.parent;
     while (parent.uri != root) {

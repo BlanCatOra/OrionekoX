@@ -4,27 +4,46 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../attachments/ox_attachment_bytes.dart';
+
+typedef OxBackupChatFile = ({String path, int bytes});
+typedef OxBackupChatFiles = Map<String, OxBackupChatFile>;
+
 /// 聊天备份中的附件字节。在状态提交前，由导入队列负责暂存和回滚。
 final class OxBackupChatAssets {
-  OxBackupChatAssets._(this._files);
+  OxBackupChatAssets._(this._files, this._stagedFiles);
 
   static const key = 'chatAttachmentFiles';
   static const _maxFile = 16 * 1024 * 1024;
   static const _maxTotal = 64 * 1024 * 1024;
+  static const legacyFileLimit = 64 * 1024 * 1024;
   static final _digest = RegExp(r'^[0-9a-f]{64}$');
   static const _invalid = FormatException('备份中的聊天附件数据无效。');
   static const _badReference = FormatException('备份中的聊天附件引用与原件不符。');
   static const _tooLarge = FormatException('聊天附件单个最多 16 MiB，合计最多 64 MiB。');
 
   final Map<String, Uint8List> _files;
-  int get count => _files.length;
+  final OxBackupChatFiles _stagedFiles;
+  int get count => _files.length + _stagedFiles.length;
 
   Directory? _staged;
   bool _writing = false;
 
   /// 校验内容并从备份数据段取出原件，避免原件编码进入应用状态。
-  static OxBackupChatAssets inspect(Map data) {
-    if (!data.containsKey(key)) return OxBackupChatAssets._(const {});
+  static OxBackupChatAssets inspect(
+    Map data, {
+    OxBackupChatFiles stagedFiles = const {},
+  }) {
+    for (final entry in stagedFiles.entries) {
+      if (!_digest.hasMatch(entry.key) ||
+          entry.value.bytes < 0 ||
+          entry.value.bytes > legacyFileLimit) {
+        throw _invalid;
+      }
+    }
+    if (!data.containsKey(key)) {
+      return OxBackupChatAssets._(const {}, stagedFiles);
+    }
     final raw = data[key];
     if (raw is! Map) throw _invalid;
     final files = <String, Uint8List>{};
@@ -34,6 +53,7 @@ final class OxBackupChatAssets {
       final encoded = entry.value;
       if (digest is! String ||
           !_digest.hasMatch(digest) ||
+          stagedFiles.containsKey(digest) ||
           encoded is! String) {
         throw _invalid;
       }
@@ -51,7 +71,7 @@ final class OxBackupChatAssets {
       remaining -= bytes.length;
     }
     data.remove(key);
-    return OxBackupChatAssets._(files);
+    return OxBackupChatAssets._(files, stagedFiles);
   }
 
   /// 仅为合并结果引用的原件分配本机文件。队列应在落盘失败时调用 rollback。
@@ -82,7 +102,21 @@ final class OxBackupChatAssets {
         final file = File(
           '${staging.path}${Platform.pathSeparator}${entry.key}',
         );
-        await file.writeAsBytes(_files[entry.key]!, flush: true);
+        if (_stagedFiles[entry.key] case final source?) {
+          if (await FileSystemEntity.type(source.path, followLinks: false) !=
+              FileSystemEntityType.file) {
+            throw _badReference;
+          }
+          await File(source.path).copy(file.path);
+          final actual = await readAttachmentDigest(
+            path: file.path,
+            expectedBytes: source.bytes,
+            checkSize: (_) {},
+          );
+          if (actual != entry.key) throw _badReference;
+        } else {
+          await file.writeAsBytes(_files[entry.key]!, flush: true);
+        }
         for (final row in entry.value) {
           row['path'] = file.path;
         }
@@ -113,12 +147,14 @@ final class OxBackupChatAssets {
         for (final (index, row) in attachments.indexed) {
           if (row is! Map || !row.containsKey('backupFile')) continue;
           final digest = row['backupFile'];
-          final bytes = digest is String ? _files[digest] : null;
+          final bytes = digest is String
+              ? _files[digest]?.length ?? _stagedFiles[digest]?.bytes
+              : null;
           if (digest is! String ||
               bytes == null ||
               row['sha256'] != digest ||
               row['bytes'] is! int ||
-              row['bytes'] != bytes.length) {
+              row['bytes'] != bytes) {
             throw _badReference;
           }
           final local = Map.of(row)

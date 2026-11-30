@@ -117,6 +117,24 @@ class OxLegacyUserDataTest {
         assertArrayEquals(beforeBackup, backup.readBytes())
     }
 
+    @Test fun readsOnlyCommittedHomeLayoutAndTogetherDate() {
+        val layout = File(dir.root, "ox_home_cards.xml").apply {
+            writeText("<map><string name='layout'>[]</string></map>")
+        }
+        val entry = """[{"id":"todo","size":"2x1","hidden":false}]"""
+        File("${layout.path}.bak").writeText(
+            "<map><string name='layout'>$entry</string><string name='other'>private</string></map>",
+        )
+        val together = File(dir.root, "ox_together.xml").apply {
+            writeText("<map><string name='start_date'>2026-10-21</string></map>")
+        }
+        assertEquals(
+            mapOf("layout" to entry, "start_date" to "2026-10-21"),
+            OxLegacyUserData.readHomePreferences(layout, together),
+        )
+        assertEquals("<map><string name='layout'>[]</string></map>", layout.readText())
+    }
+
     @Test fun malformedBackupFailsWithoutFallingBackToCurrentFile() {
         val file = preferences()
         assertEquals(emptyMap<String, String>(), OxLegacyUserData.readPreferences(file))

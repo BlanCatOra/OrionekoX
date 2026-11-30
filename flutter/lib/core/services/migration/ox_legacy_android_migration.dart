@@ -11,8 +11,10 @@ import '../ox_wallpaper_photo.dart';
 import '../settings/ox_theme_skin_service.dart' show OxFileSkinStore;
 import 'ox_legacy_conversations.dart';
 import 'ox_legacy_groups.dart';
+import 'ox_legacy_life.dart';
 import 'ox_legacy_memory.dart';
 import 'ox_legacy_profiles.dart';
+import 'ox_legacy_sqlite_memory.dart';
 import 'ox_legacy_workspaces.dart';
 
 class OxLegacyAndroidMigration {
@@ -21,6 +23,7 @@ class OxLegacyAndroidMigration {
     this.readPreferences = _readPreferences,
     this.readDisplayPreferences = _readDisplayPreferences,
     this.readGroupPreferences = _readGroupPreferences,
+    this.readHomePreferences = _readHomePreferences,
     this.unwrapCredentials = _unwrapCredentials,
   });
 
@@ -31,6 +34,7 @@ class OxLegacyAndroidMigration {
   final Future<Map<String, Object?>> Function() readPreferences;
   final Future<Map<String, Object?>> Function() readDisplayPreferences;
   final Future<Map<String, Object?>> Function() readGroupPreferences;
+  final Future<Map<String, Object?>> Function() readHomePreferences;
   final Future<Map<String, String?>> Function(Map<String, String>)
   unwrapCredentials;
 
@@ -46,6 +50,10 @@ class OxLegacyAndroidMigration {
 
   static Future<Map<String, Object?>> _readGroupPreferences() async =>
       await _channel.invokeMapMethod<String, Object?>('readGroupPreferences') ??
+      const {};
+
+  static Future<Map<String, Object?>> _readHomePreferences() async =>
+      await _channel.invokeMapMethod<String, Object?>('readHomePreferences') ??
       const {};
 
   static Future<Map<String, String?>> _unwrapCredentials(
@@ -68,12 +76,15 @@ class OxLegacyAndroidMigration {
       final memoryAgents = previousMemory is List
           ? previousMemory.whereType<String>().toSet()
           : <String>{};
+      final previousSqlite = OxLegacySqliteProgress(prior?['sqliteMemory']);
       if (prior?['completed'] == true &&
           prior?['workspacesCompleted'] == true &&
           prior?['groupsCompleted'] == true &&
           prior?['displayPreferencesCompleted'] == true &&
-          OxPersistenceService.legacyAndroidAgentIds(prior).keys
-              .every(memoryAgents.contains)) {
+          prior?['lifeCompleted'] == true &&
+          OxPersistenceService.legacyAndroidAgentIds(prior).keys.every(
+            (id) => memoryAgents.contains(id) && previousSqlite.complete(id),
+          )) {
         return null;
       }
       final profilesState = prior?['completed'] == true
@@ -133,6 +144,8 @@ class OxLegacyAndroidMigration {
           receipt['displayPreferencesCompleted'] = display.complete;
         }
       }
+      var nextMemoryAgents = memoryAgents;
+      final records = <OxMemoryRecord>[];
       if (agentIds.keys.any((id) => !memoryAgents.contains(id))) {
         final memory = await oxPlanLegacyMemory(
           files: files,
@@ -140,16 +153,68 @@ class OxLegacyAndroidMigration {
           agentIds: agentIds,
           completedSourceIds: memoryAgents,
         );
-        if (memory.completed.length > memoryAgents.length) {
-          final staged = {...state};
-          if (OxMemoryStore.stageLegacyAndroidImport(
-            staged,
-            statePath: persistence.filePath,
-            records: memory.records,
-          )) {
-            state = staged;
-            receipt['memoryAgents'] = memory.completed.toList()..sort();
+        nextMemoryAgents = memory.completed;
+        records.addAll(memory.records);
+      }
+      final sqlite = await oxPlanLegacySqliteMemory(
+        files: files,
+        current: state,
+        agentIds: agentIds,
+        textCompleted: nextMemoryAgents,
+        previous: previousSqlite,
+      );
+      final sqliteChanged = !OxStateSecretCodec.deepEquals(
+        sqlite.progress.toJson(),
+        previousSqlite.toJson(),
+      );
+      final textChanged = nextMemoryAgents.length > memoryAgents.length;
+      if (textChanged || sqliteChanged) {
+        final staged = {...state};
+        if (OxMemoryStore.stageLegacyAndroidImport(
+          staged,
+          statePath: persistence.filePath,
+          records: [...records, ...sqlite.records],
+        )) {
+          state = staged;
+          if (textChanged) {
+            receipt['memoryAgents'] = nextMemoryAgents.toList()..sort();
           }
+          if (sqliteChanged) receipt['sqliteMemory'] = sqlite.progress.toJson();
+        }
+      }
+      if (receipt['lifeCompleted'] != true) {
+        final savedFiles = receipt['lifeFiles'];
+        final completedFiles = savedFiles is List
+            ? savedFiles.whereType<String>().toSet()
+            : <String>{};
+        final layoutCompleted = receipt['homeLayoutCompleted'] == true;
+        final preferences = layoutCompleted
+            ? const <String, Object?>{}
+            : await _preferencesOrRetry(readHomePreferences);
+        final documents = await oxReadLegacyLifeDocuments(
+          files,
+          completedFiles: !layoutCompleted && preferences?['layout'] != null
+              ? completedFiles.difference(const {
+                  'oxcards/notes.json',
+                  'oxcards/anniversary.json',
+                })
+              : completedFiles,
+        );
+        final life = oxPlanLegacyLife(
+          current: state,
+          documents: documents,
+          preferences: preferences ?? const {},
+          completedFiles: completedFiles,
+          layoutCompleted: layoutCompleted,
+          layoutAvailable: preferences != null,
+        );
+        if (life.hasSource || (receipt.isNotEmpty && preferences != null)) {
+          state = life.state;
+          receipt['lifeFiles'] = life.completedFiles.toList()..sort();
+          receipt['homeLayoutCompleted'] = life.layoutCompleted;
+          receipt['lifeCompleted'] =
+              life.layoutCompleted &&
+              life.completedFiles.containsAll(oxLegacyLifeFiles);
         }
       }
       if (receipt.isEmpty) return null;
