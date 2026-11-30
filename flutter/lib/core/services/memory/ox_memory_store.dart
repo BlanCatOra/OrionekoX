@@ -32,7 +32,11 @@ typedef _MemorySnapshot = ({
   OxDeletedMemoryLineages deleted,
   bool complete,
 });
-typedef _PendingImport = ({String id, _MemorySnapshot memory});
+typedef _PendingImport = ({
+  String id,
+  _MemorySnapshot memory,
+  bool legacyAndroid,
+});
 
 /// 编辑时打开的记录已改变。原 Agent 和层级中已找不到时，[current] 为空。
 class OxMemoryEditConflict extends OxMemoryStorageException {
@@ -75,6 +79,7 @@ class OxMemoryStore {
   static const _formatKey = 'memoryStoreFormat';
   static const _format = 'markdown-v1';
   static const _importKey = 'memoryImportPending';
+  static const _legacyAndroid = 'legacyAndroid';
   static const _recordKeys = {
     'id',
     'layer',
@@ -133,7 +138,7 @@ class OxMemoryStore {
     try {
       _refreshMarkdown();
       if (migrate) {
-        _applyPendingImport();
+        _applyPendingImport(state: local);
         if (_sourceText == null && local.containsKey(backupKey)) {
           _commit(_byAgent);
         }
@@ -1049,10 +1054,55 @@ class OxMemoryStore {
     }
     _refreshMarkdown();
     reviewAtStage?.call();
+    return _stageImport(state, snapshot);
+  }
+
+  /// 和升级收据一起暂存。其他仍待恢复的记忆导入完成后再接续。
+  static bool stageLegacyAndroidImport(
+    Map<String, dynamic> state, {
+    required String statePath,
+    required List<OxMemoryRecord> records,
+  }) {
+    if (records.isEmpty) return true;
+    final previous = state[_importKey];
+    if (previous != null) {
+      if (previous is! Map || previous['id'] is! String) return false;
+      try {
+        final text = OxMemoryMarkdownFile(statePath).read();
+        if (text == null ||
+            OxMemoryMarkdownCodec.decodeLibrary(text).appliedImportId !=
+                previous['id']) {
+          return false;
+        }
+      } on FormatException {
+        return false;
+      } on OxMemoryStorageException {
+        return false;
+      }
+    }
+    final byAgent = <String, List<OxMemoryRecord>>{};
+    for (final record in records) {
+      (byAgent[record.agentId] ??= []).add(record);
+    }
+    _stageImport(state, (
+      records: byAgent,
+      reviews: const {},
+      deleted: const OxDeletedMemoryLineages.empty(),
+      complete: true,
+    ), legacyAndroid: true);
+    return true;
+  }
+
+  static String _stageImport(
+    Map<String, dynamic> state,
+    _MemorySnapshot snapshot, {
+    bool legacyAndroid = false,
+  }) {
     final random = Random.secure();
     final id = base64Url.encode(List.generate(18, (_) => random.nextInt(256)));
     state[_importKey] = {
       'id': id,
+      if (legacyAndroid) 'mode': _legacyAndroid,
       backupKey: _encodeJson(
         snapshot.records,
         snapshot.reviews,
@@ -1064,13 +1114,56 @@ class OxMemoryStore {
 
   bool hasAppliedImport(Object? id) => id != null && id == _appliedImportId;
 
-  void _applyPendingImport() {
+  void _applyPendingImport({Map<String, dynamic>? state}) {
     final pending = _decodePending(_pendingImport);
     if (pending == null) return;
     if (!hasAppliedImport(pending.id)) {
-      _mergeBackup(pending.memory, importId: pending.id);
+      if (pending.legacyAndroid) {
+        _mergeLegacyAndroid(pending, state ?? _readState!());
+      } else {
+        _mergeBackup(pending.memory, importId: pending.id);
+      }
     }
     _pendingImport = null;
+  }
+
+  void _mergeLegacyAndroid(_PendingImport pending, Map<String, dynamic> state) {
+    final agents = {
+      if (state['agents'] case final List rows)
+        for (final row in rows.whereType<Map>()) row['id'],
+    };
+    final next = Map.of(_byAgent);
+    for (final entry in pending.memory.records.entries) {
+      if (!agents.contains(entry.key)) continue;
+      final rows = List<OxMemoryRecord>.of(next[entry.key] ?? const []);
+      final known = rows.where((row) => row.isLongTerm);
+      final ids = known.map((row) => row.id).toSet();
+      final origins = {
+        for (final row in known)
+          if (row.javaSource case final source?)
+            (source.agent, source.publicId),
+      };
+      final bodies = known.map((row) => row.content.trim()).toSet();
+      for (final row in entry.value) {
+        final source = row.javaSource;
+        if (!row.isLongTerm ||
+            source == null ||
+            ids.contains(row.id) ||
+            origins.contains((source.agent, source.publicId)) ||
+            _deleted.contains(row, includeHistory: true) ||
+            source.file == 'memory.txt' &&
+                (bodies.contains(row.content) ||
+                    bodies.contains('用户：${row.content}'))) {
+          continue;
+        }
+        rows.add(row);
+        ids.add(row.id);
+        origins.add((source.agent, source.publicId));
+        bodies.add(row.content);
+      }
+      if (rows.isNotEmpty) next[entry.key] = rows;
+    }
+    _commit(next, importId: pending.id);
   }
 
   void _mergeBackup(_MemorySnapshot incoming, {String? importId}) {
@@ -1228,10 +1321,16 @@ class OxMemoryStore {
     if (raw == null) return null;
     if (raw is Map && raw['id'] is String && raw[backupKey] is Map) {
       final id = raw['id'] as String;
-      if (RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
+      final mode = raw['mode'];
+      if ((mode == null || mode == _legacyAndroid) &&
+          RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
         final parsed = _decodeJson(raw[backupKey]);
         if (parsed.complete) {
-          return (id: id, memory: parsed);
+          return (
+            id: id,
+            memory: parsed,
+            legacyAndroid: mode == _legacyAndroid,
+          );
         }
       }
     }

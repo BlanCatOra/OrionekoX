@@ -20,11 +20,14 @@ class OxJavaMemoryImport {
   final int excluded, staleMirrors;
 
   static const sentinel = '⟦oxmem⟧';
-  static OxJavaMemoryImport parse(List<OxJavaMemoryDocument> documents) {
+  static OxJavaMemoryImport parse(
+    List<OxJavaMemoryDocument> documents, {
+    bool includePinnedSections = false,
+  }) {
     final grouped = <String, Map<String, String>>{};
     for (final doc in documents) {
       if (doc.agent.trim().isEmpty ||
-          !{'memory.md', 'core.md'}.contains(doc.file)) {
+          !{'memory.md', 'core.md', 'memory.txt'}.contains(doc.file)) {
         throw const FormatException('无法识别旧版记忆文件的归属。');
       }
       final files = grouped.putIfAbsent(doc.agent, () => {});
@@ -39,6 +42,11 @@ class OxJavaMemoryImport {
     var excluded = 0, stale = 0;
     for (final group in grouped.entries) {
       final source = group.value['memory.md'];
+      final core = group.value['core.md'];
+      final plain = group.value['memory.txt'];
+      final compareFacts =
+          plain != null || includePinnedSections && core != null;
+      final seen = <String>{};
       final active = <String, OxMemoryRecord>{};
       if (source != null) {
         final all = <String>{};
@@ -54,6 +62,18 @@ class OxJavaMemoryImport {
           if (!all.add(id)) {
             throw FormatException('目录 ${group.key} 的 memory.md 有重复标识 $id。');
           }
+          final text = body.join('\n').trim();
+          if (compareFacts) {
+            seen.add(_factDigest(text));
+            if (fields['hash'] case final String hash) seen.add(hash);
+            if (fields['history'] case final List history) {
+              for (final version in history.whereType<Map>()) {
+                if (version['text'] case final String body) {
+                  seen.add(_factDigest(body));
+                }
+              }
+            }
+          }
           final status = fields['status'] ?? 'active',
               type = fields['type'] ?? 'note';
           if (status != 'active' ||
@@ -61,7 +81,6 @@ class OxJavaMemoryImport {
             excluded++;
             return;
           }
-          final text = body.join('\n').trim();
           if (text.isEmpty) throw FormatException('旧版记忆 $id 缺少正文。');
           final copy = Map<String, dynamic>.from(fields);
           final history = <OxMemoryVersion>[];
@@ -142,7 +161,7 @@ class OxJavaMemoryImport {
         }
         finish();
       }
-      final core = group.value['core.md'];
+      final ownerSections = <OxJavaCoreSection>[];
       if (core != null) {
         final sections = <String, List<String>>{};
         String? section;
@@ -164,7 +183,11 @@ class OxJavaMemoryImport {
           if (entry.key != 'PROMOTED_L3') {
             final text = entry.value.join('\n').trim();
             if (text.isNotEmpty) {
-              pinned.add((agent: group.key, name: entry.key, text: text));
+              ownerSections.add((
+                agent: group.key,
+                name: entry.key,
+                text: text,
+              ));
             }
             continue;
           }
@@ -195,6 +218,7 @@ class OxJavaMemoryImport {
               content: text,
               javaSource: OxJavaMemorySource(group.key, 'core.md', {'id': key}),
             );
+            if (compareFacts) seen.add(_factDigest(text));
           }
 
           for (final line in entry.value) {
@@ -216,6 +240,61 @@ class OxJavaMemoryImport {
         }
       }
       notes.addAll(active.values);
+      pinned.addAll(ownerSections);
+      if (plain != null) {
+        for (final raw in plain.split('\n')) {
+          final line = raw.trim();
+          if (line.isEmpty) continue;
+          final body = _plainBody(line);
+          final hash = _factDigest(body);
+          if (seen.contains(OxMemoryRecord.digestSourceMessage('用户：$body')) ||
+              !seen.add(hash)) {
+            continue;
+          }
+          notes.add(
+            _fromText(
+              group.key,
+              'memory.txt',
+              'legacy-text-$hash',
+              body,
+              OxMemorySection.aboutUser,
+              OxMemoryLayer.l2,
+            ),
+          );
+        }
+      }
+      if (includePinnedSections) {
+        for (final part in ownerSections) {
+          final section = OxMemorySection.read(part.name);
+          final template = _coreTemplates[section];
+          if (section == null || template == null) continue;
+          var text = part.text;
+          if (text == template || text.startsWith('$template\n')) {
+            text = text.substring(template.length).trim();
+          }
+          if (section == OxMemorySection.aboutUser) {
+            text = text
+                .split('\n')
+                .where((line) {
+                  return !seen.contains(_factDigest(_plainBody(line.trim())));
+                })
+                .join('\n')
+                .trim();
+          }
+          if (text.isEmpty) continue;
+          final sectionId = OxMemoryRecord.digestSourceMessage(section.key);
+          notes.add(
+            _fromText(
+              group.key,
+              'core.md',
+              'legacy-core-$sectionId',
+              text,
+              section,
+              OxMemoryLayer.l3,
+            ),
+          );
+        }
+      }
     }
     return OxJavaMemoryImport(
       List.unmodifiable(notes),
@@ -225,6 +304,52 @@ class OxJavaMemoryImport {
       stale,
     );
   }
+
+  static const _coreTemplates = {
+    OxMemorySection.core:
+        '你是 OrionekoX 本地记忆助手。记忆库以 Markdown 为唯一事实来源，'
+        '可在 files/oxagents/<id>/memory.md 审阅与编辑。\n'
+        '稳定记忆每会话固定注入；同一主题有冲突时以时间最新的事实为准。',
+    OxMemorySection.aboutUser: '（暂无用户长期记忆；用户提到的稳定偏好会被自动记录）',
+    OxMemorySection.aboutAgent: '本助手由 AI 驱动，负责本地记忆的写入、检索与压缩；所有记忆仅存于本机。',
+    OxMemorySection.current: '（当前任务状态；由会话动态更新）',
+  };
+
+  static final _plainTimestamp = RegExp(
+    r'^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s{1,2}',
+  );
+
+  static String _plainBody(String line) {
+    final body = line.replaceFirst(_plainTimestamp, '').trim();
+    return body.isEmpty ? line : body;
+  }
+
+  static String _factDigest(String text) {
+    const prefix = '用户：';
+    final body = text.trim();
+    return OxMemoryRecord.digestSourceMessage(
+      body.startsWith(prefix) ? body.substring(prefix.length).trim() : body,
+    );
+  }
+
+  static OxMemoryRecord _fromText(
+    String agent,
+    String file,
+    String id,
+    String content,
+    OxMemorySection section,
+    OxMemoryLayer layer,
+  ) => OxMemoryRecord(
+    id: id,
+    agentId: agent,
+    layer: layer,
+    content: content,
+    javaSource: OxJavaMemorySource(agent, file, {
+      'id': id,
+      'section': section.key,
+      if (file == 'memory.txt') 'source': 'migrated:memory.txt',
+    }),
+  );
 
   static String _time(Object? raw) {
     if (raw == null || raw == 0) return '';

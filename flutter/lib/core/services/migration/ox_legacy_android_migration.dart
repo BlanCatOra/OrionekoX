@@ -5,11 +5,13 @@ import 'package:flutter/services.dart';
 
 import '../attachments/ox_attachment_bytes.dart';
 import '../credentials/ox_credential_vault.dart';
+import '../memory/ox_memory_store.dart';
 import '../ox_persistence_service.dart';
 import '../ox_wallpaper_photo.dart';
 import '../settings/ox_theme_skin_service.dart' show OxFileSkinStore;
 import 'ox_legacy_conversations.dart';
 import 'ox_legacy_groups.dart';
+import 'ox_legacy_memory.dart';
 import 'ox_legacy_profiles.dart';
 import 'ox_legacy_workspaces.dart';
 
@@ -62,10 +64,16 @@ class OxLegacyAndroidMigration {
         return null;
       }
       final prior = saved as Map?;
+      final previousMemory = prior?['memoryAgents'];
+      final memoryAgents = previousMemory is List
+          ? previousMemory.whereType<String>().toSet()
+          : <String>{};
       if (prior?['completed'] == true &&
           prior?['workspacesCompleted'] == true &&
           prior?['groupsCompleted'] == true &&
-          prior?['displayPreferencesCompleted'] == true) {
+          prior?['displayPreferencesCompleted'] == true &&
+          OxPersistenceService.legacyAndroidAgentIds(prior).keys
+              .every(memoryAgents.contains)) {
         return null;
       }
       final profilesState = prior?['completed'] == true
@@ -123,6 +131,25 @@ class OxLegacyAndroidMigration {
           final display = await _planDisplay(files, state, preferences);
           state = display.state;
           receipt['displayPreferencesCompleted'] = display.complete;
+        }
+      }
+      if (agentIds.keys.any((id) => !memoryAgents.contains(id))) {
+        final memory = await oxPlanLegacyMemory(
+          files: files,
+          current: state,
+          agentIds: agentIds,
+          completedSourceIds: memoryAgents,
+        );
+        if (memory.completed.length > memoryAgents.length) {
+          final staged = {...state};
+          if (OxMemoryStore.stageLegacyAndroidImport(
+            staged,
+            statePath: persistence.filePath,
+            records: memory.records,
+          )) {
+            state = staged;
+            receipt['memoryAgents'] = memory.completed.toList()..sort();
+          }
         }
       }
       if (receipt.isEmpty) return null;

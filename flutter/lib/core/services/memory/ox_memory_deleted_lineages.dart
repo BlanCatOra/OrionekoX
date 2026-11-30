@@ -48,12 +48,14 @@ class OxDeletedMemoryLineages {
       ],
   };
 
-  bool contains(OxMemoryRecord record) {
+  bool contains(OxMemoryRecord record, {bool includeHistory = false}) {
     final ids = _byOwner[record.agentId];
     if (ids == null) return false;
-    return record
-        .lineageFingerprints(record.currentVersion)
+    bool hasVersion(OxMemoryVersion version) => record
+        .lineageFingerprints(version)
         .any((anchor) => ids[anchor.id]?.contains(anchor.fingerprint) == true);
+    return hasVersion(record.currentVersion) ||
+        includeHistory && record.history.any(hasVersion);
   }
 
   OxDeletedMemoryLineages addRecords(Iterable<OxMemoryRecord> records) {

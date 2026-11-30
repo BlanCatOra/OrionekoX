@@ -216,7 +216,7 @@ class OxJavaMemorySource {
     if (value == null) return null;
     if (value is Map &&
         value['agent'] is String &&
-        (value['file'] == 'memory.md' || value['file'] == 'core.md') &&
+        const {'memory.md', 'core.md', 'memory.txt'}.contains(value['file']) &&
         value['metadata'] is Map<String, dynamic>) {
       final meta = value['metadata'] as Map<String, dynamic>;
       if ((meta['id'] is String) &&
