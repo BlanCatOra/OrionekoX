@@ -367,7 +367,9 @@ class _AgentTodayPageState extends State<AgentTodayPage>
         if (request.kind != OxAgentRequestKind.approval ||
             !remoteApprovals.contains(request.task))
           OxListTile(
-            title: request.kind.label,
+            key: ValueKey((request.task, request.kind)),
+            title: oxAgentRequestLabel(request),
+            wrapTitle: true,
             subtitle: request.sessionTitle,
             subtitleMaxLines: null,
             leading: Icon(oxAgentRequestIcon(request.kind), size: 19),
@@ -481,7 +483,13 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     wrapTitle: true,
     subtitle: _conversationSubtitle(context, conversation),
     subtitleMaxLines: null,
-    leading: Icon(oxAgentConversationSourceIcon(conversation.source), size: 19),
+    leading: Icon(
+      oxAgentConversationSourceIcon(
+        conversation.source,
+        stage: conversation.stage,
+      ),
+      size: 19,
+    ),
     showChevron: widget.openChat != null,
     onTap: widget.openChat == null
         ? null
@@ -510,7 +518,10 @@ class _AgentTodayPageState extends State<AgentTodayPage>
       wrapTitle: true,
       subtitle: '电脑续聊 · ${oxAgentRemoteTaskLabel(remote)}\n$syncLabel',
       subtitleMaxLines: null,
-      leading: Icon(oxAgentRemotePhaseIcon(remote.phase), size: 19),
+      leading: Icon(
+        oxAgentRemotePhaseIcon(remote.phase, stage: remote.stage),
+        size: 19,
+      ),
       showChevron: widget.openChat != null,
       onTap: widget.openChat == null
           ? null

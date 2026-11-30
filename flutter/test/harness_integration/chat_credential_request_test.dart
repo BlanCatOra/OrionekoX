@@ -352,6 +352,7 @@ void main() {
       );
       final presence = fixture.app.agentPresence.requestsFor(_owner).single;
       expect(presence.kind, OxAgentRequestKind.credential);
+      expect(presence.subject, 'Mastodon');
       expect(presence.task, (
         agent: _owner,
         session: session,
@@ -387,6 +388,7 @@ void main() {
         },
       );
       await started.future.timeout(_timeout);
+      expect(fixture.app.agentPresence.requestsFor(_owner), isEmpty);
       expect(fixture.requests, hasLength(1));
       expect(fixture.social.reads, 0);
       release.complete();

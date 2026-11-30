@@ -15,14 +15,39 @@ IconData oxAgentActivityIcon(OxAgentActivityKind kind) => switch (kind) {
 
 IconData oxAgentRequestIcon(OxAgentRequestKind kind) => switch (kind) {
   OxAgentRequestKind.answer => Icons.chat_bubble_outline_rounded,
+  OxAgentRequestKind.selection => Icons.checklist_rounded,
   OxAgentRequestKind.connection => Icons.link_rounded,
   OxAgentRequestKind.credential => Icons.key_outlined,
   OxAgentRequestKind.approval => Icons.check_circle_outline_rounded,
 };
 
-IconData oxAgentRemotePhaseIcon(OxAgentRemotePhase phase) => switch (phase) {
+String oxAgentRequestLabel(OxAgentRequest request) {
+  final subject = request.subject?.trim();
+  if (subject == null || subject.isEmpty) return request.kind.label;
+  return switch (request.kind) {
+    OxAgentRequestKind.connection ||
+    OxAgentRequestKind.credential => '${request.kind.label} $subject',
+    _ => '${request.kind.label} · $subject',
+  };
+}
+
+IconData _stageIcon(OxAgentTaskStage? stage, IconData fallback) =>
+    switch (stage) {
+      OxAgentTaskStage.thinking => Icons.auto_awesome_outlined,
+      OxAgentTaskStage.tool => Icons.build_outlined,
+      OxAgentTaskStage.responding => Icons.short_text_rounded,
+      null => fallback,
+    };
+
+IconData oxAgentRemotePhaseIcon(
+  OxAgentRemotePhase phase, {
+  OxAgentTaskStage? stage,
+}) => switch (phase) {
   OxAgentRemotePhase.connecting => Icons.link_rounded,
-  OxAgentRemotePhase.running => Icons.desktop_windows_outlined,
+  OxAgentRemotePhase.running => _stageIcon(
+    stage,
+    Icons.desktop_windows_outlined,
+  ),
   OxAgentRemotePhase.awaitingApproval => Icons.check_circle_outline_rounded,
   OxAgentRemotePhase.reconnecting => Icons.sync_rounded,
   OxAgentRemotePhase.waitingToResume => Icons.pause_circle_outline_rounded,
@@ -35,11 +60,13 @@ String oxAgentConversationTaskLabel(OxAgentConversationTask task) =>
       OxAgentConversationSource.ubuntu => '本机正在执行',
     };
 
-IconData oxAgentConversationSourceIcon(OxAgentConversationSource source) =>
-    switch (source) {
-      OxAgentConversationSource.api => Icons.chat_bubble_outline_rounded,
-      OxAgentConversationSource.ubuntu => Icons.terminal_rounded,
-    };
+IconData oxAgentConversationSourceIcon(
+  OxAgentConversationSource source, {
+  OxAgentTaskStage? stage,
+}) => _stageIcon(stage, switch (source) {
+  OxAgentConversationSource.api => Icons.chat_bubble_outline_rounded,
+  OxAgentConversationSource.ubuntu => Icons.terminal_rounded,
+});
 
 String _desktopRunningLabel(OxAgentTaskStage? stage) =>
     stage == null ? OxAgentRemotePhase.running.label : '电脑${stage.label}';
@@ -64,7 +91,7 @@ String oxAgentRemoteTaskLabel(OxAgentRemoteTask task) =>
     null => ('电脑暂无任务', Icons.desktop_windows_outlined),
     OxGuiActivityStatus.running => (
       _desktopRunningLabel(turn?.stage),
-      Icons.desktop_windows_outlined,
+      _stageIcon(turn?.stage, Icons.desktop_windows_outlined),
     ),
     OxGuiActivityStatus.waitingForApproval => (
       switch ((turn!.canApprove, turn.approvalOrigin)) {
@@ -91,12 +118,14 @@ class AgentActivityStatus extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.fitTitle = false,
+    this.semanticLabel,
   });
 
   final String title;
   final IconData icon;
   final VoidCallback onTap;
   final bool fitTitle;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -110,14 +139,15 @@ class AgentActivityStatus extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: style,
     );
+    final spoken = semanticLabel ?? title;
     return Semantics(
-      label: title,
+      label: spoken,
       button: true,
       liveRegion: true,
       excludeSemantics: true,
       onTap: onTap,
       child: Tooltip(
-        message: title,
+        message: spoken,
         excludeFromSemantics: true,
         child: InkWell(
           onTap: onTap,

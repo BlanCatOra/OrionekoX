@@ -29,6 +29,7 @@ const _text = {
 };
 const _sections = {
   'id': 'sections',
+  'header': '草稿章节',
   'question': '草稿需要包含哪些部分？',
   'options': [
     {'id': 'intro', 'label': '简介'},
@@ -230,6 +231,11 @@ void main() {
     final runtime = fixture.runtime;
     final sent = runtime.sendMessageWithActiveConfig('准备草稿');
     final request = await _pending(runtime);
+    final presence = fixture.providers.agentPresence
+        .requestsFor(request.agentId)
+        .single;
+    expect(presence.kind, OxAgentRequestKind.selection);
+    expect(presence.subject, isNull);
     fixture.closeChat();
     await sent.timeout(const Duration(seconds: 4));
     expect(
@@ -374,6 +380,7 @@ void main() {
     final presence = fixture.providers.agentPresence;
     final request = presence.requestsFor(first.agentId).single;
     expect(request.kind, OxAgentRequestKind.answer);
+    expect(request.subject, isNull);
     expect(request.task.session, origin);
     expect(request.task.message, first.replyId);
     expect(runtime.notificationMessage(request.task)?.id, first.replyId);
@@ -454,6 +461,10 @@ void main() {
     final second = await _pending(runtime);
     expect(second.callId, 'call-second');
     expect(second.replyId, first.replyId);
+    final selection = presence.requestsFor(second.agentId).single;
+    expect(selection.kind, OxAgentRequestKind.selection);
+    expect(selection.subject, '草稿章节');
+    expect(selection.task, request.task);
     expect(fixture.requests, hasLength(1));
     expect(
       runtime.cancelUserQuestion(first, selectionRevision: revision),
@@ -514,7 +525,9 @@ void main() {
             'call_id': 'call-responses',
             'name': OxAskUserQuestion.name,
             'arguments': jsonEncode({
-              'questions': [_choices],
+              'questions': [
+                {..._choices, 'header': _choices['question']},
+              ],
             }),
           },
         });
@@ -530,6 +543,13 @@ void main() {
     final turn = runtime.sendMessageWithActiveConfig('选择草稿位置');
     final request = await _pending(runtime);
     expect(request.callId, 'call-responses');
+    expect(
+      fixture.providers.agentPresence
+          .requestsFor(request.agentId)
+          .single
+          .subject,
+      isNull,
+    );
     expect(
       runtime.answerUserQuestion(
         request,

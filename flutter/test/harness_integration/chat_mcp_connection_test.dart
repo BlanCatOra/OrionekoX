@@ -230,6 +230,14 @@ Map<String, Object?> _lookupWithQuestion(Map<String, dynamic> request) {
             },
           },
         },
+        'authorization': {
+          'method': 'elicitation/create',
+          'params': {
+            'mode': 'url',
+            'message': '请在浏览器中确认目录服务。',
+            'url': 'https://example.invalid/authorize?state=fixture',
+          },
+        },
       },
     };
   }
@@ -280,6 +288,7 @@ void main() {
       final question = await _chatEvent(chat, () => chat.pendingMcpElicitation);
       final request = fixture.app.agentPresence.requestsFor(_agent).single;
       expect(request.kind, OxAgentRequestKind.answer);
+      expect(request.subject, '目录服务');
       expect(request.task.session, origin);
       expect(request.task.message, reply.id);
       final performing = fixture.app.agentPresence
@@ -318,6 +327,7 @@ void main() {
         isFalse,
       );
       expect(fixture.toolRequests, hasLength(1));
+      expect(fixture.app.agentPresence.requestsFor(_agent), [request]);
       expect(
         await chat.presentMcpElicitationFromChat(
           question,
@@ -329,6 +339,26 @@ void main() {
               'limit': 17,
             });
           },
+        ),
+        isTrue,
+      );
+      final authorization = await _chatEvent(chat, () {
+        final pending = chat.pendingMcpElicitation;
+        return pending?.request.mode == OxMcpElicitationMode.url
+            ? pending
+            : null;
+      });
+      final authorizationRequest = fixture.app.agentPresence
+          .requestsFor(_agent)
+          .single;
+      expect(authorizationRequest.kind, OxAgentRequestKind.credential);
+      expect(authorizationRequest.subject, '目录服务');
+      expect(authorizationRequest.task, request.task);
+      expect(
+        await chat.presentMcpElicitationFromChat(
+          authorization,
+          selectionRevision: chat.sessionSelectionRevision,
+          present: (_) async => const OxMcpElicitationResponse.accept(),
         ),
         isTrue,
       );
@@ -350,6 +380,7 @@ void main() {
             'action': 'accept',
             'content': {'category': 'observatory', 'limit': 17},
           },
+          'authorization': {'action': 'accept'},
         },
       });
       expect(
@@ -395,6 +426,7 @@ void main() {
         selectionRevision: chat.sessionSelectionRevision,
         present: (_) => answer.future,
       );
+      expect(fixture.app.agentPresence.requestsFor(_agent), isEmpty);
       fixture.app.setMcpServerEnabled('directory', false);
       answer.complete(
         const OxMcpElicitationResponse.accept({'category': 'observatory'}),
@@ -471,10 +503,9 @@ void main() {
       expect(proposal.callId, 'propose');
       expect(proposal.connection, isNull);
       expect(fixture.view(reply)?.status, OxChatMcpConnectionStatus.waiting);
-      expect(
-        fixture.app.agentPresence.requestsFor(_agent).single.kind,
-        OxAgentRequestKind.connection,
-      );
+      final request = fixture.app.agentPresence.requestsFor(_agent).single;
+      expect(request.kind, OxAgentRequestKind.connection);
+      expect(request.subject, isNull);
       expect(fixture.rpcCalls, isEmpty);
       expect(fixture.providerBodies, hasLength(1));
       expect(
@@ -509,6 +540,7 @@ void main() {
       );
       await fixture.listReceived.future.timeout(_deadline);
       expect(fixture.view(reply)?.status, OxChatMcpConnectionStatus.connecting);
+      expect(fixture.app.agentPresence.requestsFor(_agent), isEmpty);
       expect(fixture.providerBodies, hasLength(1));
       fixture.releaseList!.complete();
       expect(await authorized.timeout(_deadline), isTrue);
@@ -619,15 +651,35 @@ void main() {
                 'tool_calls': [
                   _call('propose-$round', OxMcpConnectTool.name, {
                     'action': 'connect',
+                    if (round == 1) 'connection_id': 'directory',
+                    if (round == 3) 'preset_id': 'github',
                   }),
                 ],
               }
             : {'content': '已结束。'},
       );
+      expect(
+        await fixture.app.saveMcpServer(
+          fixture.config('directory', '目录服务', _agent),
+          approveLaunch: true,
+        ),
+        isTrue,
+      );
       final chat = fixture.chat;
       final origin = chat.activeSessionId;
       final sent = chat.sendMessageWithActiveConfig('请连接。');
       final first = await fixture.pending();
+      final presence = fixture.app.agentPresence;
+      final request = presence.requestsFor(_agent).single;
+      expect(request.subject, '目录服务');
+      expect(
+        await fixture.app.saveMcpServer(
+          fixture.app.mcpServers.single.copyWith(name: '项目目录'),
+        ),
+        isTrue,
+      );
+      expect(presence.requestsFor(_agent).single.subject, '项目目录');
+      expect(presence.requestsFor(_agent).single.task, request.task);
       final previous = chat.sessionSelectionRevision;
       var opens = 0;
       Future<OxMcpServerConfig?> open(bool Function() current) async {
@@ -676,6 +728,7 @@ void main() {
 
       final again = chat.sendMessageWithActiveConfig('再次连接。');
       final second = await fixture.pending();
+      expect(presence.requestsFor(_agent).single.subject, 'GitHub');
       final response = Completer<OxMcpServerConfig?>();
       late bool Function() stillCurrent;
       final connected = chat.connectMcpFromChat(
@@ -693,7 +746,7 @@ void main() {
       expect(await connected.timeout(_deadline), isFalse);
       await again.timeout(_deadline);
       expect(fixture.providerBodies, hasLength(3));
-      expect(fixture.app.mcpServers, isEmpty);
+      expect(fixture.app.mcpServers.single.id, 'directory');
       expect(chat.pendingMcpConnection, isNull);
       expect(
         fixture.view(chat.messages.last)?.status,

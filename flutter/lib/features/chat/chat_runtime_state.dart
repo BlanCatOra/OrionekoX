@@ -1522,6 +1522,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _appProviders?.addListener(_checkPendingCredentialRequest);
     _appProviders?.addListener(_checkPendingMcpElicitation);
     _appProviders?.addListener(_syncAgentTaskActivity);
+    _appProviders?.addListener(_syncAgentRequests);
     if (resumeHarness) _resumeSavedHarnessTurn();
     _syncAgentTaskActivity();
   }
@@ -3220,6 +3221,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     r'^新(对话|会话)(\s*\d+)?$',
   );
 
+  static bool isUntitledSession(String title) =>
+      _defaultSessionTitlePattern.hasMatch(title.trim());
+
   /// 根据首条用户消息提炼简洁可读的默认会话标题。
   static String suggestSessionTitle(String prompt, {int maxChars = 18}) {
     final firstLine = prompt
@@ -3238,7 +3242,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _maybeAutoTitleSession(OxChatSessionMeta meta, String prompt) {
-    if (!_defaultSessionTitlePattern.hasMatch(meta.title.trim())) return;
+    if (!isUntitledSession(meta.title)) return;
     final suggested = suggestSessionTitle(prompt);
     if (suggested.isEmpty) return;
     meta.title = suggested;
@@ -7387,47 +7391,87 @@ class OxChatRuntimeController extends ChangeNotifier {
   @override
   void notifyListeners() {
     _syncAgentTaskActivity();
-    _appProviders?.agentPresence.updateRequests(this, _agentRequests());
+    _syncAgentRequests();
     super.notifyListeners();
   }
 
+  void _syncAgentRequests() {
+    if (!_disposed) {
+      _appProviders?.agentPresence.updateRequests(this, _agentRequests());
+    }
+  }
+
   List<OxAgentRequest> _agentRequests() {
-    if (_pendingUserQuestion == null && _pendingMcpConnection == null &&
-        _pendingCredentialRequest == null && _pendingMcpElicitation == null &&
+    if (_pendingUserQuestion == null &&
+        _pendingMcpConnection == null &&
+        _pendingCredentialRequest == null &&
+        _pendingMcpElicitation == null &&
         _pendingApprovals.isEmpty &&
         _harnessApproval == null) {
       return const [];
     }
     final requests = <OxAgentRequest>[];
+
+    String? mcpName(String? id, String agentId) {
+      if (id == null) return null;
+      final config = OxChatMcpConnections._mcpConfig(_appProviders, id);
+      if (config == null ||
+          !config.approved ||
+          !config.agentIds.contains(agentId)) {
+        return null;
+      }
+      final name = config.name.trim();
+      return name.isEmpty ? null : name;
+    }
+
     void add(
       OxAgentRequestKind kind,
       OxChatSessionMeta? session,
       OxChatMessage reply, {
       required String agentId,
+      String? subject,
     }) {
-      if (session == null || session.agentId != agentId || reply.turnId.isEmpty) return;
-      final task = (
-        agent: agentId,
-        session: session.id,
-        message: reply.id,
-        turn: reply.turnId,
-      );
-      if (_appProviders?.activeAgentById(agentId) == null ||
-          _sessionMessages[session.id]?.reversed.any((value) => identical(value, reply)) != true) {
+      if (session == null ||
+          session.agentId != agentId ||
+          reply.turnId.isEmpty) {
         return;
       }
-      requests.add((kind: kind, task: task, sessionTitle: session.title));
+      final messages = _sessionMessages[session.id];
+      if (_appProviders?.activeAgentById(agentId) == null ||
+          messages == null ||
+          !messages.reversed.any((message) => identical(message, reply))) {
+        return;
+      }
+      requests.add((
+        kind: kind,
+        task: (
+          agent: agentId,
+          session: session.id,
+          message: reply.id,
+          turn: reply.turnId,
+        ),
+        sessionTitle: session.title,
+        subject: subject,
+      ));
     }
 
     if (_pendingUserQuestion case final pending?) {
+      final questions = pending.questions.questions;
+      final question = questions.singleOrNull;
+      final header = question?.header.trim();
       add(
-        OxAgentRequestKind.answer,
+        questions.any((question) => question.allowFreeText)
+            ? OxAgentRequestKind.answer
+            : OxAgentRequestKind.selection,
         sessions.where((row) => row.id == pending.sessionId).firstOrNull,
         pending._reply,
         agentId: pending.agentId,
+        subject: header == '' || header == question?.question.trim()
+            ? null
+            : header,
       );
     }
-    if (_pendingMcpElicitation case final pending?) {
+    if (_pendingMcpElicitation case final pending? when !pending.presenting) {
       add(
         pending.request.mode == OxMcpElicitationMode.form
             ? OxAgentRequestKind.answer
@@ -7435,22 +7479,29 @@ class OxChatRuntimeController extends ChangeNotifier {
         sessions.where((row) => row.id == pending.sessionId).firstOrNull,
         pending._reply,
         agentId: pending.agentId,
+        subject: mcpName(pending._entry.registration?.server, pending.agentId),
       );
     }
-    if (_pendingMcpConnection case final pending?) {
+    if (_pendingMcpConnection case final pending?
+        when pending._selectionRevision == null) {
       add(
         OxAgentRequestKind.connection,
         sessions.where((row) => row.id == pending.sessionId).firstOrNull,
         pending._reply,
         agentId: pending.agentId,
+        subject:
+            mcpName(pending.connection?.id, pending.agentId) ??
+            pending.preset?.label,
       );
     }
-    if (_pendingCredentialRequest case final pending?) {
+    if (_pendingCredentialRequest case final pending?
+        when pending._selectionRevision == null) {
       add(
         OxAgentRequestKind.credential,
         sessions.where((row) => row.id == pending.sessionId).firstOrNull,
         pending._reply,
         agentId: pending.agentId,
+        subject: OxCredentialRequestTool.serviceLabel,
       );
     }
     for (final pending in _pendingApprovals.values) {
@@ -7465,11 +7516,20 @@ class OxChatRuntimeController extends ChangeNotifier {
     final remote = _harnessApproval;
     final reply = _harnessReply;
     if (phase != OxStreamPhase.reconnecting &&
-        remote != null && reply != null && remote.messageId == reply.id &&
+        remote != null &&
+        reply != null &&
+        remote.messageId == reply.id &&
         reply.approvalStatus == OxApprovalStatus.pending) {
-      final session = sessions.where((row) => row.id == _harnessSessionId).firstOrNull;
+      final session = sessions
+          .where((row) => row.id == _harnessSessionId)
+          .firstOrNull;
       if (session != null) {
-        add(OxAgentRequestKind.approval, session, reply, agentId: session.agentId);
+        add(
+          OxAgentRequestKind.approval,
+          session,
+          reply,
+          agentId: session.agentId,
+        );
       }
     }
     return requests;
@@ -8863,6 +8923,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _appProviders?.removeListener(_checkPendingCredentialRequest);
     _appProviders?.removeListener(_checkPendingMcpElicitation);
     _appProviders?.removeListener(_syncAgentTaskActivity);
+    _appProviders?.removeListener(_syncAgentRequests);
     for (final pending in _pendingApprovals.values) {
       pending.conversation.pet?.onRevoked = null;
     }

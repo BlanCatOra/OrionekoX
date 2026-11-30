@@ -117,14 +117,19 @@ void main() {
         ),
       ]);
       await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel(label), findsOneWidget);
+      expect(find.bySemanticsLabel('当前会话 · $label'), findsOneWidget);
     }
     providers.agentPresence.updateRequests(source, const [
-      (kind: OxAgentRequestKind.answer, task: localApproval, sessionTitle: '当前会话'),
+      (
+        kind: OxAgentRequestKind.selection,
+        task: localApproval,
+        sessionTitle: '当前会话',
+        subject: '可用日期',
+      ),
     ]);
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('等你回答'), findsOneWidget);
-    expect(find.bySemanticsLabel('正在执行工具'), findsNothing);
+    expect(find.bySemanticsLabel('等你选择 · 可用日期'), findsOneWidget);
+    expect(find.bySemanticsLabel('当前会话 · 正在执行工具'), findsNothing);
     providers.agentPresence.updateRequests(source, const []);
     providers.agentPresence.updateConversationTasks(source, const []);
 
@@ -159,15 +164,19 @@ void main() {
       stage: OxAgentTaskStage.responding,
     );
     await tester.pumpAndSettle();
-    const running = '电脑正在生成回复';
+    const running = '$title · 电脑正在生成回复';
     expect(find.bySemanticsLabel(running), findsOneWidget);
     final runningText = find.descendant(
       of: find.byType(AgentActivityStatus),
-      matching: find.text(running),
+      matching: find.text(title),
     );
     expect(
       tester.renderObject<RenderParagraph>(runningText).didExceedMaxLines,
-      isFalse,
+      isTrue,
+    );
+    expect(
+      find.bySemanticsLabel('打开 OrionekoX 导航面板').hitTestable(),
+      findsOneWidget,
     );
     final transition = find.ancestor(
       of: find.byType(AgentActivityStatus),
@@ -187,7 +196,7 @@ void main() {
     chat.switchSession(otherTask.session);
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(running), findsNothing);
-    expect(find.bySemanticsLabel('电脑正在执行'), findsOneWidget);
+    expect(find.bySemanticsLabel('南岸电脑会话 · 电脑正在执行'), findsOneWidget);
     chat.switchSession(localApproval.session);
     await tester.pumpAndSettle();
 
@@ -216,6 +225,7 @@ void main() {
       kind: OxAgentRequestKind.approval,
       task: task,
       sessionTitle: title,
+      subject: null,
     );
     providers.agentPresence.updateRequests(source, const [remoteApproval]);
     await tester.pump();
@@ -234,6 +244,7 @@ void main() {
         kind: OxAgentRequestKind.connection,
         task: localApproval,
         sessionTitle: '连接外部服务',
+        subject: 'Gmail',
       ),
     ]);
     await tester.pump();
@@ -279,18 +290,14 @@ void main() {
           .didExceedMaxLines,
       isFalse,
     );
-    expect(tester.widget<OxListTile>(row('等你连接')).subtitle, '连接外部服务');
+    expect(tester.widget<OxListTile>(row('等你连接 Gmail')).subtitle, '连接外部服务');
     expect(row('等你确认'), findsNothing);
     expect(find.text('等你处理'), findsOneWidget);
     final scrollable = find.descendant(
       of: page,
       matching: find.byType(Scrollable),
     );
-    await tester.scrollUntilVisible(
-      row('正在整理记忆'),
-      120,
-      scrollable: scrollable,
-    );
+    await tester.scrollUntilVisible(row('正在整理记忆'), 120, scrollable: scrollable);
     expect(find.text('个人活动'), findsOneWidget);
     final replay = row('旧续聊回执');
     await tester.scrollUntilVisible(replay, 120, scrollable: scrollable);

@@ -39,6 +39,7 @@ class OxAgentActivity {
 
 enum OxAgentRequestKind {
   answer('等你回答'),
+  selection('等你选择'),
   connection('等你连接'),
   credential('等你授权'),
   approval('等你确认');
@@ -52,6 +53,7 @@ typedef OxAgentRequest = ({
   OxAgentRequestKind kind,
   OxChatTaskRef task,
   String sessionTitle,
+  String? subject,
 });
 
 enum OxAgentRemotePhase {
