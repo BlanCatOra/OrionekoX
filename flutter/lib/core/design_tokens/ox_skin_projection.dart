@@ -932,47 +932,30 @@ abstract final class OxSkinProjection {
       durationScale: effectiveCfg.motionScale,
     );
 
-    final secondaryCanvas = effectiveCfg.canvasSecondaryHex != null
-        ? Color.lerp(
-                neutralAnchor,
-                Color(effectiveCfg.canvasSecondaryHex!),
-                intensity,
-              ) ??
-              Color(effectiveCfg.canvasSecondaryHex!)
-        : Color.lerp(
-            resolvedCanvas,
-            isDark ? const Color(0xFF161A24) : const Color(0xFFEAE2D3),
-            0.35,
-          )!;
     final shellBg = _optMap(document?.shell['background']);
-    final legacyGradientIndex = _tryDouble(shellBg['gradientIndex'])?.round();
-    final (gradientStart, gradientEnd) = switch (legacyGradientIndex) {
-      1 => (Alignment.centerLeft, Alignment.centerRight),
-      2 => (Alignment.topLeft, Alignment.bottomRight),
-      _ => (Alignment.topCenter, Alignment.bottomCenter),
-    };
-    final legacySolid = legacyGradientIndex != null && shellBg['mode'] == 'solid';
-    final legacyGradient = legacyGradientIndex != null && shellBg['mode'] == 'gradient';
-    final projectedGradient = legacySolid || legacyGradient
-        ? LinearGradient(
-            begin: gradientStart,
-            end: gradientEnd,
-            colors: [resolvedCanvas, legacySolid ? resolvedCanvas : secondaryCanvas],
-          )
-        : LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: <Color>[
-        Color.lerp(
-          resolvedCanvas,
-          isDark ? const Color(0xFF05070B) : const Color(0xFFFAF7F0),
-          0.25,
-        )!,
-        resolvedCanvas,
-        secondaryCanvas,
-      ],
-      stops: const <double>[0.0, 0.58, 1.0],
-    );
+    final secondaryHex = effectiveCfg.canvasSecondaryHex;
+    LinearGradient? projectedGradient;
+    if (shellBg['mode'] != 'solid' &&
+        (secondaryHex != null || shellBg['mode'] == 'gradient')) {
+      final secondaryCanvas = secondaryHex == null
+          ? Color.lerp(
+              resolvedCanvas,
+              isDark ? const Color(0xFF161A24) : const Color(0xFFEAE2D3),
+              0.35,
+            )!
+          : Color.lerp(neutralAnchor, Color(secondaryHex), intensity)!;
+      final (gradientStart, gradientEnd) =
+          switch (_tryDouble(shellBg['gradientIndex'])?.round()) {
+        1 => (Alignment.centerLeft, Alignment.centerRight),
+        2 => (Alignment.topLeft, Alignment.bottomRight),
+        _ => (Alignment.topCenter, Alignment.bottomCenter),
+      };
+      projectedGradient = LinearGradient(
+        begin: gradientStart,
+        end: gradientEnd,
+        colors: [resolvedCanvas, secondaryCanvas],
+      );
+    }
 
     final projected = base.copyWith(
       brightness: resolvedBrightness,

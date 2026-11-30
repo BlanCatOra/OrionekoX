@@ -13,6 +13,7 @@ import 'package:orionekox/features/chat/variants/paper_ink/chat_page.dart';
 import 'package:orionekox/features/chat/variants/paper_ink/runtime_projection.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
+import 'package:orionekox/features/data_security/wireless_pairing_guide.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 
 OxToolCallTrace call(
@@ -298,12 +299,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(router.activeSubEntry?.tab, OxMainTab.chat);
       expect(router.activeSubEntry?.params['mode'], 'pair');
-      final target = find.byWidgetPredicate(
-        (w) => w is EditableText && w.controller.text == expected,
-      );
       expect(
-        find.descendant(of: find.byType(OxV4DevicesPage), matching: target),
-        findsWidgets,
+        find.descendant(
+          of: find.byType(OxV4DevicesPage),
+          matching: find.byType(OxWirelessPairingPanel),
+        ),
+        findsOneWidget,
       );
       expect(
         tester

@@ -135,7 +135,7 @@ void main() {
             ),
           ),
         );
-        expect(find.text('对话样式与布局'), findsOneWidget);
+        expect(find.text('气泡风格'), findsOneWidget);
 
         // 3. Provider 与高级参数页
         await pumpScene(ProvidersPage(providersState: providers));

@@ -185,7 +185,7 @@ class _OxAcousticCallSheetState extends State<OxAcousticCallSheet>
         children: <Widget>[
           Positioned.fill(
             child: DecoratedBox(
-              decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+              decoration: BoxDecoration(color: t.colors.canvas, gradient: t.canvasGradient),
             ),
           ),
           if (isDark)

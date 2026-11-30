@@ -102,16 +102,6 @@ abstract final class OxThemes {
       railSurface: OxPalette.paperRailSurface,
       railDivider: OxPalette.paperRailDivider,
     ),
-    canvasGradient: LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: <Color>[
-        OxPalette.paperCanvas,
-        OxPalette.paperCanvasMid,
-        OxPalette.paperCanvasEnd,
-      ],
-      stops: <double>[0.0, 0.58, 1.0],
-    ),
     cardShadows: <BoxShadow>[
       BoxShadow(
         color: OxPalette.paperShadow,
@@ -270,16 +260,6 @@ abstract final class OxThemes {
       railSurface: Color(0xFF181614),
       railDivider: Color(0xFF2C2824),
     ),
-    canvasGradient: LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: <Color>[
-        Color(0xFF181613),
-        Color(0xFF151412),
-        Color(0xFF11100E),
-      ],
-      stops: <double>[0.0, 0.58, 1.0],
-    ),
     cardShadows: <BoxShadow>[
       BoxShadow(
         color: Color(0x40000000),
@@ -436,16 +416,6 @@ abstract final class OxThemes {
       shadowColor: OxPalette.obsidianShadow,
       railSurface: OxPalette.obsidianRailSurface,
       railDivider: OxPalette.obsidianRailDivider,
-    ),
-    canvasGradient: LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: <Color>[
-        OxPalette.obsidianCanvasTop,
-        OxPalette.obsidianCanvas,
-        OxPalette.obsidianCanvasEnd,
-      ],
-      stops: <double>[0.0, 0.58, 1.0],
     ),
     cardShadows: <BoxShadow>[
       BoxShadow(
@@ -604,16 +574,6 @@ abstract final class OxThemes {
       railSurface: OxPalette.terminalRailSurface,
       railDivider: OxPalette.terminalRailDivider,
     ),
-    canvasGradient: LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: <Color>[
-        OxPalette.terminalCanvasTop,
-        OxPalette.terminalCanvasMid,
-        OxPalette.terminalCanvasEnd,
-      ],
-      stops: <double>[0.0, 0.58, 1.0],
-    ),
     cardShadows: <BoxShadow>[
       BoxShadow(
         color: OxPalette.terminalShadow,
@@ -770,16 +730,6 @@ abstract final class OxThemes {
       shadowColor: OxPalette.orreryShadow,
       railSurface: OxPalette.orreryRailSurface,
       railDivider: OxPalette.orreryRailDivider,
-    ),
-    canvasGradient: LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: <Color>[
-        OxPalette.orreryCanvasTop,
-        OxPalette.orreryCanvas,
-        OxPalette.orreryCanvasEnd,
-      ],
-      stops: <double>[0.0, 0.55, 1.0],
     ),
     cardShadows: <BoxShadow>[
       BoxShadow(
@@ -1041,7 +991,6 @@ abstract final class OxThemes {
       inkMuted: colors.inkMuted,
       monoColor: colors.inkPrimary,
     ),
-    canvasGradient: LinearGradient(colors: [colors.canvas, colors.canvas]),
     cardShadows: [
       BoxShadow(
         color: colors.shadowColor,

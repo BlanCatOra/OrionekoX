@@ -134,10 +134,11 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.textContaining('预算内'), findsNothing);
+    expect(find.text('常驻预算'), findsNothing);
     await tester.tap(find.text('L3 (2)'));
     await tester.pumpAndSettle();
-    expect(find.text('预算内 1/20 条 · 约 3/2000 token'), findsOneWidget);
+    expect(find.text('1 条 · 约 3 token'), findsOneWidget);
+    expect(find.text('常驻预算'), findsOneWidget);
     await tester.tap(find.text('甲乙丙'));
     await tester.pumpAndSettle();
     expect(find.text('常驻核心 · 随此 Agent 的 API 对话发送'), findsOneWidget);
@@ -358,7 +359,8 @@ void main() {
     });
   }
 
-  testWidgets('校订沿用召回暂停与分类，并重新核对 L3 预算', (tester) async {
+  testWidgets('校订保留层级、分类和召回暂停，常驻预算独立生效', (tester) async {
+    expect(await providers.saveCoreMemoryBudget('library', 2000), isTrue);
     final store = providers.memoryStore;
     final original = entry.copyWith(
       layer: OxMemoryLayer.l3,
@@ -372,7 +374,7 @@ void main() {
     await confirmCorrection(tester);
     final saved = store.recordsOf('library').single;
     expect(saved.id, original.id);
-    expect(saved.layer, OxMemoryLayer.l2);
+    expect(saved.layer, OxMemoryLayer.l3);
     expect(saved.recallPaused, isTrue);
     expect(saved.section, original.section);
     expect(saved.history.single, original.currentVersion);
@@ -445,9 +447,14 @@ void main() {
     final first = find.text(shown, findRichText: true);
     expect(first, findsOneWidget);
     expect(find.text(later, findRichText: true), findsNothing);
-    await tester.tap(find.text('复制回答'));
+    final select = find.bySemanticsLabel('选择文本');
+    await tester.tap(select);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制全文'));
     await tester.pumpAndSettle();
     expect(clipboard, [shown]);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
     final more = find.byWidgetPredicate(
       (widget) => widget is Tooltip && widget.message == '更多',
     );
@@ -475,7 +482,9 @@ void main() {
     reply.replySegments = [OxReplySegment(shown, now - 10), OxReplySegment(later, now - 1)];
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ChatWorkbenchPage(providers: providers, runtime: chat))));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('复制回答'));
+    await tester.tap(select);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制全文'));
     await tester.pumpAndSettle();
     expect(clipboard.last, whole);
     expect(record.content, shown);

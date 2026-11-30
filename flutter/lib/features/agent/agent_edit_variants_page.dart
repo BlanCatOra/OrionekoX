@@ -209,13 +209,10 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
 
   Future<void> _open(WidgetBuilder buildPage, OxThemeVariant variant) async {
     final tokens = OxThemes.of(variant);
-    final isDark = tokens.brightness == Brightness.dark;
     await Navigator.of(context).push(
       OxPageRoute<void>(
         builder: (ctx) => AnnotatedRegion<SystemUiOverlayStyle>(
-          value: isDark
-              ? SystemUiOverlayStyle.light
-              : SystemUiOverlayStyle.dark,
+          value: OxThemes.systemOverlayStyle(tokens),
           child: Theme(
             data: Theme.of(ctx).copyWith(
               brightness: tokens.brightness,

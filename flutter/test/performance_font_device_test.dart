@@ -162,7 +162,8 @@ void main() {
   });
 
   testWidgets('OxThemeHost 注入系统栏 AnnotatedRegion 样式', (tester) async {
-    final controller = OxThemeController(OxThemeVariant.obsidianGlass);
+    final controller = OxThemeController(OxThemeVariant.obsidianGlass)
+      ..setBrightnessMode(OxBrightnessMode.dark);
     await tester.pumpWidget(
       MaterialApp(
         home: OxThemeHost(
@@ -175,13 +176,17 @@ void main() {
       find.byType(AnnotatedRegion<SystemUiOverlayStyle>).first,
     );
     expect(region.value.statusBarIconBrightness, Brightness.light);
+    expect(region.value.systemNavigationBarIconBrightness, Brightness.light);
+    expect(region.value.systemNavigationBarColor, Colors.transparent);
 
-    controller.select(OxThemeVariant.paperInk);
+    controller.setBrightnessMode(OxBrightnessMode.light);
     await tester.pump();
     final lightRegion = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
       find.byType(AnnotatedRegion<SystemUiOverlayStyle>).first,
     );
     expect(lightRegion.value.statusBarIconBrightness, Brightness.dark);
+    expect(lightRegion.value.systemNavigationBarIconBrightness, Brightness.dark);
+    expect(lightRegion.value.systemNavigationBarColor, Colors.transparent);
     controller.dispose();
   });
 

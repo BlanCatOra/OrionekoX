@@ -516,10 +516,11 @@ void main() {
     await launch(tester);
     await tapText(tester, 'Agent');
     final card = find.ancestor(of: find.text('编目员').first, matching: find.byType(OxCard)).first;
-    final button = find.descendant(of: card, matching: find.text('Harness'));
+    final button = find.descendant(of: card, matching: find.text('配置'));
     await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
+    await tapText(tester, 'Harness');
     expect(find.byType(HarnessConnectionPage), findsOneWidget);
     await tapText(tester, '本机 Linux');
     expect(find.byTooltip('选择本机工作目录'), findsOneWidget);

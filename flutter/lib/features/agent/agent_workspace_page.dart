@@ -10,6 +10,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
+import 'package:orionekox/features/agent/agent_mcp_sheet.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
@@ -105,7 +106,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   String _modelDisplayLabel(OxAgentSummary agent) {
     if (agent.model.trim().isNotEmpty) return agent.model.trim();
     final pv = widget.providers;
-    if (pv != null && pv.hasConfiguredProvider) {
+    if (pv != null && pv.resolveProviderForAgent(agent)?.isConfigured == true) {
       final resolved = pv.resolveEffectiveModel(agentId: agent.id);
       if (resolved.isNotEmpty) return '跟随默认 ($resolved)';
     }
@@ -199,6 +200,95 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         ),
       ),
     );
+  }
+
+  Future<void> _openAgentOptions(OxAgentSummary agent) async {
+    final providers = widget.providers;
+    final action = await OxSheet.show<VoidCallback>(
+      context,
+      title: agent.name,
+      child: Builder(
+        builder: (sheet) {
+          final sp = OxThemeScope.of(sheet).spacing;
+          Widget row(String title, VoidCallback run, {bool divider = true}) =>
+              OxListTile(
+                title: title,
+                showChevron: true,
+                showDivider: divider,
+                onTap: () => Navigator.of(sheet).pop(run),
+              );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OxCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    row('编辑与人设', () => _openEditPage(agent)),
+                    row('互动偏好', () => _openQuizForAgent(agent),
+                        divider: providers != null),
+                    if (providers != null) ...[
+                      row('MCP 授权', () => showOxAgentMcp(context, providers, agent.id)),
+                      row('Harness', () => Navigator.of(context).push(
+                        OxPageRoute<void>(
+                          builder: (_) => HarnessConnectionPage(
+                            providers: providers,
+                            agentId: agent.id,
+                          ),
+                        ),
+                      ), divider: false),
+                    ],
+                  ],
+                ),
+              ),
+              if (providers != null) ...[
+                SizedBox(height: sp.md),
+                OxCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      row('作品库', () => showOxAgentArtifacts(
+                        context, providers: providers, agentId: agent.id,
+                      )),
+                      row('日记', () => showOxAgentDiary(
+                        context,
+                        providers: providers,
+                        agentId: agent.id,
+                        sharing: widget.diarySharing?.call(agent.id),
+                      )),
+                      row('账号', () => showOxAgentAccounts(
+                        context,
+                        accounts: providers.agentAccounts,
+                        agentId: agent.id,
+                        agentName: agent.name,
+                      ), divider: false),
+                    ],
+                  ),
+                ),
+                if (!agent.builtIn) ...[
+                  SizedBox(height: sp.sm),
+                  OxListTile(
+                    title: '归档',
+                    destructive: true,
+                    showDivider: false,
+                    onTap: () => Navigator.of(sheet).pop(() {
+                      final current = providers.activeAgentById(agent.id);
+                      if (current != null) {
+                        providers.upsertAgent(current.copyWith(archived: true));
+                      }
+                    }),
+                  ),
+                ],
+              ],
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || (providers != null && providers.activeAgentById(agent.id) == null)) {
+      return;
+    }
+    action?.call();
   }
 
   Future<void> _openCreateSheet() async {
@@ -518,52 +608,6 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     diarySharing: widget.diarySharing?.call(agent.id),
                   ),
                 ),
-              OxButton(
-                label: '编辑与人设',
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: () => _openEditPage(agent),
-              ),
-              OxButton(
-                label: '互动偏好',
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: () => _openQuizForAgent(agent),
-              ),
-              if (widget.providers case final providers?) ...[
-                OxButton(
-                  label: '作品库',
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: () => showOxAgentArtifacts(
-                    context,
-                    providers: providers,
-                    agentId: agent.id,
-                  ),
-                ),
-                OxButton(
-                  label: '日记',
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: () => showOxAgentDiary(
-                    context,
-                    providers: providers,
-                    agentId: agent.id,
-                    sharing: widget.diarySharing?.call(agent.id),
-                  ),
-                ),
-                OxButton(
-                  label: '账号',
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: () => showOxAgentAccounts(
-                    context,
-                    accounts: providers.agentAccounts,
-                    agentId: agent.id,
-                    agentName: agent.name,
-                  ),
-                ),
-              ],
               if (widget.providers case final providers?)
                 OxButton(
                   label: '切句规则',
@@ -576,31 +620,12 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     ),
                   ),
                 ),
-              if (widget.providers case final providers?)
-                OxButton(
-                  label: 'Harness',
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: () => Navigator.of(context).push(
-                    OxPageRoute<void>(
-                      builder: (_) => HarnessConnectionPage(
-                        providers: providers,
-                        agentId: agent.id,
-                      ),
-                    ),
-                  ),
-                ),
-              if (!agent.builtIn && widget.providers != null)
-                OxButton(
-                  label: '归档',
-                  tone: OxButtonTone.ghost,
-                  size: OxButtonSize.compact,
-                  onPressed: () {
-                    widget.providers!.upsertAgent(
-                      agent.copyWith(archived: true),
-                    );
-                  },
-                ),
+              OxButton(
+                label: '配置',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () => _openAgentOptions(agent),
+              ),
             ],
           ),
         ],

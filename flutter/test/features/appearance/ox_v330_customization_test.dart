@@ -33,7 +33,7 @@ void main() {
       await tester.pumpWidget(_host(ChatStylePanel(providers: providers)));
       await tester.pumpAndSettle();
 
-      expect(find.text('对话样式与布局'), findsOneWidget);
+      expect(find.text('气泡风格'), findsOneWidget);
       await tester.tap(find.text('圆角气泡'));
       await tester.pumpAndSettle();
       expect(providers.chatBubbleStyle, 'bubble');
@@ -42,8 +42,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(providers.chatDensity, 'relaxed');
 
-      await tester.ensureVisible(find.byType(OxSwitch).last);
-      await tester.tap(find.byType(OxSwitch).last);
+      final stats = find.bySemanticsLabel('显示耗时与 Token 用量').last;
+      await tester.ensureVisible(stats);
+      await tester.tap(stats);
       await tester.pumpAndSettle();
       expect(providers.showChatTokenStats, isFalse);
     });

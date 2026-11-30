@@ -69,7 +69,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 1. 点击消息操作栏「引用」浮出 OxQuoteBanner
-      await tester.tap(find.text('引用'));
+      await tester.tap(find.bySemanticsLabel('引用'));
       await tester.pumpAndSettle();
       expect(find.byType(OxQuoteBanner), findsOneWidget);
       expect(find.textContaining('引用 '), findsOneWidget);

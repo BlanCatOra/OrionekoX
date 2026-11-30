@@ -1,26 +1,28 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ox_glass/ox_glass.dart';
+import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 /// 透明材质在真实背景与叠层中可观察。
 ///
-/// 真机只多验「实际屏幕上的观感」；这里验的是可判定的部分：
-/// 材质叠在真实主题渐变上是否仍然透出背景、多层叠加是否保持可读、
-/// 壁纸参数（模糊/暗化）是否真的作用到背景。
 void main() {
   Widget host(Widget child) => Directionality(
         textDirection: TextDirection.ltr,
         child: child,
       );
 
-  /// 真实主题渐变作为背景——与 ox_shell / ox_page_scaffold 用的是同一个。
   Widget withCanvas(OxThemeTokens tokens, Widget overlay) => host(
         Stack(
           children: <Widget>[
             Positioned.fill(
               child: DecoratedBox(
-                decoration: BoxDecoration(gradient: tokens.resolvedCanvasGradient),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [tokens.colors.canvas, tokens.colors.accent],
+                  ),
+                ),
               ),
             ),
             Positioned.fill(child: overlay),
@@ -28,63 +30,25 @@ void main() {
         ),
       );
 
-  group('真实主题渐变作为背景', () {
+  group('主题的默认底色', () {
     for (final variant in OxThemeVariant.values) {
-      testWidgets('${variant.name} 的 canvasGradient 可用于背景', (tester) async {
-        final tokens = OxThemes.of(variant);
-        await tester.pumpWidget(
-          withCanvas(
-            tokens,
-            const Center(
-              child: SizedBox(
-                width: 200,
-                height: 120,
-                child: OxGlassSurface(child: SizedBox.expand()),
-              ),
-            ),
-          ),
-        );
-        expect(find.byType(OxGlassSurface), findsOneWidget);
-        // 材质背后确实有渐变，不是纯色。
-        final box = tester.widgetList<DecoratedBox>(find.byType(DecoratedBox));
-        expect(
-          box.any((b) =>
-              b.decoration is BoxDecoration &&
-              (b.decoration as BoxDecoration).gradient != null),
-          isTrue,
-          reason: '玻璃必须有真实背景可透，纯色背景验不出透明效果',
-        );
+      test('${variant.name} 的浅色和深色底色均为纯色', () {
+        for (final dark in [false, true]) {
+          final tokens = OxThemes.of(variant, dark: dark);
+          expect(tokens.canvasGradient, isNull);
+          expect(
+            tokens.resolvedCanvasGradient.colors,
+            [tokens.colors.canvas, tokens.colors.canvas],
+          );
+          final preview = OxSkinProjection.project(
+            const OxAppearanceConfig(),
+            baseVariant: variant,
+            dark: dark,
+          );
+          expect(preview.canvasGradient, isNull);
+        }
       });
     }
-
-    testWidgets('三个变体都有自定义 canvasGradient（不走回退）', (tester) async {
-      for (final variant in OxThemeVariant.values) {
-        final tokens = OxThemes.of(variant);
-        expect(tokens.canvasGradient, isNotNull,
-            reason: '${variant.name} 应定义了自己的渐变');
-        expect(tokens.resolvedCanvasGradient.colors.length, greaterThanOrEqualTo(2));
-      }
-    });
-
-    testWidgets('无自定义渐变时回退到 canvas 纯色', (tester) async {
-      final base = OxThemes.of(OxThemeVariant.paperInk);
-      // 构造一个不带 canvasGradient 的 tokens，验证回退分支。
-      final noGradient = OxThemeTokens(
-        id: base.id,
-        brightness: base.brightness,
-        colors: base.colors,
-        typography: base.typography,
-        spacing: base.spacing,
-        radius: base.radius,
-        glass: base.glass,
-        components: base.components,
-        motion: base.motion,
-      );
-      final g = noGradient.resolvedCanvasGradient;
-      expect(g.colors, hasLength(2));
-      expect(g.colors.first, base.colors.canvas);
-      expect(g.colors.last, base.colors.canvas);
-    });
   });
 
   group('材质叠在背景上仍透出背景', () {

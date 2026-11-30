@@ -480,6 +480,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     final dayNumber = '${_selectedDate.day}';
     final monthText = '${_selectedDate.month}月';
     final dowText = _weekdaysFull[_selectedDate.weekday - 1];
+    final add = _DeskAddControl(
+      expanded: _addTrayOpen,
+      onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
+    );
 
     return Wrap(
       spacing: 12,
@@ -548,40 +552,32 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
             crossAxisAlignment: WrapCrossAlignment.center,
             children: editing
                 ? [
-                    _DeskActionPill(
-                      key: const ValueKey<String>('desk_save'),
+                    add,
+                    OxButton(
                       label: '保存',
                       semanticLabel: '保存应用布局',
-                      active: true,
-                      onTap: _saveEditMode,
+                      tone: OxButtonTone.tintedCapsule,
+                      size: OxButtonSize.compact,
+                      onPressed: _saveEditMode,
                     ),
-                    _DeskActionPill(
-                      key: const ValueKey<String>('desk_cancel'),
+                    OxButton(
                       label: '取消',
                       semanticLabel: '取消编辑并恢复布局',
-                      active: false,
-                      onTap: _cancelEditMode,
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: _cancelEditMode,
                     ),
                   ]
                 : [
                     if (_store.apps.isNotEmpty)
-                      _DeskActionPill(
-                        key: const ValueKey<String>('desk_edit'),
+                      OxButton(
                         label: '编辑',
                         semanticLabel: '编辑桌面应用',
-                        active: false,
-                        ghost: false,
-                        onTap: _enterEditMode,
+                        tone: OxButtonTone.tintedCapsule,
+                        size: OxButtonSize.compact,
+                        onPressed: _enterEditMode,
                       ),
-                    _DeskActionPill(
-                      key: const ValueKey<String>('desk_add'),
-                      label: '+',
-                      semanticLabel: _addTrayOpen ? '收起添加组件面板' : '添加桌面应用',
-                      circular: true,
-                      active: true,
-                      rotated: _addTrayOpen,
-                      onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
-                    ),
+                    add,
                   ],
           ),
         ),
@@ -591,7 +587,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
 
   Widget _buildAddWidgetSheet(OxThemeTokens t) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
 
     const extraCatalog = <({OxHomeAppType type, String label, IconData icon})>[
       (type: OxHomeAppType.desktopPet, label: '自定义桌宠', icon: Icons.pets_outlined),
@@ -599,27 +594,18 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
       (type: OxHomeAppType.terminalPortal, label: '终端入口', icon: Icons.terminal_rounded),
     ];
 
-    return Container(
+    return OxGlassSurface(
+      borderRadius: BorderRadius.circular(18),
+      blurSigma: t.glass.blurSigma * 0.65,
+      tintColor: c.surfaceElevated.withValues(alpha: 0.83),
+      fallbackColor: c.surfaceElevated,
+      borderColor: c.border,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: isPaper ? const Color(0xEBFCF9F2) : c.surfaceElevated,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: c.border),
-        boxShadow: [
-          BoxShadow(
-            color: t.brightness == Brightness.dark
-                ? const Color(0x2E000000)
-                : const Color(0x121C1712),
-            blurRadius: 20,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '添加桌面组件',
+            '添加桌面应用',
             style: t.typography.bodyMuted.copyWith(
               fontSize: t.typography.sp(13, max: 17.9),
               fontWeight: FontWeight.w600,
@@ -738,18 +724,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
               color: c.contentPrimary,
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            '点按右上角「+」自由挑选组件，或直接添加常用四件套。',
-            style: t.typography.bodyMuted.copyWith(
-              fontSize: t.typography.sp(13.5, max: 18.6),
-              height: 1.55,
-              color: c.contentPrimary.withValues(
-                alpha: t.brightness == Brightness.dark ? 0.78 : 0.72,
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
+          SizedBox(height: t.spacing.md),
           OxButton(
             label: '添加精选四件套',
             icon: Icons.layers_outlined,
@@ -3024,24 +2999,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
   }
 }
 
-class _DeskActionPill extends StatelessWidget {
-  const _DeskActionPill({
-    super.key,
-    required this.label,
-    required this.semanticLabel,
-    required this.active,
-    required this.onTap,
-    this.circular = false,
-    this.ghost = false,
-    this.rotated = false,
-  });
+class _DeskAddControl extends StatelessWidget {
+  const _DeskAddControl({required this.expanded, required this.onTap});
 
-  final String label;
-  final String semanticLabel;
-  final bool active;
-  final bool circular;
-  final bool ghost;
-  final bool rotated;
+  final bool expanded;
   final VoidCallback onTap;
 
   @override
@@ -3050,66 +3011,35 @@ class _DeskActionPill extends StatelessWidget {
     final c = t.colors;
     final motion = OxMotionScope.of(context);
 
-    final bg = ghost
-        ? const Color(0x00000000)
-        : (active ? c.brandPrimary : c.surfaceElevated);
-    final fg = ghost
-        ? c.contentPrimary
-        : (active ? c.accentOn : c.contentPrimary);
-    final isPlus = circular && label.trim() == '+';
-
     return Semantics(
       container: true,
       button: true,
       excludeSemantics: true,
-      label: semanticLabel,
+      label: expanded ? '收起添加应用面板' : '添加桌面应用',
+      onTap: onTap,
       child: OxPressScale(
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: motion.scale(OxMotionSpec.enterDuration),
-          curve: OxMotionSpec.enterCurve,
-          width: circular ? 38 : null,
-          height: 38,
-          constraints: BoxConstraints(
-            minWidth: circular ? 38 : 48,
-          ),
-          padding: EdgeInsets.symmetric(
-            horizontal: circular ? 0 : (ghost ? 10 : 14),
-          ),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: circular
-                ? BorderRadius.circular(999)
-                : t.radius.controlBorderRadius,
-            border: (active || ghost)
-                ? null
-                : Border.all(
-                    color: c.borderStrong.withValues(alpha: 0.56),
-                    width: 1.0,
-                  ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (isPlus)
-                AnimatedRotation(
-                  turns: rotated ? 0.125 : 0.0,
-                  duration: motion.scale(OxMotionSpec.enterDuration),
-                  curve: OxMotionSpec.enterCurve,
-                  child: Icon(Icons.add_rounded, size: 20, color: fg),
-                )
-              else
-                Text(
-                  label,
-                  style: t.typography.body.copyWith(
-                    fontSize: t.typography.sp(13.5, max: 18.6),
-                    height: 1.15,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
-                  ),
+        child: SizedBox.square(
+          dimension: t.components.buttonMinHeight,
+          child: Center(
+            child: Container(
+              width: 38,
+              height: 38,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: c.surfaceTinted,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: c.brandPrimary.withValues(alpha: 0.30),
                 ),
-            ],
+              ),
+              child: AnimatedRotation(
+                turns: expanded ? 0.125 : 0.0,
+                duration: motion.scale(OxMotionSpec.enterDuration),
+                curve: OxMotionSpec.enterCurve,
+                child: Icon(Icons.add_rounded, size: 20, color: c.accentInk),
+              ),
+            ),
           ),
         ),
       ),

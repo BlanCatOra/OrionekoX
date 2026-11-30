@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';

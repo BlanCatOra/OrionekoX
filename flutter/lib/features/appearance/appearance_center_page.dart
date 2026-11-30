@@ -520,12 +520,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       );
     }
 
-    final overlayStyle = previewTokens.brightness == Brightness.dark
-        ? SystemUiOverlayStyle.light
-        : SystemUiOverlayStyle.dark;
-
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: overlayStyle,
+      value: OxThemes.systemOverlayStyle(previewTokens),
       child: OxMotionScope(
         config: previewMotion,
         child: Theme(
@@ -549,7 +545,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                   backgroundColor: t.colors.canvas,
                 body: DecoratedBox(
                   decoration: BoxDecoration(
-                    gradient: t.resolvedCanvasGradient,
+                    color: t.colors.canvas,
+                    gradient: t.canvasGradient,
                   ),
                   child: Column(
                     children: [
@@ -574,6 +571,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                     ),
                                   ),
                                   backgroundColor: t.colors.canvas,
+                                  systemOverlayStyle: OxThemes.systemOverlayStyle(t),
                                   surfaceTintColor: Colors.transparent,
                                   elevation: 0,
                                   scrolledUnderElevation: 0,

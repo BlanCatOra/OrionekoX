@@ -559,7 +559,9 @@ void main() {
 
       final router = OxRouter();
       final providers = OxAppProviders();
-      providers.themeController.select(OxThemeVariant.obsidianGlass);
+      providers.themeController
+        ..select(OxThemeVariant.obsidianGlass)
+        ..setBrightnessMode(OxBrightnessMode.dark);
 
       await tester.pumpWidget(
         OxApp(router: router, providers: providers),

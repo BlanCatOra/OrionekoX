@@ -80,7 +80,6 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
 
     return OxPageScaffold(
       title: '主题编辑器',
-      subtitle: '四套主题预设与实时卡片圆角标本',
       children: [
         // 实时圆角与色彩令牌标本卡（随卡片圆角滑块实时形变）
         OxMaterialBevelFrame(
@@ -95,7 +94,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
                 children: [
                   Expanded(
                     child: Text(
-                      '实时预览 · $_mood',
+                      _mood.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.cardTitle,
@@ -109,11 +108,6 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
                 ],
               ),
               SizedBox(height: sp.xs),
-              Text(
-                '圆角 ${liveRadius.round()}dp · 令牌驱动渲染（${t.id}）',
-                style: t.typography.bodyMuted,
-              ),
-              SizedBox(height: sp.sm),
               Wrap(
                 spacing: 8,
                 runSpacing: 6,
@@ -178,14 +172,13 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
         OxCard(
           child: OxParameterSlider(
             label: '卡片圆角',
-            description: '调小偏硬朗卡片轮廓，调大偏柔和胶囊风格',
             value: liveRadius,
             min: 2,
             max: 24,
             defaultValue: 14.0,
             formatValue: (v) => '${v.round()}dp',
-            lowHint: '2dp 锐角',
-            highHint: '24dp 柔润',
+            lowHint: '2 dp',
+            highHint: '24 dp',
             onChanged: _setCardRadius,
           ),
         ),

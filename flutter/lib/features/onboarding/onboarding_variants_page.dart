@@ -201,13 +201,10 @@ class _OnboardingVariantsPageState extends State<OnboardingVariantsPage> {
 
   void _open(Widget page, OxThemeVariant variant) {
     final tokens = OxThemes.of(variant);
-    final isDark = tokens.brightness == Brightness.dark;
     Navigator.of(context).push(
       OxPageRoute<void>(
         builder: (ctx) => AnnotatedRegion<SystemUiOverlayStyle>(
-          value: isDark
-              ? SystemUiOverlayStyle.light
-              : SystemUiOverlayStyle.dark,
+          value: OxThemes.systemOverlayStyle(tokens),
           child: Theme(
             data: Theme.of(ctx).copyWith(
               brightness: tokens.brightness,

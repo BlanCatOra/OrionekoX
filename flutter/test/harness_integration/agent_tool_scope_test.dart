@@ -7,6 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
@@ -72,6 +73,57 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Agent 配置可以撤回并恢复最后一份 MCP 授权', (tester) async {
+    final state = OxAppProviders();
+    addTearDown(state.dispose);
+    final agentId = state.currentAgentId;
+    const name = '标记查询';
+    expect(
+      await state.saveMcpServer(
+        OxMcpServerConfig(
+          id: 'marker',
+          name: name,
+          transport: OxMcpTransport.streamableHttp,
+          endpoint: 'https://tools.example.test/mcp',
+          command: '',
+          agentIds: {agentId},
+        ),
+        approveLaunch: true,
+      ),
+      isTrue,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: state.themeController,
+          child: AgentWorkspacePage(providers: state),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('配置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MCP 授权'));
+    await tester.pumpAndSettle();
+    final allow = toggle('允许使用 $name');
+    expect(tester.widget<OxSwitch>(allow).value, isTrue);
+
+    await tester.tap(allow);
+    await tester.pumpAndSettle();
+    expect(state.mcpServers.single.agentIds, isEmpty);
+    expect(state.mcpServers.single.approved, isFalse);
+
+    await tester.tap(allow);
+    await tester.pumpAndSettle();
+    expect(find.text('授权 $name？'), findsOneWidget);
+    expect(state.mcpServers.single.approved, isFalse);
+    await tester.tap(find.text('授权'));
+    await tester.pumpAndSettle();
+    expect(state.mcpServers.single.agentIds, {agentId});
+    expect(state.mcpServers.single.approved, isTrue);
+    expect(tester.widget<OxSwitch>(allow).value, isTrue);
+  });
 
   testWidgets('工作区内停用仅改草稿，返回丢弃，写盘失败可重试，另一 Agent 仍可读取', (tester) async {
     tester.view.devicePixelRatio = 1;

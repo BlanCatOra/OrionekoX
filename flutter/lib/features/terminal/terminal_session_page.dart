@@ -352,7 +352,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         return Scaffold(
           backgroundColor: wallpaper ? Colors.transparent : t.colors.canvas,
           body: DecoratedBox(
-            decoration: BoxDecoration(gradient: wallpaper ? null : t.resolvedCanvasGradient),
+            decoration: BoxDecoration(gradient: wallpaper ? null : t.canvasGradient),
             child: SafeArea(
               child: Column(
                 children: [

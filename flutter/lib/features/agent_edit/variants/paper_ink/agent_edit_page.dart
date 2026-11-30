@@ -394,12 +394,21 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     final subtitle = [
       if (tool.packageName.isNotEmpty) tool.packageName,
       ?status,
-      if (tool.description.isNotEmpty) tool.description,
     ].join(' · ');
+    final hasDetails = tool.description.trim().isNotEmpty;
     return OxListTile(
       title: tool.displayName,
       subtitle: subtitle,
       showDivider: showDivider,
+      showChevron: hasDetails,
+      onTap: hasDetails ? () {
+        final theme = OxThemeScope.of(context);
+        OxSheet.show<void>(
+          context,
+          title: tool.displayName,
+          child: SelectableText(tool.description, style: theme.typography.body),
+        );
+      } : null,
       trailing: OxSwitch(
         value: lockReason == null && !tool.disabledFor(_disabledTools),
         semanticLabel: tool.packageName.isEmpty
@@ -608,8 +617,8 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                   if (_plugins[i].writingStyle == null)
                     OxListTile(
                       title: _plugins[i].title,
-                      subtitle: _plugins[i].content,
                       showDivider: i < _plugins.length - 1,
+                      showChevron: true,
                       trailing: OxSwitch(
                         value: _plugins[i].enabled,
                         semanticLabel: _plugins[i].title,

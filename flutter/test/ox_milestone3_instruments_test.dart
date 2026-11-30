@@ -251,7 +251,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 180));
 
       expect(find.text('思考过程 · 展开'), findsOneWidget);
-      expect(find.byType(OxCopyFeedbackButton), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('选择文本'));
+      await tester.pumpAndSettle();
+      expect(find.text('复制全文'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('关闭面板'));
+      await tester.pumpAndSettle();
 
       await tester.tap(find.text('思考过程 · 展开'));
       await tester.pump(const Duration(milliseconds: 220));

@@ -128,8 +128,8 @@ void main() {
       final card = find
           .ancestor(of: title, matching: find.byType(OxCard))
           .first;
-      final entry = find.descendant(of: card, matching: find.text('作品库'));
-      await _tap(tester, entry);
+      await _tap(tester, find.descendant(of: card, matching: find.text('配置')));
+      await _tap(tester, find.text('作品库'));
     }
 
     await openLibrary(_north.name);

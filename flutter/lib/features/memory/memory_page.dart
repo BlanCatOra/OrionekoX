@@ -211,7 +211,7 @@ class _MemoryPageState extends State<MemoryPage> {
     final items = _visibleRecords;
 
     return DecoratedBox(
-      decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+      decoration: BoxDecoration(color: t.colors.canvas, gradient: t.canvasGradient),
       child: Scaffold(
         backgroundColor: const Color(0x00000000),
         extendBodyBehindAppBar: true,

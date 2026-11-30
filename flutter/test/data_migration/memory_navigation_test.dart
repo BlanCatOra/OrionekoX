@@ -689,7 +689,7 @@ void main() {
     final reply = find.ancestor(
       of: find.textContaining('阅读行 1 ·', findRichText: true),
       matching: find.byWidgetPredicate(
-        (widget) => widget is GestureDetector && widget.onLongPress != null,
+        (widget) => widget is RepaintBoundary && widget.key != null,
       ),
     ).first;
     final more = find.descendant(

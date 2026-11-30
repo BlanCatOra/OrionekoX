@@ -67,6 +67,7 @@ void main() {
     Future<void> tapText(String label) async {
       final button = find.text(label, findRichText: true);
       await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
       await tester.tap(button);
       await tester.pumpAndSettle();
     }

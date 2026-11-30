@@ -160,7 +160,11 @@ void main() {
       ),
     );
 
-    await expand(tester, '详情');
+    final more = find.bySemanticsLabel('更多');
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    await expand(tester, '查看消息详情');
     expect(find.text(fact.content), findsNothing);
     expect(find.text(core.content), findsNothing);
     await expand(tester, recallTitle);

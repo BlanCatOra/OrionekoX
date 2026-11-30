@@ -61,7 +61,7 @@ void main() {
   group('凭据页', () {
     testWidgets('无密钥时显示空态', (tester) async {
       await pump(tester, CredentialsPage(providers: providers));
-      expect(find.text('暂无已保存凭据'), findsOneWidget);
+      expect(find.text('尚未保存任何密钥或凭据'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -95,12 +95,12 @@ void main() {
       );
       await pump(tester, CredentialsPage(providers: providers));
       expect(find.text('空密钥'), findsNothing);
-      expect(find.text('暂无已保存凭据'), findsOneWidget);
+      expect(find.text('尚未保存任何密钥或凭据'), findsOneWidget);
     });
 
     testWidgets('未传 providers 时保持诚实空态无假条目', (tester) async {
       await pump(tester, const CredentialsPage());
-      expect(find.text('暂无已保存凭据'), findsOneWidget);
+      expect(find.text('尚未保存任何密钥或凭据'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

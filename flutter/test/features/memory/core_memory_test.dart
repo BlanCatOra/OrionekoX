@@ -18,13 +18,13 @@ void main() {
       note('duplicate', 'abcd'),
       note('last', '茶'),
       note('extra', '纸'),
-    ]);
+    ], tokenBudget: 2000);
     expect(selected.tokens, 2000);
     expect(selected.entries, ['书' * 1998, 'abcd', '茶']);
     expect(OxCoreMemory.estimateTokens('茶abcd'), 2);
   });
 
-  test('每个 Agent 最多纳入二十条当前正文，跨层、跨 Agent 和重复文本保留在库内', () {
+  test('默认纳入当前 Agent 的全部 L3 正文，排除同文重复项', () {
     final records = [
       note('foreign', '纸张').copyWith(agentId: 'other'),
       note('lower', '书柜').copyWith(layer: OxMemoryLayer.l2),
@@ -32,7 +32,7 @@ void main() {
       note('duplicate', '册 0'),
     ];
     final selected = OxCoreMemory.select('library', records);
-    expect(selected.entries, [for (var i = 0; i < 20; i++) '册 $i']);
+    expect(selected.entries, [for (var i = 0; i < 23; i++) '册 $i']);
     expect(records, hasLength(26));
   });
 

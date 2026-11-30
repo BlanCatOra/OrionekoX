@@ -109,7 +109,8 @@ class ThemePresetsPage extends StatelessWidget {
                 onTap: () => controller.select(v),
                 child: Container(
                   decoration: BoxDecoration(
-                    gradient: preview.resolvedCanvasGradient,
+                    color: pc.canvas,
+                    gradient: preview.canvasGradient,
                     borderRadius: preview.radius.cardBorderRadius,
                     border: Border.all(
                       color: active

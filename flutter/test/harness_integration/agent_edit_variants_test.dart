@@ -51,11 +51,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('详情页有编辑 Agent 入口', (tester) async {
+  testWidgets('详情页顶栏打开 Agent 编辑', (tester) async {
     providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '审阅者'));
     providers.setAgent('a1');
     await pump(tester, AgentDetailPage(providers: providers));
-    expect(find.text('编辑 Agent'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('编辑 Agent'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AgentEditVariantsPage), findsOneWidget);
   });
 
   testWidgets('浅色纸墨变体可进入并带真实初值', (tester) async {

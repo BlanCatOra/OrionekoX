@@ -62,8 +62,11 @@ void main() {
     expect(sent, contains('线装本使用护套'));
     expect(sent, isNot(contains('已移除的资料')));
     await pump(tester, AgentDetailPage(providers: providers, agentId: 'a', runtime: runtime));
-    for (final label in ['编辑 Agent', '浅色纸墨', '预览']) {
-      final target = find.text(label);
+    for (final target in [
+      find.bySemanticsLabel('编辑 Agent'),
+      find.text('浅色纸墨'),
+      find.text('预览'),
+    ]) {
       await tester.ensureVisible(target);
       await tester.tap(target);
       await tester.pumpAndSettle();
@@ -128,12 +131,12 @@ void main() {
     expect(find.text('记忆 $memories 条'), findsOneWidget);
   });
 
-  testWidgets('简介来自真实系统提示', (tester) async {
+  testWidgets('系统提示词在 Agent 资料预览中查看', (tester) async {
     providers.upsertAgent(
       const OxAgentSummary(
         id: 'a1',
         name: '审阅者',
-        systemPrompt: '只审代码，不提建议。\n第二行不该显示',
+        systemPrompt: '核对档案中的日期。\n记录引用的页码。',
       ),
     );
     providers.setAgent('a1');
@@ -141,8 +144,19 @@ void main() {
       tester,
       AgentDetailPage(providers: providers, agentId: 'a1', runtime: runtime),
     );
-    expect(find.text('只审代码，不提建议。'), findsOneWidget);
-    // 旧的写死描述不能出现。
-    expect(find.textContaining('深度检索 · 结构化摘要'), findsNothing);
+    const prompt = '核对档案中的日期。\n记录引用的页码。';
+    expect(find.textContaining(prompt), findsNothing);
+    final profile = find.text('人设与资料');
+    await tester.scrollUntilVisible(
+      profile,
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(profile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('预览'));
+    await tester.pumpAndSettle();
+    final reader = tester.widget<OxExcerptReader>(find.byType(OxExcerptReader));
+    expect(reader.text, contains(prompt));
   });
 }

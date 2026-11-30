@@ -196,7 +196,8 @@ void main() {
       of: find.text(_south.name),
       matching: find.byType(OxCard),
     );
-    await tap(tester, find.descendant(of: card, matching: find.text('日记')));
+    await tap(tester, find.descendant(of: card, matching: find.text('配置')));
+    await tap(tester, find.text('日记'));
     expect(find.text('南岸记录员的日记'), findsOneWidget);
     expect(find.text(_southTitle), findsOneWidget);
     expect(find.text(_northTitle), findsNothing);

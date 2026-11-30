@@ -85,7 +85,7 @@ class OxPaperBackdrop extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: baseColor ?? t.colors.canvas,
-          gradient: isSolidNone || baseColor != null ? null : t.resolvedCanvasGradient,
+          gradient: isSolidNone || baseColor != null ? null : t.canvasGradient,
         ),
         child: Stack(
           fit: StackFit.expand,
@@ -122,26 +122,6 @@ class OxPaperBackdrop extends StatelessWidget {
                                   t.colors.canvas.withValues(alpha: 0.0),
                                 ],
                         ),
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            else if (!isSolidNone && t.id == 'obsidian_glass' &&
-                normalizedPreset == 'warmPaper')
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        center: const Alignment(-0.45, -0.78),
-                        radius: 1.25,
-                        colors: <Color>[
-                          t.colors.accentInk.withValues(alpha: 0.16 * effective),
-                          t.colors.brandPrimary
-                              .withValues(alpha: 0.10 * effective),
-                          const Color(0x00000000),
-                        ],
                       ),
                     ),
                   ),

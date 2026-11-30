@@ -312,7 +312,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
       child: DecoratedBox(
         decoration: hasGlobalWallpaper
             ? const BoxDecoration(color: Color(0x00000000))
-            : BoxDecoration(gradient: t.resolvedCanvasGradient),
+            : BoxDecoration(color: t.colors.canvas, gradient: t.canvasGradient),
         child: Scaffold(
           backgroundColor: const Color(0x00000000),
           resizeToAvoidBottomInset: false,

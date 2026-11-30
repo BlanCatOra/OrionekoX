@@ -278,9 +278,11 @@ void main() {
       expect(find.text('思考过程 · 展开'), findsOneWidget);
       expect(find.text('检索记忆'), findsOneWidget);
       expect(find.text('审批结果 · 已批准执行'), findsOneWidget);
-      expect(find.text('重生成'), findsOneWidget);
-      expect(find.text('引用'), findsOneWidget);
-      expect(find.text('详情'), findsOneWidget);
+      expect(find.bySemanticsLabel('重生成'), findsOneWidget);
+      expect(find.bySemanticsLabel('引用'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看消息详情'), findsOneWidget);
     });
   });
 }

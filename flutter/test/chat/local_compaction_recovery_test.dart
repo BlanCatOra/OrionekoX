@@ -416,8 +416,9 @@ void main() {
     expect(find.text('附件 · 纸样.txt'), findsOneWidget);
     await press('下一条');
     expect(find.text('查看纸样 · 成功'), findsOneWidget);
-    expect(runtime.messages.length, 5);
-    await press('恢复 3 条原文');
+    expect(runtime.messages.length, 6);
+    expect(runtime.messages.first.localOriginalCount, 2);
+    await press('恢复 2 条原文');
     expect(runtime.messages.length, 7);
     expect(find.text('查看压缩前原文'), findsNothing);
     runtime.messages.insert(

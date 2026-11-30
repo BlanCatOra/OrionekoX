@@ -9,7 +9,6 @@ import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
-import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 
 class _ProfileStore extends OxPersistenceService {

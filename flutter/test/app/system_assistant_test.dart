@@ -441,7 +441,7 @@ void main() {
 
     await openProfile();
     expect(profileFields(), ['whisper-1', 'gpt-4o-mini-tts', 'alloy']);
-    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.tap(find.text('语音 Provider'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('语音服务 · 待配置').last);
     await tester.pumpAndSettle();

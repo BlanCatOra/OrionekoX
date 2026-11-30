@@ -291,7 +291,8 @@ void main() {
       await stream.finish();
       await tester.pumpAndSettle();
       expect(tester.element(card), same(element));
-      expect(selectionArea, findsOneWidget);
+      expect(selectionArea, findsNothing);
+      expect(find.bySemanticsLabel('选择文本'), findsOneWidget);
       expect(find.text('请确认步骤。', findRichText: true), findsOneWidget);
       expect(find.byType(OxStreamingCaret), findsNothing);
       expect(runtime.messages.last.text, first + second + last);

@@ -33,7 +33,8 @@ class _AgentMcpControlsState extends State<_AgentMcpControls> {
     if (agent == null || _changing.contains(server.id)) return;
     setState(() => _changing.add(server.id));
     try {
-      if (allowed && server.approved) {
+      final grant = allowed && server.enabled && server.hasTarget;
+      if (grant) {
         final accepted = await OxDialog.confirm(
           context,
           title: '授权 ${server.name}？',
@@ -51,7 +52,7 @@ class _AgentMcpControlsState extends State<_AgentMcpControls> {
       final saved = await app.saveMcpServer(
         server.copyWith(agentIds: Set.unmodifiable(agents)),
         expected: server,
-        approveLaunch: server.approved && agents.isNotEmpty,
+        approveLaunch: agents.isNotEmpty && (grant || server.approved),
         stillCurrent: () => mounted && app.activeAgentById(agent.id) != null,
       );
       if (mounted && !saved) {
@@ -86,12 +87,16 @@ class _AgentMcpControlsState extends State<_AgentMcpControls> {
             for (final server in servers)
               OxListTile(
                 title: server.name,
-                subtitle: !server.enabled ? '服务器已停用' : null,
+                subtitle: !server.hasTarget
+                    ? '待配置'
+                    : !server.enabled
+                    ? '已停用'
+                    : null,
                 showDivider: server != servers.last,
                 trailing: OxSwitch(
                   value: server.agentIds.contains(agent.id),
                   semanticLabel: '允许使用 ${server.name}',
-                  onChanged: _changing.contains(server.id)
+                  onChanged: !server.hasTarget || _changing.contains(server.id)
                       ? null
                       : (allowed) => _setAllowed(server, allowed),
                 ),

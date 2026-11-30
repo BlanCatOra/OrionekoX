@@ -84,8 +84,7 @@ void main() {
     testWidgets('传入 providers 时显示真实预设主题', (tester) async {
       providers.themeController.select(OxThemeVariant.obsidianGlass);
       await pump(tester, ThemeEditorPage(providers: providers));
-      // 深色玻璃对应 obsidianGlass。
-      expect(find.textContaining('深色玻璃'), findsWidgets);
+      expect(find.text(OxThemeVariant.obsidianGlass.label), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 
@@ -93,7 +92,7 @@ void main() {
       providers.themeController.select(OxThemeVariant.paperInk);
       await pump(tester, ThemeEditorPage(providers: providers));
 
-      await tester.tap(find.text('深色终端'));
+      await tester.tap(find.text(OxThemeVariant.terminalMono.label));
       await tester.pump(const Duration(milliseconds: 150));
 
       expect(providers.themeController.value, OxThemeVariant.terminalMono);

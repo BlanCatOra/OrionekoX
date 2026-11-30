@@ -121,6 +121,7 @@ void main() {
           ..ensureBuiltinTools();
     var app = openApp();
     _configure(app, server);
+    expect(await app.saveCoreMemoryBudget(_agent, 2000), isTrue);
     var chat = OxChatRuntimeController(
       appProviders: app,
       seedInitialDemo: false,
@@ -152,8 +153,8 @@ void main() {
       unorderedEquals([coreBody, noteBody, overBudget, '制图日期记在封面。']),
     );
     expect(
-      saved.singleWhere((note) => note.layer == OxMemoryLayer.l3).content,
-      coreBody,
+      saved.where((note) => note.layer == OxMemoryLayer.l3).map((note) => note.content),
+      unorderedEquals([coreBody, overBudget]),
     );
     for (final note in saved) {
       expect(
@@ -170,7 +171,7 @@ void main() {
     expect(
       OxChatMessage.fromJson(diskReply as Map<String, dynamic>).toolChain
           .map((trace) => trace.memorySources?.records.single.layer),
-      ['L3', 'L2', 'L2', 'L2', 'L3', 'L2', 'L2'],
+      ['L3', 'L2', 'L3', 'L2', 'L3', 'L2', 'L2'],
     );
     final replay = reply.toolChain[4];
     expect(replay.outputSummary, contains('此调用已保存记忆'));
@@ -194,7 +195,7 @@ void main() {
         .messagesOf(session)
         .singleWhere((row) => row.id == reply.id);
     expect(restored.toolChain.last.success, isTrue);
-    final core = saved.singleWhere((note) => note.layer == OxMemoryLayer.l3);
+    final core = saved.singleWhere((note) => note.content == coreBody);
     final read = app.memoryStore.readCurrentRecords(_agent);
     final sources = restored.toolChain.first.memorySources!;
     expect(sources.agent, _agent);
@@ -232,6 +233,14 @@ void main() {
       isTrue,
     );
     expect(requests, hasLength(5));
+    final newMessages = requests[3]['messages'] as List;
+    final newSystem = newMessages
+        .whereType<Map>()
+        .where((message) => message['role'] == 'system')
+        .map((message) => message['content'])
+        .join('\n');
+    expect(newSystem, contains(coreBody));
+    expect(newSystem, isNot(contains(overBudget)));
     final all = app.memoryStore.readCurrentRecords(_agent);
     final newNote = all.singleWhere((note) => note.content == secondBody);
     expect(newNote.id, isNot(core.id));

@@ -56,9 +56,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.bySemanticsLabel('预览主题 深色玻璃'), findsOneWidget);
+      final glassPreset = find.bySemanticsLabel(
+        '预览主题 ${OxThemeVariant.obsidianGlass.label}',
+      );
+      expect(glassPreset, findsOneWidget);
       expect(find.text('删除'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('预览主题 深色玻璃'));
+      await tester.tap(glassPreset);
       await tester.pumpAndSettle();
       expect(picked, OxThemeVariant.obsidianGlass);
       expect(tester.takeException(), isNull);

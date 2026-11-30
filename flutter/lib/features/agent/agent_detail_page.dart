@@ -191,16 +191,41 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
     }
 
     final session = widget.runtime?.activeSession;
-    final model = providers?.resolveEffectiveModel(
-      agentId: targetAgentId,
-      modelOverride: session?.agentId == targetAgentId ? session!.modelOverride : '',
-    ) ?? '';
+    final modelOverride =
+        session?.agentId == targetAgentId ? session!.modelOverride.trim() : '';
+    final hasModel = targetAgent != null &&
+        (modelOverride.isNotEmpty ||
+            targetAgent.model.trim().isNotEmpty ||
+            providers?.resolveProviderForAgent(targetAgent)?.isConfigured == true);
+    final model = hasModel
+        ? providers?.resolveEffectiveModel(
+            agentId: targetAgentId,
+            modelOverride: modelOverride,
+          ) ?? ''
+        : '';
     final modelLabel = targetAgent?.usesHarness == true
         ? targetAgent!.harnessModel
         : model;
     final isDark = t.brightness == Brightness.dark;
     return OxPageScaffold(
       title: 'Agent 详情',
+      trailing: targetAgent == null
+          ? null
+          : OxButton(
+              label: '编辑',
+              semanticLabel: '编辑 Agent',
+              tone: OxButtonTone.tintedCapsule,
+              size: OxButtonSize.compact,
+              onPressed: () => Navigator.of(context).push(
+                OxPageRoute<void>(
+                  builder: (_) => AgentEditVariantsPage(
+                    providers: providers,
+                    agentId: targetAgentId,
+                    sourceAvailable: widget.runtime?.memorySourceAvailable,
+                  ),
+                ),
+              ),
+            ),
       children: [
         OxMaterialBevelFrame(
           backgroundColor: t.colors.surfaceElevated,
@@ -214,7 +239,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   OxAvatar(
-                    name: targetAgent?.name ?? '文献与综述助手',
+                    name: targetAgent?.name ?? 'Agent',
                     avatarSpec: targetAgent?.avatar ?? '',
                     size: 44,
                     isAssistant: true,
@@ -231,7 +256,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                           children: [
                             Expanded(
                               child: Text(
-                                targetAgent?.name ?? '文献与综述助手',
+                                targetAgent?.name ?? 'Agent',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: t.typography.cardTitle,
@@ -365,24 +390,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
           padding: EdgeInsets.zero,
           child: Column(
             children: [
-              OxListTile(
-                leading: Icon(
-                  Icons.tune_rounded,
-                  size: 18,
-                  color: t.colors.inkMuted,
-                ),
-                title: '编辑 Agent',
-                showChevron: true,
-                onTap: () => Navigator.of(context).push(
-                  OxPageRoute<void>(
-                    builder: (_) => AgentEditVariantsPage(
-                      providers: providers,
-                      agentId: targetAgentId,
-                      sourceAvailable: widget.runtime?.memorySourceAvailable,
-                    ),
-                  ),
-                ),
-              ),
               OxListTile(
                 leading: Icon(
                   Icons.auto_stories_outlined,

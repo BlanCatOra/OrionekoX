@@ -19,12 +19,24 @@ import 'package:orionekox/features/settings/harness_connection_page.dart';
 ///
 /// 产物在 `test/goldens/`，用 `--update-goldens` 生成或更新。
 void main() {
-  Widget host(Widget child, {OxThemeVariant variant = OxThemeVariant.obsidianGlass}) {
+  Widget host(
+    Widget child,
+    OxAppProviders providers, {
+    OxThemeVariant variant = OxThemeVariant.obsidianGlass,
+  }) {
+    final controller = providers.themeController
+      ..select(variant)
+      ..setBrightnessMode(
+        OxThemes.of(variant).brightness == Brightness.dark
+            ? OxBrightnessMode.dark
+            : OxBrightnessMode.light,
+      );
+    addTearDown(providers.dispose);
     return MediaQuery(
       data: const MediaQueryData(size: Size(390, 844)),
       child: MaterialApp(
         home: OxThemeHost(
-          controller: OxThemeController(variant),
+          controller: controller,
           child: child,
         ),
       ),
@@ -46,6 +58,7 @@ void main() {
         await tester.pumpWidget(
           host(
             ThemeEditorPage(providers: providers),
+            providers,
             variant: variant,
           ),
         );
@@ -61,7 +74,7 @@ void main() {
   group('字体设置', () {
     testWidgets('截图：默认字号', (tester) async {
       final providers = OxAppProviders();
-      await tester.pumpWidget(host(FontSettingsPage(providers: providers)));
+      await tester.pumpWidget(host(FontSettingsPage(providers: providers), providers));
       await tester.pumpAndSettle();
       await expectLater(
         find.byType(FontSettingsPage),
@@ -72,7 +85,7 @@ void main() {
     testWidgets('截图：放大字号', (tester) async {
       final providers = OxAppProviders();
       providers.updateFontScale(1.3);
-      await tester.pumpWidget(host(FontSettingsPage(providers: providers)));
+      await tester.pumpWidget(host(FontSettingsPage(providers: providers), providers));
       await tester.pumpAndSettle();
       await expectLater(
         find.byType(FontSettingsPage),
@@ -85,7 +98,7 @@ void main() {
     testWidgets('截图：默认状态', (tester) async {
       final providers = OxAppProviders();
       await tester.pumpWidget(
-        host(HarnessConnectionPage(providers: providers)),
+        host(HarnessConnectionPage(providers: providers), providers),
       );
       await tester.pumpAndSettle();
       await expectLater(
@@ -108,7 +121,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(
-        host(HarnessConnectionPage(providers: providers, agentId: 'ox')),
+        host(HarnessConnectionPage(providers: providers, agentId: 'ox'), providers),
       );
       await tester.pumpAndSettle();
       await expectLater(

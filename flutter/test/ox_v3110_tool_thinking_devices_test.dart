@@ -9,6 +9,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
+import 'package:orionekox/features/data_security/wireless_pairing_guide.dart';
 
 void main() {
   group('v3.11.0 多步工具时间轴与展开、长思考全屏阅读及设备页大字零溢出回归', () {
@@ -819,7 +820,7 @@ void main() {
       await tester.tap(find.text('配对设备'));
       await tester.pumpAndSettle();
       expect(find.text('设备配对'), findsOneWidget);
-      expect(find.text('验证'), findsOneWidget);
+      expect(find.byType(OxWirelessPairingPanel), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
