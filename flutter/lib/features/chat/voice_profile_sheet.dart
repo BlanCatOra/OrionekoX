@@ -204,44 +204,41 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
                 ),
               SizedBox(height: theme.spacing.sm),
             ],
-            Text(
-              _localTranscription ? '语音服务商（可选）' : '语音服务商',
-              style: theme.typography.label,
-            ),
-            DropdownButton<String>(
-              value: _localTranscription && _providerId.isEmpty
-                  ? ''
-                  : selected?.id,
-              isExpanded: true,
-              hint: Text(_providerId.isEmpty ? '选择语音服务商' : '原服务商不可用，请重新选择'),
-              items: [
-                if (_localTranscription)
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('不使用语音服务商'),
-                  ),
-                for (final provider in candidates)
-                  DropdownMenuItem(
-                    value: provider.id,
-                    child: Text(
-                      provider.isConfigured
-                          ? provider.name
-                          : '${provider.name} · 待配置',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: _busy || (!_localTranscription && candidates.isEmpty)
-                  ? null
-                  : (id) {
-                      if (id == null) return;
-                      setState(() {
-                        _providerId = id;
-                        _providerPicked = true;
-                        _error = null;
-                      });
-                    },
+            OxCard(
+              padding: EdgeInsets.zero,
+              child: OxListTile(
+                title: '语音 Provider',
+                subtitle: selected?.name ??
+                    (_localTranscription && _providerId.isEmpty
+                        ? '仅本机转写'
+                        : '选择 Provider'),
+                showDivider: false,
+                showChevron: !_busy,
+                onTap: _busy || (!_localTranscription && candidates.isEmpty)
+                    ? null
+                    : () async {
+                        final id = await showOxSearchPicker(
+                          context,
+                          title: '选择语音 Provider',
+                          choices: {
+                            if (_localTranscription) '': '仅本机转写',
+                            for (final provider in candidates)
+                              provider.id: provider.isConfigured
+                                  ? provider.name
+                                  : '${provider.name} · 待配置',
+                          },
+                          selectedId: _providerId,
+                          searchHint: '搜索 Provider',
+                          emptyLabel: '没有匹配的 Provider',
+                        );
+                        if (!mounted || id == null || _busy) return;
+                        setState(() {
+                          _providerId = id;
+                          _providerPicked = true;
+                          _error = null;
+                        });
+                      },
+              ),
             ),
             if (!_localTranscription &&
                 (!candidates.any((provider) => provider.isConfigured) ||

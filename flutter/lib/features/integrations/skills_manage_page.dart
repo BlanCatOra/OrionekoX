@@ -92,7 +92,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     final app = widget.providers;
     final wantsImport = await OxSheet.show<bool>(
       context,
-      title: '技能目录',
+      title: '技能参考',
       bodyHandlesScroll: true,
       child: _SkillCatalogSheet(
         canImport: app != null && OxWorkspaceDocuments.supported,
@@ -198,7 +198,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
         OxCard(
           padding: EdgeInsets.zero,
           child: OxListTile(
-            title: '技能目录',
+            title: '技能参考',
             leading: Icon(
               Icons.menu_book_outlined,
               size: 20,
@@ -209,6 +209,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
             onTap: _busy ? null : _showCatalog,
           ),
         ),
+        SizedBox(height: t.spacing.md),
         if (documents.isEmpty)
           OxCard(
             child: Column(
@@ -265,7 +266,6 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
         if (legacy.isNotEmpty) ...[
           OxSectionHeader(
             title: '旧版登记',
-            subtitle: '导入同名 SKILL.md 后可在聊天中选择。',
             topPadding: t.spacing.md,
           ),
           _list(legacy),

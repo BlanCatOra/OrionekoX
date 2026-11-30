@@ -251,9 +251,9 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       globalModules: widget.providers?.promptModules ?? const [],
       agentName: _nameController.text.trim(),
       agentModules: _plugins,
-      save: (changes) async {
+      save: (changes, texts) async {
         if (!mounted) return false;
-        final next = OxPromptModule.withWritingLevels(_plugins, changes);
+        final next = OxPromptModule.withWritingLevels(_plugins, changes, texts: texts);
         setState(() {
           _plugins
             ..clear()

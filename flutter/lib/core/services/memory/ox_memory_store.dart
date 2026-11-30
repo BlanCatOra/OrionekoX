@@ -6,7 +6,6 @@ import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../backup/ox_java_memory_import.dart';
-import 'ox_core_memory.dart';
 import 'ox_memory_dreaming.dart';
 import 'ox_dreaming_background.dart';
 import 'ox_dreaming_stages.dart';
@@ -242,7 +241,6 @@ class OxMemoryStore {
       record,
       replacing: replacing,
       createOnly: createOnly,
-      applyCoreBudget: true,
     );
   }
 
@@ -250,7 +248,6 @@ class OxMemoryStore {
     OxMemoryRecord record, {
     required OxMemoryRecord? replacing,
     required bool createOnly,
-    bool applyCoreBudget = false,
   }) {
     final records = List<OxMemoryRecord>.of(
       _byAgent[record.agentId] ?? const [],
@@ -284,24 +281,16 @@ class OxMemoryStore {
       );
     }
     final position = index >= 0 ? index : records.length - 1;
-    final movedToLongTerm = applyCoreBudget && record.layer == OxMemoryLayer.l3
-        ? _fitCoreBudget(records, position, previous: previous)
-        : const <OxMemoryRecord>[];
-    var saved = records[position];
-    if (previous != null &&
-        previous.layer != saved.layer &&
-        !movedToLongTerm.contains(saved)) {
-      saved = records[position] = _recordAfterMove(previous, saved);
-    }
+    final saved = records[position] = _recordAfterMove(previous, records[position]);
     _setAgentRecords(
       record.agentId,
       records,
       opened: replacing,
-      updateIndex: moving || movedToLongTerm.isNotEmpty
+      updateIndex: moving
           ? () => _fts.replaceAgentRecords(record.agentId, records)
           : () => _indexRecord(saved),
     );
-    return (saved: saved, movedToLongTerm: movedToLongTerm);
+    return (saved: saved, movedToLongTerm: const []);
   }
 
   static OxMemoryRecord _recordAfterEdit(
@@ -355,56 +344,6 @@ class OxMemoryStore {
         ],
       ],
     );
-  }
-
-  static List<OxMemoryRecord> _fitCoreBudget(
-    List<OxMemoryRecord> records,
-    int updated, {
-    required OxMemoryRecord? previous,
-  }) {
-    final core = <(int, int)>[
-      for (final (index, row) in records.indexed)
-        if (row.layer == OxMemoryLayer.l3 && !row.sourceDeleted)
-          (index, OxCoreMemory.estimateTokens(row.content.trim())),
-    ];
-    var count = core.length;
-    var tokens = core.fold<int>(0, (total, row) => total + row.$2);
-    final updatedTokens = OxCoreMemory.estimateTokens(records[updated].content.trim());
-    int priority(int index) =>
-        index == updated ? (updatedTokens > OxCoreMemory.maxTokens ? -1 : 1) : 0;
-    core.sort((first, second) {
-      final protect = priority(first.$1).compareTo(priority(second.$1));
-      if (protect != 0) return protect;
-      final a = records[first.$1], b = records[second.$1];
-      final confidence = a.promotionConfidence.compareTo(b.promotionConfidence);
-      if (confidence != 0) return confidence;
-      final byDate = a.updatedAt.compareTo(b.updatedAt);
-      return byDate != 0 ? byDate : first.$1.compareTo(second.$1);
-    });
-    final demoted = <OxMemoryRecord>[];
-    final longTermIds = {
-      for (final row in records)
-        if (row.layer == OxMemoryLayer.l2) row.id,
-    };
-    for (final (index, cost) in core) {
-      if (count <= OxCoreMemory.maxEntries && tokens <= OxCoreMemory.maxTokens) {
-        break;
-      }
-      final note = records[index];
-      if (!longTermIds.add(note.id)) continue;
-      final longTerm = _recordAfterMove(
-        index == updated ? previous : note,
-        note.copyWith(layer: OxMemoryLayer.l2),
-      );
-      records[index] = longTerm;
-      demoted.add(longTerm);
-      count--;
-      tokens -= cost;
-    }
-    if (count > OxCoreMemory.maxEntries || tokens > OxCoreMemory.maxTokens) {
-      throw const OxMemoryStorageException('常驻层预算已满。请先核对已有条目。');
-    }
-    return List.unmodifiable(demoted);
   }
 
   OxMemoryRecord setRecallPaused(
@@ -469,7 +408,6 @@ class OxMemoryStore {
       ),
       replacing: opened,
       createOnly: false,
-      applyCoreBudget: true,
     );
   }
 

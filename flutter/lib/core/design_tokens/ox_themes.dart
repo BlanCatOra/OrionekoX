@@ -6,10 +6,14 @@ import 'ox_palette.dart';
 import 'ox_tokens.dart';
 
 enum OxThemeVariant {
-  paperInk,
-  obsidianGlass,
-  terminalMono,
-  orreryAstral,
+  paperInk('纸墨'),
+  obsidianGlass('玻璃'),
+  terminalMono('终端'),
+  orreryAstral('灰阶');
+
+  const OxThemeVariant(this.label);
+
+  final String label;
 }
 
 /// 界面字体族。与 pubspec.yaml 中声明的 family 一致。
@@ -234,7 +238,7 @@ abstract final class OxThemes {
       surfaceSubtle: Color(0xFF1A1815),
       inkPrimary: Color(0xFFF2ECE2),
       inkSecondary: Color(0xFFBDB5A9),
-      inkMuted: Color(0xFF8C8479),
+      inkMuted: Color(0xFFA0988C),
       accent: Color(0xFFD9684E),
       accentOn: Color(0xFFFFFFFF),
       accentSoft: Color(0x2ED9684E),
@@ -326,7 +330,7 @@ abstract final class OxThemes {
         height: 1.25,
         fontWeight: FontWeight.w500,
         letterSpacing: 0.2,
-        color: Color(0xFF8C8479),
+        color: Color(0xFFA0988C),
       ),
       cardTitle: TextStyle(
         fontFamily: paperFontFamily,
@@ -359,7 +363,7 @@ abstract final class OxThemes {
         height: 1.3,
         fontWeight: FontWeight.w500,
         letterSpacing: 0.15,
-        color: Color(0xFF8C8479),
+        color: Color(0xFFA0988C),
       ),
       mono: TextStyle(
         fontFamily: monoFontFamily,
@@ -383,7 +387,7 @@ abstract final class OxThemes {
         fontSize: 11,
         height: 1.2,
         fontWeight: FontWeight.w400,
-        color: Color(0xFF8C8479),
+        color: Color(0xFFA0988C),
       ),
     ),
     spacing: OxSpacingTokens(),
@@ -892,20 +896,172 @@ abstract final class OxThemes {
     glass: OxGlassTokens(blurSigma: 14.0, saturation: 1.06, borderWidth: 0.8),
   );
 
-  static OxThemeTokens of(OxThemeVariant variant, {bool dark = false}) {
-    switch (variant) {
-      case OxThemeVariant.paperInk:
-        return dark ? paperInkDark : paperInk;
-      case OxThemeVariant.obsidianGlass:
-        return obsidianGlass;
-      case OxThemeVariant.terminalMono:
-        return terminalMono;
-      case OxThemeVariant.orreryAstral:
-        return dark ? obsidianGlass : orreryAstral;
-    }
-  }
+  static final OxThemeTokens orreryAstralDark = _withPalette(
+    orreryAstral,
+    Brightness.dark,
+    const OxColorTokens(
+      canvas: OxPalette.orreryNightCanvas,
+      surface: OxPalette.orreryNightSurface,
+      surfaceElevated: OxPalette.orreryNightSurfaceElevated,
+      surfaceSubtle: OxPalette.orreryNightSurfaceSubtle,
+      inkPrimary: OxPalette.orreryNightInkPrimary,
+      inkSecondary: OxPalette.orreryNightInkSecondary,
+      inkMuted: OxPalette.orreryNightInkMuted,
+      accent: OxPalette.orreryNightAccent,
+      accentOn: OxPalette.orreryNightAccentOn,
+      accentSoft: OxPalette.orreryNightAccentSoft,
+      accentInk: OxPalette.orreryNightAccentInk,
+      border: OxPalette.orreryNightBorder,
+      borderStrong: OxPalette.orreryNightBorderStrong,
+      borderSubtle: OxPalette.orreryNightBorderSubtle,
+      danger: OxPalette.orreryNightDanger,
+      success: OxPalette.orreryNightSuccess,
+      warning: OxPalette.orreryNightWarning,
+      info: OxPalette.orreryNightInfo,
+      glassTint: OxPalette.orreryNightGlassTint,
+      glassFallback: OxPalette.orreryNightGlassFallback,
+      glassBorder: OxPalette.orreryNightGlassBorder,
+      glassHighlight: OxPalette.orreryNightGlassHighlight,
+      readingSurface: OxPalette.orreryNightReadingSurface,
+      actionSurface: OxPalette.orreryNightActionSurface,
+      focusRing: OxPalette.orreryNightFocusRing,
+      selectionBg: OxPalette.orreryNightSelectionBg,
+      disabledInk: OxPalette.orreryNightDisabledInk,
+      disabledBg: OxPalette.orreryNightDisabledBg,
+      surfaceOverlay: OxPalette.orreryNightSurfaceOverlay,
+      surfaceTinted: OxPalette.orreryNightSurfaceTinted,
+      surfaceMuted: OxPalette.orreryNightSurfaceMuted,
+      controlTrack: OxPalette.orreryNightControlTrack,
+      controlThumb: OxPalette.orreryNightControlThumb,
+      rimHighlight: OxPalette.orreryNightRimHighlight,
+      shadowColor: OxPalette.orreryNightShadowColor,
+      railSurface: OxPalette.orreryNightRailSurface,
+      railDivider: OxPalette.orreryNightRailDivider,
+    ),
+  );
 
-  /// 按当前主题亮度返回系统状态栏与导航栏样式，避免主题切换时闪白或图标反色。
+  static final OxThemeTokens obsidianGlassLight = _withPalette(
+    obsidianGlass,
+    Brightness.light,
+    const OxColorTokens(
+      canvas: OxPalette.obsidianDayCanvas,
+      surface: OxPalette.obsidianDaySurface,
+      surfaceElevated: OxPalette.obsidianDaySurfaceElevated,
+      surfaceSubtle: OxPalette.obsidianDaySurfaceSubtle,
+      inkPrimary: OxPalette.obsidianDayInkPrimary,
+      inkSecondary: OxPalette.obsidianDayInkSecondary,
+      inkMuted: OxPalette.obsidianDayInkMuted,
+      accent: OxPalette.obsidianDayAccent,
+      accentOn: OxPalette.obsidianDayAccentOn,
+      accentSoft: OxPalette.obsidianDayAccentSoft,
+      accentInk: OxPalette.obsidianDayAccentInk,
+      border: OxPalette.obsidianDayBorder,
+      borderStrong: OxPalette.obsidianDayBorderStrong,
+      borderSubtle: OxPalette.obsidianDayBorderSubtle,
+      danger: OxPalette.obsidianDayDanger,
+      success: OxPalette.obsidianDaySuccess,
+      warning: OxPalette.obsidianDayWarning,
+      info: OxPalette.obsidianDayInfo,
+      glassTint: OxPalette.obsidianDayGlassTint,
+      glassFallback: OxPalette.obsidianDayGlassFallback,
+      glassBorder: OxPalette.obsidianDayGlassBorder,
+      glassHighlight: OxPalette.obsidianDayGlassHighlight,
+      readingSurface: OxPalette.obsidianDayReadingSurface,
+      actionSurface: OxPalette.obsidianDayActionSurface,
+      focusRing: OxPalette.obsidianDayFocusRing,
+      selectionBg: OxPalette.obsidianDaySelectionBg,
+      disabledInk: OxPalette.obsidianDayDisabledInk,
+      disabledBg: OxPalette.obsidianDayDisabledBg,
+      surfaceOverlay: OxPalette.obsidianDaySurfaceOverlay,
+      surfaceTinted: OxPalette.obsidianDaySurfaceTinted,
+      surfaceMuted: OxPalette.obsidianDaySurfaceMuted,
+      controlTrack: OxPalette.obsidianDayControlTrack,
+      controlThumb: OxPalette.obsidianDayControlThumb,
+      rimHighlight: OxPalette.obsidianDayRimHighlight,
+      shadowColor: OxPalette.obsidianDayShadowColor,
+      railSurface: OxPalette.obsidianDayRailSurface,
+      railDivider: OxPalette.obsidianDayRailDivider,
+    ),
+  );
+
+  static final OxThemeTokens terminalMonoLight = _withPalette(
+    terminalMono,
+    Brightness.light,
+    const OxColorTokens(
+      canvas: OxPalette.terminalDayCanvas,
+      surface: OxPalette.terminalDaySurface,
+      surfaceElevated: OxPalette.terminalDaySurfaceElevated,
+      surfaceSubtle: OxPalette.terminalDaySurfaceSubtle,
+      inkPrimary: OxPalette.terminalDayInkPrimary,
+      inkSecondary: OxPalette.terminalDayInkSecondary,
+      inkMuted: OxPalette.terminalDayInkMuted,
+      accent: OxPalette.terminalDayAccent,
+      accentOn: OxPalette.terminalDayAccentOn,
+      accentSoft: OxPalette.terminalDayAccentSoft,
+      accentInk: OxPalette.terminalDayAccentInk,
+      border: OxPalette.terminalDayBorder,
+      borderStrong: OxPalette.terminalDayBorderStrong,
+      borderSubtle: OxPalette.terminalDayBorderSubtle,
+      danger: OxPalette.terminalDayDanger,
+      success: OxPalette.terminalDaySuccess,
+      warning: OxPalette.terminalDayWarning,
+      info: OxPalette.terminalDayInfo,
+      glassTint: OxPalette.terminalDayGlassTint,
+      glassFallback: OxPalette.terminalDayGlassFallback,
+      glassBorder: OxPalette.terminalDayGlassBorder,
+      glassHighlight: OxPalette.terminalDayGlassHighlight,
+      readingSurface: OxPalette.terminalDayReadingSurface,
+      actionSurface: OxPalette.terminalDayActionSurface,
+      focusRing: OxPalette.terminalDayFocusRing,
+      selectionBg: OxPalette.terminalDaySelectionBg,
+      disabledInk: OxPalette.terminalDayDisabledInk,
+      disabledBg: OxPalette.terminalDayDisabledBg,
+      surfaceOverlay: OxPalette.terminalDaySurfaceOverlay,
+      surfaceTinted: OxPalette.terminalDaySurfaceTinted,
+      surfaceMuted: OxPalette.terminalDaySurfaceMuted,
+      controlTrack: OxPalette.terminalDayControlTrack,
+      controlThumb: OxPalette.terminalDayControlThumb,
+      rimHighlight: OxPalette.terminalDayRimHighlight,
+      shadowColor: OxPalette.terminalDayShadowColor,
+      railSurface: OxPalette.terminalDayRailSurface,
+      railDivider: OxPalette.terminalDayRailDivider,
+    ),
+  );
+
+  static OxThemeTokens _withPalette(
+    OxThemeTokens base,
+    Brightness brightness,
+    OxColorTokens colors,
+  ) => base.copyWith(
+    brightness: brightness,
+    colors: colors,
+    typography: base.typography.withAppearance(
+      inkPrimary: colors.inkPrimary,
+      inkSecondary: colors.inkSecondary,
+      inkMuted: colors.inkMuted,
+      monoColor: colors.inkPrimary,
+    ),
+    canvasGradient: LinearGradient(colors: [colors.canvas, colors.canvas]),
+    cardShadows: [
+      BoxShadow(
+        color: colors.shadowColor,
+        blurRadius: 12,
+        offset: const Offset(0, 3),
+      ),
+    ],
+  );
+
+  static OxThemeTokens of(OxThemeVariant variant, {bool? dark}) =>
+      switch (variant) {
+        OxThemeVariant.paperInk => dark == true ? paperInkDark : paperInk,
+        OxThemeVariant.obsidianGlass =>
+          dark == false ? obsidianGlassLight : obsidianGlass,
+        OxThemeVariant.terminalMono =>
+          dark == false ? terminalMonoLight : terminalMono,
+        OxThemeVariant.orreryAstral =>
+          dark == true ? orreryAstralDark : orreryAstral,
+      };
+
   static SystemUiOverlayStyle systemOverlayStyle(OxThemeTokens tokens) {
     final isDark = tokens.brightness == Brightness.dark;
     return SystemUiOverlayStyle(

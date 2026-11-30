@@ -71,7 +71,7 @@ class OxPaperBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final isPaper = t.id == 'paper_ink';
+    final isPaper = t.id == 'paper_ink' || t.id == 'paper_ink_dark';
     final effective = intensity.clamp(0.0, 1.0);
     final normalizedPreset = preset.trim().isEmpty ? 'warmPaper' : preset.trim();
     final hasCustomFile = effective > 0.01 &&
@@ -184,6 +184,7 @@ class OxPaperBackdrop extends StatelessWidget {
             else if (!isSolidNone &&
                 (isPaper ||
                     normalizedPreset == '纸张纹理' ||
+                    normalizedPreset == '星仪素纸' ||
                     normalizedPreset == 'warmPaper'))
               Positioned.fill(
                 child: IgnorePointer(

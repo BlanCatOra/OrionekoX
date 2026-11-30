@@ -565,9 +565,10 @@ abstract final class OxSkinProjection {
     double externalFontScale = 1.0,
     bool highContrast = false,
     OxSkinFontFamilies? previewFonts,
+    bool? dark,
   }) {
-    final base = OxThemes.of(baseVariant);
-    final effectiveCfg = scope != null && document != null
+    final base = OxThemes.of(baseVariant, dark: dark);
+    final scopedConfig = scope != null && document != null
         ? configFromDocument(
             document,
             fallbackVariant: baseVariant,
@@ -575,6 +576,9 @@ abstract final class OxSkinProjection {
             scope: scope,
           )
         : config;
+    final effectiveCfg = dark == null
+        ? scopedConfig
+        : configForBrightness(scopedConfig, baseVariant: baseVariant, dark: dark);
 
     final rawCanvas = effectiveCfg.canvasHex != null
         ? Color(effectiveCfg.canvasHex!)
@@ -597,7 +601,7 @@ abstract final class OxSkinProjection {
               intensityCanvas
         : intensityCanvas;
 
-    final isDark = OxContrastAudit.relativeLuminance(resolvedCanvas) < 0.32;
+    final isDark = dark ?? OxContrastAudit.relativeLuminance(resolvedCanvas) < 0.32;
     final resolvedBrightness = isDark ? Brightness.dark : Brightness.light;
 
     final rawSurface = Color(effectiveCfg.surfaceHex);
@@ -738,7 +742,7 @@ abstract final class OxSkinProjection {
     Color? docDanger;
     Color? docWarning;
     Color? docSuccess;
-    if (document != null) {
+    if (document != null && identical(effectiveCfg, scopedConfig)) {
       final docColors = _optMap(document.tokens['color']);
       docDanger = OxColorParser.tryParse(docColors['error']);
       docWarning = OxColorParser.tryParse(docColors['warning']);
@@ -936,6 +940,40 @@ abstract final class OxSkinProjection {
 
     if (!highContrast) return projected;
     return projected.withAccessibility(fontScale: 1.0, highContrast: true);
+  }
+
+  /// 另一明暗模式继承当前版式与材质，使用对应主题的语义色。
+  static OxAppearanceConfig configForBrightness(
+    OxAppearanceConfig config, {
+    required OxThemeVariant baseVariant,
+    required bool dark,
+  }) {
+    final originalBase = OxThemes.of(baseVariant);
+    final canvas = Color(config.canvasHex ?? originalBase.colors.canvas.toARGB32());
+    final savedDark = OxContrastAudit.relativeLuminance(canvas) < 0.32;
+    if (savedDark == dark) return config;
+    final colors = OxThemes.of(baseVariant, dark: dark).colors;
+    final originalAccent = OxThemes.of(baseVariant, dark: savedDark)
+        .colors.accent.toARGB32();
+    return config.copyWith(
+      accentHex: config.accentHex == originalAccent
+          ? colors.accent.toARGB32()
+          : config.accentHex,
+      surfaceHex: colors.surface.toARGB32(),
+      canvasHex: colors.canvas.toARGB32(),
+      clearCanvasSecondaryHex: true,
+      inkHex: colors.inkPrimary.toARGB32(),
+      bubbleInHex: colors.readingSurface.toARGB32(),
+      clearBubbleOutHex: true,
+      borderHex: colors.border.toARGB32(),
+    );
+  }
+
+  static bool hasCustomCanvas(OxAppearanceConfig config, OxThemeVariant variant) {
+    final canvas = config.canvasHex;
+    return canvas != null &&
+        canvas != OxThemes.of(variant, dark: false).colors.canvas.toARGB32() &&
+        canvas != OxThemes.of(variant, dark: true).colors.canvas.toARGB32();
   }
 
   static OxTypographyTokens projectTypography(

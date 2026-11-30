@@ -187,7 +187,7 @@ class OxApp extends StatefulWidget {
   State<OxApp> createState() => _OxAppState();
 }
 
-class _OxAppState extends State<OxApp> {
+class _OxAppState extends State<OxApp> with WidgetsBindingObserver {
   static const _tutorialLinks = MethodChannel('orionekox/tutorial_link');
   static const _phoneDisplay = OxPhoneDisplayService();
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -199,6 +199,8 @@ class _OxAppState extends State<OxApp> {
   late final bool _ownsProviders;
   bool _tutorialLinkOpen = false;
   bool _phoneDisplayOpen = false;
+  Timer? _brightnessTimer;
+  DateTime? _brightnessDeadline;
 
   bool get _handlesAndroidLinks =>
       OxApp.startMode != 'variants' && OxSystemAssistant.isAndroid;
@@ -206,6 +208,7 @@ class _OxAppState extends State<OxApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     OxFrameTelemetry.instance.attach();
     _ownsRouter = widget.router == null;
     _ownsProviders = widget.providers == null;
@@ -317,7 +320,39 @@ class _OxAppState extends State<OxApp> {
   }
 
   @override
+  void didChangePlatformBrightness() {
+    if (_providers.themeController.brightnessMode == OxBrightnessMode.system) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _providers.themeController.brightnessMode == OxBrightnessMode.sunSchedule) {
+      _brightnessDeadline = null;
+      setState(() {});
+    }
+  }
+
+  void _refreshBrightnessTimer() {
+    final now = DateTime.now();
+    final deadline = _providers.themeController.nextBrightnessChange(now);
+    if (deadline == _brightnessDeadline) return;
+    _brightnessDeadline = deadline;
+    _brightnessTimer?.cancel();
+    _brightnessTimer = deadline == null
+        ? null
+        : Timer(deadline.difference(now), () {
+            _brightnessDeadline = null;
+            if (mounted) setState(() {});
+          });
+  }
+
+  @override
   void dispose() {
+    _brightnessTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     if (_handlesAndroidLinks) {
       _tutorialLinks.setMethodCallHandler(null);
       _phoneDisplay.setPreviewRequestHandler(null);
@@ -342,6 +377,7 @@ class _OxAppState extends State<OxApp> {
         if (_providers.firstSetupPending) _router,
       ]),
       builder: (context, _) {
+        _refreshBrightnessTimer();
         final tokens = _providers.themeController.resolveTokens(
           fontScale: _providers.fontScale,
           highContrast: _providers.highContrast,

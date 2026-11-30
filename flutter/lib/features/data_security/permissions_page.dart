@@ -1,23 +1,40 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/data_security/wireless_pairing_guide.dart';
 
 class PermissionsPage extends StatefulWidget {
-  const PermissionsPage({super.key, this.providers, this.verifier});
+  const PermissionsPage({
+    super.key,
+    this.providers,
+    this.verifier,
+    this.onOpenPhoneDisplay,
+  });
 
   /// 共享状态；传入后读写真实权限开关与系统通道状态。
   final OxAppProviders? providers;
   final OxPairHandshakeVerifier? verifier;
+  final VoidCallback? onOpenPhoneDisplay;
 
   @override
   State<PermissionsPage> createState() => _PermissionsPageState();
 }
 
-class _PermissionsPageState extends State<PermissionsPage> {
+class _PermissionsPageState extends State<PermissionsPage>
+    with WidgetsBindingObserver {
+  static const _phoneDisplay = OxPhoneDisplayService();
+  StreamSubscription<void>? _shizukuEvents;
+  OxPhoneDisplayStatus? _shizuku;
+  bool _requestingShizuku = false;
+  int _shizukuRead = 0;
   bool _fsWrite = false;
   bool _netAccess = true;
   bool _execCmd = false;
@@ -26,16 +43,57 @@ class _PermissionsPageState extends State<PermissionsPage> {
   void initState() {
     super.initState();
     widget.providers?.addListener(_onChanged);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      WidgetsBinding.instance.addObserver(this);
+      _shizukuEvents = _phoneDisplay.shizukuStateChanges.listen(
+        (_) => unawaited(_refreshShizuku()),
+      );
+      unawaited(_refreshShizuku());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refreshShizuku());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_shizukuEvents?.cancel());
     widget.providers?.removeListener(_onChanged);
     super.dispose();
   }
 
   void _onChanged() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _refreshShizuku() async {
+    final read = ++_shizukuRead;
+    try {
+      final status = await _phoneDisplay.status();
+      if (mounted && read == _shizukuRead) setState(() => _shizuku = status);
+    } on PlatformException {
+      if (mounted && read == _shizukuRead) setState(() => _shizuku = null);
+    } on FormatException {
+      if (mounted && read == _shizukuRead) setState(() => _shizuku = null);
+    }
+  }
+
+  Future<void> _requestShizuku() async {
+    if (_requestingShizuku) return;
+    setState(() => _requestingShizuku = true);
+    try {
+      await _phoneDisplay.requestPermission();
+      await _refreshShizuku();
+    } on PlatformException catch (error) {
+      if (mounted) OxToast.show(context, error.message ?? '无法连接 Shizuku。');
+    } on MissingPluginException {
+      if (mounted) OxToast.show(context, '此设备未提供 Shizuku 通道。');
+    } finally {
+      if (mounted) setState(() => _requestingShizuku = false);
+    }
   }
 
   bool get _fsWriteValue => widget.providers?.permFsWrite ?? _fsWrite;
@@ -90,18 +148,11 @@ class _PermissionsPageState extends State<PermissionsPage> {
     final p = widget.providers;
     final pairing = p?.wirelessPairing;
     final permMode = p?.toolPermissionMode ?? OxToolPermissionMode.readOnly;
+    final shizukuConnection = _shizuku?.connection;
 
     return OxPageScaffold(
       title: '权限与系统通道',
-      subtitle: 'Agent 能力授权 · 无线调试与 Shizuku',
       children: [
-        const OxStatusBanner(
-          title: '最小权限与安全边界',
-          message:
-              '默认只读：未显式开启的能力一律拦截；涉及写盘与删除的高危调用会要求确认。',
-          tone: OxStatusTone.info,
-        ),
-        SizedBox(height: sp.md),
         if (p != null) ...[
           const OxSectionHeader(title: '工具权限等级'),
           OxCard(
@@ -212,20 +263,28 @@ class _PermissionsPageState extends State<PermissionsPage> {
                 showChevron: true,
                 onTap: _openWirelessAdbSheet,
               ),
-              OxListTile(
-                leading: Icon(
-                  Icons.admin_panel_settings_outlined,
-                  size: 20,
-                  color: c.contentSecondary,
+              if (defaultTargetPlatform == TargetPlatform.android)
+                OxListTile(
+                  leading: Icon(
+                    Icons.admin_panel_settings_outlined,
+                    size: 20,
+                    color: c.contentSecondary,
+                  ),
+                  title: 'Shizuku',
+                  subtitle: switch (shizukuConnection) {
+                    OxPhoneDisplayConnection.ready => '已连接',
+                    OxPhoneDisplayConnection.permission => '待授权',
+                    OxPhoneDisplayConnection.connecting => '连接中',
+                    _ => '未连接',
+                  },
+                  showDivider: false,
+                  showChevron: _shizuku?.supported != false,
+                  onTap: _requestingShizuku || _shizuku?.supported == false
+                      ? null
+                      : shizukuConnection == OxPhoneDisplayConnection.ready
+                      ? widget.onOpenPhoneDisplay
+                      : _requestShizuku,
                 ),
-                title: 'Shizuku 系统权限通道',
-                subtitle: '用于无需 Root 的系统级能力授权，需在 Shizuku 应用中批准',
-                showDivider: false,
-                trailing: const OxBadge(
-                  label: '按需授权',
-                  tone: OxBadgeTone.neutral,
-                ),
-              ),
             ],
           ),
         ),

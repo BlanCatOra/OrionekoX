@@ -391,13 +391,7 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
           update,
           chatSource: _chatSource(),
         );
-        final moved = result.movedToLongTerm.length;
-        OxToast.show(
-          context,
-          moved == 0
-              ? '已保存为第 ${result.saved.version} 版。'
-              : '已保存为第 ${result.saved.version} 版，$moved 条常驻记忆已移至 L2。',
-        );
+        OxToast.show(context, '已保存为第 ${result.saved.version} 版。');
       }
     } on OxMemoryStorageException catch (error) {
       setState(() => _error = error.message);

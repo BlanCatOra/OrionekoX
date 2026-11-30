@@ -19,7 +19,7 @@ class ThemeEditorPage extends StatefulWidget {
 class _ThemeEditorPageState extends State<ThemeEditorPage> {
   /// 卡片圆角与预设的本地演示值；有 providers 时以全局状态为准。
   double _radius = 12.0;
-  String _localMood = '纸墨';
+  OxThemeVariant _localMood = OxThemeVariant.paperInk;
 
   @override
   void initState() {
@@ -39,31 +39,14 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
     if (mounted) setState(() {});
   }
 
-  /// 预设名与主题变体的对应关系。
-  static const Map<String, OxThemeVariant> _moodToVariant =
-      <String, OxThemeVariant>{
-        '纸墨': OxThemeVariant.paperInk,
-        '深色玻璃': OxThemeVariant.obsidianGlass,
-        '深色终端': OxThemeVariant.terminalMono,
-        '星仪素纸': OxThemeVariant.orreryAstral,
-      };
-
-  /// 当前预设主题：有 providers 时由真实主题反推。
-  String get _mood {
-    final controller = widget.providers?.themeController;
-    if (controller == null) return _localMood;
-    for (final entry in _moodToVariant.entries) {
-      if (entry.value == controller.value) return entry.key;
-    }
-    return '纸墨';
-  }
+  OxThemeVariant get _mood =>
+      widget.providers?.themeController.value ?? _localMood;
 
   /// 切换预设主题：有 providers 时写回真实主题。
-  void _setMood(String mood) {
+  void _setMood(OxThemeVariant mood) {
     final controller = widget.providers?.themeController;
-    final variant = _moodToVariant[mood];
-    if (controller != null && variant != null) {
-      controller.select(variant);
+    if (controller != null) {
+      controller.select(mood);
       return;
     }
     setState(() => _localMood = mood);
@@ -183,12 +166,10 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
           ),
         ),
         SizedBox(height: sp.md),
-        OxSegmentedControl<String>(
-          items: const <OxSegmentItem<String>>[
-            OxSegmentItem(value: '纸墨', label: '纸墨'),
-            OxSegmentItem(value: '深色玻璃', label: '深色玻璃'),
-            OxSegmentItem(value: '深色终端', label: '深色终端'),
-            OxSegmentItem(value: '星仪素纸', label: '星仪素纸'),
+        OxSegmentedControl<OxThemeVariant>(
+          items: [
+            for (final variant in OxThemeVariant.values)
+              OxSegmentItem(value: variant, label: variant.label),
           ],
           selectedValue: _mood,
           onChanged: _setMood,

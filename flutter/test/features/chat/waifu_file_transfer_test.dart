@@ -127,7 +127,7 @@ void main() {
     expect(draft(tester), document.substring(1));
     expect(pv.waifuStore.readDocument('ox'), template);
     await tap(tester, '预览当前草稿');
-    expect(find.text('当前草稿 · 一行一句'), findsOneWidget);
+    expect(find.text('当前草稿 · 按行切分'), findsOneWidget);
     await tester.enterText(editor('待切回复'), '第一句。第二句。');
     await tester.pump();
     final generate = find.text('生成预览');

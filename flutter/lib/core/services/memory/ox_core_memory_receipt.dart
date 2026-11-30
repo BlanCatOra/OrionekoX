@@ -208,8 +208,7 @@ class OxCoreMemoryReceipt {
 
   static OxCoreMemoryReceipt? read(Object? raw, {bool recall = false}) {
     if (raw case {'owner': String owner, 'records': List records}) {
-      if (owner.isEmpty ||
-          records.length > (recall ? 3 : OxCoreMemory.maxEntries)) {
+      if (owner.isEmpty || (recall && records.length > 3)) {
         return null;
       }
       final refs = <OxCoreMemorySource>[];

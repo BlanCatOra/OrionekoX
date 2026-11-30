@@ -2500,6 +2500,7 @@ class OxAppProviders extends ChangeNotifier {
   String _wallpaperScope = 'global';
   int _preferredRefreshRate = 0;
   String _embeddingModel = OxLocalLsa.model;
+  final Map<String, int> _coreMemoryBudgets = {};
   String _userNickname = '我';
   String _userAvatar = '';
   bool _showChatAvatars = true;
@@ -2514,6 +2515,34 @@ class OxAppProviders extends ChangeNotifier {
     'devices': 1.0,
     'settings': 1.0,
   };
+
+  int? coreMemoryBudget(String agentId) => _coreMemoryBudgets[agentId];
+
+  Future<bool> saveCoreMemoryBudget(String agentId, int? tokens) =>
+      _enqueueConfirmedMutation(() async {
+        if (_disposed || activeAgentById(agentId) == null ||
+            (tokens != null && tokens <= 0)) {
+          return false;
+        }
+        final next = Map<String, int>.of(_coreMemoryBudgets);
+        if (tokens == null) {
+          next.remove(agentId);
+        } else {
+          next[agentId] = tokens;
+        }
+        try {
+          await persistence?.saveConfirmed(_composeStateMap(coreBudgetsOverride: next));
+        } catch (_) {
+          return false;
+        }
+        if (_disposed) return false;
+        _coreMemoryBudgets
+          ..clear()
+          ..addAll(next);
+        notifyListeners();
+        return true;
+      });
+
   double _cardRadius = 20.0;
   bool _permFsWrite = false;
   bool _permNetAccess = true;
@@ -2750,6 +2779,7 @@ class OxAppProviders extends ChangeNotifier {
     final modules = <({String text, List<String> notes, bool desktop})>[];
     for (final mod in [..._promptModules, ...agent.promptModules]) {
       if (mod.writingStyle != null ||
+          mod.isLegacyDefaultPersona ||
           !mod.enabled ||
           mod.content.trim().isEmpty) {
         continue;
@@ -2767,12 +2797,14 @@ class OxAppProviders extends ChangeNotifier {
       modules.add((
         text: block.text.isEmpty ? '' : '## ${mod.title}\n${block.text}',
         notes: block.notes,
-        desktop: mod.builtIn && mod.id == 'mod_ox_md',
+        desktop: mod.isOxMd,
       ));
     }
     final writing = OxWritingStyle.resolve(
       OxPromptModule.writingLevels(_promptModules),
       OxPromptModule.writingLevels(agent.promptModules),
+      globalTexts: OxPromptModule.writingTexts(_promptModules),
+      localTexts: OxPromptModule.writingTexts(agent.promptModules),
     );
     final agentPrompt = OxPromptBlock.expand(
       title: '基础系统提示词',
@@ -2872,6 +2904,7 @@ class OxAppProviders extends ChangeNotifier {
             current.id,
             memoryRecords,
             sourceAvailable: available,
+            tokenBudget: coreMemoryBudget(current.id),
           );
         } on OxMemoryStorageException {
           // 事实源尚不可读时，本轮仍可使用人设与普通对话。
@@ -4184,6 +4217,15 @@ class OxAppProviders extends ChangeNotifier {
         (data['embeddingModel'] as String).trim().isNotEmpty) {
       _embeddingModel = (data['embeddingModel'] as String).trim();
     }
+    if (data['coreMemoryTokenBudgets'] case final Map budgets) {
+      _coreMemoryBudgets
+        ..clear()
+        ..addEntries([
+          for (final MapEntry(:key, :value) in budgets.entries)
+            if (key is String && key.isNotEmpty && value is int && value > 0)
+              MapEntry(key, value),
+        ]);
+    }
     if (data['userNickname'] is String &&
         (data['userNickname'] as String).trim().isNotEmpty) {
       _userNickname = _profileName(data['userNickname'] as String);
@@ -4323,6 +4365,7 @@ class OxAppProviders extends ChangeNotifier {
       final parsed = (data['promptModules'] as List)
           .whereType<Map>()
           .map((m) => OxPromptModule.fromJson(Map<String, dynamic>.from(m)))
+          .where((module) => !module.isLegacyDefaultPersona)
           .toList();
       if (parsed.isNotEmpty) {
         _promptModules
@@ -4379,6 +4422,7 @@ class OxAppProviders extends ChangeNotifier {
     List<OxAgentSummary>? agentsOverride,
     List<OxMcpServerConfig>? mcpServersOverride,
     List<OxPromptModule>? promptModulesOverride,
+    Map<String, int>? coreBudgetsOverride,
     bool? onboardingCompletedOverride,
   }) {
     final existing = persistence?.loadSync() ?? <String, dynamic>{};
@@ -4452,6 +4496,7 @@ class OxAppProviders extends ChangeNotifier {
       'terminalDraft': _terminalDraft,
       'compactKeepRecent': _compactKeepRecent,
       'themeBrightnessMode': themeController.brightnessMode.name,
+      'coreMemoryTokenBudgets': Map<String, int>.of(coreBudgetsOverride ?? _coreMemoryBudgets),
       'sunLatitude': themeController.sunLatitude,
       'sunLongitude': themeController.sunLongitude,
       'sunLocationLabel': themeController.sunLocationLabel,
@@ -5069,6 +5114,8 @@ class OxAppProviders extends ChangeNotifier {
           merged.addAll(edits);
           final oldStyles = OxPromptModule.writingLevels(original.promptModules);
           final newStyles = OxPromptModule.writingLevels(edited.promptModules);
+          final oldTexts = OxPromptModule.writingTexts(original.promptModules);
+          final newTexts = OxPromptModule.writingTexts(edited.promptModules);
           modules = List.unmodifiable(OxPromptModule.withWritingLevels(
             [
               ...merged.values,
@@ -5077,6 +5124,10 @@ class OxAppProviders extends ChangeNotifier {
             {
               for (final style in OxWritingStyle.values)
                 if (oldStyles[style] != newStyles[style]) style: newStyles[style],
+            },
+            texts: {
+              for (final style in OxWritingStyle.values)
+                if (oldTexts[style] != newTexts[style]) style: newTexts[style],
             },
           ));
         }
@@ -5328,9 +5379,10 @@ class OxAppProviders extends ChangeNotifier {
   Future<bool> saveWritingStyles(
     Map<OxWritingStyle, OxStyleLevel?> changes, {
     String? agentId,
+    Map<OxWritingStyle, String?> texts = const {},
   }) => _changePromptModules(
     agentId,
-    (modules) => OxPromptModule.withWritingLevels(modules, changes),
+    (modules) => OxPromptModule.withWritingLevels(modules, changes, texts: texts),
   );
 
   Future<bool> _changePromptModules(

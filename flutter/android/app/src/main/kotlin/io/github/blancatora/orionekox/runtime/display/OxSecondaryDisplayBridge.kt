@@ -56,16 +56,21 @@ internal class OxSecondaryDisplayBridge(
         connectionIssue = null
         backendUnsupported = false
         refreshConnection()
+        channel.invokeMethod("shizukuStateChanged", null)
     }
     private val binderDead = Shizuku.OnBinderDeadListener {
         disconnect()
         connectionIssue = null
         backendUnsupported = false
+        channel.invokeMethod("shizukuStateChanged", null)
     }
     private val permissionResult = Shizuku.OnRequestPermissionResultListener { code, grant ->
-        if (code == PermissionRequest && grant == PackageManager.PERMISSION_GRANTED) {
-            connectionIssue = null
-            refreshConnection()
+        if (code == PermissionRequest) {
+            if (grant == PackageManager.PERMISSION_GRANTED) {
+                connectionIssue = null
+                refreshConnection()
+            }
+            channel.invokeMethod("shizukuStateChanged", null)
         }
     }
     private val screenOff = object : BroadcastReceiver() {
@@ -185,6 +190,7 @@ internal class OxSecondaryDisplayBridge(
                     if (error == null) {
                         textInputAvailable = attached.getOrThrow().getBoolean("textInputAvailable")
                         service = remote
+                        channel.invokeMethod("shizukuStateChanged", null)
                     } else {
                         backendUnsupported = error is OxSecondaryDisplayFailure &&
                             error.errorCode == OxSecondaryDisplayError.UNSUPPORTED
@@ -204,6 +210,7 @@ internal class OxSecondaryDisplayBridge(
         if (connection === origin) {
             connectionIssue = message
             disconnect()
+            channel.invokeMethod("shizukuStateChanged", null)
         }
     }
 

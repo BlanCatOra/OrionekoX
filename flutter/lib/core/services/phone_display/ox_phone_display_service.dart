@@ -201,6 +201,7 @@ class OxPhoneDisplayService {
   static const maxTextLength = 512;
   static final _agentGestures =
       StreamController<OxPhoneDisplayAgentGesture>.broadcast();
+  static final _shizukuStateChanges = StreamController<void>.broadcast();
 
   static String? textInputProblem(String text) {
     if (text.isEmpty) return '请输入要送到副屏的文字。';
@@ -222,6 +223,7 @@ class OxPhoneDisplayService {
   final MethodChannel channel;
 
   Stream<OxPhoneDisplayAgentGesture> get agentGestures => _agentGestures.stream;
+  Stream<void> get shizukuStateChanges => _shizukuStateChanges.stream;
 
   Future<OxPhoneDisplayStatus> status() async {
     try {
@@ -304,6 +306,8 @@ class OxPhoneDisplayService {
           : (call) async {
               if (call.method == 'previewRequested') {
                 onRequest();
+              } else if (call.method == 'shizukuStateChanged') {
+                _shizukuStateChanges.add(null);
               } else if (call.method == 'agentGesture' &&
                   _agentGestures.hasListener) {
                 _publishAgentGesture(call.arguments);

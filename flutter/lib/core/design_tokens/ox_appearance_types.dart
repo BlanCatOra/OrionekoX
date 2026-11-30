@@ -136,13 +136,14 @@ class OxAppearanceConfig {
   factory OxAppearanceConfig.forVariant(
     OxThemeVariant variant, {
     double fontScale = 1.0,
+    bool? dark,
   }) {
-    final base = OxThemes.of(variant);
+    final base = OxThemes.of(variant, dark: dark);
     final wallpaper = switch (variant) {
       OxThemeVariant.paperInk => '纸张纹理',
       OxThemeVariant.obsidianGlass => '深色渐变',
       OxThemeVariant.terminalMono => '纯色无图',
-      OxThemeVariant.orreryAstral => '星仪素纸',
+      OxThemeVariant.orreryAstral => '纸张纹理',
     };
     return OxAppearanceConfig(
       customRadius: base.radius.lg,

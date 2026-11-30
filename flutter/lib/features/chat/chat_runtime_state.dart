@@ -1088,6 +1088,7 @@ class OxChatMessage {
 
   OxToolContext? _apiActivityOwner;
   OxAgentTaskStage? _agentTaskStage;
+  OxAgentTaskStage? get agentTaskStage => _agentTaskStage;
   int? _agentTaskUpdatedAtMs;
 
   bool _markAgentTaskStage(OxAgentTaskStage? stage) {
@@ -5512,7 +5513,6 @@ class OxChatRuntimeController extends ChangeNotifier {
   String get harnessMemoryNotice =>
       messages.lastOrNull?.harnessMemoryNotice ?? '';
 
-  /// 对当前会话的早期历史执行本地摘要压缩，保留最近 [keepRecent] 条完整消息。
   /// 为重复会话名称自动追加递增编号（如「新会话」→「新会话 (2)」→「新会话 (3)」）。
   String _deduplicateSessionTitle(String base) {
     final existing = sessions.map((s) => s.title.trim()).toSet();

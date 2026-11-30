@@ -6,6 +6,7 @@ import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
@@ -322,7 +323,6 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     final rt = widget.runtime;
     final providerModels = _resolveAvailableModels();
     final modelChoices = <String>['', ...providerModels];
-    final keepRecent = pv?.compactKeepRecent ?? 6;
     final memorySession = rt?.sessions
         .where((session) => session.id == _sessionId)
         .firstOrNull;
@@ -372,6 +372,26 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
           ),
         ),
         SizedBox(height: sp.md),
+        if (!terminal && pv != null && pv.activeAgentById(_agentId) != null) ...[
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: '切句',
+              showChevron: true,
+              showDivider: false,
+              onTap: () {
+                final agent = pv.activeAgentById(_agentId);
+                if (agent == null) return;
+                Navigator.of(context).push(
+                  OxPageRoute<void>(
+                    builder: (_) => WaifuRulesPage(providers: pv, agent: agent),
+                  ),
+                );
+              },
+            ),
+          ),
+          SizedBox(height: sp.md),
+        ],
         if (terminal) _desktopSettings(memorySession!),
         if (!terminal)
         OxCard(
@@ -553,60 +573,6 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                   '当前会话 ${rt.messages.length} 条消息',
                   style: t.typography.sectionTitle,
                 ),
-                if (!terminal) SizedBox(height: sp.xs),
-                if (!terminal) Text(
-                  '一键导出或保留最近 $keepRecent 条压缩上下文',
-                  style: t.typography.bodyMuted,
-                ),
-                if (!terminal && pv != null) ...[
-                  SizedBox(height: sp.sm),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '压缩保留原文条数',
-                          style: t.typography.body,
-                        ),
-                      ),
-                      OxSpringStepper(
-                        value: keepRecent,
-                        min: 2,
-                        max: 30,
-                        step: 1,
-                        formatValue: (v) => '$v 条',
-                        surfaceColor: c.surfaceSubtle,
-                        buttonColor: c.surface,
-                        borderColor: c.borderDefault,
-                        foregroundColor: c.contentPrimary,
-                        accentColor: c.brandPrimary,
-                        disabledColor: c.contentSecondary.withValues(alpha: 0.35),
-                        valueStyle: t.typography.mono.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                        minValueWidth: 58,
-                        semanticLabel: '压缩保留原文条数',
-                        onValueTap: () async {
-                          final edited = await OxDialog.promptInt(
-                            context,
-                            title: '压缩保留原文条数',
-                            initialValue: keepRecent,
-                            min: 2,
-                            max: 30,
-                            unit: '条',
-                          );
-                          if (edited != null && mounted) {
-                            pv.updateCompactKeepRecent(edited);
-                            setState(() {});
-                          }
-                        },
-                        onChanged: (next) {
-                          pv.updateCompactKeepRecent(next);
-                          setState(() {});
-                        },
-                      ),
-                    ],
-                  ),
-                ],
                 SizedBox(height: sp.sm),
                 Wrap(
                   spacing: 8,
@@ -624,14 +590,12 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                       icon: Icons.compress_rounded,
                       tone: OxButtonTone.secondary,
                       size: OxButtonSize.compact,
-                      onPressed: terminal ? () async {
+                      onPressed: terminal || rt.activeAgentUsesHarness ? () async {
                         final message = await rt.runHarnessCompact();
                         if (context.mounted) OxToast.show(context, message);
                       } : rt.isGeneratingLocalSummary ? rt.cancelLocalSummary : () async {
                         final revision = rt.sessionSelectionRevision;
-                        final pending = rt.requestLocalSessionCompaction(
-                          keepRecent: keepRecent,
-                        );
+                        final pending = rt.requestLocalSessionCompaction();
                         setState(() {});
                         final res = await pending;
                         if (!context.mounted || rt.sessionSelectionRevision != revision) return;

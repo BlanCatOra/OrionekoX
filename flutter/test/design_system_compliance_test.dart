@@ -227,7 +227,7 @@ void main() {
       expect(await guard.confirmCanPop(), isTrue);
 
       // 切换预设进入未保存草稿态
-      await tester.tap(find.text('深色玻璃'));
+      await tester.tap(find.text('玻璃'));
       await tester.pumpAndSettle();
 
       final popFuture = guard.confirmCanPop();

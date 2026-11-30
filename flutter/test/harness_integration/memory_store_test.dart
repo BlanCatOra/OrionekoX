@@ -16,7 +16,7 @@ import '../features/memory/memory_editor_finders.dart';
 
 void main() {
   group('记忆存储', () {
-    test('常驻预算超限按置信和时间退回 L2，原标识、分类与版本可恢复', () {
+    test('常驻记忆保留原层级，发送预算只选择完整条目', () {
       final folder = Directory.systemTemp.createTempSync('core-notes-');
       addTearDown(() => folder.deleteSync(recursive: true));
       final path = '${folder.path}/state.json';
@@ -35,7 +35,7 @@ void main() {
       );
       store.upsert(early);
       store.saveNote(early.copyWith(content: '玄武岩样本位于北柜'), replacing: early);
-      for (var i = 1; i < OxCoreMemory.maxEntries; i++) {
+      for (var i = 1; i < 20; i++) {
         store.saveNote(OxMemoryRecord(
           id: 'stable-$i',
           agentId: 'a',
@@ -57,20 +57,25 @@ void main() {
         replacing: note,
       );
       expect(moved.saved.layer, OxMemoryLayer.l3);
-      expect(moved.movedToLongTerm.single.id, 'weak');
-      expect(moved.movedToLongTerm.single.version, 2);
-      expect(moved.movedToLongTerm.single.history.single.content, early.content);
-      expect(moved.movedToLongTerm.single.effectiveSection, OxMemorySection.current);
-      expect(store.search('a', '玄武岩').single.layer, 'L2');
+      expect(moved.movedToLongTerm, isEmpty);
+      final weak = store.recordsForLink('a', id: 'weak', layer: 'L3').single;
+      expect(weak.version, 2);
+      expect(weak.history.single.content, early.content);
+      expect(weak.effectiveSection, OxMemorySection.current);
+      expect(store.search('a', '玄武岩').single.layer, 'L3');
       final large = store.saveNote(note.copyWith(
         id: 'large', layer: OxMemoryLayer.l3, content: '大' * 2100,
       ));
-      expect(large.saved.layer, OxMemoryLayer.l2);
-      expect(large.movedToLongTerm.single.id, 'large');
+      expect(large.saved.layer, OxMemoryLayer.l3);
+      expect(large.movedToLongTerm, isEmpty);
       final restored = OxMemoryStore.withStateFile(path, () => {});
       addTearDown(restored.dispose);
       final rows = restored.recordsOf('a');
-      expect(rows.where((row) => row.layer == OxMemoryLayer.l3), hasLength(20));
+      expect(rows.where((row) => row.layer == OxMemoryLayer.l3), hasLength(22));
+      expect(OxCoreMemory.select('a', rows, sourceAvailable: (_) => true).records, hasLength(22));
+      final limited = OxCoreMemory.select('a', rows, tokenBudget: 12, sourceAvailable: (_) => true);
+      expect(limited.tokens, lessThanOrEqualTo(12));
+      expect(limited.records, everyElement(isIn(rows)));
       expect(rows.singleWhere((row) => row.id == 'direction').section, OxMemorySection.aboutUser);
       expect(rows.singleWhere((row) => row.id == 'weak').sourceSession, early.sourceSession);
       expect(rows.singleWhere((row) => row.id == 'large').content, '大' * 2100);

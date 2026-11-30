@@ -265,9 +265,15 @@ class OxPromptModule {
   final OxStyleLevel styleLevel;
 
   static const _oxMdId = 'mod_ox_md';
+  static const _legacyPersonaText =
+      '你是 {{assistant_name}}，运行在本地优先客户端中的 AI Agent，回答清晰、准确、诚实且直接。';
   static const _oxMdContent = '按 OX.md 中列出的工具和权限处理应用操作。';
   static const _previousOxMdContent =
       '可通过内置桌面工具读取与更新应用桌面卡片（日历日程、倒数日、待办清单、随手便笺）。操作前核对条目 ID，避免覆盖用户未提及的数据。';
+
+  bool get isOxMd => builtIn && id == _oxMdId;
+  bool get isLegacyDefaultPersona =>
+      builtIn && id == 'mod_persona' && content == _legacyPersonaText;
 
   factory OxPromptModule.persona({
     required String title,
@@ -357,18 +363,26 @@ class OxPromptModule {
             : OxStyleLevel.off,
   };
 
+  static Map<OxWritingStyle, String> writingTexts(
+    Iterable<OxPromptModule> modules,
+  ) => {
+    for (final module in modules)
+      if (module.writingStyle case final style?)
+        if (module.content.trim().isNotEmpty) style: module.content.trim(),
+  };
+
   static List<OxPromptModule> withWritingLevels(
     List<OxPromptModule> source,
-    Map<OxWritingStyle, OxStyleLevel?> changes,
-  ) {
+    Map<OxWritingStyle, OxStyleLevel?> changes, {
+    Map<OxWritingStyle, String?> texts = const {},
+  }) {
     final modules = List.of(source);
-    for (final change in changes.entries) {
-      final style = change.key;
+    for (final style in {...changes.keys, ...texts.keys}) {
       final old = modules
           .where((entry) => entry.writingStyle == style)
           .firstOrNull;
       modules.removeWhere((entry) => entry.writingStyle == style);
-      final level = change.value;
+      final level = changes.containsKey(style) ? changes[style] : old?.styleLevel;
       if (level == null) continue;
       final stem = 'ox_style_${style.key}';
       var id = old?.id ?? stem;
@@ -381,7 +395,9 @@ class OxPromptModule {
           id: id,
           title: style.label,
           category: '写作风格',
-          content: '',
+          content: texts.containsKey(style)
+              ? texts[style]?.trim() ?? ''
+              : old?.content ?? '',
           enabled: level != OxStyleLevel.off,
           writingStyle: style,
           styleLevel: level,
@@ -392,14 +408,6 @@ class OxPromptModule {
   }
 
   static List<OxPromptModule> defaultModules() => const <OxPromptModule>[
-        OxPromptModule(
-          id: 'mod_persona',
-          title: '基础人设',
-          category: '人设',
-          content: '你是 {{assistant_name}}，运行在本地优先客户端中的 AI Agent，回答清晰、准确、诚实且直接。',
-          enabled: true,
-          builtIn: true,
-        ),
         OxPromptModule(
           id: 'mod_tools',
           title: '工具调用规范',

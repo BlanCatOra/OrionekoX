@@ -60,8 +60,8 @@ abstract final class OxSunSchedule {
     required double longitude,
   }) {
     final dayStart = DateTime(date.year, date.month, date.day);
-    final dayOfYear = dayStart.difference(DateTime(date.year, 1, 1)).inDays + 1;
-    final tzOffsetHours = date.timeZoneOffset.inMinutes / 60.0;
+    final utcDay = DateTime.utc(date.year, date.month, date.day);
+    final dayOfYear = utcDay.difference(DateTime.utc(date.year, 1, 1)).inDays + 1;
 
     // 太阳平均近点角与赤纬（弧度）
     final gamma = 2.0 * math.pi / 365.0 * (dayOfYear - 1);
@@ -92,13 +92,13 @@ abstract final class OxSunSchedule {
     }
 
     final haDeg = math.acos(cosHa) * 180.0 / math.pi;
-    final solarNoonMin = 720.0 - 4.0 * longitude - eqTimeMinutes + tzOffsetHours * 60.0;
-    final sunriseMin = (solarNoonMin - haDeg * 4.0).round().clamp(0, 1439);
-    final sunsetMin = (solarNoonMin + haDeg * 4.0).round().clamp(0, 1439);
+    final solarNoonMin = 720.0 - 4.0 * longitude - eqTimeMinutes;
+    final sunriseMin = (solarNoonMin - haDeg * 4.0).round();
+    final sunsetMin = (solarNoonMin + haDeg * 4.0).round();
 
     return (
-      sunrise: dayStart.add(Duration(minutes: sunriseMin)),
-      sunset: dayStart.add(Duration(minutes: sunsetMin)),
+      sunrise: utcDay.add(Duration(minutes: sunriseMin)).toLocal(),
+      sunset: utcDay.add(Duration(minutes: sunsetMin)).toLocal(),
     );
   }
 
@@ -109,12 +109,37 @@ abstract final class OxSunSchedule {
     required double longitude,
   }) {
     final t = now ?? DateTime.now();
-    final sun = computeSunTimes(
-      date: t,
-      latitude: latitude,
-      longitude: longitude,
+    return !_nearbyDays(t, latitude, longitude).any(
+      (sun) => !t.isBefore(sun.sunrise) && t.isBefore(sun.sunset),
     );
-    return t.isBefore(sun.sunrise) || !t.isBefore(sun.sunset);
+  }
+
+  static DateTime nextTransition({
+    required DateTime now,
+    required double latitude,
+    required double longitude,
+  }) {
+    final upcoming = [
+      for (final sun in _nearbyDays(now, latitude, longitude))
+        for (final time in [sun.sunrise, sun.sunset])
+          if (time.isAfter(now)) time,
+    ]..sort();
+    return upcoming.first;
+  }
+
+  static Iterable<({DateTime sunrise, DateTime sunset})> _nearbyDays(
+    DateTime now,
+    double latitude,
+    double longitude,
+  ) sync* {
+    final local = now.toLocal();
+    for (var day = -2; day <= 2; day++) {
+      yield computeSunTimes(
+        date: DateTime(local.year, local.month, local.day + day),
+        latitude: latitude,
+        longitude: longitude,
+      );
+    }
   }
 
   static String formatHm(DateTime dt) {

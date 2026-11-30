@@ -120,6 +120,133 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
     }
   }
 
+  Future<void> _configure() async {
+    final source = _editor.text;
+    final owner = widget.agent.id;
+    final providers = widget.providers;
+    try {
+      final initial = OxReplyRules.parse(source).toJson();
+      final fields = Map<String, Object>.of(initial);
+      var defaultMode = providers.replyMode;
+      final applied = await OxSheet.show<bool>(
+        context,
+        title: '切句设置',
+        child: StatefulBuilder(
+          builder: (sheet, setDraft) {
+            final t = OxThemeScope.of(sheet);
+            final sp = t.spacing;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OxChoiceChipGroup<String>(
+                  selectedValue: fields['mode']! as String,
+                  items: [
+                    const OxSegmentItem(value: 'inherit', label: '跟随默认'),
+                    for (final mode in OxReplyMode.values)
+                      OxSegmentItem(value: mode.name, label: mode.label),
+                  ],
+                  onChanged: (mode) => setDraft(() => fields['mode'] = mode),
+                ),
+                if (fields['mode'] == 'inherit') ...[
+                  SizedBox(height: sp.sm),
+                  Text('全局默认', style: t.typography.label),
+                  SizedBox(height: sp.xs),
+                  OxChoiceChipGroup<OxReplyMode>(
+                    selectedValue: defaultMode,
+                    items: [
+                      for (final mode in OxReplyMode.values)
+                        OxSegmentItem(value: mode, label: mode.label),
+                    ],
+                    onChanged: (mode) => setDraft(() => defaultMode = mode),
+                  ),
+                ],
+                SizedBox(height: sp.md),
+                OxCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      OxListTile(
+                        title: '保留标点',
+                        trailing: OxSwitch(
+                          value: fields['punctuation'] == 'preserve',
+                          semanticLabel: '保留标点',
+                          onChanged: (on) => setDraft(() {
+                            fields['punctuation'] = on ? 'preserve' : 'legacy';
+                          }),
+                        ),
+                      ),
+                      OxListTile(
+                        title: '按字数调整间隔',
+                        showDivider: false,
+                        trailing: OxSwitch(
+                          value: fields['timing'] == 'typing',
+                          semanticLabel: '按字数调整间隔',
+                          onChanged: (on) => setDraft(() {
+                            fields['timing'] = on ? 'typing' : 'calibrated';
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: sp.md),
+                if (fields['timing'] == 'typing') ...[
+                  OxParameterSlider(
+                    label: '每字间隔',
+                    min: 0,
+                    max: 200,
+                    divisions: 40,
+                    value: (fields['typing_ms_per_char']! as int).toDouble(),
+                    formatValue: (value) => '${value.round()} ms',
+                    onChanged: (value) => setDraft(() {
+                      fields['typing_ms_per_char'] = value.round();
+                    }),
+                  ),
+                  SizedBox(height: sp.sm),
+                ],
+                OxParameterSlider(
+                  label: '最大段数',
+                  min: 1,
+                  max: 128,
+                  divisions: 127,
+                  value: (fields['max_segments']! as int).toDouble(),
+                  formatValue: (value) => '${value.round()} 段',
+                  onChanged: (value) => setDraft(() {
+                    fields['max_segments'] = value.round();
+                  }),
+                ),
+                SizedBox(height: sp.md),
+                OxButton(
+                  label: '应用',
+                  expanded: true,
+                  onPressed: () => Navigator.of(sheet).pop(true),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      if (applied != true || !mounted || widget.agent.id != owner ||
+          widget.providers != providers || _editor.text != source) {
+        return;
+      }
+      final changes = {
+        for (final entry in fields.entries)
+          if (initial[entry.key] != entry.value) entry.key: entry.value,
+      };
+      final next = changes.isEmpty
+          ? source : OxReplyRules.updateDocument(source, changes);
+      providers.updateReplyMode(defaultMode);
+      setState(() {
+        _editor.text = next;
+        _error = null;
+      });
+    } on FormatException catch (error) {
+      if (mounted) _ruleError(error);
+    }
+  }
+
   void _save() {
     try {
       final raw = _document;
@@ -317,6 +444,12 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
               spacing: t.spacing.sm,
               runSpacing: t.spacing.xs,
               children: [
+                OxButton(
+                  label: '设置',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: _transfer == null ? _configure : null,
+                ),
                 OxButton(
                   label: '预览当前草稿',
                   tone: OxButtonTone.secondary,

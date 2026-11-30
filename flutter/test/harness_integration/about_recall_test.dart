@@ -57,16 +57,10 @@ void main() {
       expect(find.textContaining('AGPL-3.0-or-later'), findsOneWidget);
     });
 
-    testWidgets('组件清单只列真实使用的包', (tester) async {
+    testWidgets('许可证各有独立入口', (tester) async {
       await pump(tester, const AboutPage());
-      expect(find.textContaining('material_ui'), findsOneWidget);
-      // 零引用的包不能出现。
-      expect(find.textContaining('cupertino_ui'), findsNothing);
-      expect(find.textContaining('xterm3'), findsNothing);
-      expect(find.textContaining('drift'), findsNothing);
-      expect(find.textContaining('go_router'), findsNothing);
-      // 不存在的内部模块不能出现。
-      expect(find.textContaining('ox_glass'), findsNothing);
+      expect(find.text('开源许可证'), findsOneWidget);
+      expect(find.text('第三方许可证'), findsOneWidget);
     });
   });
 

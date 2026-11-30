@@ -4,7 +4,6 @@ import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 /// 外观中心「对话样式与布局」面板：实时预览气泡风格、消息密度、头像昵称与统计显示。
@@ -242,23 +241,6 @@ class ChatStylePanel extends StatelessWidget {
                 ],
                 selectedValue: style,
                 onChanged: providers.updateChatBubbleStyle,
-              ),
-              SizedBox(height: sp.md),
-              Text('切句模式', style: t.typography.label),
-              SizedBox(height: sp.xs + 2),
-              OxSegmentedControl<OxReplyMode>(
-                items: [
-                  for (final mode in [
-                    OxReplyMode.off,
-                    OxReplyMode.short,
-                    OxReplyMode.longform,
-                    if (providers.replyMode == OxReplyMode.auto)
-                      OxReplyMode.auto,
-                  ])
-                    OxSegmentItem(value: mode, label: mode.label),
-                ],
-                selectedValue: providers.replyMode,
-                onChanged: providers.updateReplyMode,
               ),
               SizedBox(height: sp.md),
               Text('消息排版密度', style: t.typography.label),

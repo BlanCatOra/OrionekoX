@@ -30,6 +30,11 @@ typedef OxChatReadingSource = ({
 });
 
 typedef OxLocalCompactionResult = ({bool ok, String message, int removedCount});
+typedef OxLocalCompactionPreview = ({
+  int archivedRows,
+  int historyTokens,
+  int retainedTokens,
+});
 typedef _LocalCompactionPlan = ({
   int cut,
   List<OxChatMessage> recent,
@@ -203,12 +208,42 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     if (_activeOperationToken != null || isCompacting || hasPendingApproval(activeSessionId)) {
       throw const FormatException('当前有生成任务进行中，请稍后再压缩。');
     }
-    final keep = (keepRecent ?? _appProviders?.compactKeepRecent ?? 6).clamp(2, 30);
-    final rows = _sessionMessages[activeSessionId];
-    if (rows == null || rows.length <= keep) {
-      throw FormatException('当前会话消息不超过 $keep 条，无需压缩。');
+    final rows = _sessionMessages[activeSessionId] ?? const <OxChatMessage>[];
+    final keep = keepRecent == null
+        ? rows.length - _previewLocalCompaction(rows).archivedRows
+        : keepRecent.clamp(2, 30);
+    if (rows.length <= keep) {
+      throw const FormatException('当前没有可收拢的完整轮次。');
     }
     return (activeSession, rows, keep);
+  }
+
+  OxLocalCompactionPreview get localCompactionPreview =>
+      _previewLocalCompaction(messages);
+
+  static OxLocalCompactionPreview _previewLocalCompaction(
+    List<OxChatMessage> rows,
+  ) {
+    final cumulative = <int>[0];
+    final turnStarts = <int>[0];
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      if (i > 0 && row.isUser) turnStarts.add(i);
+      cumulative.add(cumulative.last + 4 + OxCoreMemory.estimateTokens(row.text));
+    }
+    final total = cumulative.last;
+    final budget = total ~/ 3;
+    var cut = turnStarts.last;
+    for (final start in turnStarts.reversed.skip(1)) {
+      if (total - cumulative[start] > budget) break;
+      cut = start;
+    }
+    if (cut == 1 && rows.first.isLocalSummary) cut = 0;
+    return (
+      archivedRows: cut,
+      historyTokens: total,
+      retainedTokens: total - cumulative[cut],
+    );
   }
 
   bool get isGeneratingLocalSummary =>

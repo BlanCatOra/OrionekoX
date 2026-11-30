@@ -18,7 +18,6 @@ class ContextGovernancePage extends StatefulWidget {
 }
 
 class _ContextGovernancePageState extends State<ContextGovernancePage> {
-  int _keepRecent = 4;
   bool _refreshing = false;
   bool _compacting = false;
   String? _statusMessage;
@@ -45,7 +44,6 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   @override
   void initState() {
     super.initState();
-    _keepRecent = widget.runtime?.appProviders?.compactKeepRecent ?? 4;
     _owner = _currentOwner;
     _addListeners(widget.runtime);
   }
@@ -81,7 +79,6 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     _compacting = false;
     _statusMessage = null;
     _visibleMessages = 30;
-    _keepRecent = widget.runtime?.appProviders?.compactKeepRecent ?? 4;
   }
 
   @override
@@ -188,7 +185,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         setState(() => _statusMessage = msg);
         OxToast.show(context, msg);
       } else {
-        final res = await rt.requestLocalSessionCompaction(keepRecent: _keepRecent);
+        final res = await rt.requestLocalSessionCompaction();
         if (!mounted || revision != _viewRevision) return;
         setState(() => _statusMessage = res.message);
         OxToast.show(context, res.message);
@@ -208,8 +205,8 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     final rt = widget.runtime;
     final generatingSummary = rt?.isGeneratingLocalSummary ?? false;
     final messages = rt?.messages ?? const [];
-    final historyChars = messages.fold<int>(0, (s, m) => s + m.text.length);
-    final historyTokens = (historyChars / 2.2).ceil();
+    final preview = _usesHarness ? null : rt?.localCompactionPreview;
+    final historyTokens = preview?.historyTokens ?? 0;
     final canEstimate = rt?.hasOperitLocalContextEstimate ?? false;
     final estimating = _estimate != null && _estimateResult == null;
     final attachmentCount = messages.fold<int>(
@@ -240,9 +237,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
           };
     final usageRatio = used != null && budget != null ? used / budget : null;
     final lastReply = messages.reversed.where((m) => !m.isUser).firstOrNull;
-    final keepFromIndex = messages.length > _keepRecent
-        ? messages.length - _keepRecent
-        : 0;
+    final keepFromIndex = preview?.archivedRows ?? 0;
 
     return OxPageScaffold(
       title: '上下文压缩',
@@ -322,14 +317,6 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                 children: [
                   OxBadge(label: '消息 ${messages.length} 条'),
                   OxBadge(label: '附件 $attachmentCount 个'),
-                  if (!_usesHarness)
-                    OxBadge(
-                      label:
-                          '可压缩 ${messages.length > _keepRecent ? messages.length - _keepRecent : 0} 条',
-                      tone: messages.length > _keepRecent
-                          ? OxBadgeTone.accent
-                          : OxBadgeTone.neutral,
-                    ),
                 ],
               ),
               if (_usesHarness && tokenSummary == null) ...[
@@ -392,59 +379,11 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('压缩后保留最近消息', style: t.typography.sectionTitle),
-                          const SizedBox(height: 2),
-                          Text(
-                            '更早消息将按结构化交接摘要收拢，保留最近 $_keepRecent 条原文',
-                            style: t.typography.bodyMuted,
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(width: sp.sm),
-                    OxSpringStepper(
-                      value: _keepRecent.clamp(2, 30),
-                      min: 2,
-                      max: 30,
-                      step: 1,
-                      formatValue: (v) => '$v 条',
-                      surfaceColor: c.surfaceSubtle,
-                      buttonColor: c.surface,
-                      borderColor: c.borderDefault,
-                      foregroundColor: c.contentPrimary,
-                      accentColor: c.brandPrimary,
-                      disabledColor: c.contentSecondary.withValues(alpha: 0.35),
-                      minValueWidth: 60,
-                      semanticLabel: '压缩后保留最近消息条数',
-                      onChanged: (v) {
-                        setState(() => _keepRecent = v);
-                        widget.runtime?.appProviders?.updateCompactKeepRecent(
-                          v,
-                        );
-                      },
-                      onValueTap: () async {
-                        final entered = await OxDialog.promptInt(
-                          context,
-                          title: '自定义保留条数',
-                          initialValue: _keepRecent,
-                          min: 2,
-                          max: 30,
-                          unit: '条',
-                        );
-                        if (!mounted || entered == null) return;
-                        setState(() => _keepRecent = entered);
-                        widget.runtime?.appProviders?.updateCompactKeepRecent(
-                          entered,
-                        );
-                      },
-                    ),
-                  ],
+                Text('预计保留', style: t.typography.sectionTitle),
+                SizedBox(height: sp.xs),
+                Text(
+                  '约 ${preview?.retainedTokens ?? 0} tok · 完整轮次',
+                  style: t.typography.body,
                 ),
                 if (messages.isNotEmpty) ...[
                   SizedBox(height: sp.sm),

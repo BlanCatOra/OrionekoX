@@ -33,6 +33,19 @@ case "$PACKAGE:$DEBUGGABLE" in
   *) fail "APK 包名或调试标记不符合 OrionekoX 的构建配置" ;;
 esac
 [[ "$VERSION_CODE" =~ ^[0-9]+$ && -n "$VERSION_NAME" ]] || fail "无法读取 APK 版本"
+if [[ "$DEBUGGABLE" == true ]]; then
+  python3 - "$APK" <<'PY' || fail "调试 APK 缺少 Flutter 入口"
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as apk:
+    try:
+        entry = apk.getinfo("assets/flutter_assets/kernel_blob.bin")
+    except KeyError:
+        sys.exit(1)
+    sys.exit(0 if entry.file_size > 0 else 1)
+PY
+fi
 
 CERTS=$("$BT/apksigner" verify --print-certs "$APK")
 CERT_SHA=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$CERTS")

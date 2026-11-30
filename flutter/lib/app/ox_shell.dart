@@ -11,7 +11,6 @@ import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
@@ -3438,7 +3437,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         title: OxSearchSetting.appearance.title,
                         trailing: _trailingValueText(
                           t,
-                          _themeLabel(widget.providers.themeController.value),
+                          widget.providers.themeController.value.label,
                         ),
                         showChevron: true,
                         onTap: () => widget.router
@@ -4213,7 +4212,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.privacy:
         return PrivacySettingsPage(providers: widget.providers);
       case OxSubRouteId.permissions:
-        return PermissionsPage(providers: widget.providers);
+        return PermissionsPage(
+          providers: widget.providers,
+          onOpenPhoneDisplay: () => widget.router.pushSubRoute(
+            OxSubRouteId.phoneDisplay,
+          ),
+        );
       case OxSubRouteId.phoneDisplay:
         return buildPhoneDisplayPage();
       case OxSubRouteId.credentials:
@@ -4491,19 +4495,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       'workspace' => '工作区',
       _ => OxV4NavDestination.chat.label,
     };
-  }
-
-  String _themeLabel(OxThemeVariant v) {
-    switch (v) {
-      case OxThemeVariant.paperInk:
-        return '纸墨';
-      case OxThemeVariant.obsidianGlass:
-        return '深色玻璃';
-      case OxThemeVariant.terminalMono:
-        return '深色终端';
-      case OxThemeVariant.orreryAstral:
-        return '星仪素纸';
-    }
   }
 
 }

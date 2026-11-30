@@ -434,7 +434,7 @@ void main() {
       await tester.pumpWidget(wrap(PersonaEditorPage(providers: providers)));
       await tester.pumpAndSettle();
       expect(find.text('人设与资料'), findsOneWidget);
-      expect(find.text('OX.md 实时协议文档'), findsOneWidget);
+      expect(find.text('OX.md'), findsOneWidget);
 
       // 2. 记忆 L0-L3 统一分层
       await tester.pumpWidget(

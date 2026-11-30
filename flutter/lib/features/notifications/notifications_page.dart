@@ -95,12 +95,6 @@ class _NotificationsPageState extends State<NotificationsPage>
     } else {
       setState(() => _fallbackLanguage = lang);
     }
-    final label = switch (lang) {
-      'zh_CN' => '简体中文',
-      'en' => 'English',
-      _ => '跟随系统',
-    };
-    OxToast.show(context, '界面语言已切换为 $label', tone: OxToastTone.success);
   }
 
   void _updatePrefs({
@@ -188,24 +182,14 @@ class _NotificationsPageState extends State<NotificationsPage>
         SizedBox(height: sp.xs),
         OxCard(
           padding: EdgeInsets.all(sp.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OxSegmentedControl<String>(
-                items: const <OxSegmentItem<String>>[
-                  OxSegmentItem(value: 'system', label: '跟随系统'),
-                  OxSegmentItem(value: 'zh_CN', label: '简体中文'),
-                  OxSegmentItem(value: 'en', label: 'English'),
-                ],
-                selectedValue: _language,
-                onChanged: _setLanguage,
-              ),
-              SizedBox(height: sp.xs),
-              Text(
-                '语言偏好已持久化至本机配置，切换后立即同步给全局界面与系统提示变量。',
-                style: t.typography.bodyMuted,
-              ),
+          child: OxSegmentedControl<String>(
+            items: const <OxSegmentItem<String>>[
+              OxSegmentItem(value: 'system', label: '跟随系统'),
+              OxSegmentItem(value: 'zh_CN', label: '简体中文'),
+              OxSegmentItem(value: 'en', label: 'English'),
             ],
+            selectedValue: _language,
+            onChanged: _setLanguage,
           ),
         ),
         SizedBox(height: sp.lg),
@@ -217,7 +201,6 @@ class _NotificationsPageState extends State<NotificationsPage>
             children: [
               OxListTile(
                 title: '启用通知提醒',
-                subtitle: '关闭后不再发出任务与工具审批提醒',
                 trailing: OxSwitch(
                   value: _enabled,
                   semanticLabel: '启用通知提醒',
@@ -229,7 +212,6 @@ class _NotificationsPageState extends State<NotificationsPage>
                   _permission != 'allowed')
                 OxListTile(
                   title: '系统通知权限',
-                  subtitle: '允许后，可从通知打开或停止后台回复',
                   trailing: OxButton(
                     label: _permission == 'ask' ? '允许通知' : '打开系统设置',
                     size: OxButtonSize.compact,
@@ -238,7 +220,6 @@ class _NotificationsPageState extends State<NotificationsPage>
                 ),
               OxListTile(
                 title: '长任务完成提醒',
-                subtitle: '后台模型生成或终端命令结束时通知',
                 trailing: OxSwitch(
                   value: _enabled && _taskComplete,
                   semanticLabel: '长任务完成提醒',
@@ -249,7 +230,6 @@ class _NotificationsPageState extends State<NotificationsPage>
               ),
               OxListTile(
                 title: '高危工具审批提醒',
-                subtitle: 'Agent 请求写盘或执行 Shell 时优先提醒',
                 trailing: OxSwitch(
                   value: _enabled && _toolApproval,
                   semanticLabel: '高危工具审批提醒',
@@ -260,7 +240,6 @@ class _NotificationsPageState extends State<NotificationsPage>
               ),
               OxListTile(
                 title: '安静时段（23:00–07:00）',
-                subtitle: '夜间自动静音，仅在应用内保留状态',
                 showDivider: false,
                 trailing: OxSwitch(
                   value: _enabled && _quietHours,

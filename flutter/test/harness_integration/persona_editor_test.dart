@@ -88,11 +88,10 @@ void main() {
     testWidgets('未传 providers 时展示默认内置模块与 OX.md 入口', (tester) async {
       await pump(tester, const PersonaEditorPage());
       expect(find.text('人设与资料'), findsOneWidget);
-      expect(find.text('OX.md 实时协议文档'), findsOneWidget);
-      expect(find.text('基础人设'), findsOneWidget);
+      expect(find.text('OX.md'), findsOneWidget);
+      expect(find.text('基础人设'), findsNothing);
       expect(find.text('工具调用规范'), findsOneWidget);
       expect(find.text('记忆系统协议（L0–L3）'), findsOneWidget);
-      expect(find.text('应用操控协议（OX.md）'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -101,7 +100,7 @@ void main() {
         const OxAgentSummary(
           id: 'a1',
           name: '测试 Agent',
-          systemPrompt: '附加测试规则',
+          systemPrompt: '你是 {{assistant_name}}。附加测试规则',
         ),
       );
       providers.setAgent('a1');
@@ -111,14 +110,14 @@ void main() {
         providers.resolveAgent('a1'),
       );
       expect(composed, contains('测试 Agent'));
-      expect(composed, contains('基础人设'));
+      expect(composed, isNot(contains('基础人设')));
       expect(composed, contains('附加测试规则'));
     });
 
     testWidgets('开关模块实时写回 providers', (tester) async {
       await pump(tester, PersonaEditorPage(providers: providers));
       final before = providers.promptModules.first.enabled;
-      await tester.tap(find.bySemanticsLabel('启用 基础人设'));
+      await tester.tap(find.bySemanticsLabel('启用 工具调用规范'));
       await tester.pump(const Duration(milliseconds: 200));
       expect(providers.promptModules.first.enabled, !before);
     });
@@ -163,7 +162,7 @@ void main() {
       providers.upsertAgent(agent);
       providers.ensureBuiltinTools();
       await pump(tester, PersonaEditorPage(providers: providers, agentId: agent.id));
-      await tester.tap(find.text('OX.md 实时协议文档'));
+      await tester.tap(find.text('OX.md'));
       await tester.pumpAndSettle();
       expect(find.text('此 Agent 当前没有可用的本机工具'), findsOneWidget);
       expect(find.text('复制 OX.md'), findsNothing);
@@ -182,7 +181,7 @@ void main() {
       providers.ensureBuiltinTools();
       expect(providers.buildAgentOxMdContext(agent), isEmpty);
       await pump(tester, PersonaEditorPage(providers: providers, agentId: agent.id));
-      await tester.tap(find.text('OX.md 实时协议文档'));
+      await tester.tap(find.text('OX.md'));
       await tester.pumpAndSettle();
       expect(find.text('此会话的工具由 Harness 提供'), findsOneWidget);
       expect(find.text('复制 OX.md'), findsNothing);

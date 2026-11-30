@@ -357,7 +357,7 @@ void main() {
         (widget) => widget is OxButton && widget.semanticLabel == label,
       );
       await pump(tester, SkillsManagePage(providers: providers));
-      await tester.tap(find.text('技能目录'));
+      await tester.tap(find.text('技能参考'));
       await tester.pumpAndSettle();
 
       const repositories = [
@@ -376,7 +376,7 @@ void main() {
       );
       for (final repository in repositories) {
         final project = repository.split('/').last;
-        final source = button('打开 $project 的来源');
+        final source = find.text(project);
         await tester.scrollUntilVisible(source, 100, scrollable: scrollable);
         await tester.pumpAndSettle();
         await tester.tap(source);
@@ -387,7 +387,7 @@ void main() {
       ]);
       expect(providers.skillStore.skills, isEmpty);
 
-      await tester.tap(button('从技能目录导入本地 SKILL.md'));
+      await tester.tap(button('导入本地 SKILL.md'));
       await tester.pumpAndSettle();
       expect(
         find.textContaining('核对原始资料。', findRichText: true),

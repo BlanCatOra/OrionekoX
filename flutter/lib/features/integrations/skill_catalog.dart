@@ -113,18 +113,11 @@ class _SkillCatalogSheet extends StatelessWidget {
               return OxListTile(
                 title: entry.project,
                 wrapTitle: true,
-                subtitle:
-                    '${entry.author} · ${entry.license}\n'
-                    '${entry.description}\n${entry.setup}',
+                subtitle: entry.description,
                 subtitleMaxLines: null,
                 showDivider: index + 1 < _skillCatalog.length,
-                trailing: OxButton(
-                  label: '来源',
-                  semanticLabel: '打开 ${entry.project} 的来源',
-                  size: OxButtonSize.compact,
-                  tone: OxButtonTone.secondary,
-                  onPressed: () => _openSource(context, entry.repository),
-                ),
+                showChevron: true,
+                onTap: () => _openSource(context, entry.repository),
               );
             },
           ),
@@ -135,7 +128,7 @@ class _SkillCatalogSheet extends StatelessWidget {
             alignment: AlignmentDirectional.centerEnd,
             child: OxButton(
               label: '导入 SKILL.md',
-              semanticLabel: '从技能目录导入本地 SKILL.md',
+              semanticLabel: '导入本地 SKILL.md',
               tone: OxButtonTone.secondary,
               onPressed: () => Navigator.of(context).pop(true),
             ),

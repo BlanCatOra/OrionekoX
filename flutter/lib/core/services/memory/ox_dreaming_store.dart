@@ -316,10 +316,6 @@ extension OxDreamingStore on OxMemoryStore {
     final owner = opened.agentId;
     final rows = recordsOf(owner).toList();
     final evidence = _revisionEvidence(opened, rows, chatSource);
-    if (opened.layer == OxMemoryLayer.l3 &&
-        OxCoreMemory.estimateTokens(content.trim()) > OxCoreMemory.maxTokens) {
-      throw const OxMemoryStorageException('正文超过 L3 常驻预算。请缩短正文或在编辑记忆时调整层级。');
-    }
     final provenance = revision.provenance;
     final original = evidence.verifiedProvenance(
       provenance,
@@ -342,16 +338,13 @@ extension OxDreamingStore on OxMemoryStore {
       history: [...opened.history, opened.currentVersion],
       dreaming: provenance,
     );
-    final moved = opened.layer == OxMemoryLayer.l3
-        ? OxMemoryStore._fitCoreBudget(rows, index, previous: opened)
-        : const <OxMemoryRecord>[];
     _setAgentRecords(
       owner,
       rows,
       opened: opened,
       updateIndex: () => _fts.replaceAgentRecords(owner, rows),
     );
-    return (saved: rows[index], movedToLongTerm: moved);
+    return (saved: rows[index], movedToLongTerm: const []);
   }
 
   ({String original, String body, List<OxMemoryRecord> targets})
@@ -482,7 +475,6 @@ extension OxDreamingStore on OxMemoryStore {
       final source = item.sources.first;
       final provenance = OxDreamingProvenance(item.digest, item.sources);
       next = [...records];
-      final List<OxMemoryRecord> moved;
       final OxMemoryRecord changed;
       if (replacing == null) {
         changed = OxMemoryRecord(
@@ -496,7 +488,6 @@ extension OxDreamingStore on OxMemoryStore {
           dreaming: provenance,
         );
         next.add(changed);
-        moved = const [];
       } else {
         var previous = records[index];
         // 早期整理只将完整来源保存在审核结果中。
@@ -521,12 +512,9 @@ extension OxDreamingStore on OxMemoryStore {
             dreaming: provenance,
           ),
         );
-        moved = previous.layer == OxMemoryLayer.l3
-            ? OxMemoryStore._fitCoreBudget(next, index, previous: records[index])
-            : const [];
         changed = next[index];
       }
-      result = (saved: changed, movedToLongTerm: moved);
+      result = (saved: changed, movedToLongTerm: const []);
       confirmed.add(
         OxDreamingSuggestion(
           digest,

@@ -482,7 +482,7 @@ void main() {
     await tapLabel('语音档案');
     await tester.tap(find.bySemanticsLabel('本机转写'));
     await tester.pumpAndSettle();
-    expect(find.text('不使用语音服务商'), findsWidgets);
+    expect(find.text('仅本机转写'), findsWidgets);
     expect(find.text('转写模型'), findsNothing);
     expect(find.text('SenseVoiceSmall 待导入'), findsOneWidget);
     await tapLabel('导入模型文件夹');

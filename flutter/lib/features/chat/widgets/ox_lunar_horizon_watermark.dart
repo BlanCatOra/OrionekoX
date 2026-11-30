@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-/// 天文地平线精密弧线水印（专用于星仪素纸主题空态对话背景，同心弧与极细经度分划烘托素纸呼吸感）。
+/// 天文地平线精密弧线水印（专用于灰阶主题空态对话背景，同心弧与极细经度分划烘托素纸呼吸感）。
 class OxLunarHorizonWatermark extends StatelessWidget {
   const OxLunarHorizonWatermark({
     super.key,

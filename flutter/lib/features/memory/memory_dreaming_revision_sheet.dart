@@ -77,13 +77,7 @@ Future<bool?> showDreamingSourceRevisionSheet(
               providers.notifyMemoryChanged();
               if (!context.mounted) return;
               final version = result.saved.version;
-              final moved = result.movedToLongTerm.length;
-              OxToast.show(
-                context,
-                moved == 0
-                    ? '已保存第 $version 版。'
-                    : '已保存第 $version 版。$moved 条常驻记忆已移至 L2。',
-              );
+              OxToast.show(context, '已保存第 $version 版。');
             } on OxMemoryStorageException catch (failure) {
               redraw(() => error = failure.message);
             }
@@ -263,12 +257,7 @@ Future<void> showDreamingRevisionSheet(
             Navigator.of(sheet).pop();
             providers.notifyMemoryChanged();
             if (!context.mounted) return;
-            OxToast.show(
-              context,
-              result.movedToLongTerm.isEmpty
-                  ? '已保存第 ${result.saved.version} 版。'
-                  : '已更新记忆，${result.movedToLongTerm.length} 条常驻记忆退回 L2。',
-            );
+            OxToast.show(context, '已保存第 ${result.saved.version} 版。');
           } on OxMemoryStorageException catch (failure) {
             redraw(() => error = failure.message);
           }
@@ -345,14 +334,6 @@ Future<void> showDreamingRevisionSheet(
               original: original,
               openSource: openSource,
             ),
-            if (target.layer == OxMemoryLayer.l3)
-              Padding(
-                padding: EdgeInsets.only(bottom: sp.sm),
-                child: Text(
-                  '超出常驻预算时，部分常驻记忆会退回 L2。',
-                  style: t.typography.bodyMuted,
-                ),
-              ),
             if (error != null)
               Padding(
                 padding: EdgeInsets.only(bottom: sp.sm),

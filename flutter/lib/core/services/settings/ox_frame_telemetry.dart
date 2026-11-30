@@ -18,6 +18,7 @@ class OxFrameTelemetrySnapshot {
     required this.rasterP99Ms,
     required this.spanP90Ms,
     required this.spanMaxMs,
+    this.refreshRateHz,
   });
 
   static const OxFrameTelemetrySnapshot empty = OxFrameTelemetrySnapshot(
@@ -45,6 +46,7 @@ class OxFrameTelemetrySnapshot {
   final double rasterP99Ms;
   final double spanP90Ms;
   final double spanMaxMs;
+  final double? refreshRateHz;
 
   double get jankRatio =>
       totalFrames <= 0 ? 0.0 : (jankFrames / totalFrames).clamp(0.0, 1.0);
@@ -54,7 +56,9 @@ class OxFrameTelemetrySnapshot {
       return '暂无采样帧 · 滑动页面后刷新查看实时渲染耗时';
     }
     final jankPct = (jankRatio * 100).toStringAsFixed(1);
-    return '采样 $totalFrames 帧 · 掉帧 $jankFrames ($jankPct% / 重度 $severeJankFrames) · '
+    final rate = refreshRateHz;
+    final display = rate == null ? '' : '屏幕 ${rate.toStringAsFixed(0)} Hz · ';
+    return '$display采样 $totalFrames 帧 · 掉帧 $jankFrames ($jankPct% / 重度 $severeJankFrames) · '
         'UI P50/P90 ${uiP50Ms.toStringAsFixed(1)}/${uiP90Ms.toStringAsFixed(1)}ms · '
         'Raster P50/P90 ${rasterP50Ms.toStringAsFixed(1)}/${rasterP90Ms.toStringAsFixed(1)}ms · '
         'Span P90/Max ${spanP90Ms.toStringAsFixed(1)}/${spanMaxMs.toStringAsFixed(1)}ms';
@@ -68,9 +72,6 @@ class OxFrameTelemetry {
   static final OxFrameTelemetry instance = OxFrameTelemetry._();
 
   static const int _capacity = 360;
-  static const int _jankThresholdUs = 16667;
-  static const int _severeThresholdUs = 33334;
-
   final Int32List _uiUs = Int32List(_capacity);
   final Int32List _rasterUs = Int32List(_capacity);
   final Int32List _spanUs = Int32List(_capacity);
@@ -80,6 +81,7 @@ class OxFrameTelemetry {
   int _totalFrames = 0;
   int _jankFrames = 0;
   int _severeJankFrames = 0;
+  double? _refreshRateHz;
   bool _attached = false;
 
   void attach() {
@@ -94,9 +96,15 @@ class OxFrameTelemetry {
     _totalFrames = 0;
     _jankFrames = 0;
     _severeJankFrames = 0;
+    _refreshRateHz = null;
   }
 
   void _onTimings(List<FrameTiming> timings) {
+    final rate = SchedulerBinding.instance.platformDispatcher.implicitView
+        ?.display.refreshRate;
+    _refreshRateHz = rate != null && rate.isFinite && rate > 0 ? rate : null;
+    final budgetUs = (Duration.microsecondsPerSecond / (_refreshRateHz ?? 60.0))
+        .round();
     for (final ft in timings) {
       final ui = ft.buildDuration.inMicroseconds;
       final raster = ft.rasterDuration.inMicroseconds;
@@ -113,10 +121,10 @@ class OxFrameTelemetry {
       _totalFrames += 1;
       // 并发栅格化下以 UI 与 Raster 单线程真实耗时较大者判定单帧掉帧，避免跨帧流水线虚报。
       final bottleneck = ui > raster ? ui : raster;
-      if (bottleneck > _jankThresholdUs) {
+      if (bottleneck > budgetUs) {
         _jankFrames += 1;
       }
-      if (bottleneck > _severeThresholdUs) {
+      if (bottleneck > budgetUs * 2) {
         _severeJankFrames += 1;
       }
     }
@@ -147,6 +155,7 @@ class OxFrameTelemetry {
       rasterP99Ms: pctMs(rasterSorted, 0.99),
       spanP90Ms: pctMs(spanSorted, 0.90),
       spanMaxMs: spanSorted.last / 1000.0,
+      refreshRateHz: _refreshRateHz,
     );
   }
 }

@@ -1,11 +1,8 @@
 import 'ox_memory_record.dart';
 
-/// API 对话常读的 L3 正文。预算与 Android 的核心记忆估算方式一致。
+/// API 对话使用的 L3 正文。可按 Agent 的预算选择完整条目。
 class OxCoreMemory {
   const OxCoreMemory._(this.records, this.tokens);
-
-  static const maxEntries = 20;
-  static const maxTokens = 2000;
 
   final List<OxMemoryRecord> records;
   List<String> get entries =>
@@ -44,6 +41,7 @@ class OxCoreMemory {
     String agentId,
     Iterable<OxMemoryRecord> records, {
     bool Function(OxMemoryRecord)? sourceAvailable,
+    int? tokenBudget,
   }) {
     final entries = <OxMemoryRecord>[];
     final seen = <String>{};
@@ -56,13 +54,12 @@ class OxCoreMemory {
       final content = record.content.trim();
       if (content.isEmpty || seen.contains(content)) continue;
       final cost = estimateTokens(content);
-      if (tokens + cost > maxTokens) continue;
+      if (tokenBudget != null && tokens + cost > tokenBudget) continue;
       // 自由书写的来源标注保留；会话和消息引用交给聊天记录核对。
       if (!hasSource(record, sourceAvailable)) continue;
       seen.add(content);
       entries.add(record);
       tokens += cost;
-      if (entries.length == maxEntries || tokens == maxTokens) break;
     }
     return OxCoreMemory._(List.unmodifiable(entries), tokens);
   }

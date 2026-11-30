@@ -172,6 +172,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     final nextConfig = OxAppearanceConfig.forVariant(
       nextVariant,
       fontScale: _draftConfig.fontScale,
+      dark: widget.themeController.isDarkActive(),
     ).copyWith(extensions: _draftConfig.extensions);
     final nextDoc = OxSkinProjection.syncConfigToDocument(
       nextConfig,
@@ -480,16 +481,23 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
 
   @override
   Widget build(BuildContext context) {
+    final activeTokens = OxThemeScope.maybeOf(context);
+    final dark = widget.themeController.brightnessForSkin(
+      _draftConfig,
+      variant: _draftVariant,
+      platformBrightness: MediaQuery.maybePlatformBrightnessOf(context),
+    );
     final previewTokens = _service.previewTokens(
       _draftConfig,
       baseVariant: _draftVariant,
       draftDocument: _draftDocument,
       fonts: _pendingFonts,
+      dark: dark,
     );
     final previewMotion = _motionFor(_draftConfig);
     Widget? themeComparison;
     if (_hasUnsavedDraft) {
-      final savedTokens = OxThemeScope.maybeOf(context) ??
+      final savedTokens = activeTokens ??
           _service.previewTokens(
             _savedSnapshot.config,
             baseVariant: _savedSnapshot.baseVariant,

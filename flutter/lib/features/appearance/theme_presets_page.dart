@@ -19,27 +19,27 @@ class ThemePresetsPage extends StatelessWidget {
       _metaOf(OxThemeVariant v) {
     return switch (v) {
       OxThemeVariant.paperInk => (
-        title: '纸墨',
-        tagline: '暖米棉纸 / 墨纸夜读 × 陶红印章 × 清晰阅读',
+        title: v.label,
+        tagline: '暖纸色与陶土橙',
         sampleLine: '纸页留白间，保持克制清晰的阅读秩序。',
         contrastTag: 'AAA 14.2:1',
       ),
       OxThemeVariant.obsidianGlass => (
-        title: '深色玻璃',
-        tagline: '曜石夜空 × 霜感毛玻璃 × 钴蓝微光聚焦',
+        title: v.label,
+        tagline: '蓝灰色毛玻璃',
         sampleLine: '低眩光深空层次，让夜间思考与终端协作更专注。',
         contrastTag: 'AAA 16.4:1',
       ),
       OxThemeVariant.terminalMono => (
-        title: '深色终端',
-        tagline: '墨绿磷光 × 全等宽字排 × 琥珀指令标尺',
+        title: v.label,
+        tagline: '等宽字与琥珀色',
         sampleLine: '所有数字、路径与命令严格按等宽字符网格对齐。',
         contrastTag: 'AAA 15.1:1',
       ),
       OxThemeVariant.orreryAstral => (
-        title: '星仪素纸',
-        tagline: '美术馆素纸 × 碳墨衬线 × 天文仪器美学',
-        sampleLine: '以极简素纸与碳墨线条承载长久记忆与时间刻度。',
+        title: v.label,
+        tagline: '灰白底色与衬线字',
+        sampleLine: '灰白画布与细分隔线。',
         contrastTag: 'AAA 16.8:1',
       ),
     };
@@ -85,7 +85,10 @@ class ThemePresetsPage extends StatelessWidget {
                     78.0,
             itemBuilder: (ctx, index, focus) {
             final v = variants[index];
-            final preview = OxThemes.of(v);
+            final preview = OxThemes.of(
+              v,
+              dark: t.brightness == Brightness.dark,
+            );
             final pc = preview.colors;
             final meta = _metaOf(v);
             final active = controller.value == v;
@@ -295,7 +298,10 @@ class ThemePresetsPage extends StatelessWidget {
         ...variants.map((v) {
           final active = controller.value == v;
           final meta = _metaOf(v);
-          final preview = OxThemes.of(v);
+          final preview = OxThemes.of(
+            v,
+            dark: t.brightness == Brightness.dark,
+          );
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: OxPressScale(

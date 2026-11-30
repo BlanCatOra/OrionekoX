@@ -5,8 +5,8 @@ import 'package:orionekox/core/services/chat_features/ox_protected_reply.dart';
 
 enum OxReplyMode {
   off('关闭'),
-  short('念头式连发'),
-  longform('一行一句'),
+  short('按句切分'),
+  longform('按行切分'),
   auto('自动');
 
   const OxReplyMode(this.label);
@@ -110,13 +110,22 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
   );
   static final _jsonKey = RegExp(r'"(?:\\.|[^"\\])*"\s*:');
 
-  static OxReplyRules parse(String markdown) {
-    if (markdown.length > maxBytes || utf8.encode(markdown).length > maxBytes) {
-      _invalid('文件不能超过 32 KB');
-    }
-    if (markdown.runes.any((c) => c >= 0xd800 && c <= 0xdfff)) {
-      _invalid('包含不完整的 Unicode 字符');
-    }
+  static String updateDocument(String markdown, Map<String, Object> changes) {
+    final rules = parse(markdown);
+    final fields = {...rules.toJson(), ...changes};
+    _fromFields(fields);
+    final body = _bodyRange(markdown);
+    final crlf = body.start > 0 && markdown.codeUnitAt(body.start - 1) == 13;
+    final newline = crlf ? '\r\n' : '\n';
+    final json = const JsonEncoder.withIndent('  ').convert(fields);
+    return markdown.replaceRange(
+      crlf ? body.start - 1 : body.start,
+      body.end,
+      '$newline${json.replaceAll('\n', newline)}$newline',
+    );
+  }
+
+  static ({int start, int end}) _bodyRange(String markdown) {
     final matches = _opening.allMatches(markdown).iterator;
     if (!matches.moveNext()) _invalidAt(markdown, 0, '需要一个 ox-waifu 配置围栏');
     final first = matches.current;
@@ -129,18 +138,29 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
       multiLine: true,
     ).allMatches(markdown, first.end).firstOrNull;
     if (end == null) _invalidAt(markdown, first.start, 'ox-waifu 围栏尚未闭合');
-    final body = markdown.substring(first.end, end.start);
+    return (start: first.end, end: end.start);
+  }
+
+  static OxReplyRules parse(String markdown) {
+    if (markdown.length > maxBytes || utf8.encode(markdown).length > maxBytes) {
+      _invalid('文件不能超过 32 KB');
+    }
+    if (markdown.runes.any((c) => c >= 0xd800 && c <= 0xdfff)) {
+      _invalid('包含不完整的 Unicode 字符');
+    }
+    final range = _bodyRange(markdown);
+    final body = markdown.substring(range.start, range.end);
     dynamic decoded;
     try {
       decoded = jsonDecode(body);
     } on FormatException catch (error) {
       _invalidAt(
         markdown,
-        first.end + (error.offset ?? 0),
+        range.start + (error.offset ?? 0),
         '围栏内容需要是有效的 JSON 对象',
       );
     }
-    final start = first.end + body.indexOf(RegExp(r'\S'));
+    final start = range.start + body.indexOf(RegExp(r'\S'));
     if (decoded is! Map<String, dynamic>) {
       _invalidAt(markdown, start, '围栏内容需要是 JSON 对象');
     }
@@ -149,7 +169,7 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
     for (final token in RegExp(r'"(?:\\.|[^"\\])*"').allMatches(body)) {
       if (_jsonKey.matchAsPrefix(body, token.start) == null) continue;
       final key = jsonDecode(token[0]!) as String;
-      final offset = first.end + token.start;
+      final offset = range.start + token.start;
       if (offsets.containsKey(key)) _invalidAt(markdown, offset, '字段重复：$key');
       offsets[key] = offset;
     }

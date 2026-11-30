@@ -69,8 +69,10 @@ enum OxWritingStyle {
 
   static ({String text, List<String> notes}) resolve(
     Map<OxWritingStyle, OxStyleLevel> global,
-    Map<OxWritingStyle, OxStyleLevel> local,
-  ) {
+    Map<OxWritingStyle, OxStyleLevel> local, {
+    Map<OxWritingStyle, String> globalTexts = const {},
+    Map<OxWritingStyle, String> localTexts = const {},
+  }) {
     final levels = {...global, ...local};
     final conflict =
         levels[lowInfo] == OxStyleLevel.strong &&
@@ -82,7 +84,8 @@ enum OxWritingStyle {
     final lines = [
       for (final style in values)
         if ((levels[style] ?? OxStyleLevel.off) != OxStyleLevel.off)
-          style.instruction(levels[style]!),
+          (local.containsKey(style) ? localTexts[style] : globalTexts[style]) ??
+              style.instruction(levels[style]!),
     ];
     return (
       text: lines.isEmpty ? '' : '## 写作风格\n${lines.join('\n')}',

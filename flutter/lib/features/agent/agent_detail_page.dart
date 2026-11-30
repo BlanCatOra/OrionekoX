@@ -10,6 +10,7 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
+import 'package:orionekox/features/agent/agent_mcp_sheet.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
@@ -384,7 +385,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   color: t.colors.inkMuted,
                 ),
                 title: '编辑 Agent',
-                subtitle: '头像、名称、模型与系统提示词',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   OxPageRoute<void>(
@@ -402,8 +402,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   size: 18,
                   color: t.colors.inkMuted,
                 ),
-                title: '结构化人设编辑器',
-                subtitle: '分段提示词、变量插入与实时预览',
+                title: '人设与资料',
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
                   OxPageRoute<void>(
@@ -415,6 +414,17 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   ),
                 ),
               ),
+              if (providers != null && targetAgent != null)
+                OxListTile(
+                  leading: Icon(
+                    Icons.extension_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
+                  title: 'MCP',
+                  showChevron: true,
+                  onTap: () => showOxAgentMcp(context, providers!, targetAgent.id),
+                ),
               if (providers != null && targetAgent != null)
                 OxListTile(
                   title: '专属文件',

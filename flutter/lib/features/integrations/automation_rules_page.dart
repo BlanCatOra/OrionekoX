@@ -1289,14 +1289,15 @@ class AutomationRulesPage extends StatelessWidget {
                   runtime.automation.policy.enabled &&
                       runtime.automation.policy.allowChat
                   ? (Platform.isAndroid
-                        ? '已启用 · Android 在到期后按系统调度运行'
-                        : '已启用 · 应用运行期间按时执行')
+                        ? '已启用 · 系统调度'
+                        : '已启用 · 应用运行时')
                   : '已关闭',
               showDivider: false,
               showChevron: true,
               onTap: () => showWorkflowPolicy(ctx, runtime),
             ),
           ),
+          SizedBox(height: OxThemeScope.of(ctx).spacing.md),
           if (runtime.automation.scheduleError case final String error)
             OxListTile(
               title: error,
@@ -1313,11 +1314,14 @@ class AutomationRulesPage extends StatelessWidget {
               onTap: () => _history(ctx),
             ),
           if (rules.isEmpty) const OxCard(child: Text('暂无自动化规则')),
-          for (final rule in rules)
+          for (final rule in rules) ...[
             if (rule.followUp != null)
               _followUpListEntry(ctx, rule, open[rule.id])
             else
               _ruleCard(ctx, rule, open[rule.id], latest[rule.id]),
+            if (rule != rules.last)
+              SizedBox(height: OxThemeScope.of(ctx).spacing.sm),
+          ],
         ],
       );
     },

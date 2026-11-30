@@ -93,7 +93,39 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
     }
   }
 
+  DateTime? nextBrightnessChange(DateTime now) {
+    if (_brightnessMode != OxBrightnessMode.sunSchedule) return null;
+    return OxSunSchedule.nextTransition(
+      now: now,
+      latitude: _sunLatitude,
+      longitude: _sunLongitude,
+    );
+  }
+
   OxThemeTokens get tokens => resolveTokens();
+
+  bool? brightnessForSkin(
+    OxAppearanceConfig config, {
+    required OxThemeVariant variant,
+    Brightness? platformBrightness,
+  }) {
+    if (_brightnessMode == OxBrightnessMode.system &&
+        OxSkinProjection.hasCustomCanvas(config, variant)) {
+      return null;
+    }
+    return isDarkActive(platformBrightness: platformBrightness);
+  }
+
+  OxAppearanceConfig? appearanceFor(Brightness brightness) {
+    final config = _committedConfig;
+    return config == null
+        ? null
+        : OxSkinProjection.configForBrightness(
+            config,
+            baseVariant: value,
+            dark: brightness == Brightness.dark,
+          );
+  }
 
   OxThemeTokens resolveTokens({
     double fontScale = 1.0,
@@ -110,24 +142,15 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
         ? fontScale
         : cfg.fontScale;
     final config = cfg.copyWith(fontScale: effectiveScale);
-    final projected = OxSkinProjection.project(
+    return OxSkinProjection.project(
       config,
       baseVariant: value,
       document: _committedDocument,
       highContrast: highContrast,
+      dark: brightnessForSkin(
+        config, variant: value, platformBrightness: platformBrightness,
+      ),
     );
-    if (value == OxThemeVariant.paperInk && dark && projected.brightness == Brightness.light) {
-      final base = OxThemes.paperInkDark;
-      return base.copyWith(
-        typography: OxSkinProjection.projectTypography(
-          base.typography,
-          config,
-          baseVariant: value,
-          colors: base.colors,
-        ),
-      ).withAccessibility(fontScale: 1.0, highContrast: highContrast);
-    }
-    return projected;
   }
 
   void select(OxThemeVariant variant) {

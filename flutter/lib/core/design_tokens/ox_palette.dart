@@ -128,7 +128,7 @@ abstract final class OxPalette {
   static const Color terminalDisabledBg = Color(0xFF101410);
   static const Color terminalShadow = Color(0x28000000);
 
-  // ── 星仪素纸（Orrery Astral）色板：美术馆素白纸 × 碳墨衬线 × 极细银灰分割 ──
+  // ── 灰阶浅色色板：美术馆素白纸 × 碳墨衬线 × 极细银灰分割 ──
   static const Color orreryCanvasTop = Color(0xFFF4F3EE);
   static const Color orreryCanvas = Color(0xFFF0EFE9);
   static const Color orreryCanvasEnd = Color(0xFFEBEAE3);
@@ -167,6 +167,123 @@ abstract final class OxPalette {
   static const Color orreryDisabledInk = Color(0xFF83827C);
   static const Color orreryDisabledBg = Color(0xFFEAE9E3);
   static const Color orreryShadow = Color(0x0D141412);
+
+  // 灰阶深色
+  static const Color orreryNightCanvas = Color(0xFF171818);
+  static const Color orreryNightSurface = Color(0xFF222323);
+  static const Color orreryNightSurfaceElevated = Color(0xFF2B2D2D);
+  static const Color orreryNightSurfaceSubtle = Color(0xFF1E2020);
+  static const Color orreryNightInkPrimary = Color(0xFFF0EEE7);
+  static const Color orreryNightInkSecondary = Color(0xFFD0D0C8);
+  static const Color orreryNightInkMuted = Color(0xFFA9AAA3);
+  static const Color orreryNightAccent = Color(0xFFD9D6C8);
+  static const Color orreryNightAccentOn = Color(0xFF202121);
+  static const Color orreryNightAccentSoft = Color(0x22D9D6C8);
+  static const Color orreryNightAccentInk = Color(0xFFE0DDCE);
+  static const Color orreryNightBorder = Color(0xFF3A3C3B);
+  static const Color orreryNightBorderStrong = Color(0xFF81837C);
+  static const Color orreryNightBorderSubtle = Color(0xFF303231);
+  static const Color orreryNightDanger = Color(0xFFFFA09A);
+  static const Color orreryNightSuccess = Color(0xFF93D3AD);
+  static const Color orreryNightWarning = Color(0xFFE6C487);
+  static const Color orreryNightInfo = Color(0xFFB4C5DD);
+  static const Color orreryNightGlassTint = Color(0xE8232525);
+  static const Color orreryNightGlassFallback = Color(0xFF262828);
+  static const Color orreryNightGlassBorder = Color(0xFF474A48);
+  static const Color orreryNightGlassHighlight = Color(0x38EAE9DF);
+  static const Color orreryNightReadingSurface = Color(0xFF232525);
+  static const Color orreryNightActionSurface = Color(0xF02A2C2C);
+  static const Color orreryNightFocusRing = Color(0xFFD9D6C8);
+  static const Color orreryNightSelectionBg = Color(0x36D9D6C8);
+  static const Color orreryNightDisabledInk = Color(0xFF8E918B);
+  static const Color orreryNightDisabledBg = Color(0xFF2C2E2E);
+  static const Color orreryNightSurfaceOverlay = Color(0xB00C0D0D);
+  static const Color orreryNightSurfaceTinted = Color(0xFF343632);
+  static const Color orreryNightSurfaceMuted = Color(0xFF2F3130);
+  static const Color orreryNightControlTrack = Color(0xFF676B66);
+  static const Color orreryNightControlThumb = Color(0xFFF1EFE9);
+  static const Color orreryNightRimHighlight = Color(0x38EAE9DF);
+  static const Color orreryNightShadowColor = Color(0x60000000);
+  static const Color orreryNightRailSurface = Color(0xFF1D1F1F);
+  static const Color orreryNightRailDivider = Color(0xFF393B3A);
+
+  // 玻璃浅色
+  static const Color obsidianDayCanvas = Color(0xFFE7EDF5);
+  static const Color obsidianDaySurface = Color(0xF0F7FAFF);
+  static const Color obsidianDaySurfaceElevated = Color(0xFAFBFDFF);
+  static const Color obsidianDaySurfaceSubtle = Color(0xFFEFF4FA);
+  static const Color obsidianDayInkPrimary = Color(0xFF19253B);
+  static const Color obsidianDayInkSecondary = Color(0xFF3E4C64);
+  static const Color obsidianDayInkMuted = Color(0xFF4F607A);
+  static const Color obsidianDayAccent = Color(0xFF295AB4);
+  static const Color obsidianDayAccentOn = Color(0xFFFFFFFF);
+  static const Color obsidianDayAccentSoft = Color(0x20295AB4);
+  static const Color obsidianDayAccentInk = Color(0xFF204E9E);
+  static const Color obsidianDayBorder = Color(0xFFC3CFE0);
+  static const Color obsidianDayBorderStrong = Color(0xFF657B99);
+  static const Color obsidianDayBorderSubtle = Color(0xFFD5DEEB);
+  static const Color obsidianDayDanger = Color(0xFFAD2D30);
+  static const Color obsidianDaySuccess = Color(0xFF22603F);
+  static const Color obsidianDayWarning = Color(0xFF77510D);
+  static const Color obsidianDayInfo = Color(0xFF28559F);
+  static const Color obsidianDayGlassTint = Color(0xDDF6FAFF);
+  static const Color obsidianDayGlassFallback = Color(0xFFF4F8FD);
+  static const Color obsidianDayGlassBorder = Color(0xFFBCCDE1);
+  static const Color obsidianDayGlassHighlight = Color(0xF5FFFFFF);
+  static const Color obsidianDayReadingSurface = Color(0xFFF4F7FC);
+  static const Color obsidianDayActionSurface = Color(0xEEF7FAFF);
+  static const Color obsidianDayFocusRing = Color(0xFF295AB4);
+  static const Color obsidianDaySelectionBg = Color(0x30295AB4);
+  static const Color obsidianDayDisabledInk = Color(0xFF586A82);
+  static const Color obsidianDayDisabledBg = Color(0xFFDDE6F2);
+  static const Color obsidianDaySurfaceOverlay = Color(0x68202B40);
+  static const Color obsidianDaySurfaceTinted = Color(0xFFDCE8F8);
+  static const Color obsidianDaySurfaceMuted = Color(0xFFE1E9F4);
+  static const Color obsidianDayControlTrack = Color(0xFF7F94B1);
+  static const Color obsidianDayControlThumb = Color(0xFFFFFFFF);
+  static const Color obsidianDayRimHighlight = Color(0xE8FFFFFF);
+  static const Color obsidianDayShadowColor = Color(0x26395178);
+  static const Color obsidianDayRailSurface = Color(0xFFE8EFF8);
+  static const Color obsidianDayRailDivider = Color(0xFFC9D7E8);
+
+  // 终端浅色
+  static const Color terminalDayCanvas = Color(0xFFEEEFE7);
+  static const Color terminalDaySurface = Color(0xFFF7F8F2);
+  static const Color terminalDaySurfaceElevated = Color(0xFFFDFDF7);
+  static const Color terminalDaySurfaceSubtle = Color(0xFFE9ECE2);
+  static const Color terminalDayInkPrimary = Color(0xFF202820);
+  static const Color terminalDayInkSecondary = Color(0xFF404C42);
+  static const Color terminalDayInkMuted = Color(0xFF536054);
+  static const Color terminalDayAccent = Color(0xFF875200);
+  static const Color terminalDayAccentOn = Color(0xFFFFFDF4);
+  static const Color terminalDayAccentSoft = Color(0x23875200);
+  static const Color terminalDayAccentInk = Color(0xFF724600);
+  static const Color terminalDayBorder = Color(0xFFC4CCBE);
+  static const Color terminalDayBorderStrong = Color(0xFF6F7E6D);
+  static const Color terminalDayBorderSubtle = Color(0xFFD5DACC);
+  static const Color terminalDayDanger = Color(0xFFA42B26);
+  static const Color terminalDaySuccess = Color(0xFF286242);
+  static const Color terminalDayWarning = Color(0xFF7A4C03);
+  static const Color terminalDayInfo = Color(0xFF355C68);
+  static const Color terminalDayGlassTint = Color(0xFFF7F8F2);
+  static const Color terminalDayGlassFallback = Color(0xFFF7F8F2);
+  static const Color terminalDayGlassBorder = Color(0xFFC4CCBE);
+  static const Color terminalDayGlassHighlight = Color(0xFFFFFFFF);
+  static const Color terminalDayReadingSurface = Color(0xFFF0F2E9);
+  static const Color terminalDayActionSurface = Color(0xFFF7F8F2);
+  static const Color terminalDayFocusRing = Color(0xFF875200);
+  static const Color terminalDaySelectionBg = Color(0x30875200);
+  static const Color terminalDayDisabledInk = Color(0xFF626D60);
+  static const Color terminalDayDisabledBg = Color(0xFFDCE1D5);
+  static const Color terminalDaySurfaceOverlay = Color(0x761C231B);
+  static const Color terminalDaySurfaceTinted = Color(0xFFEBDFC8);
+  static const Color terminalDaySurfaceMuted = Color(0xFFE4E8DE);
+  static const Color terminalDayControlTrack = Color(0xFF83907F);
+  static const Color terminalDayControlThumb = Color(0xFFFFFFFF);
+  static const Color terminalDayRimHighlight = Color(0xFFFFFFFF);
+  static const Color terminalDayShadowColor = Color(0x1C33392E);
+  static const Color terminalDayRailSurface = Color(0xFFE7EBE1);
+  static const Color terminalDayRailDivider = Color(0xFFC8D0C0);
 
   // ── 终端专用表面常量（用于全黑 PTY 顶栏与浮层） ────────────────────────
   static const Color ptyCanvas = Color(0xFF0B0C0B);

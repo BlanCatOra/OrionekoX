@@ -7,7 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
-typedef _Notice = ({OxChatTaskRef task, String status, bool system});
+typedef _Notice = ({OxChatTaskRef task, String status, String? stage, bool system});
 
 class OxChatTaskNotifications with WidgetsBindingObserver {
   OxChatTaskNotifications(this.runtime, this.providers, this.open);
@@ -161,6 +161,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
         next = (
           task: task,
           status: status!,
+          stage: status == 'running' ? message?.agentTaskStage?.name : null,
           system:
               _background &&
               !quiet &&
@@ -205,6 +206,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
               await channel.invokeMethod<bool>('show', {
                 ...notice.task.toFields(),
                 'status': notice.status,
+                if (notice.stage case final stage?) 'stage': stage,
               }) ??
               false;
         }

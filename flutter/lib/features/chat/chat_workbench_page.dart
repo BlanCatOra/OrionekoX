@@ -201,6 +201,41 @@ class _LatestReplyScrollActivity extends ScrollActivity {
   }
 }
 
+class _LatestReplyScrollPhysics extends ScrollPhysics {
+  const _LatestReplyScrollPhysics({required this.followsLatest, super.parent});
+
+  final bool Function() followsLatest;
+
+  @override
+  _LatestReplyScrollPhysics applyTo(ScrollPhysics? ancestor) =>
+      _LatestReplyScrollPhysics(
+        followsLatest: followsLatest,
+        parent: buildParent(ancestor),
+      );
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) {
+    if (!isScrolling &&
+        oldPosition.extentAfter <= 0.5 &&
+        !oldPosition.outOfRange &&
+        newPosition.maxScrollExtent.isFinite &&
+        followsLatest()) {
+      return newPosition.maxScrollExtent;
+    }
+    return super.adjustPositionForNewDimensions(
+      oldPosition: oldPosition,
+      newPosition: newPosition,
+      isScrolling: isScrolling,
+      velocity: velocity,
+    );
+  }
+}
+
 class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   static const _latestTolerance = 0.5;
   static const _composerSidePadding = 6.0;
@@ -1777,6 +1812,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (anchorIndex < 0) {
       return ListView.builder(
         controller: _scrollCtrl,
+        physics: _LatestReplyScrollPhysics(
+          followsLatest: () => _canFollowLatest && _streamingThisSession,
+        ),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: padding,
         itemCount: messages.length + 1,
@@ -1939,14 +1977,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final double bodySize = t.typography.body.fontSize ?? 15.0;
     final double metaSize = (bodySize * 0.78).clamp(11.0, 16.0);
     final controller = widget.providers.themeController;
+    final themeAppearance = controller.appearanceFor(t.brightness);
     final themeBubble = OxSkinProjection.chatBubble(
-      config: controller.committedConfig,
+      config: themeAppearance,
       document: controller.committedDocument,
       tokens: t,
       outgoing: m.isUser,
     );
     final bubbleInk = OxSkinProjection.legacyBubbleInk(
-      config: controller.committedConfig,
+      config: themeAppearance,
       document: controller.committedDocument,
       tokens: t,
       fill: themeBubble?.color,
@@ -3960,7 +3999,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           if (widget.onOpenContextGov != null) {
             widget.onOpenContextGov!();
           } else {
-            unawaited(_requestLocalCompaction(widget.providers.compactKeepRecent));
+            unawaited(_compactActiveSession());
           }
         },
       ),
@@ -4144,7 +4183,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       (
         cmd: '/compact',
         label: '压缩上下文',
-        desc: '保留最近 4 条并收拢历史',
+        desc: '收拢较早的完整轮次',
         icon: Icons.compress_rounded,
       ),
       (
@@ -4186,7 +4225,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       case '/export':
         unawaited(_copyChatMarkdown());
       case '/compact':
-        unawaited(_requestLocalCompaction(4));
+        unawaited(_compactActiveSession());
       case '/settings':
         if (widget.onOpenSessionSettings != null) {
           widget.onOpenSessionSettings!();
@@ -4198,12 +4237,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     }
   }
 
-  Future<void> _requestLocalCompaction(int keep) async {
+  Future<void> _compactActiveSession() async {
     final owner = _runtime;
     final revision = owner.sessionSelectionRevision;
-    final result = await owner.requestLocalSessionCompaction(keepRecent: keep);
+    final message = owner.activeSession.usesDesktopSettings || owner.activeAgentUsesHarness
+        ? await owner.runHarnessCompact()
+        : (await owner.requestLocalSessionCompaction()).message;
     if (!mounted || _runtime != owner || owner.sessionSelectionRevision != revision) return;
-    OxToast.show(context, result.message, tone: OxToastTone.info);
+    OxToast.show(context, message, tone: OxToastTone.info);
   }
 
   Widget _buildSlashCommandTray(

@@ -308,25 +308,8 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         replacing: copy ? null : opened,
         createOnly: copy || opened == null,
       );
-      if (result case (saved: final saved, movedToLongTerm: final moved)) {
-        if (revising) {
-          final version = saved.version;
-          final budget =
-              _layer == OxMemoryLayer.l3 && saved.layer == OxMemoryLayer.l2
-              ? ' 此条超出常驻预算，已移至 L2。'
-              : moved.isNotEmpty
-              ? ' ${moved.length} 条常驻记忆已移至 L2。'
-              : '';
-          OxToast.show(
-            context,
-            '${unchanged ? '已核对' : '已保存'}第 $version 版。$budget',
-          );
-        } else if (_layer == OxMemoryLayer.l3 &&
-            saved.layer == OxMemoryLayer.l2) {
-          OxToast.show(context, '超出常驻预算，已保存为 L2。');
-        } else if (moved.isNotEmpty) {
-          OxToast.show(context, '已保存，${moved.length} 条记忆退回 L2。');
-        }
+      if (revising && result != null) {
+        OxToast.show(context, '${unchanged ? '已核对' : '已保存'}第 ${result.saved.version} 版。');
       }
       _finish(true);
     });
@@ -584,10 +567,6 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         ),
         SizedBox(height: sp.xs),
         SelectableText(opened.content, style: t.typography.body),
-        if (_layer == OxMemoryLayer.l3) ...[
-          SizedBox(height: sp.sm),
-          Text('超出常驻预算时，部分记忆会移至 L2。', style: t.typography.bodyMuted),
-        ],
       ] else ...[
         Text('记忆层级', style: t.typography.label),
         SizedBox(height: sp.xs),

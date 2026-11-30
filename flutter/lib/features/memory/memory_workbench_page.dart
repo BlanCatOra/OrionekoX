@@ -242,6 +242,65 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     return providers?.currentAgentId ?? 'ox';
   }
 
+  Future<void> _editCoreBudget(OxAppProviders providers, String agentId) async {
+    final budget = providers.coreMemoryBudget(agentId);
+    var saving = false;
+    String? error;
+    await OxSheet.show<void>(
+      context,
+      title: '常驻预算',
+      child: OxModalControllers(
+        create: () => [TextEditingController(text: budget?.toString() ?? '')],
+        builder: (sheet, controllers) => StatefulBuilder(
+          builder: (sheet, setDraft) {
+            final controller = controllers.single;
+            final sp = OxThemeScope.of(sheet).spacing;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OxTextField(
+                  label: 'Token',
+                  hint: '留空表示不限',
+                  controller: controller,
+                  keyboardType: TextInputType.number,
+                  enabled: !saving,
+                  errorText: error,
+                  onChanged: (_) => setDraft(() => error = null),
+                ),
+                SizedBox(height: sp.md),
+                OxButton(
+                  label: '保存',
+                  expanded: true,
+                  busy: saving,
+                  onPressed: saving ? null : () async {
+                    final text = controller.text.trim();
+                    final tokens = int.tryParse(text);
+                    if (text.isNotEmpty && (tokens == null || tokens <= 0)) {
+                      setDraft(() => error = '请输入正整数');
+                      return;
+                    }
+                    setDraft(() => saving = true);
+                    final saved = await providers.saveCoreMemoryBudget(agentId, tokens);
+                    if (!sheet.mounted) return;
+                    if (saved) {
+                      Navigator.of(sheet).pop();
+                    } else {
+                      setDraft(() {
+                        saving = false;
+                        error = '无法保存预算';
+                      });
+                    }
+                  },
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _chooseAgent(OxAppProviders providers) async {
     final choice = await OxSheet.show<String>(
       context,
@@ -624,11 +683,14 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     final l1Count = all.where((r) => r.layer == OxMemoryLayer.l1).length;
     final l2Count = all.where((r) => r.layer == OxMemoryLayer.l2).length;
     final l3Count = all.where((r) => r.layer == OxMemoryLayer.l3).length;
+    final providers = widget.providers;
+    final coreBudget = providers?.coreMemoryBudget(owner);
     final core = _layerFilter == 'l3'
         ? OxCoreMemory.select(
             _agentId,
             all,
             sourceAvailable: sourceAvailable,
+            tokenBudget: coreBudget,
           )
         : null;
 
@@ -683,10 +745,23 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           SizedBox(height: sp.xs),
         ],
         if (core != null) ...[
-          Text(
-            '预算内 ${core.entries.length}/${OxCoreMemory.maxEntries} 条 · '
-            '约 ${core.tokens}/${OxCoreMemory.maxTokens} token',
-            style: t.typography.bodyMuted,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: sp.sm,
+            children: [
+              Text(
+                '${core.entries.length} 条 · 约 ${core.tokens} token',
+                style: t.typography.bodyMuted,
+              ),
+              if (providers?.activeAgentById(owner) != null)
+                OxButton(
+                  label: coreBudget == null ? '常驻预算' : '$coreBudget token 上限',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.ghost,
+                  onPressed: () => _editCoreBudget(providers!, owner),
+                ),
+            ],
           ),
           SizedBox(height: sp.sm),
         ],

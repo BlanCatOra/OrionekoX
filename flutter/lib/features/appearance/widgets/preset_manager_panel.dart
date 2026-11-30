@@ -62,15 +62,6 @@ class PresetManagerPanel extends StatelessWidget {
         ),
       );
 
-  String _variantLabel(OxThemeVariant variant) {
-    return switch (variant) {
-      OxThemeVariant.paperInk => '纸墨',
-      OxThemeVariant.obsidianGlass => '深色玻璃',
-      OxThemeVariant.terminalMono => '深色终端',
-      OxThemeVariant.orreryAstral => '星仪素纸',
-    };
-  }
-
   ({Color canvas, Color card, Color accent, Color ink}) _variantSwatch(
     OxThemeVariant variant,
     bool dark,
@@ -90,6 +81,87 @@ class PresetManagerPanel extends StatelessWidget {
     } else {
       themeController.select(variant);
     }
+  }
+
+  Widget _buildVariantChoice(
+    BuildContext context, {
+    required OxThemeVariant variant,
+    required bool active,
+    required bool dark,
+  }) {
+    final t = OxThemeScope.of(context);
+    final swatch = _variantSwatch(variant, dark);
+    return Semantics(
+      button: true,
+      selected: active,
+      label: '预览主题 ${variant.label}',
+      child: OxPressScale(
+        onTap: () => _selectTheme(variant),
+        pressedScale: 0.96,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AnimatedContainer(
+              duration: OxMotionScope.of(context).microDuration,
+              height: 44,
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: swatch.canvas,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: active ? t.colors.brandPrimary : t.colors.borderDefault,
+                  width: active ? 2 : 1,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: swatch.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Container(
+                      height: 12,
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: swatch.card,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          width: 18,
+                          height: 2,
+                          color: swatch.ink.withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(height: t.spacing.xs),
+            ExcludeSemantics(
+              child: Text(
+                variant.label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.label.copyWith(
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: active ? t.colors.contentPrimary : t.colors.contentSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -245,110 +317,21 @@ class PresetManagerPanel extends StatelessWidget {
               Text('预设主题', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < OxThemeVariant.values.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 8),
+                  for (final variant in OxThemeVariant.values) ...[
+                    if (variant != OxThemeVariant.values.first)
+                      SizedBox(width: sp.xs),
                     Expanded(
-                      child: Builder(
-                        builder: (_) {
-                          final variant = OxThemeVariant.values[i];
-                          final active = variant == selectedVariant;
-                          final sw = _variantSwatch(variant, isDarkActive);
-                          return Semantics(
-                            button: true,
-                            selected: active,
-                            label: '预览主题 ${_variantLabel(variant)}',
-                            child: OxPressScale(
-                              pressedScale: 0.95,
-                              onTap: () => _selectTheme(variant),
-                              child: AnimatedContainer(
-                                duration:
-                                    OxMotionScope.of(context).microDuration,
-                                height: 42,
-                                padding: const EdgeInsets.all(5),
-                                decoration: BoxDecoration(
-                                  color: sw.canvas,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: active
-                                        ? t.colors.brandPrimary
-                                        : t.colors.borderDefault,
-                                    width: active ? 2.0 : 0.9,
-                                  ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 10,
-                                          height: 10,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: sw.accent,
-                                          ),
-                                        ),
-                                        const Spacer(),
-                                        if (active)
-                                          Icon(
-                                            Icons.check_circle_rounded,
-                                            size: 12,
-                                            color: sw.accent,
-                                          ),
-                                      ],
-                                    ),
-                                    Container(
-                                      height: 12,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: sw.card,
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: Container(
-                                          width: 24,
-                                          height: 3,
-                                          decoration: BoxDecoration(
-                                            color: sw.ink.withValues(
-                                              alpha: 0.55,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              2,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        },
+                      child: _buildVariantChoice(
+                        context,
+                        variant: variant,
+                        active: variant == selectedVariant,
+                        dark: isDarkActive,
                       ),
                     ),
                   ],
                 ],
-              ),
-              SizedBox(height: sp.sm),
-              OxSegmentedControl<OxThemeVariant>(
-                items: OxThemeVariant.values
-                    .map(
-                      (variant) => OxSegmentItem<OxThemeVariant>(
-                        value: variant,
-                        label: _variantLabel(variant),
-                      ),
-                    )
-                    .toList(),
-                selectedValue: selectedVariant,
-                onChanged: _selectTheme,
               ),
             ],
           ),

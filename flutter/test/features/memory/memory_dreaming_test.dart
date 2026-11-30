@@ -363,7 +363,7 @@ void main() {
     expect(note().history.map((version) => version.number), [1, 2, 3, 4]);
   });
 
-  test('回退保留常驻笔记和手动来源，并重新应用常驻预算', () async {
+  test('回退保留常驻笔记与手动来源', () async {
     final original = OxMemoryRecord(
       id: 'catalog',
       agentId: 'a',
@@ -405,11 +405,10 @@ void main() {
     expect(restored.sourceSession, original.sourceSession);
     expect(restored.dreaming, isNull);
     expect(restored.history, [original.currentVersion, updated.currentVersion]);
-    final moved = result.movedToLongTerm.single;
-    expect(moved.id, later.id);
-    expect(moved.layer, OxMemoryLayer.l2);
-    expect(moved.content, later.content);
-    expect(store.search('a', '阅读').single.layer, 'L2');
+    expect(result.movedToLongTerm, isEmpty);
+    final retained = store.recordsForLink('a', id: later.id, layer: 'L3').single;
+    expect(retained.content, later.content);
+    expect(store.search('a', '阅读').single.layer, 'L3');
   });
 
   test('已移动的更新可回查历史，已删除的更新不能关联其他 Agent', () async {

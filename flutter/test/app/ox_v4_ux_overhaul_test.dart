@@ -49,7 +49,7 @@ void main() {
                             child: OxSegmentedControl<String>(
                               items: const <OxSegmentItem<String>>[
                                 OxSegmentItem(value: 'a', label: '浅色纸墨'),
-                                OxSegmentItem(value: 'b', label: '深色玻璃'),
+                                OxSegmentItem(value: 'b', label: '玻璃'),
                                 OxSegmentItem(value: 'c', label: '深色终端'),
                               ],
                               selectedValue: selected,
@@ -73,7 +73,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(OxChoiceChipGroup<String>), findsNothing);
 
-      await tester.tap(find.text('深色玻璃'));
+      await tester.tap(find.text('玻璃'));
       await tester.pump();
       await tester.pumpAndSettle();
       expect(selected, 'b');
@@ -316,7 +316,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('外观中心使用分段控件切换预设且编辑态便笺标题让位删除按钮', (tester) async {
+    testWidgets('外观中心使用色板切换预设且编辑态便笺标题让位删除按钮', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.625;
       addTearDown(tester.view.resetPhysicalSize);
@@ -360,13 +360,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.byType(OxSegmentedControl<OxThemeVariant>),
-        findsOneWidget,
-      );
-      expect(find.text('纸墨'), findsWidgets);
-      expect(find.text('深色玻璃'), findsWidgets);
-      expect(find.text('深色终端'), findsWidgets);
+      for (final variant in OxThemeVariant.values) {
+        expect(find.bySemanticsLabel('预览主题 ${variant.label}'), findsOneWidget);
+      }
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());

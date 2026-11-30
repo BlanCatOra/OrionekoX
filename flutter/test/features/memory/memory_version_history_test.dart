@@ -218,32 +218,24 @@ void main() {
     expect(original.locateHistorical('library', [movedBack])?.version.content, leaf.content);
   });
 
-  test('应用常驻预算只记录实际保存过的层级', () {
-    final store = open('budget-move').memoryStore;
-    final core = leaf.copyWith(layer: OxMemoryLayer.l3, updatedAt: '2000-01-01');
+  test('长篇常驻正文与显式层级移动都可回查', () {
+    final store = open('core-move').memoryStore;
+    final core = leaf.copyWith(layer: OxMemoryLayer.l3);
     final receipt = OxCoreMemorySource.capture(core);
     store.saveNote(core);
-    for (var i = 1; i <= OxCoreMemory.maxEntries; i++) {
-      store.saveNote(core.copyWith(
-        id: 'core-$i',
-        content: '纸本登记第 $i 项',
-        updatedAt: '2026-03-01',
-      ));
-    }
-    final demoted = store.recordsForLink('library', id: core.id, layer: 'L2').single;
-    expect(receipt.locateHistorical('library', [demoted])?.version.content, core.content);
-    final oversized = demoted.copyWith(content: '目录' * OxCoreMemory.maxTokens);
-    final saved = store.saveNote(
-      oversized.copyWith(layer: OxMemoryLayer.l3),
-      replacing: demoted,
+    final moved = store.saveNote(
+      core.copyWith(layer: OxMemoryLayer.l2),
+      replacing: core,
     ).saved;
-    expect(saved.layer, OxMemoryLayer.l2);
-    expect(saved.layerChanges, demoted.layerChanges);
-    expect(
-      OxCoreMemorySource.capture(saved.copyWith(layer: OxMemoryLayer.l3))
-          .locateHistorical('library', [saved]),
-      isNull,
-    );
+    expect(receipt.locateHistorical('library', [moved])?.version.content, core.content);
+    final body = '目录' * 2100;
+    final saved = store.saveNote(
+      moved.copyWith(content: body, layer: OxMemoryLayer.l3),
+      replacing: moved,
+    ).saved;
+    expect(saved.layer, OxMemoryLayer.l3);
+    expect(saved.content, body);
+    expect(receipt.locateHistorical('library', [saved])?.version.content, core.content);
   });
 
   test('Markdown 临时文件发布前重新核对磁盘正文，保留较新的提交', () {

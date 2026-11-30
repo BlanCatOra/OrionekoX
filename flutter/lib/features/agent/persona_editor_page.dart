@@ -104,7 +104,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     String? agentId,
   }) async {
     final categories = <String>{
-      '人设',
+      if (agentId != null) '人设',
       '工具',
       '记忆',
       '应用',
@@ -422,9 +422,13 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final sp = t.spacing;
     final switchKey = (agentId, module.id);
     final saving = _pendingModuleSwitches.contains(switchKey);
+    final protocol = module.isOxMd;
+    final title = protocol ? 'OX.md' : module.title;
     return OxCard(
       onTap: saving
           ? null
+          : protocol
+          ? _openOxMdSheet
           : () => _openModuleEditor(existing: module, agentId: agentId),
       padding: EdgeInsets.all(sp.md),
       child: Column(
@@ -437,25 +441,36 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                   children: [
                     Flexible(
                       child: Text(
-                        module.title,
+                        title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: t.typography.cardTitle,
                       ),
                     ),
-                    SizedBox(width: sp.xs),
-                    OxBadge(
-                      label: module.category,
-                      tone: module.enabled
-                          ? OxBadgeTone.accent
-                          : OxBadgeTone.neutral,
-                    ),
+                    if (!protocol) ...[
+                      SizedBox(width: sp.xs),
+                      OxBadge(
+                        label: module.category,
+                        tone: module.enabled
+                            ? OxBadgeTone.accent
+                            : OxBadgeTone.neutral,
+                      ),
+                    ],
                   ],
                 ),
               ),
+              if (protocol)
+                OxButton(
+                  label: '编辑',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.ghost,
+                  onPressed: saving
+                      ? null
+                      : () => _openModuleEditor(existing: module, agentId: agentId),
+                ),
               OxSwitch(
                 value: module.enabled,
-                semanticLabel: '启用 ${module.title}',
+                semanticLabel: '启用 $title',
                 onChanged: saving
                     ? null
                     : (enabled) async {
@@ -480,13 +495,15 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
               ),
             ],
           ),
-          SizedBox(height: sp.xs),
-          Text(
-            module.description.isEmpty ? module.content : module.description,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: t.typography.bodyMuted,
-          ),
+          if (!protocol) ...[
+            SizedBox(height: sp.xs),
+            Text(
+              module.description.isEmpty ? module.content : module.description,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.bodyMuted,
+            ),
+          ],
         ],
       ),
     );
@@ -523,7 +540,6 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
     final sp = t.spacing;
     final modules = _modules;
     final agent = _targetAgent;
@@ -548,38 +564,10 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         onPressed: _openPreviewSheet,
       ),
       children: [
-        OxCard(
-          onTap: _openOxMdSheet,
-          padding: EdgeInsets.all(sp.md),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: c.brandPrimary.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  Icons.description_outlined,
-                  size: 19,
-                  color: c.accentInk,
-                ),
-              ),
-              SizedBox(width: sp.sm),
-              Expanded(
-                child: Text('OX.md 实时协议文档', style: t.typography.cardTitle),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 20,
-                color: c.contentSecondary,
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: sp.md),
+        if (modules.where((module) => module.isOxMd).firstOrNull case final protocol?) ...[
+          _moduleCard(context, protocol),
+          SizedBox(height: sp.md),
+        ],
         for (final owner in groups) ...[
           OxSectionHeader(
             title: owner == null ? '全局模块' : '${owner.name} 的模块',
@@ -611,10 +599,13 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                 globalModules: providers.promptModules,
                 agentModules: owner?.promptModules,
                 agentName: owner?.name,
-                save: (changes) => providers.saveWritingStyles(changes, agentId: owner?.id),
+                save: (changes, texts) => providers.saveWritingStyles(
+                  changes, agentId: owner?.id, texts: texts,
+                ),
               ),
             ),
-          for (final module in (owner?.promptModules ?? modules).where((m) => m.writingStyle == null)) ...[
+          for (final module in (owner?.promptModules ?? modules)
+              .where((entry) => entry.writingStyle == null && !entry.isOxMd)) ...[
             _moduleCard(context, module, agentId: owner?.id),
             SizedBox(height: sp.sm),
           ],

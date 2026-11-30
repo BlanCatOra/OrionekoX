@@ -9,12 +9,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.github.blancatora.orionekox.R
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
@@ -41,10 +44,11 @@ class OxReplyNotifications(
                     val fields = call.arguments as? Map<*, *>
                     val owner = fields?.let { map -> OWNER_FIELDS.associateWith { map[it] as? String ?: "" } }
                     val status = fields?.get("status") as? String
+                    val stage = fields?.get("stage") as? String
                     if (owner == null || owner.values.any { it.isEmpty() } || status == null || status !in LABELS) {
                         result.error("INVALID_TASK", "缺少回复任务标识", null)
                     } else {
-                        onWorker(result) { show(owner, status) }
+                        onWorker(result) { show(owner, status, stage) }
                     }
                 }
                 "clear" -> onWorker(result) {
@@ -155,7 +159,7 @@ class OxReplyNotifications(
     }
 
     @Suppress("DEPRECATION")
-    private fun show(owner: Map<String, String>, status: String): Boolean {
+    private fun show(owner: Map<String, String>, status: String, stage: String?): Boolean {
         ensureChannel()
         if (permission() != "allowed") return false
         val old = read("record")
@@ -163,18 +167,27 @@ class OxReplyNotifications(
                     else UUID.randomUUID().toString()
         val record = JSONObject(owner).put("status", status).put("nonce", nonce)
         val opening = intent(OPEN, nonce)
+        val progress = STAGES[stage] ?: "生成中"
         val notice = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(activity, CHANNEL)
                      else Notification.Builder(activity).setPriority(Notification.PRIORITY_LOW)
         notice.setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(LABELS.getValue(status))
-            .setContentText("点击返回所属对话")
+            .setContentTitle(if (status == "running") progress else LABELS.getValue(status))
+            .setContentText("返回对话")
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
             .setOngoing(status == "running")
             .setAutoCancel(status != "running")
             .setContentIntent(opening)
         if (status == "running") {
-            notice.addAction(Notification.Action.Builder(null, "停止本轮", intent(STOP, nonce)).build())
+            val stop = Notification.Action.Builder(null, "停止本轮", intent(STOP, nonce)).build()
+            notice.addAction(stop)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                notice.setRequestPromotedOngoing(true)
+                    .setCategory(Notification.CATEGORY_PROGRESS)
+                    .setShortCriticalText(progress)
+                    .setStyle(Notification.ProgressStyle().setProgressIndeterminate(true))
+            }
+            hyperIslandExtras(progress, stop, old?.optString("nonce") != nonce)?.let(notice::addExtras)
         }
         return try {
             // 已进入后台的进程可能随即被冻结或回收。通知发布前先确认归属写入。
@@ -184,6 +197,54 @@ class OxReplyNotifications(
         } catch (_: SecurityException) {
             prefs.edit().remove("record").apply()
             false
+        }
+    }
+
+    private fun hyperIslandExtras(stage: String, stop: Notification.Action, newTurn: Boolean): Bundle? {
+        val version = runCatching {
+            Settings.System.getInt(activity.contentResolver, "notification_focus_protocol", 0)
+        }.getOrDefault(0)
+        if (version < 3) return null
+        val allowed = runCatching {
+            activity.contentResolver.call(
+                Uri.parse("content://miui.statusbar.notification.public"),
+                "canShowFocus",
+                null,
+                Bundle().apply { putString("package", activity.packageName) },
+            )?.getBoolean("canShowFocus", false) == true
+        }.getOrDefault(false)
+        if (!allowed) return null
+
+        val icon = "miui.focus.pic_ox"
+        val stopKey = "miui.focus.action_ox_stop"
+        fun image() = JSONObject().put("type", 1).put("pic", icon)
+        val summary = JSONObject()
+            .put("islandProperty", 1)
+            .put("bigIslandArea", JSONObject()
+                .put("imageTextInfoLeft", JSONObject()
+                    .put("type", 1)
+                    .put("picInfo", image())
+                    .put("textInfo", JSONObject().put("title", stage)))
+                .put("picInfo", image()))
+            .put("smallIslandArea", JSONObject().put("picInfo", image()))
+        val parameters = JSONObject()
+            .put("protocol", 1)
+            .put("business", "chat_reply")
+            .put("updatable", true)
+            .put("reopen", if (newTurn) "reopen" else "close")
+            .put("islandFirstFloat", false)
+            .put("enableFloat", false)
+            .put("ticker", stage)
+            .put("tickerPic", icon)
+            .put("param_island", summary)
+            .put("baseInfo", JSONObject().put("type", 2).put("title", stage).put("content", "OrionekoX"))
+            .put("actions", JSONArray().put(JSONObject().put("action", stopKey)))
+        return Bundle().apply {
+            putString("miui.focus.param", JSONObject().put("param_v2", parameters).toString())
+            putBundle("miui.focus.pics", Bundle().apply {
+                putParcelable(icon, Icon.createWithResource(activity, R.drawable.ic_notification))
+            })
+            putBundle("miui.focus.actions", Bundle().apply { putParcelable(stopKey, stop) })
         }
     }
 
@@ -212,5 +273,6 @@ class OxReplyNotifications(
         private const val PERMISSION_REQUEST = 0x4f52
         private val OWNER_FIELDS = listOf("agent", "session", "message", "turn")
         private val LABELS = mapOf("running" to "正在生成回复", "sent" to "回复已完成", "failed" to "回复未完成", "interrupted" to "回复已停止")
+        private val STAGES = mapOf("thinking" to "思考中", "tool" to "执行工具", "responding" to "生成中")
     }
 }

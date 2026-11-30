@@ -673,6 +673,7 @@ class OxThemeSkinService extends ChangeNotifier {
     OxSkinScopeKey? scope,
     bool highContrast = false,
     OxSkinFonts? fonts,
+    bool? dark,
   }) {
     return OxSkinProjection.project(
       draftConfig,
@@ -681,6 +682,7 @@ class OxThemeSkinService extends ChangeNotifier {
       scope: scope,
       highContrast: highContrast,
       previewFonts: (chat: fonts?.chat?.family, code: fonts?.code?.family),
+      dark: dark,
     );
   }
 

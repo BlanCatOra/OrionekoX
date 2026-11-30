@@ -3,138 +3,134 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/about/update_check_page.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
 
-  void _copyDiagnosticSummary(BuildContext context) {
-    final report = <String>[
-      'App: OrionekoX $oxAppVersionLabel',
+  Future<void> _copyDiagnosticSummary(BuildContext context) async {
+    final report = [
+      'OrionekoX $oxAppVersionLabel',
       'License: AGPL-3.0-or-later',
-      'Runtime: Flutter 3.50 / Dart 3.14',
-      'Time: ${DateTime.now().toIso8601String()}',
     ].join('\n');
-    Clipboard.setData(ClipboardData(text: report));
-    OxToast.show(context, '已复制脱敏诊断摘要到剪贴板', tone: OxToastTone.success);
+    try {
+      await Clipboard.setData(ClipboardData(text: report));
+      if (context.mounted) OxToast.show(context, '已复制诊断摘要');
+    } on PlatformException {
+      if (context.mounted) OxToast.show(context, '无法复制诊断摘要');
+    }
+  }
+
+  Future<void> _openSource(BuildContext context) async {
+    try {
+      if (await launchUrl(
+        Uri.https('github.com', '/BlanCatOra/OrionekoX'),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } on PlatformException {
+      // 浏览器不可用时留在关于页。
+    }
+    if (context.mounted) OxToast.show(context, '无法打开项目仓库');
+  }
+
+  Future<void> _showLicense(BuildContext context) async {
+    final text = await rootBundle.loadString('LICENSE');
+    if (!context.mounted) return;
+    await OxSheet.show<void>(
+      context,
+      title: 'AGPL-3.0-or-later',
+      bodyHandlesScroll: true,
+      child: OxExcerptReader(
+        text: text,
+        style: OxThemeScope.of(context).typography.body,
+        searchLabel: '查找许可证',
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
     final sp = t.spacing;
+    final iconColor = t.colors.contentSecondary;
 
     return OxPageScaffold(
       title: '关于',
       children: [
-        OxCard(
-          highlighted: true,
-          child: Row(
+        Padding(
+          padding: EdgeInsets.only(top: sp.sm, bottom: sp.xl),
+          child: Column(
             children: [
-              const OxBrandIcon(),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'OrionekoX',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.typography.cardTitle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        OxBadge(
-                          label: oxAppVersionLabel,
-                          tone: OxBadgeTone.accent,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '本机优先 · 多模型 · 多主题智能工作台',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.bodyMuted,
-                    ),
-                  ],
-                ),
-              ),
+              const OxBrandIcon(size: 64),
+              SizedBox(height: sp.md),
+              Text('OrionekoX', style: t.typography.resolvedPageTitle),
+              SizedBox(height: sp.xs),
+              Text(oxAppVersionLabel, style: t.typography.mono),
             ],
           ),
         ),
-        SizedBox(height: sp.lg),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
             children: [
               OxListTile(
-                leading: Icon(
-                  Icons.system_update_outlined,
-                  size: 18,
-                  color: c.inkMuted,
-                ),
+                leading: Icon(Icons.system_update_outlined, size: 20, color: iconColor),
                 title: '检查更新',
-                trailing: Text(
-                  oxAppVersionLabel,
-                  style: t.typography.mono.copyWith(
-                    color: c.contentSecondary,
-                  ),
-                ),
                 showChevron: true,
                 onTap: () => Navigator.of(context).push(
-                  OxPageRoute<void>(
-                    builder: (_) => const UpdateCheckPage(),
-                  ),
+                  OxPageRoute<void>(builder: (_) => const UpdateCheckPage()),
                 ),
               ),
               OxListTile(
-                leading: Icon(
-                  Icons.copy_all_rounded,
-                  size: 18,
-                  color: c.inkMuted,
-                ),
-                title: '复制脱敏诊断信息',
-                onTap: () => _copyDiagnosticSummary(context),
-              ),
-              OxListTile(
-                leading: Icon(
-                  Icons.verified_user_outlined,
-                  size: 18,
-                  color: c.inkMuted,
-                ),
-                title: '开源协议',
-                subtitle: 'AGPL-3.0-or-later',
+                leading: Icon(Icons.code_rounded, size: 20, color: iconColor),
+                title: '项目仓库',
+                showChevron: true,
                 showDivider: false,
+                onTap: () => _openSource(context),
               ),
             ],
           ),
         ),
-        SizedBox(height: sp.lg),
-        const OxSectionHeader(title: '第三方组件与致谢'),
+        SizedBox(height: sp.md),
         OxCard(
+          padding: EdgeInsets.zero,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'material_ui · sqlite3 · cached_network_image',
-                style: t.typography.mono.copyWith(
-                  height: 1.5,
-                  color: c.contentPrimary,
+              OxListTile(
+                leading: Icon(Icons.description_outlined, size: 20, color: iconColor),
+                title: '开源许可证',
+                subtitle: 'AGPL-3.0-or-later',
+                showChevron: true,
+                onTap: () => _showLicense(context),
+              ),
+              OxListTile(
+                leading: Icon(Icons.inventory_2_outlined, size: 20, color: iconColor),
+                title: '第三方许可证',
+                showChevron: true,
+                showDivider: false,
+                onTap: () => showLicensePage(
+                  context: context,
+                  applicationName: 'OrionekoX',
+                  applicationVersion: oxAppVersionLabel,
+                  applicationIcon: const OxBrandIcon(size: 40),
                 ),
               ),
-              SizedBox(height: sp.sm),
-              Text(
-                '感谢开源社区与所有参与测试和反馈的贡献者。',
-                style: t.typography.bodyMuted,
-              ),
             ],
+          ),
+        ),
+        SizedBox(height: sp.md),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: OxListTile(
+            leading: Icon(Icons.content_copy_outlined, size: 20, color: iconColor),
+            title: '复制诊断摘要',
+            showDivider: false,
+            onTap: () => _copyDiagnosticSummary(context),
           ),
         ),
       ],

@@ -44,15 +44,6 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
     super.dispose();
   }
 
-  String _variantLabel(OxThemeVariant v) {
-    return switch (v) {
-      OxThemeVariant.paperInk => '浅色纸墨',
-      OxThemeVariant.obsidianGlass => '深色玻璃',
-      OxThemeVariant.terminalMono => '深色终端',
-      OxThemeVariant.orreryAstral => '星仪素纸',
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     return OxThemeHost(
@@ -1301,7 +1292,7 @@ final ratio = 16.4; // WCAG AAA
           .map(
             (variant) => OxSegmentItem<OxThemeVariant>(
               value: variant,
-              label: _variantLabel(variant),
+              label: variant.label,
             ),
           )
           .toList(),
