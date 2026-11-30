@@ -1270,6 +1270,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         height: 1.22,
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.45,
+                        color: c.contentOnCanvas,
                       ),
                     ),
                   ),
@@ -1278,7 +1279,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     Icon(
                       Icons.edit_outlined,
                       size: 14.5,
-                      color: c.inkMuted.withValues(alpha: 0.72),
+                      color: (c.canvasInk ?? c.inkMuted).withValues(alpha: 0.72),
                     ),
                   ],
                 ],
@@ -1289,7 +1290,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   modelLabel,
                   style: t.typography.mono.copyWith(
                     fontSize: t.typography.sp(11.5, max: 15.0),
-                    color: c.contentSecondary,
+                    color: c.canvasInk ?? c.contentSecondary,
                   ),
                 ),
               ],
@@ -2071,7 +2072,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           )
         : null;
     final showLeftBar = selected || (isHighlighted && !hasToolCard);
-    final replyInk = showLeftBar ? null : bubbleInk;
+    final replyInk = (showLeftBar ? null : bubbleInk) ?? c.canvasInk;
 
     final versions = _runtime.versionsForReply(m);
     final artifacts = <String, (OxWorkspaceArtifactLink, bool)>{
@@ -2412,7 +2413,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     : '',
                 statusLabel: parkedTerminalReply == null ? _replyEndLabel(m) : null,
                 metaLabel: metaTokens.isNotEmpty ? metaTokens : null,
-                foregroundColor: c.contentSecondary,
+                foregroundColor: replyInk ?? c.contentSecondary,
                 successColor: c.statusSuccess,
                 badgeBackgroundColor: c.contentPrimary,
                 badgeTextColor: c.surface,

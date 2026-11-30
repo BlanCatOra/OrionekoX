@@ -15,6 +15,7 @@ class OxColorTokens {
     required this.surfaceElevated,
     required this.surfaceSubtle,
     required this.inkPrimary,
+    this.canvasInk,
     required this.inkSecondary,
     required this.inkMuted,
     required this.accent,
@@ -54,6 +55,7 @@ class OxColorTokens {
   final Color surfaceElevated;
   final Color surfaceSubtle;
   final Color inkPrimary;
+  final Color? canvasInk;
   final Color inkSecondary;
   final Color inkMuted;
   final Color accent;
@@ -126,6 +128,7 @@ class OxColorTokens {
   // ── 标准语义别名（对齐 color.surface / content / brand / status / border） ─
   Color get surfaceDefault => canvas;
   Color get contentPrimary => inkPrimary;
+  Color get contentOnCanvas => canvasInk ?? inkPrimary;
   Color get contentSecondary => inkSecondary;
   Color get contentDisabled => disabledInk;
   Color get brandPrimary => accent;
@@ -142,6 +145,7 @@ class OxColorTokens {
     Color? surfaceElevated,
     Color? surfaceSubtle,
     Color? inkPrimary,
+    Color? canvasInk,
     Color? inkSecondary,
     Color? inkMuted,
     Color? accent,
@@ -181,6 +185,7 @@ class OxColorTokens {
       surfaceElevated: surfaceElevated ?? this.surfaceElevated,
       surfaceSubtle: surfaceSubtle ?? this.surfaceSubtle,
       inkPrimary: inkPrimary ?? this.inkPrimary,
+      canvasInk: canvasInk ?? this.canvasInk,
       inkSecondary: inkSecondary ?? this.inkSecondary,
       inkMuted: inkMuted ?? this.inkMuted,
       accent: accent ?? this.accent,
@@ -223,6 +228,9 @@ class OxColorTokens {
       surfaceElevated: Color.lerp(surfaceElevated, other.surfaceElevated, t)!,
       surfaceSubtle: Color.lerp(surfaceSubtle, other.surfaceSubtle, t)!,
       inkPrimary: Color.lerp(inkPrimary, other.inkPrimary, t)!,
+      canvasInk: canvasInk == null && other.canvasInk == null
+          ? null
+          : Color.lerp(contentOnCanvas, other.contentOnCanvas, t),
       inkSecondary: Color.lerp(inkSecondary, other.inkSecondary, t)!,
       inkMuted: Color.lerp(inkMuted, other.inkMuted, t)!,
       accent: Color.lerp(accent, other.accent, t)!,

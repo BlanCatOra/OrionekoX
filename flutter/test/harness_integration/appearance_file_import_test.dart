@@ -472,13 +472,13 @@ void main() {
     }
   });
 
-  test('旧版主题在深色消息气泡和浅色界面上分别使用清晰的正文色', () async {
+  test('旧版主题的深色顶栏、消息和浅色控件各自保留文字对比度', () async {
     const requestedInk = Color(0xFFF8F2DF);
     final package = oxReadLegacyThemeArchive(
       _zip({
         ..._snapshot,
         'backgroundMode': 'solid',
-        'backgroundArgb': 0xFFF6F3EB,
+        'backgroundArgb': 0xFF204648,
         'surfaceHex': 0xFFFFFDF9,
         'textArgb': requestedInk.toARGB32(),
         'inBubbleArgb': 0xFF326780,
@@ -489,6 +489,11 @@ void main() {
     final draft = await service.importForPreview(package.json, package: package);
     final tokens = draft.previewTokens;
     expect(draft.config.inkHex, requestedInk.toARGB32());
+    expect(tokens.colors.contentOnCanvas, requestedInk);
+    expect(
+      OxContrastAudit.contrastRatio(tokens.colors.contentOnCanvas, tokens.colors.canvas),
+      greaterThanOrEqualTo(4.5),
+    );
     for (final surface in [tokens.colors.surfaceElevated, tokens.colors.glassFallback]) {
       expect(
         OxContrastAudit.contrastRatio(tokens.colors.inkPrimary, surface),

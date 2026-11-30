@@ -562,6 +562,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                     ),
                                     child: OxTopBarBackAction.maybeLeading(
                                       previewContext,
+                                      color: t.colors.contentOnCanvas,
                                     ),
                                   ),
                                   backgroundColor: t.colors.canvas,
@@ -583,7 +584,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                   ),
                                   title: Text(
                                     '外观中心',
-                                    style: t.typography.topBarTitle,
+                                    style: t.typography.topBarTitle.copyWith(
+                                      color: t.colors.contentOnCanvas,
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),

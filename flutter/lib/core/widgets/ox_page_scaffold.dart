@@ -161,10 +161,10 @@ class _OxTopBarBackActionState extends State<OxTopBarBackAction>
             type: MaterialType.transparency,
             child: InkWell(
               borderRadius: t.radius.controlBorderRadius,
-              splashColor: t.colors.contentPrimary.withValues(
+              splashColor: c.withValues(
                 alpha: isDark ? 0.10 : 0.06,
               ),
-              highlightColor: t.colors.contentPrimary.withValues(
+              highlightColor: c.withValues(
                 alpha: isDark ? 0.08 : 0.04,
               ),
               onTapDown: (_) => _pressDown(motion),
@@ -191,8 +191,7 @@ class _OxTopBarBackActionState extends State<OxTopBarBackAction>
                       height: 36.0,
                       decoration: BoxDecoration(
                         color: _pressed
-                            ? t.colors.contentPrimary
-                                .withValues(alpha: isDark ? 0.12 : 0.07)
+                            ? c.withValues(alpha: isDark ? 0.12 : 0.07)
                             : const Color(0x00000000),
                         borderRadius: t.radius.controlBorderRadius,
                       ),
@@ -400,7 +399,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
         if (hasBack)
           OxTopBarBackAction(
             onBack: widget.onBack,
-            color: c.contentPrimary,
+            color: c.contentOnCanvas,
             rightSpacing: 2.0,
           ),
         Expanded(
@@ -410,7 +409,9 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
             children: <Widget>[
               Text(
                 widget.title,
-                style: t.typography.topBarTitle,
+                style: t.typography.topBarTitle.copyWith(
+                  color: c.contentOnCanvas,
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -421,7 +422,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
                 Text(
                   widget.subtitle!,
                   style: t.typography.topBarSubtitle.copyWith(
-                    color: c.contentSecondary,
+                    color: c.canvasInk ?? c.contentSecondary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

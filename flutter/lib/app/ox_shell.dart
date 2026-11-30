@@ -2337,6 +2337,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               fitTitle: fitTitle,
               semanticLabel: semanticLabel,
               running: running,
+              foregroundColor: OxThemeScope.of(context).colors.canvasInk,
               onTap: () => widget.router.pushSubRoute(
                 OxSubRouteId.agentToday,
                 targetId: agentId,
@@ -2528,7 +2529,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final borderColor = isDarkTerminal
         ? OxPalette.ptyBorderSubtle
         : c.borderDefault.withValues(alpha: 0.72);
-    final fgColor = isDarkTerminal ? OxPalette.ptyInkPrimary : c.contentPrimary;
+    final fgColor = isDarkTerminal ? OxPalette.ptyInkPrimary : c.contentOnCanvas;
     final mutedFg =
         isDarkTerminal ? OxPalette.ptyInkMuted : c.contentSecondary;
 
@@ -2809,7 +2810,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           child: Icon(
                             Icons.search_rounded,
                             size: 21,
-                            color: c.contentPrimary.withValues(alpha: 0.78),
+                            color: fgColor.withValues(alpha: 0.78),
                           ),
                         ),
                       ),
@@ -2835,7 +2836,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             size: 22,
                             color: isDarkTerminal
                                 ? fgColor
-                                : c.contentPrimary.withValues(alpha: 0.78),
+                                : fgColor.withValues(alpha: 0.78),
                           ),
                         ),
                       ),

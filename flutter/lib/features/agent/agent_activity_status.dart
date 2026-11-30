@@ -121,6 +121,7 @@ class AgentActivityStatus extends StatelessWidget {
     this.running = false,
     this.fitTitle = false,
     this.semanticLabel,
+    this.foregroundColor,
   });
 
   final String title;
@@ -129,12 +130,14 @@ class AgentActivityStatus extends StatelessWidget {
   final bool running;
   final bool fitTitle;
   final String? semanticLabel;
+  final Color? foregroundColor;
 
   @override
   Widget build(BuildContext context) {
     final tokens = OxThemeScope.of(context);
+    final ink = foregroundColor ?? tokens.colors.contentPrimary;
     final style = tokens.typography.label.copyWith(
-      color: tokens.colors.contentPrimary,
+      color: ink,
     );
     final text = Text(
       title,
@@ -146,8 +149,10 @@ class AgentActivityStatus extends StatelessWidget {
         ? OxSkeletonShimmer(
             period: const Duration(milliseconds: 1250),
             pauseBetweenSweeps: const Duration(milliseconds: 1900),
-            baseColor: tokens.colors.contentPrimary,
-            highlightColor: tokens.colors.accentInk,
+            baseColor: ink,
+            highlightColor: foregroundColor == null
+                ? tokens.colors.accentInk
+                : Color.lerp(ink, tokens.colors.accentInk, 0.28)!,
             child: text,
           )
         : text;
@@ -171,7 +176,11 @@ class AgentActivityStatus extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(icon, size: 16, color: tokens.colors.brandPrimary),
+                  Icon(
+                    icon,
+                    size: 16,
+                    color: foregroundColor ?? tokens.colors.brandPrimary,
+                  ),
                   const SizedBox(width: 6),
                   Flexible(
                     child: fitTitle

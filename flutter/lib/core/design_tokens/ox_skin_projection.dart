@@ -648,7 +648,13 @@ abstract final class OxSkinProjection {
           ? const Color(0xFFF2F4F8)
           : const Color(0xFF1C1B18);
     }
+    Color? canvasInk;
     if (document?.meta['sourceFormat'] == 'oxtheme') {
+      canvasInk = _readableInk(
+        resolvedInkPrimary,
+        base.colors.inkPrimary,
+        resolvedCanvas,
+      );
       resolvedInkPrimary = _readableInk(
         resolvedInkPrimary,
         base.colors.inkPrimary,
@@ -802,6 +808,7 @@ abstract final class OxSkinProjection {
       surfaceElevated: resolvedSurfaceElevated,
       surfaceSubtle: resolvedSurfaceSubtle,
       inkPrimary: resolvedInkPrimary,
+      canvasInk: canvasInk,
       inkSecondary: resolvedInkSecondary,
       inkMuted: resolvedInkMuted,
       accent: resolvedAccent,
