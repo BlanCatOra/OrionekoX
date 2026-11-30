@@ -2198,7 +2198,7 @@ class OxAppProviders extends ChangeNotifier {
       );
     }
     if (expected.original case final original? when original.imported) {
-      if (expected.displayKind == OxWorkspaceFileKind.audio) {
+      if (expected.displayKind.isTimedMedia) {
         await workspaceDocumentIndex?.forgetAudio(expected);
       }
       await _discardUnreferencedWorkspaceOriginal(original);

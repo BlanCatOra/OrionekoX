@@ -243,7 +243,7 @@ class MainActivity : FlutterActivity() {
         // Dart 侧一直在调 orionekox/file_picker，但这里从未注册——
         // 真机上点「选择文件」只会拿到 MissingPluginException。
         releaseFilePicker()
-        val picker = OxFilePickerRuntime(this)
+        val picker = OxFilePickerRuntime(this, flutterEngine.renderer)
         filePicker = picker
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,

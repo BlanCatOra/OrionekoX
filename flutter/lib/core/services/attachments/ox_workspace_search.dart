@@ -38,13 +38,14 @@ class OxWorkspaceSearchHit {
     this.documentSection,
     this.documentPage,
     this.audioStartMs,
+    this.subtitleTrackId,
   });
   final OxWorkspaceFile file;
   final String title, location, snippet;
   final bool readable;
   final int? start, end;
   final String query;
-  final int? documentSection, documentPage, audioStartMs;
+  final int? documentSection, documentPage, audioStartMs, subtitleTrackId;
 }
 
 List<OxWorkspaceSearchRow> _find(_Input input) {
@@ -217,6 +218,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
                 documentSection: hit.section,
                 documentPage: hit.page,
                 audioStartMs: hit.audioStartMs,
+                subtitleTrackId: hit.subtitleTrackId,
               ),
         ];
       }

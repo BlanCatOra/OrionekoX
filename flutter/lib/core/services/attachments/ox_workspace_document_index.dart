@@ -18,6 +18,7 @@ import 'ox_workspace_original_files.dart';
 import 'ox_workspace_store.dart';
 
 part 'ox_workspace_audio_index.dart';
+part 'ox_workspace_video_index.dart';
 
 typedef OxWorkspaceAudioRange = ({int startMs, int endMs});
 
@@ -28,6 +29,7 @@ typedef OxWorkspaceDocumentSection = ({
   int? page,
   OxWorkspaceOcrPage? ocr,
   OxWorkspaceAudioRange? audio,
+  int? subtitleTrackId,
 });
 
 final class OxWorkspaceDocumentPreview {
@@ -38,6 +40,7 @@ final class OxWorkspaceDocumentPreview {
     this.ocrPageCount,
     this.sourceTextPartial = false,
     this.audio,
+    this.video,
   });
 
   final List<OxWorkspaceDocumentSection> sections;
@@ -45,6 +48,7 @@ final class OxWorkspaceDocumentPreview {
   final String? error;
   final int? ocrPageCount;
   final OxWorkspaceAudioIndexProgress? audio;
+  final OxWorkspaceVideoInfo? video;
 }
 
 typedef OxWorkspaceDocumentHit = ({
@@ -52,6 +56,7 @@ typedef OxWorkspaceDocumentHit = ({
   int section,
   int? page,
   int? audioStartMs,
+  int? subtitleTrackId,
   String location,
   String snippet,
 });
@@ -67,6 +72,7 @@ typedef _Source = ({
   bool pdf,
   bool image,
   bool audio,
+  bool video,
 });
 
 typedef _Match = ({
@@ -74,6 +80,7 @@ typedef _Match = ({
   int section,
   int? page,
   int? audioStartMs,
+  int? subtitleTrackId,
   String location,
   String snippet,
 });
@@ -94,6 +101,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       (file.displayKind == OxWorkspaceFileKind.pdf ||
           file.displayKind == OxWorkspaceFileKind.image ||
           file.displayKind == OxWorkspaceFileKind.audio ||
+          file.displayKind == OxWorkspaceFileKind.video ||
           OxDocumentExtract.supportsName(file.name));
 
   Future<void> prepare(OxWorkspaceFile file) async {
@@ -228,6 +236,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
                 ? match.page
                 : null,
             audioStartMs: match.audioStartMs,
+            subtitleTrackId: match.subtitleTrackId,
             location: match.location,
             snippet: match.snippet,
           ),
@@ -258,8 +267,9 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
           ? 'tar.gz'
           : name.split('.').last.toLowerCase();
       final audio = file.displayKind == OxWorkspaceFileKind.audio;
+      final video = file.displayKind == OxWorkspaceFileKind.video;
       return (
-        key: audio ? _audioKey(file) : '${original.sha256}.$suffix',
+        key: audio || video ? _audioKey(file) : '${original.sha256}.$suffix',
         digest: original.sha256!,
         path: managed.path,
         name: name,
@@ -269,6 +279,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         pdf: file.displayKind == OxWorkspaceFileKind.pdf,
         image: file.displayKind == OxWorkspaceFileKind.image,
         audio: audio,
+        video: video,
       );
     } on FileSystemException {
       return null;
@@ -279,6 +290,10 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
 
   Future<OxWorkspaceDocumentPreview> _extract(_Source source) async {
     try {
+      if (source.video) {
+        await _verifySource(source);
+        return await _readVideo(source);
+      }
       if (source.audio) {
         await _verifySource(source);
         final durationMs = await _audioMedia(source).durationMs();
@@ -301,6 +316,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
               page: item.page,
               ocr: null,
               audio: null,
+              subtitleTrackId: null,
             ),
         ],
         partial: document.partial,
@@ -363,7 +379,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   static void _prepareSchema(Database db) {
     int version() =>
         db.select('PRAGMA user_version').single['user_version'] as int;
-    if (version() >= 3) return;
+    if (version() >= 4) return;
     db.execute('BEGIN IMMEDIATE');
     try {
       if (version() < 2) {
@@ -382,7 +398,10 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       }
       if (version() < 3) {
         _createAudioTables(db);
-        db.execute('PRAGMA user_version = 3');
+      }
+      if (version() < 4) {
+        _createVideoTables(db);
+        db.execute('PRAGMA user_version = 4');
       }
       db.execute('COMMIT');
     } catch (_) {
@@ -414,13 +433,15 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     if (version == null) return null;
     final rows = db.select(
       'SELECT s.location, s.member, s.page, s.text, ocr_pages.content AS ocr, '
-      'audio_sections.start_ms, audio_sections.end_ms '
+      'audio_sections.start_ms, audio_sections.end_ms, audio_sections.track_id '
       'FROM sections AS s LEFT JOIN ocr_pages ON ocr_pages.document_key = s.document_key '
       'AND ocr_pages.ordinal = s.ordinal LEFT JOIN audio_sections '
       'ON audio_sections.document_key = s.document_key AND audio_sections.ordinal = s.ordinal '
       'WHERE s.document_key = ? ORDER BY s.ordinal',
       [source.key],
     );
+    final video = source.video ? _readVideoInfo(db, source.key) : null;
+    if (source.video && video == null) return null;
     return OxWorkspaceDocumentPreview(
       sections: [
         for (final row in rows)
@@ -438,7 +459,10 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       partial: version['partial'] == 1,
       ocrPageCount: version['ocr_page_count'] as int?,
       sourceTextPartial: version['text_partial'] == 1,
-      audio: source.audio ? _readAudioProgress(db, source.key) : null,
+      audio: source.audio || video != null
+          ? _readAudioProgress(db, source.key) ?? _unstartedVideoSpeech(video)
+          : null,
+      video: video,
     );
   });
 
@@ -453,6 +477,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     text: row['text'] as String,
     ocr: ocr,
     audio: audio,
+    subtitleTrackId: row['track_id'] as int?,
   );
 
   static void _write(
@@ -462,6 +487,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     final preview = input.preview;
     db.execute('BEGIN IMMEDIATE');
     try {
+      if (source.video) _deleteAudioRows(db, source.key);
       db.execute('DELETE FROM sections WHERE document_key = ?', [source.key]);
       db.execute('DELETE FROM ocr_pages WHERE document_key = ?', [source.key]);
       db.execute(
@@ -477,6 +503,12 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
           preview.sourceTextPartial ? 1 : 0,
         ],
       );
+      if (preview.video case final video?) {
+        db.execute('INSERT OR REPLACE INTO video_sources VALUES (?, ?)', [
+          source.key,
+          jsonEncode(video.toJson()),
+        ]);
+      }
       final insert = db.prepare(
         'INSERT INTO sections VALUES (?, ?, ?, ?, ?, ?)',
       );
@@ -496,6 +528,15 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
               ordinal,
               jsonEncode(ocr.toJson()),
             ]);
+          }
+          if (item.audio case final clip?) {
+            _writeTimedSection(
+              db,
+              source.key,
+              ordinal,
+              clip,
+              item.subtitleTrackId,
+            );
           }
         }
       } finally {
@@ -554,7 +595,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             : 'sections MATCH ?';
         final rows = db.select(
           'SELECT sections.document_key, sections.ordinal, page, location, member, text, '
-          'audio_sections.start_ms FROM sections LEFT JOIN audio_sections '
+          'audio_sections.start_ms, audio_sections.track_id FROM sections LEFT JOIN audio_sections '
           'ON audio_sections.document_key = sections.document_key AND audio_sections.ordinal = sections.ordinal '
           'WHERE $predicate AND sections.document_key IN ($slots) '
           'ORDER BY sections.document_key, sections.ordinal LIMIT ?',
@@ -572,6 +613,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             section: row['ordinal'] as int,
             page: section.page,
             audioStartMs: row['start_ms'] as int?,
+            subtitleTrackId: section.subtitleTrackId,
             location: sectionLocation(section),
             snippet: match != null
                 ? OxSearchText.snippet(section.text, match)
@@ -625,6 +667,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     page: pdf ? page.number : null,
     ocr: page,
     audio: null,
+    subtitleTrackId: null,
   );
 
   static Future<OxWorkspaceDocumentPreview> _readImage(_Source source) async {
@@ -742,6 +785,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             page: index + 1,
             ocr: null,
             audio: null,
+            subtitleTrackId: null,
           ),
       ],
       partial: result.$2,

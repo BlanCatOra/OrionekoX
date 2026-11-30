@@ -5,6 +5,7 @@ enum OxWorkspaceFileKind {
   code('代码'),
   image('图片'),
   audio('音频'),
+  video('视频'),
   pdf('PDF'),
   html('HTML'),
   document('文档'),
@@ -22,6 +23,7 @@ enum OxWorkspaceFileKind {
   }
 
   bool get isText => this == code || this == html;
+  bool get isTimedMedia => this == audio || this == video;
 
   /// 按扩展名推断类型。
   static OxWorkspaceFileKind fromPath(String path) {
@@ -35,6 +37,9 @@ enum OxWorkspaceFileKind {
     }
     if (lower.endsWith('.pdf')) return OxWorkspaceFileKind.pdf;
     final extension = lower.contains('.') ? lower.split('.').last : '';
+    if (const {'mp4', 'm4v', 'mov', 'mkv', 'webm'}.contains(extension)) {
+      return OxWorkspaceFileKind.video;
+    }
     if (const {'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus'}.contains(extension)) {
       return OxWorkspaceFileKind.audio;
     }

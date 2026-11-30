@@ -9,7 +9,7 @@ import 'ox_workspace_store.dart' show OxWorkspaceOriginal;
 /// Linux 工作区录音的时长、PCM 切片和本机播放。
 abstract final class OxWorkspaceAudioLinux {
   static Future<int> durationMs(String path) async {
-    final source = await _AudioSource.open(path);
+    final source = await OxWorkspaceLinuxMediaSource.open(path);
     return (await _inspect(source)).durationMs;
   }
 
@@ -22,14 +22,13 @@ abstract final class OxWorkspaceAudioLinux {
     if (startMs < 0 || length <= 0 || length > 30000) {
       throw const FormatException('请选择 30 秒以内的有效录音片段。');
     }
-    final source = await _AudioSource.open(path);
+    final source = await OxWorkspaceLinuxMediaSource.open(path);
     final audio = await _inspect(source);
     if (startMs >= audio.durationMs || endMs > audio.durationMs + _tailMs) {
       throw _outside;
     }
     final expected = length * _pcmBytesPerMs;
-    final data = await _capture(
-      source,
+    final data = await source.capture(
       'ffmpeg',
       _decode(audio, startMs, rate: 16000, channels: 1, limitMs: length),
       limit: expected,
@@ -52,7 +51,7 @@ abstract final class OxWorkspaceAudioLinux {
     required int durationMs,
   }) async {
     if (durationMs <= 0 || startMs < 0 || startMs >= durationMs) throw _outside;
-    final source = await _AudioSource.open(path);
+    final source = await OxWorkspaceLinuxMediaSource.open(path);
     final audio = await _inspect(source);
     if (startMs >= audio.durationMs) throw _outside;
     final scratch = await Directory.systemTemp.createTemp('ox-audio-play-');
@@ -110,7 +109,7 @@ const _playRate = 48000;
 const _playChannels = 2;
 const _playBytesPerMs = _playRate * _playChannels * 2 ~/ 1000;
 const _maxDurationMs = 0x7fffffff;
-const _probeLimit = 128 * 1024;
+const _probeLimit = OxWorkspaceLinuxMediaSource.probeLimit;
 const _formatWhitelist = 'wav,flac,mp3,aac,ogg,mov,mp4,m4a,3gp,3g2,mj2';
 const _codecs = {
   'aac',
@@ -136,37 +135,62 @@ const _codecs = {
   'adpcm_ms',
 };
 const _outside = FormatException('播放或识别的时间超出录音范围。');
-const _changed = FormatException('录音原件已变更，请重新导入。');
 const _timeout = FormatException('本机音频处理超过等待时间。');
 const _tooMuch = FormatException('本机音频工具的输出超过上限。');
 const _invalid = FormatException('无法确认录音容器、音轨或有效时长。');
 const _playError = FormatException('本机音频输出已中断。');
 
-typedef _Version = ({int bytes, DateTime changed, DateTime modified});
-_Version _version(FileStat stat) =>
+typedef OxWorkspaceLinuxMediaVersion = ({
+  int bytes,
+  DateTime changed,
+  DateTime modified,
+});
+OxWorkspaceLinuxMediaVersion _version(FileStat stat) =>
     (bytes: stat.size, changed: stat.changed, modified: stat.modified);
 
-final class _AudioSource {
-  const _AudioSource(this.file, this.version);
+/// 将受限的工作区原件送入 FFmpeg 标准输入，不将文件路径交给子进程。
+final class OxWorkspaceLinuxMediaSource {
+  const OxWorkspaceLinuxMediaSource._(this.file, this.version, this._kind);
   final File file;
-  final _Version version;
+  final OxWorkspaceLinuxMediaVersion version;
+  final String _kind;
 
-  static Future<_AudioSource> open(String path) async {
-    if (!Platform.isLinux) throw const FormatException('此录音组件适用于 Linux。');
-    if (path.trim().isEmpty) throw _changed;
+  static const probeLimit = 128 * 1024;
+  static List<String> inputOptions(String formats) => [
+    '-protocol_whitelist',
+    'cache,pipe',
+    '-format_whitelist',
+    formats,
+    '-probesize',
+    '4194304',
+    '-analyzeduration',
+    '2000000',
+    '-read_ahead_limit',
+    '-1',
+  ];
+
+  static Future<OxWorkspaceLinuxMediaSource> open(
+    String path, {
+    String kind = '录音',
+  }) async {
+    if (!Platform.isLinux) throw FormatException('此$kind组件适用于 Linux。');
+    if (path.trim().isEmpty) throw FormatException('$kind原件已变更，请重新导入。');
     final file = File(path).absolute;
     if (await FileSystemEntity.type(file.path, followLinks: false) !=
         FileSystemEntityType.file) {
-      throw const FormatException('本机找不到可读取的录音原件。');
+      throw FormatException('本机找不到可读取的$kind原件。');
     }
     final stat = await file.stat();
     if (stat.type != FileSystemEntityType.file ||
         stat.size <= 0 ||
         stat.size > OxWorkspaceOriginal.documentFileLimit) {
-      throw const FormatException('请选择非空且不超过 128 MiB 的录音原件。');
+      throw FormatException('请选择非空且不超过 128 MiB 的$kind原件。');
     }
-    return _AudioSource(file, _version(stat));
+    return OxWorkspaceLinuxMediaSource._(file, _version(stat), kind);
   }
+
+  FormatException get _changed =>
+      FormatException('$_kind原件已变更，请重新导入。');
 
   Future<void> verify() async {
     final stat = await file.stat();
@@ -188,25 +212,45 @@ final class _AudioSource {
     if (length != version.bytes) throw _changed;
     await verify();
   }
+
+  Future<Uint8List> capture(
+    String command,
+    List<String> args, {
+    required int limit,
+    required Duration timeout,
+    required String failure,
+  }) async {
+    final scratch = await Directory.systemTemp.createTemp('ox-media-extract-');
+    Process? process;
+    try {
+      final child = process = await _launch(command, args, scratch: scratch);
+      final result = BytesBuilder(copy: false);
+      final stdout = child.stdout.forEach((chunk) {
+        if (result.length + chunk.length > limit) throw _tooMuch;
+        result.add(chunk);
+      });
+      await Future.wait<void>([
+        stdout,
+        _feed(child, read()),
+        _drain(child.stderr, _probeLimit),
+        _expectExit(child, FormatException(failure)),
+      ], eagerError: true).timeout(timeout, onTimeout: () => throw _timeout);
+      await verify();
+      return result.takeBytes();
+    } finally {
+      if (process != null) await _reap(process);
+      await scratch.delete(recursive: true);
+    }
+  }
 }
 
 typedef _Audio = ({int index, int durationMs, String format});
-final _inspections = <String, ({_Version version, Future<_Audio> audio})>{};
+final _inspections =
+    <String, ({OxWorkspaceLinuxMediaVersion version, Future<_Audio> audio})>{};
 
-const _inputOptions = [
-  '-protocol_whitelist',
-  'cache,pipe',
-  '-format_whitelist',
-  _formatWhitelist,
-  '-probesize',
-  '4194304',
-  '-analyzeduration',
-  '2000000',
-  '-read_ahead_limit',
-  '-1',
-];
+final _inputOptions = OxWorkspaceLinuxMediaSource.inputOptions(_formatWhitelist);
 
-Future<_Audio> _inspect(_AudioSource source) async {
+Future<_Audio> _inspect(OxWorkspaceLinuxMediaSource source) async {
   final path = source.file.path;
   final previous = _inspections.remove(path);
   if (previous != null && previous.version == source.version) {
@@ -227,9 +271,8 @@ Future<_Audio> _inspect(_AudioSource source) async {
   }
 }
 
-Future<_Audio> _probe(_AudioSource source) async {
-  final result = await _capture(
-    source,
+Future<_Audio> _probe(OxWorkspaceLinuxMediaSource source) async {
+  final result = await source.capture(
     'ffprobe',
     [
       '-v',
@@ -308,9 +351,12 @@ Future<_Audio> _probe(_AudioSource source) async {
   throw _invalid;
 }
 
-Future<int> _measure(_AudioSource source, int index, String format) async {
-  final progress = await _capture(
-    source,
+Future<int> _measure(
+  OxWorkspaceLinuxMediaSource source,
+  int index,
+  String format,
+) async {
+  final progress = await source.capture(
     'ffmpeg',
     _decode(
       (index: index, durationMs: 0, format: format),
@@ -474,37 +520,6 @@ Future<void> _drain(Stream<List<int>> pipe, int limit) async {
   }
 }
 
-Future<Uint8List> _capture(
-  _AudioSource source,
-  String command,
-  List<String> args, {
-  required int limit,
-  required Duration timeout,
-  required String failure,
-}) async {
-  final scratch = await Directory.systemTemp.createTemp('ox-audio-extract-');
-  Process? process;
-  try {
-    final child = process = await _launch(command, args, scratch: scratch);
-    final result = BytesBuilder(copy: false);
-    final stdout = child.stdout.forEach((chunk) {
-      if (result.length + chunk.length > limit) throw _tooMuch;
-      result.add(chunk);
-    });
-    await Future.wait<void>([
-      stdout,
-      _feed(child, source.read()),
-      _drain(child.stderr, _probeLimit),
-      _expectExit(child, FormatException(failure)),
-    ], eagerError: true).timeout(timeout, onTimeout: () => throw _timeout);
-    await source.verify();
-    return result.takeBytes();
-  } finally {
-    if (process != null) await _reap(process);
-    await scratch.delete(recursive: true);
-  }
-}
-
 /// 已开始的 PulseAudio 播放。位置以原件毫秒和接收端流时钟为准。
 final class OxWorkspaceAudioLinuxPlayback {
   OxWorkspaceAudioLinuxPlayback._(
@@ -518,7 +533,7 @@ final class OxWorkspaceAudioLinuxPlayback {
     _finished = _run();
   }
 
-  final _AudioSource _source;
+  final OxWorkspaceLinuxMediaSource _source;
   final Process _decoder;
   final Process _player;
   final Directory _scratch;

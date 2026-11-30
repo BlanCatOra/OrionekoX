@@ -34,7 +34,7 @@ import 'package:ox_chat/ox_chat.dart';
 import 'phone_display_captures_sheet.dart';
 
 part 'workspace_artifact_preview.dart';
-part 'workspace_audio_preview.dart';
+part 'workspace_media_preview.dart';
 part 'workspace_csv_table.dart';
 part 'workspace_document_preview.dart';
 
@@ -64,7 +64,7 @@ class WorkspacePage extends StatefulWidget {
 
 class _WorkspacePageState extends State<WorkspacePage> {
   static const _previewLimit = 32768;
-  static const _importHint = '支持 UTF-8 文本、Office 文档、PDF、图片、音频和 ZIP、TAR。';
+  static const _importHint = '支持 UTF-8 文本、Office 文档、PDF、图片、音频、视频和 ZIP、TAR。';
   static const _sharedHint = '获准的 Agent 工具可在共享工作区读写文件。$_importHint';
   final _editor = TextEditingController();
   String? _selectedPath;
@@ -419,6 +419,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
       OxWorkspaceFileKind.html => Icons.language_rounded,
       OxWorkspaceFileKind.image => Icons.image_outlined,
       OxWorkspaceFileKind.audio => Icons.graphic_eq_rounded,
+      OxWorkspaceFileKind.video => Icons.video_file_outlined,
       OxWorkspaceFileKind.pdf => Icons.picture_as_pdf_outlined,
       OxWorkspaceFileKind.document => Icons.description_outlined,
       OxWorkspaceFileKind.archive => Icons.folder_zip_outlined,
@@ -675,13 +676,15 @@ class _WorkspacePageState extends State<WorkspacePage> {
             ),
             if (original.imported && file.status.usable && widget.providers != null) ...[
               SizedBox(height: t.spacing.md),
-              if (file.displayKind == OxWorkspaceFileKind.audio)
-                _WorkspaceAudioPreview(
+              if (file.displayKind.isTimedMedia)
+                _WorkspaceMediaPreview(
                   key: ObjectKey(file),
                   file: file,
                   providers: widget.providers!,
                   initialMs:
                       identical(_focus?.file, file) ? _focus?.audioStartMs : null,
+                  initialSubtitleTrackId:
+                      identical(_focus?.file, file) ? _focus?.subtitleTrackId : null,
                   query: identical(_focus?.file, file) ? _focus!.query : '',
                 )
               else

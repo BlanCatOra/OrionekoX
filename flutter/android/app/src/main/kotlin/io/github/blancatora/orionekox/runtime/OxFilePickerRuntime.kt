@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.MediaStore
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.view.TextureRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipFile
@@ -27,7 +28,7 @@ import org.hjson.JsonValue
  * 失败一律用 `result.error` 带明确 code，由 Dart 侧映射成
  * permissionDenied / error，不静默返回空列表假装用户取消。
  */
-class OxFilePickerRuntime(private val activity: Activity) {
+class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegistry) {
 
     /** 进行中的请求；同一时间只允许一个选择器。 */
     private var pending: MethodChannel.Result? = null
@@ -43,7 +44,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var exchangeName: String? = null
     private var originalSnapshot: ((File, File) -> File)? = null
     private val exchange = OxContainerExchange(activity.applicationContext)
-    private val workspaceAudio = OxWorkspaceAudioRuntime(activity.applicationContext)
+    private val workspaceAudio = OxWorkspaceAudioRuntime(activity.applicationContext, textures)
 
     /** 请求码，避开 MainActivity 已用的。 */
     private val requestCode = 0x0F11
@@ -107,7 +108,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "readWorkspaceOcr" -> OxWorkspaceOcr.read(activity, call.arguments, result)
             "renderWorkspacePdfPage" -> OxWorkspaceOcr.render(activity, call.arguments, result)
             "workspaceAudioInfo", "workspaceAudioPcm", "playWorkspaceAudio",
-            "workspaceAudioPlayback", "stopWorkspaceAudio" -> workspaceAudio.handle(call, result)
+            "workspaceAudioPlayback", "stopWorkspaceAudio", "workspaceVideoInfo",
+            "workspaceVideoSubtitles", "playWorkspaceVideo", "setWorkspaceVideoPaused" -> workspaceAudio.handle(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)

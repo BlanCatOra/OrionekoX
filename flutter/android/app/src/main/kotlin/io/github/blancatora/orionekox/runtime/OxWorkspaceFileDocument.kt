@@ -12,6 +12,7 @@ internal object OxWorkspaceFileDocument {
         "pdf", "docx", "pptx", "xlsx", "odt", "odp", "ods", "zip", "tar", "tgz",
         "png", "jpg", "jpeg", "webp", "gif",
         "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus",
+        "mp4", "m4v", "mov", "mkv", "webm",
     )
 
     fun read(context: Context, uri: Uri, name: String?): Map<String, Any> {

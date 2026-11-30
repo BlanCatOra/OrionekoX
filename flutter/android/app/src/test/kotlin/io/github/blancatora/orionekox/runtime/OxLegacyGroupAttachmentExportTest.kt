@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.view.TextureRegistry
 import java.io.File
 import java.io.OutputStream
 import java.io.RandomAccessFile
@@ -156,7 +157,7 @@ class OxLegacyGroupAttachmentExportTest {
         val activity = mock(Activity::class.java)
         `when`(activity.applicationContext).thenReturn(activity)
         `when`(activity.cacheDir).thenReturn(cache)
-        val picker = OxFilePickerRuntime(activity)
+        val picker = OxFilePickerRuntime(activity, mock(TextureRegistry::class.java))
         val result = mock(MethodChannel.Result::class.java)
         mockConstruction(Intent::class.java) { _, context ->
             assertEquals(listOf(Intent.ACTION_CREATE_DOCUMENT), context.arguments())

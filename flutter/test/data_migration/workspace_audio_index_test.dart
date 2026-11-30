@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_audio_transcrip
 import 'package:orionekox/core/services/attachments/ox_workspace_document_index.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/voice/ox_voice_pcm.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'synthetic_keyed_vault.dart';
 
@@ -93,6 +94,14 @@ void main() {
     expect(first.closed, isTrue);
     expect(await index.search([shared], 'PORT MINUTES'), isEmpty);
 
+    final legacy = sqlite3.open('$state.workspace-search-v1.sqlite3');
+    try {
+      legacy.execute('DROP TABLE video_sources');
+      legacy.execute('ALTER TABLE audio_sections DROP COLUMN track_id');
+      legacy.execute('PRAGMA user_version = 3');
+    } finally {
+      legacy.close();
+    }
     final reopened = boot();
     addTearDown(reopened.dispose);
     final resume = reopened.workspaceDocumentIndex!;
@@ -144,5 +153,99 @@ void main() {
     );
     expect(await resume.search([importedAgain], 'CANAL CHECK'), isEmpty);
     expect((await resume.preview(importedAgain)).audio!.throughMs, 0);
+  });
+
+  test('视频字幕和音轨保留各自的位置，清除音轨转写后字幕仍可搜索', () async {
+    if (!Platform.isLinux) {
+      markTestSkipped('使用 Linux 视频解码器');
+      return;
+    }
+    try {
+      await Process.run('ffmpeg', ['-version']);
+      await Process.run('ffprobe', ['-version']);
+    } on ProcessException {
+      markTestSkipped('需要 FFmpeg 和 FFprobe');
+      return;
+    }
+    final root = await Directory.systemTemp.createTemp('ox-video-index-');
+    addTearDown(() => root.delete(recursive: true));
+    final subtitle = File('${root.path}/caption.srt');
+    await subtitle.writeAsString(
+      '1\n00:00:01,240 --> 00:00:01,800\nORCHID JUNCTION\n',
+    );
+    final video = File('${root.path}/scene.mp4');
+    final result = await Process.run('ffmpeg', [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=green:s=64x48:r=25:d=2',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=750:duration=1.4',
+      '-i',
+      subtitle.path,
+      '-c:v',
+      'mpeg4',
+      '-c:a',
+      'aac',
+      '-c:s',
+      'mov_text',
+      video.path,
+    ]);
+    expect(result.exitCode, 0, reason: result.stderr as String);
+
+    final vault = SyntheticKeyedVault();
+    final state = '${root.path}/state.json';
+    OxAppProviders boot() => OxAppProviders(
+      persistence: OxPersistenceService(filePath: state, vaultClient: vault),
+    )..restoreFromDisk();
+    final app = boot();
+    addTearDown(app.dispose);
+    final file = await app.importWorkspaceOriginal(
+      path: video.path,
+      name: 'scene.mp4',
+      ownerId: '',
+    );
+    final index = app.workspaceDocumentIndex!;
+    final preview = await index.preview(file);
+    expect(preview.video!.durationMs, 2000);
+    expect(preview.video!.hasAudio, isTrue);
+    final first = (await index.search([file], 'ORCHID JUNCTION')).single;
+    expect(first.audioStartMs, 1240);
+    expect(first.subtitleTrackId, preview.video!.tracks.single.id);
+    await index.transcribeAudio(
+      file,
+      engineId: 'local',
+      transcriber: _Recorder((pcm, from) {
+        expect(from, 0);
+        expect(pcm.length ~/ 32, inInclusiveRange(1390, 1410));
+        expect(pcm.any((sample) => sample != 0), isTrue);
+        return [(startMs: 100, endMs: 430, text: 'PORT REVIEW')];
+      }),
+      checkCurrent: () {},
+      onProgress: (progress, _) => expect(progress.complete, isTrue),
+    );
+    final reopened = boot();
+    addTearDown(reopened.dispose);
+    final remote = reopened.workspaceDocumentIndex!;
+    final restored = reopened.workspaceStore.files.single;
+    expect(
+      (await remote.search([restored], 'PORT REVIEW')).single.audioStartMs,
+      100,
+    );
+    await remote.resetAudio(restored);
+    expect(await remote.search([restored], 'PORT REVIEW'), isEmpty);
+    expect(
+      (await remote.search([restored], 'ORCHID JUNCTION')).single.audioStartMs,
+      1240,
+    );
+    final managed = (await reopened.resolveImportedWorkspaceOriginal(
+      restored,
+    ))!;
+    expect(await managed.readAsBytes(), await video.readAsBytes());
   });
 }

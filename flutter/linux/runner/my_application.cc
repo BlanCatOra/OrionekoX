@@ -6,6 +6,7 @@
 #include "ox_device_discovery.h"
 #include "ox_chat_notifications.h"
 #include "ox_file_picker_channel.h"
+#include "ox_workspace_video_channel.h"
 
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_WAYLAND
@@ -94,13 +95,15 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
-  auto* messenger = fl_engine_get_binary_messenger(fl_view_get_engine(view));
+  auto* engine = fl_view_get_engine(view);
+  auto* messenger = fl_engine_get_binary_messenger(engine);
   ox_open_files_attach(self->inbox, messenger);
   ox_register_terminal_channel(messenger, window);
   ox_register_vault_channel(messenger);
   ox_register_device_discovery(messenger);
   ox_register_file_picker_channel(messenger, window);
   ox_register_chat_notifications(messenger, window);
+  ox_register_workspace_video_channel(messenger, fl_engine_get_texture_registrar(engine), window);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

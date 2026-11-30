@@ -50,8 +50,8 @@ extension OxWorkspaceAudioIndexing on OxWorkspaceDocumentIndex {
   }) async {
     checkCurrent();
     final source = await _source(file);
-    if (_disposed || source == null || !source.audio) {
-      throw const FormatException('找不到音频原件，请重新导入。');
+    if (_disposed || source == null || (!source.audio && !source.video)) {
+      throw const FormatException('找不到媒体原件，请重新导入。');
     }
     await OxWorkspaceDocumentIndex._verifySource(source);
     checkCurrent();
@@ -86,8 +86,11 @@ extension OxWorkspaceAudioIndexing on OxWorkspaceDocumentIndex {
     try {
       job.check();
       final source = await _source(file);
-      if (source == null || !source.audio) {
-        throw const FormatException('找不到音频原件，请重新导入。');
+      if (source == null || (!source.audio && !source.video)) {
+        throw const FormatException('找不到媒体原件，请重新导入。');
+      }
+      if (source.video && (await preview(file)).video?.hasAudio != true) {
+        throw const FormatException('视频没有可转写的音轨。');
       }
       await OxWorkspaceDocumentIndex._verifySource(source);
       final media = _audioMedia(source);
@@ -152,7 +155,7 @@ extension OxWorkspaceAudioIndexing on OxWorkspaceDocumentIndex {
     return _serialize(() async {
       final path = _dbPath;
       if (file.original?.imported != true ||
-          file.displayKind != OxWorkspaceFileKind.audio ||
+          !file.displayKind.isTimedMedia ||
           !await File(path).exists()) {
         return;
       }
@@ -164,7 +167,13 @@ extension OxWorkspaceAudioIndexing on OxWorkspaceDocumentIndex {
     if (identical(_audioJob?.file, file)) {
       throw const FormatException('请先停止转写。');
     }
-    await forgetAudio(file);
+    if (file.displayKind == OxWorkspaceFileKind.video) {
+      await _serialize(
+        () => compute(_clearVideoSpeech, (path: _dbPath, key: _audioKey(file))),
+      );
+    } else {
+      await forgetAudio(file);
+    }
     _notifyIndexed();
   }
 }
@@ -173,13 +182,14 @@ String _audioKey(OxWorkspaceFile file) {
   final key = sha256.convert(
     utf8.encode(jsonEncode([file.ownerId, file.path])),
   );
-  return '${file.original!.sha256}.audio.$key';
+  return '${file.original!.sha256}.${file.displayKind.name}.$key';
 }
 
 OxWorkspaceAudioMedia _audioMedia(_Source source) => OxWorkspaceAudioMedia(
   path: source.path,
   digest: source.digest,
   byteCount: source.bytes,
+  video: source.video,
 );
 
 void _createAudioTables(Database db) {
@@ -246,6 +256,7 @@ List<OxWorkspaceDocumentSection> _audioSections(
       page: null,
       ocr: null,
       audio: (startMs: segment.startMs, endMs: segment.endMs),
+      subtitleTrackId: null,
     ));
   }
   return added..sort((a, b) => a.audio!.startMs.compareTo(b.audio!.startMs));
@@ -267,24 +278,34 @@ void _appendAudioSections(
   try {
     final existing = _readAudioProgress(db, source.key);
     if (existing != null && input.start == 0) {
-      _deleteAudioRows(db, source.key);
+      if (source.video) {
+        _deleteVideoSpeech(db, source.key);
+      } else {
+        _deleteAudioRows(db, source.key);
+      }
     } else if ((existing?.throughMs ?? 0) != input.start ||
         (existing != null &&
             (existing.engineId != progress.engineId ||
                 OxWorkspaceDocumentIndex._version(db, source) == null))) {
       throw const FormatException('转写记录已变化，请重新打开原件。');
     }
-    db.execute(
-      'INSERT OR REPLACE INTO documents VALUES (?, ?, ?, ?, ?, ?, NULL, 0)',
-      [
-        source.key,
-        source.digest,
-        source.bytes,
-        source.modified,
-        source.changed,
-        progress.complete ? 0 : 1,
-      ],
-    );
+    if (source.video) {
+      if (OxWorkspaceDocumentIndex._version(db, source) == null) {
+        throw const FormatException('视频索引已变化，请重新打开原件。');
+      }
+    } else {
+      db.execute(
+        'INSERT OR REPLACE INTO documents VALUES (?, ?, ?, ?, ?, ?, NULL, 0)',
+        [
+          source.key,
+          source.digest,
+          source.bytes,
+          source.modified,
+          source.changed,
+          progress.complete ? 0 : 1,
+        ],
+      );
+    }
     db.execute('INSERT OR REPLACE INTO audio_sources VALUES (?, ?, ?, ?, ?)', [
       source.key,
       progress.durationMs,
@@ -306,12 +327,7 @@ void _appendAudioSections(
         item.location,
         item.text,
       ]);
-      db.execute('INSERT INTO audio_sections VALUES (?, ?, ?, ?)', [
-        source.key,
-        ordinal,
-        range.startMs,
-        range.endMs,
-      ]);
+      _writeTimedSection(db, source.key, ordinal, range, null);
     }
     db.execute('COMMIT');
   } catch (_) {
@@ -323,6 +339,7 @@ void _appendAudioSections(
 void _deleteAudioRows(Database db, String key) {
   db.execute('DELETE FROM audio_sections WHERE document_key = ?', [key]);
   db.execute('DELETE FROM audio_sources WHERE document_key = ?', [key]);
+  db.execute('DELETE FROM video_sources WHERE document_key = ?', [key]);
   db.execute('DELETE FROM sections WHERE document_key = ?', [key]);
   db.execute('DELETE FROM documents WHERE key = ?', [key]);
 }
@@ -340,7 +357,7 @@ void _eraseAudio(({String path, String key}) input) =>
     });
 
 void _removeAudioByDigest(Database db, String digest) {
-  for (final table in ['audio_sections', 'audio_sources']) {
+  for (final table in ['audio_sections', 'audio_sources', 'video_sources']) {
     db.execute(
       'DELETE FROM $table WHERE document_key IN (SELECT key FROM documents WHERE digest = ?)',
       [digest],

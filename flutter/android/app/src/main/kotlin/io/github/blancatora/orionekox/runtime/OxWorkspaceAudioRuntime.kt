@@ -11,12 +11,15 @@ import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.view.Surface
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.view.TextureRegistry
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -30,7 +33,10 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-internal class OxWorkspaceAudioRuntime(private val context: Context) {
+internal class OxWorkspaceAudioRuntime(
+    private val context: Context,
+    private val textures: TextureRegistry,
+) {
     private data class Source(val digest: String, val bytes: Long)
     private data class Track(val index: Int, val mime: String, val format: MediaFormat)
     private data class Visibility(val foreground: Boolean, val generation: Long)
@@ -39,15 +45,20 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
     }
 
     private enum class Problem(val code: String, val message: String) {
-        ARGUMENTS("WORKSPACE_AUDIO_ARGUMENTS", "无法读取音频请求。"),
-        ORIGINAL("WORKSPACE_AUDIO_ORIGINAL", "无法读取音频原件，请重新导入。"),
+        ARGUMENTS("WORKSPACE_AUDIO_ARGUMENTS", "无法读取媒体请求。"),
+        ORIGINAL("WORKSPACE_AUDIO_ORIGINAL", "无法读取媒体原件，请重新导入。"),
         FORMAT("WORKSPACE_AUDIO_FORMAT", "无法解码此音频格式。"),
         RANGE("WORKSPACE_AUDIO_RANGE", "播放位置或识别范围超出音频时长。"),
         DECODE("WORKSPACE_AUDIO_DECODE", "无法读取所选音频片段。"),
         LIMIT("WORKSPACE_AUDIO_LIMIT", "读取音频片段超过处理上限。"),
         PLAYBACK("WORKSPACE_AUDIO_PLAYBACK", "无法播放这段音频。"),
         BUSY("WORKSPACE_AUDIO_BUSY", "已有音频片段正在处理，请稍后重试。"),
-        CANCELED("WORKSPACE_AUDIO_CANCELED", "音频操作已取消。"),
+        CANCELED("WORKSPACE_AUDIO_CANCELED", "媒体操作已取消。"),
+        VIDEO_FORMAT("WORKSPACE_VIDEO_FORMAT", "无法读取此视频格式。"),
+        VIDEO_TRACK("WORKSPACE_VIDEO_TRACK", "找不到可读取的内嵌文字字幕。"),
+        VIDEO_SUBTITLES("WORKSPACE_VIDEO_SUBTITLES", "无法读取此字幕轨的文字或时间。"),
+        VIDEO_LIMIT("WORKSPACE_VIDEO_LIMIT", "视频画面或字幕超出处理上限。"),
+        VIDEO_PLAYBACK("WORKSPACE_VIDEO_PLAYBACK", "无法播放此视频。"),
     }
 
     private class Failed(val problem: Problem) : Exception()
@@ -55,6 +66,8 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
     private val decoder = ThreadPoolExecutor(
         1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(4),
     ) { work -> Thread(work, "ox-workspace-audio-decode") }
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val videoTargets = HashSet<VideoTarget>()
     private var player: PlayerQueue? = null
     @Volatile private var visibility = Visibility(false, 0)
     @Volatile private var closed = false
@@ -79,14 +92,23 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
                     if (endMs - startMs !in 1..MAX_SLICE_MS) throw Failed(Problem.RANGE)
                     submit(result) { decode(source, startMs, endMs) }
                 }
-                "playWorkspaceAudio" -> {
+                "workspaceVideoInfo" -> {
+                    val source = parseSource(args)
+                    submit(result, Problem.VIDEO_FORMAT) { videoInfo(source) }
+                }
+                "workspaceVideoSubtitles" -> {
+                    val source = parseSource(args)
+                    val trackId = timestamp(args["trackId"])
+                    submit(result, Problem.VIDEO_SUBTITLES) { videoSubtitles(source, trackId) }
+                }
+                "playWorkspaceAudio", "playWorkspaceVideo" -> {
                     val source = parseSource(args)
                     val startMs = timestamp(args["startMs"])
                     val ticket = ticket(args)
                     val requested = visibility
                     if (!requested.foreground) throw Failed(Problem.CANCELED)
                     val queue = player ?: PlayerQueue().also { player = it }
-                    queue.play(source, ticket, startMs, requested, result)
+                    queue.play(source, ticket, startMs, requested, call.method == "playWorkspaceVideo", result)
                 }
                 "workspaceAudioPlayback" -> {
                     val ticket = ticket(args)
@@ -98,6 +120,12 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
                     val queue = player
                     if (queue == null) result.success(null) else queue.stop(ticket, result)
                 }
+                "setWorkspaceVideoPaused" -> {
+                    val ticket = ticket(args)
+                    val paused = args["paused"] as? Boolean ?: throw Failed(Problem.ARGUMENTS)
+                    val queue = player
+                    if (queue == null) result.success(null) else queue.pauseVideo(ticket, paused, result)
+                }
                 else -> result.notImplemented()
             }
         } catch (error: Failed) {
@@ -108,7 +136,10 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
     fun setVisible(foreground: Boolean) {
         if (closed || visibility.foreground == foreground) return
         visibility = Visibility(foreground, visibility.generation + 1)
-        if (!foreground) player?.cancelPlayback()
+        if (!foreground) {
+            player?.cancelPlayback()
+            releaseVideoTargets()
+        }
     }
 
     fun close() {
@@ -117,6 +148,7 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
         decoder.shutdownNow().forEach { (it as DecodeTask).cancel() }
         player?.close()
         player = null
+        releaseVideoTargets()
     }
 
     private fun reject(result: MethodChannel.Result, problem: Problem) =
@@ -177,6 +209,7 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
 
     private inner class DecodeTask(
         private val result: MethodChannel.Result,
+        private val fallback: Problem,
         private val action: () -> Any,
     ) : Runnable {
         fun cancel() = reject(result, Problem.CANCELED)
@@ -188,17 +221,20 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
             } catch (error: Failed) {
                 reject(result, error.problem)
                 return
+            } catch (error: OxWorkspaceVideoTracks.Failed) {
+                reject(result, videoProblem(error.issue))
+                return
             } catch (_: Exception) {
-                reject(result, if (closed) Problem.CANCELED else Problem.DECODE)
+                reject(result, if (closed) Problem.CANCELED else fallback)
                 return
             }
             result.success(value)
         }
     }
 
-    private fun submit(result: MethodChannel.Result, action: () -> Any) {
+    private fun submit(result: MethodChannel.Result, fallback: Problem = Problem.DECODE, action: () -> Any) {
         try {
-            decoder.execute(DecodeTask(result, action))
+            decoder.execute(DecodeTask(result, fallback, action))
         } catch (_: RejectedExecutionException) {
             reject(result, if (closed) Problem.CANCELED else Problem.BUSY)
         }
@@ -208,37 +244,84 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
         if (closed || Thread.currentThread().isInterrupted) throw Failed(Problem.CANCELED)
     }
 
-    private fun <T> withTrack(
-        source: Source,
-        read: (MediaExtractor, Track, ParcelFileDescriptor) -> T,
-    ): T = openOriginal(source).use { fd ->
+    private fun videoProblem(issue: OxWorkspaceVideoTracks.Issue): Problem = when (issue) {
+        OxWorkspaceVideoTracks.Issue.FORMAT -> Problem.VIDEO_FORMAT
+        OxWorkspaceVideoTracks.Issue.SUBTITLES -> Problem.VIDEO_SUBTITLES
+        OxWorkspaceVideoTracks.Issue.LIMIT -> Problem.VIDEO_LIMIT
+    }
+
+    private fun <T> withExtractor(
+        fd: ParcelFileDescriptor,
+        bytes: Long,
+        problem: Problem,
+        read: (MediaExtractor) -> T,
+    ): T {
         val extractor = MediaExtractor()
         try {
             try {
-                extractor.setDataSource(fd.fileDescriptor, 0L, source.bytes)
+                extractor.setDataSource(fd.fileDescriptor, 0L, bytes)
             } catch (_: IOException) {
-                throw Failed(Problem.FORMAT)
+                throw Failed(problem)
             }
-            val count = extractor.trackCount.coerceAtMost(64)
-            for (index in 0 until count) {
-                val format = extractor.getTrackFormat(index)
-                val mime = format.getString(MediaFormat.KEY_MIME)
-                if (mime?.startsWith("audio/") == true) {
-                    return@use read(extractor, Track(index, mime, format), fd)
-                }
-            }
-            throw Failed(Problem.FORMAT)
+            return read(extractor)
         } finally {
             extractor.release()
         }
     }
 
-    private fun durationMs(track: Track, fd: ParcelFileDescriptor, bytes: Long): Int {
-        val micros = if (track.format.containsKey(MediaFormat.KEY_DURATION)) {
-            track.format.getLong(MediaFormat.KEY_DURATION)
-        } else {
-            0L
+    private fun <T> withTrack(
+        source: Source,
+        read: (MediaExtractor, Track, ParcelFileDescriptor) -> T,
+    ): T = openOriginal(source).use { fd ->
+        withExtractor(fd, source.bytes, Problem.FORMAT) { extractor ->
+            val count = extractor.trackCount.coerceAtMost(64)
+            for (index in 0 until count) {
+                val format = extractor.getTrackFormat(index)
+                val mime = format.getString(MediaFormat.KEY_MIME)
+                if (mime?.startsWith("audio/") == true) {
+                    return@withExtractor read(extractor, Track(index, mime, format), fd)
+                }
+            }
+            throw Failed(Problem.FORMAT)
         }
+    }
+
+    private fun <T> withVideo(
+        source: Source,
+        read: (MediaExtractor, OxWorkspaceVideoTracks.Video, ParcelFileDescriptor) -> T,
+    ): T = openOriginal(source).use { fd ->
+        withExtractor(fd, source.bytes, Problem.VIDEO_FORMAT) { extractor ->
+            read(extractor, OxWorkspaceVideoTracks.inspect(extractor), fd)
+        }
+    }
+
+    private fun videoInfo(source: Source): Map<String, Any> =
+        withVideo(source) { _, metadata, fd ->
+            buildMap {
+                put("durationMs", durationMs(metadata.durationUs, fd, source.bytes, Problem.VIDEO_FORMAT))
+                put("hasAudio", metadata.hasAudio)
+                metadata.audioDurationUs?.let {
+                    put("audioDurationMs", durationMs(it, fd, source.bytes, Problem.VIDEO_FORMAT))
+                }
+                put("tracks", metadata.tracks.map { mapOf("id" to it.id, "label" to it.label) })
+                metadata.picture?.let {
+                    put("width", it.displayWidth)
+                    put("height", it.displayHeight)
+                }
+            }
+        }
+
+    private fun videoSubtitles(source: Source, trackId: Int): List<Map<String, Any>> =
+        withVideo(source) { extractor, metadata, fd ->
+            val track = metadata.tracks.firstOrNull { it.id == trackId } ?: throw Failed(Problem.VIDEO_TRACK)
+            val duration = durationMs(metadata.durationUs, fd, source.bytes, Problem.VIDEO_FORMAT)
+            OxWorkspaceVideoTracks.read(extractor, track, duration, ::checkWorker).map { it.payload() }
+        }
+
+    private fun durationMs(track: Track, fd: ParcelFileDescriptor, bytes: Long): Int =
+        durationMs(OxWorkspaceVideoTracks.trackDuration(track.format) ?: 0L, fd, bytes, Problem.FORMAT)
+
+    private fun durationMs(micros: Long, fd: ParcelFileDescriptor, bytes: Long, problem: Problem): Int {
         val millis = if (micros > 0) {
             (micros / 1000).coerceAtLeast(1)
         } else {
@@ -250,7 +333,7 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
                 metadata.release()
             }
         }
-        if (millis !in 1L..Int.MAX_VALUE.toLong()) throw Failed(Problem.FORMAT)
+        if (millis !in 1L..Int.MAX_VALUE.toLong()) throw Failed(problem)
         return millis.toInt()
     }
 
@@ -368,19 +451,40 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
         return OxAudioPcmFormat.create(rate, channels, pcm) ?: throw Failed(Problem.FORMAT)
     }
 
+    private class VideoTarget(
+        val producer: TextureRegistry.SurfaceProducer,
+        val id: Long,
+        val rotationDegrees: Int,
+    )
+
+    private fun releaseVideoTarget(target: VideoTarget) {
+        if (!videoTargets.remove(target)) return
+        runCatching { target.producer.setCallback(null) }
+        runCatching { target.producer.release() }
+    }
+
+    private fun releaseVideoTargets() = videoTargets.toList().forEach(::releaseVideoTarget)
+
     private class Session(
         val ticket: String,
         val visibility: Visibility,
         val player: MediaPlayer,
         val startMs: Int,
+        val picture: OxWorkspaceVideoTracks.Picture?,
         var starting: MethodChannel.Result?,
     ) {
+        @Volatile var retired = false
         var durationMs = 0
         var timeout: Runnable? = null
+        var target: VideoTarget? = null
+        var paused = false
+        var videoEnded = false
+
+        val playbackProblem get() = if (picture == null) Problem.PLAYBACK else Problem.VIDEO_PLAYBACK
     }
 
     private inner class PlayerQueue {
-        private val thread = HandlerThread("ox-workspace-audio-player").apply { start() }
+        private val thread = HandlerThread("ox-workspace-media-player").apply { start() }
         private val handler = Handler(thread.looper)
         private var active: Session? = null
         private var finished: Pair<String, PlaybackStatus>? = null
@@ -390,6 +494,7 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
             ticket: String,
             startMs: Int,
             requested: Visibility,
+            video: Boolean,
             result: MethodChannel.Result,
         ) {
             handler.post {
@@ -399,14 +504,19 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
                 }
                 val session = try {
                     openOriginal(source).use { fd ->
+                        if (!stillVisible(requested)) throw Failed(Problem.CANCELED)
+                        dismiss(Problem.CANCELED)
+                        finished = null
+                        val picture = if (video) readPicture(fd, source.bytes) else null
+                        if (!stillVisible(requested)) throw Failed(Problem.CANCELED)
                         val media = MediaPlayer()
                         try {
                             media.setAudioAttributes(AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .setContentType(if (video) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build())
                             media.setDataSource(fd.fileDescriptor, 0L, source.bytes)
-                            Session(ticket, requested, media, startMs, result)
+                            Session(ticket, requested, media, startMs, picture, result)
                         } catch (error: Exception) {
                             media.release()
                             throw error
@@ -415,48 +525,108 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
                 } catch (error: Failed) {
                     reject(result, error.problem)
                     return@post
+                } catch (error: OxWorkspaceVideoTracks.Failed) {
+                    reject(result, videoProblem(error.issue))
+                    return@post
                 } catch (_: Exception) {
-                    reject(result, Problem.PLAYBACK)
+                    reject(result, if (video) Problem.VIDEO_PLAYBACK else Problem.PLAYBACK)
                     return@post
                 }
-                if (!stillVisible(requested)) {
-                    session.player.release()
-                    reject(result, Problem.CANCELED)
-                    return@post
-                }
-                dismiss(Problem.CANCELED)
-                finished = null
                 active = session
-                prepare(session)
+                val timeout = Runnable {
+                    if (active === session) dismiss(session.playbackProblem)
+                }
+                session.timeout = timeout
+                handler.postDelayed(timeout, 15_000)
+                advance(session) {
+                    val picture = session.picture
+                    if (picture == null) prepare(session) else bindVideoSurface(session, picture)
+                }
             }
         }
 
+        private fun readPicture(fd: ParcelFileDescriptor, bytes: Long): OxWorkspaceVideoTracks.Picture =
+            withExtractor(fd, bytes, Problem.VIDEO_FORMAT) { extractor ->
+                val picture = OxWorkspaceVideoTracks.inspect(extractor).picture ?: throw Failed(Problem.VIDEO_FORMAT)
+                if (!picture.playable) throw Failed(Problem.VIDEO_LIMIT)
+                picture
+            }
+
         private fun stillVisible(requested: Visibility): Boolean =
             !closed && requested.foreground && visibility == requested
+
+        private fun bindVideoSurface(session: Session, picture: OxWorkspaceVideoTracks.Picture) {
+            main.post create@{
+                if (session.retired || !stillVisible(session.visibility)) return@create
+                val producer = try {
+                    textures.createSurfaceProducer(TextureRegistry.SurfaceLifecycle.manual)
+                } catch (_: Exception) {
+                    handler.post { if (active === session) dismiss(Problem.VIDEO_PLAYBACK) }
+                    return@create
+                }
+                val target = VideoTarget(
+                    producer,
+                    producer.id(),
+                    if (producer.handlesCropAndRotation()) 0 else picture.rotation,
+                )
+                videoTargets.add(target)
+                val surface: Surface = try {
+                    producer.setSize(picture.width, picture.height)
+                    val output = producer.surface
+                    if (!output.isValid) throw Failed(Problem.VIDEO_PLAYBACK)
+                    producer.setCallback(object : TextureRegistry.SurfaceProducer.Callback {
+                        override fun onSurfaceCleanup() {
+                            handler.post { if (active === session) dismiss(Problem.CANCELED) }
+                        }
+                    })
+                    output
+                } catch (_: Exception) {
+                    releaseVideoTarget(target)
+                    handler.post { if (active === session) dismiss(Problem.VIDEO_PLAYBACK) }
+                    return@create
+                }
+                val posted = handler.post {
+                    if (active !== session) {
+                        main.post { releaseVideoTarget(target) }
+                    } else {
+                        session.target = target
+                        advance(session) {
+                            session.player.setSurface(surface)
+                            prepare(session)
+                        }
+                    }
+                }
+                if (!posted) releaseVideoTarget(target)
+            }
+        }
 
         private fun prepare(session: Session) {
             val media = session.player
             media.setOnPreparedListener { advance(session) { prepared(session) } }
             media.setOnSeekCompleteListener { advance(session) { start(session) } }
             media.setOnErrorListener { _, _, _ ->
-                if (active === session) dismiss(Problem.PLAYBACK)
+                if (active === session) dismiss(session.playbackProblem)
                 true
             }
             media.setOnCompletionListener {
-                if (active === session) {
-                    if (stillVisible(session.visibility) && session.starting == null) {
-                        finished = session.ticket to PlaybackStatus(session.durationMs, session.durationMs, false)
-                        dismiss()
-                    } else {
-                        dismiss(Problem.CANCELED)
-                    }
-                }
+                if (active === session) completed(session)
             }
-            val timeout = Runnable { if (active === session) dismiss(Problem.PLAYBACK) }
-            session.timeout = timeout
-            handler.postDelayed(timeout, 15_000)
-            advance(session) { media.prepareAsync() }
+            media.prepareAsync()
         }
+
+        private fun completed(session: Session) {
+            if (!stillVisible(session.visibility) || session.starting != null) {
+                dismiss(Problem.CANCELED)
+            } else if (session.picture != null) {
+                // 播放到末尾时保留最后的画面，直到这次播放被关闭或替换。
+                session.videoEnded = true
+            } else {
+                finished = session.ticket to ended(session.durationMs)
+                dismiss()
+            }
+        }
+
+        private fun ended(durationMs: Int) = PlaybackStatus(durationMs, durationMs, false)
 
         private fun advance(session: Session, action: () -> Unit) {
             if (active !== session) return
@@ -469,15 +639,17 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
             } catch (error: Failed) {
                 dismiss(error.problem)
             } catch (_: Exception) {
-                dismiss(Problem.PLAYBACK)
+                dismiss(session.playbackProblem)
             }
         }
 
         private fun prepared(session: Session) {
             val media = session.player
             val duration = media.duration
-            if (duration <= 0 || media.trackInfo.none { it.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO }) {
-                throw Failed(Problem.FORMAT)
+            val video = session.picture != null
+            val track = if (video) MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO else MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO
+            if (duration <= 0 || media.trackInfo.none { it.trackType == track }) {
+                throw Failed(if (video) Problem.VIDEO_FORMAT else Problem.FORMAT)
             }
             if (session.startMs >= duration) throw Failed(Problem.RANGE)
             session.durationMs = duration
@@ -500,27 +672,68 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
             session.timeout?.let(handler::removeCallbacks)
             session.timeout = null
             session.starting = null
-            result.success(PlaybackStatus(position, session.durationMs, true).payload())
+            val playback = PlaybackStatus(position, session.durationMs, true).payload()
+            val picture = session.picture
+            val target = session.target
+            result.success(if (picture != null && target != null) {
+                playback + mapOf(
+                    "textureId" to target.id,
+                    "width" to picture.displayWidth,
+                    "height" to picture.displayHeight,
+                    "rotationDegrees" to target.rotationDegrees,
+                )
+            } else {
+                playback
+            })
         }
+
+        private fun ready(ticket: String): Session? = active?.takeIf {
+            it.ticket == ticket && it.starting == null && stillVisible(it.visibility)
+        }
+
+        private fun snapshot(session: Session): PlaybackStatus =
+            if (session.videoEnded) ended(session.durationMs) else PlaybackStatus(
+                session.player.currentPosition.coerceIn(0, session.durationMs),
+                session.durationMs,
+                !session.paused && session.player.isPlaying,
+            )
 
         fun status(ticket: String, result: MethodChannel.Result) {
             handler.post {
-                val session = active
-                if (session?.ticket == ticket && stillVisible(session.visibility) && session.starting == null) {
-                    val status = try {
-                        PlaybackStatus(
-                            session.player.currentPosition.coerceIn(0, session.durationMs),
-                            session.durationMs,
-                            session.player.isPlaying,
-                        )
+                val session = ready(ticket)
+                val status = if (session != null) {
+                    try {
+                        snapshot(session)
                     } catch (_: Exception) {
-                        dismiss(Problem.PLAYBACK)
+                        dismiss(session.playbackProblem)
                         null
                     }
-                    result.success(status?.payload())
                 } else {
-                    result.success(finished?.takeIf { it.first == ticket }?.second?.payload())
+                    finished?.takeIf { it.first == ticket }?.second
                 }
+                result.success(status?.payload())
+            }
+        }
+
+        fun pauseVideo(ticket: String, paused: Boolean, result: MethodChannel.Result) {
+            handler.post {
+                val session = ready(ticket)
+                if (session?.picture == null) {
+                    result.success(null)
+                    return@post
+                }
+                val status = try {
+                    if (!session.videoEnded && session.paused != paused) {
+                        if (paused) session.player.pause() else session.player.start()
+                        session.paused = paused
+                    }
+                    snapshot(session)
+                } catch (_: Exception) {
+                    dismiss(Problem.VIDEO_PLAYBACK)
+                    reject(result, Problem.VIDEO_PLAYBACK)
+                    return@post
+                }
+                result.success(status.payload())
             }
         }
 
@@ -528,7 +741,7 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
             handler.post {
                 if (active?.ticket == ticket) dismiss(Problem.CANCELED)
                 if (finished?.first == ticket) finished = null
-                result.success(null)
+                main.post { result.success(null) }
             }
         }
 
@@ -544,12 +757,14 @@ internal class OxWorkspaceAudioRuntime(private val context: Context) {
             handler.post { thread.quit() }
         }
 
-        private fun dismiss(problem: Problem = Problem.PLAYBACK) {
+        private fun dismiss(problem: Problem? = null) {
             val session = active ?: return
             active = null
+            session.retired = true
             session.timeout?.let(handler::removeCallbacks)
             runCatching { session.player.release() }
-            session.starting?.let { reject(it, problem) }
+            session.target?.let { target -> main.post { releaseVideoTarget(target) } }
+            session.starting?.let { reject(it, problem ?: session.playbackProblem) }
             session.starting = null
         }
     }

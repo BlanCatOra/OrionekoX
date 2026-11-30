@@ -19,6 +19,7 @@ add_executable(${BINARY_NAME}
   "ox_document_writer.cc"
   "ox_device_discovery.cc"
   "ox_chat_notifications.cc"
+  "ox_workspace_video_channel.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -34,6 +35,12 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 pkg_check_modules(SECRET REQUIRED IMPORTED_TARGET libsecret-1)
 find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS Crypto)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK PkgConfig::SECRET OpenSSL::Crypto)
+pkg_check_modules(MPV QUIET mpv>=2.0)
+if(MPV_FOUND)
+  target_compile_definitions(${BINARY_NAME} PRIVATE OX_HAVE_MPV)
+  target_include_directories(${BINARY_NAME} PRIVATE ${MPV_INCLUDE_DIRS})
+  target_link_libraries(${BINARY_NAME} PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
