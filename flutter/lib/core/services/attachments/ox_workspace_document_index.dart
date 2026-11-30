@@ -379,10 +379,15 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   static void _prepareSchema(Database db) {
     int version() =>
         db.select('PRAGMA user_version').single['user_version'] as int;
-    if (version() >= 5) return;
+    if (version() >= 6) return;
     db.execute('BEGIN IMMEDIATE');
     try {
-      if (version() < 2) {
+      final current = version();
+      if (current >= 6) {
+        db.execute('COMMIT');
+        return;
+      }
+      if (current < 2) {
         db.execute('ALTER TABLE documents ADD COLUMN ocr_page_count INTEGER');
         db.execute(
           'ALTER TABLE documents ADD COLUMN text_partial INTEGER NOT NULL DEFAULT 0',
@@ -396,22 +401,25 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         db.execute("DELETE FROM sections WHERE document_key LIKE '%.pdf'");
         db.execute("DELETE FROM documents WHERE key LIKE '%.pdf'");
       }
-      if (version() < 3) {
+      if (current < 3) {
         _createAudioTables(db);
       }
-      if (version() < 4) {
+      if (current < 4) {
         _createVideoTables(db);
       }
-      // 旧归档只记录一层正文。保留文档识别与媒体索引，按需重读这些归档。
-      const oldArchives =
-          "key IN (digest || '.zip', digest || '.tar', "
-          "digest || '.tgz', digest || '.tar.gz')";
+      // 刷新已有归档，补读以前只收录名称的 7z 和 RAR 成员。
+      final suffixes = OxWorkspaceFileKind.archiveSuffixes
+          .map((suffix) => '.$suffix')
+          .toList(growable: false);
+      final archiveKeys = suffixes.map((_) => 'digest || ?').join(', ');
+      final oldArchives = 'key IN ($archiveKeys)';
       db.execute(
         'DELETE FROM sections WHERE document_key IN '
         '(SELECT key FROM documents WHERE $oldArchives)',
+        suffixes,
       );
-      db.execute('DELETE FROM documents WHERE $oldArchives');
-      db.execute('PRAGMA user_version = 5');
+      db.execute('DELETE FROM documents WHERE $oldArchives', suffixes);
+      db.execute('PRAGMA user_version = 6');
       db.execute('COMMIT');
     } catch (_) {
       db.execute('ROLLBACK');

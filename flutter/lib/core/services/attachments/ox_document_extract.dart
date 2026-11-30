@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 
+import 'ox_native_archive.dart';
 import 'ox_workspace_store.dart' show OxWorkspaceFileKind, OxWorkspaceOriginal;
 
 final class OxDocumentSection {
@@ -59,7 +60,19 @@ abstract final class OxDocumentExtract {
       if (input.length != before.size) throw _changed;
       if (expectedSha.isNotEmpty) _verifyDigest(input, expectedSha);
       final extraction = _Extraction();
-      extraction.extract(input, kind);
+      if (kind.nativeFormat case final format?) {
+        extraction.readNative(
+          (budget, timeout) => OxNativeArchive.openPath(
+            file.absolute.path,
+            expectedBytes: before.size,
+            format: format,
+            byteBudget: budget,
+            timeoutMs: timeout,
+          ),
+        );
+      } else {
+        extraction.extract(input, kind);
+      }
       final after = file.statSync();
       if (after.type != before.type ||
           after.size != before.size ||
@@ -106,11 +119,19 @@ enum _DocumentKind {
   tar,
   tgz,
   txz,
-  tbz2;
+  tbz2,
+  sevenZip,
+  rar;
 
   bool get office => switch (this) {
     docx || pptx || xlsx || odt || odp || ods => true,
     _ => false,
+  };
+
+  OxNativeArchiveFormat? get nativeFormat => switch (this) {
+    sevenZip => OxNativeArchiveFormat.sevenZip,
+    rar => OxNativeArchiveFormat.rar,
+    _ => null,
   };
 
   static _DocumentKind? of(String name) {
@@ -126,6 +147,10 @@ enum _DocumentKind {
         return txz;
       case 'tar.bz2' || 'tbz' || 'tbz2':
         return tbz2;
+      case '7z':
+        return sevenZip;
+      case 'rar':
+        return rar;
     }
     return switch (_extension(lower)) {
       'docx' => docx,
@@ -154,7 +179,9 @@ const _maxArchiveDepth = 4;
 const _maxMemberPath = 512;
 const _maxSections = 2048;
 const _maxCharacters = 1024 * 1024;
+const _nativeTimeoutMs = 30000;
 const _entryLimit = FormatException('文档归档成员超过读取上限。');
+const _readLimit = FormatException('归档已达到本次读取上限。');
 const _invalidArchive = FormatException('文件归档结构损坏或格式不符。');
 const _invalidOffice = FormatException('Office 文档缺少有效的正文数据。');
 const _changed = FormatException('本机文件已更改，请重新选择附件。');
@@ -170,6 +197,7 @@ final class _Extraction {
   int _availableCharacters = _maxCharacters;
   int _availableOdfSpaces = _maxCharacters;
   int _entries = 0;
+  final _elapsed = Stopwatch()..start();
 
   bool get full => sections.length >= _maxSections || _availableCharacters == 0;
   int get availableCharacters => _availableCharacters;
@@ -216,10 +244,10 @@ final class _Extraction {
     if (load == null ||
         member.bytes < 0 ||
         member.bytes > maxBytes ||
-        member.bytes > _availableBytes) {
+        (!member.reserved && member.bytes > _availableBytes)) {
       throw const FormatException('文档归档成员不可读取或超过读取上限。');
     }
-    _availableBytes -= member.bytes;
+    if (!member.reserved) _availableBytes -= member.bytes;
     try {
       final bytes = load();
       if (bytes.length != member.bytes) throw _invalidArchive;
@@ -237,6 +265,19 @@ final class _Extraction {
     String? member,
     int depth = 1,
   }) {
+    if (kind.nativeFormat case final format?) {
+      readNative(
+        (budget, timeout) => OxNativeArchive.openBytes(
+          input.toUint8List(),
+          format: format,
+          byteBudget: budget,
+          timeoutMs: timeout,
+        ),
+        member: member,
+        depth: depth,
+      );
+      return;
+    }
     final package = _Package(this);
     if (kind.office || kind == _DocumentKind.zip) {
       package.readZip(input);
@@ -249,12 +290,8 @@ final class _Extraction {
           partial = true;
           break;
         }
-        final path = member == null ? entry.key : '$member :: ${entry.key}';
-        if (path.length > _maxMemberPath) {
-          partial = true;
-          continue;
-        }
-        _archiveSection(entry.key, path, entry.value, depth);
+        final path = _childPath(member, entry.key);
+        if (path != null) _archiveSection(entry.key, path, entry.value, depth);
       }
       return;
     }
@@ -273,10 +310,108 @@ final class _Extraction {
           _DocumentKind.tar ||
           _DocumentKind.tgz ||
           _DocumentKind.txz ||
-          _DocumentKind.tbz2:
+          _DocumentKind.tbz2 ||
+          _DocumentKind.sevenZip ||
+          _DocumentKind.rar:
         break;
     }
   }
+
+  String? _childPath(String? parent, String name) {
+    final path = parent == null ? name : '$parent :: $name';
+    if (path.length <= _maxMemberPath) return path;
+    partial = true;
+    return null;
+  }
+
+  void readNative(
+    OxNativeArchive Function(int budget, int timeout) open, {
+    String? member,
+    int depth = 1,
+  }) {
+    final timeout = _nativeTimeoutMs - _elapsed.elapsedMilliseconds;
+    if (_availableBytes <= 0 || timeout <= 0) throw _readLimit;
+    final OxNativeArchive reader;
+    try {
+      reader = open(_availableBytes, timeout);
+    } on OxNativeArchiveException catch (error) {
+      throw _nativeFailure(error);
+    }
+    final sectionCount = sections.length;
+    OxNativeArchiveException? stopped;
+    try {
+      try {
+        _scanNative(reader, member, depth);
+      } on OxNativeArchiveException catch (error) {
+        stopped = error;
+      }
+      try {
+        reader.verifySource();
+      } on OxNativeArchiveException catch (error) {
+        if (error.code == OxNativeArchiveError.changed) throw _changed;
+        stopped ??= error;
+      }
+    } finally {
+      reader.close();
+    }
+    if (stopped != null) {
+      if (stopped.code == OxNativeArchiveError.changed ||
+          sections.length == sectionCount) {
+        throw _nativeFailure(stopped);
+      }
+      partial = true;
+    }
+  }
+
+  void _scanNative(OxNativeArchive reader, String? parent, int depth) {
+    final names = <String>{};
+    final duplicates = <String>{};
+    while (!full && _entries < _maxArchiveEntries) {
+      final entry = reader.next();
+      if (entry == null) return;
+      recordEntry();
+      if (entry.size > _availableBytes) break;
+      // 固实归档会读过略去的成员，统一从全树的展开额度中扣除。
+      _availableBytes -= entry.size;
+      final directory = entry.kind == OxNativeArchiveEntryKind.directory;
+      if (directory && const {'.', './'}.contains(entry.name)) continue;
+      final name = _memberPath(entry.name, folder: directory);
+      if (name == null) {
+        partial = true;
+        continue;
+      }
+      final path = _childPath(parent, name);
+      if (path == null) continue;
+      if (!names.add(path)) {
+        if (duplicates.add(path)) {
+          sections.removeWhere(
+            (section) =>
+                section.memberPath == path ||
+                section.memberPath?.startsWith('$path :: ') == true,
+          );
+        }
+        partial = true;
+        continue;
+      }
+      final regular = entry.kind == OxNativeArchiveEntryKind.regular;
+      _archiveSection(
+        name,
+        path,
+        _Member(
+          entry.size,
+          regular ? () => reader.readCurrent(byteBudget: entry.size) : null,
+          reserved: true,
+        ),
+        depth,
+      );
+    }
+    partial = true;
+  }
+
+  static FormatException _nativeFailure(OxNativeArchiveException error) =>
+      error.code == OxNativeArchiveError.changed
+      ? _changed
+      : FormatException(error.message);
 
   InputStream _unwrap(InputStream input, _DocumentKind kind) {
     final limit = _availableBytes;
@@ -525,10 +660,11 @@ const _binaryExtensions = {
 };
 
 final class _Member {
-  const _Member(this.bytes, this.load);
+  const _Member(this.bytes, this.load, {this.reserved = false});
 
   final int bytes;
   final Uint8List Function()? load;
+  final bool reserved;
 }
 
 final class _Package {

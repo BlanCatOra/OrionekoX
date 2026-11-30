@@ -25,19 +25,23 @@ enum OxWorkspaceFileKind {
   bool get isText => this == code || this == html;
   bool get isTimedMedia => this == audio || this == video;
 
+  static const archiveSuffixes = [
+    'zip',
+    'tar',
+    'tar.gz',
+    'tgz',
+    'tar.xz',
+    'txz',
+    'tar.bz2',
+    'tbz',
+    'tbz2',
+    '7z',
+    'rar',
+  ];
+
   static String? archiveSuffix(String path) {
     final lower = path.toLowerCase();
-    for (final suffix in const [
-      'zip',
-      'tar',
-      'tar.gz',
-      'tgz',
-      'tar.xz',
-      'txz',
-      'tar.bz2',
-      'tbz',
-      'tbz2',
-    ]) {
+    for (final suffix in archiveSuffixes) {
       if (lower.endsWith('.$suffix')) return suffix;
     }
     return null;

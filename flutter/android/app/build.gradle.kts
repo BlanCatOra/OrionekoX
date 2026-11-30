@@ -152,6 +152,13 @@ android {
         aidl = true
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("../../native/workspace_archive/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -171,11 +178,18 @@ android {
             abiFilters.clear()
             abiFilters.addAll(requestedAbis)
         }
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=none"
+                targets += "oxworkspacearchive"
+            }
+        }
     }
 
     sourceSets {
         getByName("main") {
             assets.srcDir(rootProject.file("../operit_compiler_assets"))
+            assets.srcDir(rootProject.file("../native/workspace_archive/attribution"))
             java.srcDir(rootProject.file("../../shared/android/src/main/java"))
         }
         if (wakeEngineAar != null) {

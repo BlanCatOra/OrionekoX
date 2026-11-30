@@ -10,7 +10,7 @@ class OxWorkspaceFileDocumentTest {
         for (name in listOf(
             "examples.zip", "examples.tar", "examples.TAR.GZ", "examples.tgz",
             "examples.TAR.XZ", "examples.txz", "examples.tar.bz2", "examples.TBZ",
-            "examples.tbz2",
+            "examples.tbz2", "examples.7z", "examples.RAR",
         )) {
             assertTrue(name, OxWorkspaceFileDocument.supportsOriginal(name))
         }

@@ -110,6 +110,8 @@ void main() {
     final digest = sha256.convert(bytes).toString();
     expect(OxDocumentExtract.supportsName('Notes.DOCX'), isTrue);
     expect(OxDocumentExtract.supportsName('Notes.doc'), isFalse);
+    expect(OxDocumentExtract.supportsName('Archive.7Z'), isTrue);
+    expect(OxDocumentExtract.supportsName('Archive.RAR'), isTrue);
     final result = await Isolate.run(
       () => OxDocumentExtract.read(
         path: path,

@@ -10,7 +10,7 @@ internal object OxWorkspaceFileDocument {
 
     private val originalExtensions = setOf(
         "pdf", "docx", "pptx", "xlsx", "odt", "odp", "ods",
-        "zip", "tar", "tgz", "txz", "tbz", "tbz2",
+        "zip", "tar", "tgz", "txz", "tbz", "tbz2", "7z", "rar",
         "png", "jpg", "jpeg", "webp", "gif",
         "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus",
         "mp4", "m4v", "mov", "mkv", "webm",

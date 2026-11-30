@@ -1,0 +1,163 @@
+--- a/libarchive/archive_read_support_format_7zip.c
++++ b/libarchive/archive_read_support_format_7zip.c
+@@ -396,7 +396,10 @@
+ /* Maximum entry size. This limitation prevents reading intentional
+  * corrupted 7-zip files on assuming there are not so many entries in
+  * the files. */
+-#define UMAX_ENTRY	ARCHIVE_LITERAL_LL(100000000)
++#define UMAX_ENTRY	ARCHIVE_LITERAL_LL(8192)
++#define OX_HEADER_BYTES ((int64_t)8 << 20)
++#define OX_FOLDER_BYTES ((int64_t)32 << 20)
++#define OX_LZMA_MEMORY ((uint64_t)48 << 20)
+ 
+ /* Don't try to read more than 16 MB at a time */
+ #define MAX_READ	16 * 1024 * 1024
+@@ -1555,6 +1558,11 @@
+ 
+ 		filters[fi].id = LZMA_VLI_UNKNOWN;
+ 		filters[fi].options = NULL;
++		if (lzma_raw_decoder_memusage(filters) > OX_LZMA_MEMORY) {
++			free(ff->options);
++			archive_set_error(&a->archive, EFBIG, "7-Zip decoder exceeds workspace memory limit");
++			return (ARCHIVE_FATAL);
++		}
+ 		r = lzma_raw_decoder(&(zip->lzstream), filters);
+ 		free(ff->options);
+ 		if (r != LZMA_OK) {
+@@ -1667,6 +1675,10 @@
+ 		}
+ 		order = coder1->properties[0];
+ 		msize = archive_le32dec(&(coder1->properties[1]));
++		if (msize > OX_FOLDER_BYTES) {
++			archive_set_error(&a->archive, EFBIG, "7-Zip PPMd memory exceeds workspace limit");
++			return (ARCHIVE_FATAL);
++		}
+ 		if (order < PPMD7_MIN_ORDER || order > PPMD7_MAX_ORDER ||
+ 		    msize < PPMD7_MIN_MEM_SIZE || msize > PPMD7_MAX_MEM_SIZE) {
+ 			archive_set_error(&a->archive, ARCHIVE_ERRNO_MISC,
+@@ -2171,8 +2183,12 @@
+ {
+ 	int64_t v;
+ 
+-	if (parse_7zip_int64(a, &v) < 0 || v > UMAX_ENTRY)
++	if (parse_7zip_int64(a, &v) < 0)
+ 		return (-1);
++	if (v > UMAX_ENTRY) {
++		archive_set_error(&a->archive, EFBIG, "7-Zip metadata count exceeds workspace limit");
++		return (-1);
++	}
+ 
+ 	*val = (size_t)v;
+ 	return (0);
+@@ -2688,8 +2704,10 @@
+ 	} else
+ 		unpack_streams = numFolders;
+ 
+-	if (unpack_streams > UMAX_ENTRY)
++	if (unpack_streams > UMAX_ENTRY) {
++		archive_set_error(&a->archive, EFBIG, "7-Zip stream count exceeds workspace limit");
+ 		return (-1);
++	}
+ 
+ 	if (type != kSize) {
+ 		for (i = 0; i < numFolders; i++) {
+@@ -3445,6 +3463,10 @@
+ 		archive_set_error(&a->archive, -1, "Malformed 7-Zip archive");
+ 		return (ARCHIVE_FATAL);
+ 	}
++	if (next_header_size > OX_HEADER_BYTES) {
++		archive_set_error(&a->archive, EFBIG, "7-Zip metadata exceeds workspace limit");
++		return (ARCHIVE_FATAL);
++	}
+ 	next_header_crc = archive_le32dec(p + 28);
+ 
+ 	if (next_header_size == 0)
+@@ -3528,6 +3550,8 @@
+ 		errno = 0;
+ 		r = read_Header(a, header, zip->header_is_encoded);
+ 		if (r < 0) {
++			if (archive_errno(&a->archive) == EFBIG)
++				return (ARCHIVE_FATAL);
+ 			if (errno == ENOMEM)
+ 				archive_set_error(&a->archive, -1,
+ 				    "Couldn't allocate memory");
+@@ -4046,6 +4070,17 @@
+ 	zip->pack_stream_remaining = folder->numPackedStreams;
+ 	zip->pack_stream_index = folder->packIndex;
+ 	zip->folder_outbytes_remaining = folder_uncompressed_size(folder);
++	if (zip->folder_outbytes_remaining >
++	    (header ? OX_HEADER_BYTES : OX_FOLDER_BYTES)) {
++		archive_set_error(&a->archive, EFBIG, "7-Zip folder exceeds workspace limit");
++		return (ARCHIVE_FATAL);
++	}
++	for (size_t stream = 0; stream < folder->numOutStreams; ++stream) {
++		if (folder->unPackSize[stream] > OX_FOLDER_BYTES) {
++			archive_set_error(&a->archive, EFBIG, "7-Zip stream exceeds workspace limit");
++			return (ARCHIVE_FATAL);
++		}
++	}
+ 	zip->uncompressed_buffer_bytes_remaining = 0;
+ 	coder1 = &(folder->coders[0]);
+ 	if (folder->numCoders == 2)
+--- a/libarchive/archive_read_support_format_rar.c
++++ b/libarchive/archive_read_support_format_rar.c
+@@ -973,6 +973,10 @@
+ 
+     case MAIN_HEAD:
+       rar->main_flags = archive_le16dec(p + 3);
++      if (rar->main_flags & MHD_VOLUME) {
++        archive_set_error(&a->archive, EXDEV, "RAR4 multi-volume archive");
++        return (ARCHIVE_FATAL);
++      }
+       skip = archive_le16dec(p + 5);
+       if ((size_t)skip < 7 + sizeof(rar->reserved1) + sizeof(rar->reserved2)) {
+         archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
+@@ -1431,7 +1435,7 @@
+   }
+   else
+   {
+-    archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
++    archive_set_error(&a->archive, ENOTSUP,
+                       "RAR solid archive support unavailable");
+     return (ARCHIVE_FATAL);
+   }
+@@ -2332,6 +2336,10 @@
+       if (!rar_br_read_ahead(a, br, 8))
+         goto truncated_data;
+       rar->dictionary_size = (rar_br_bits(br, 8) + 1) << 20;
++      if (rar->dictionary_size > (32U << 20)) {
++        archive_set_error(&a->archive, EFBIG, "RAR4 PPMd memory exceeds workspace limit");
++        return (ARCHIVE_FATAL);
++      }
+       rar_br_consume(br, 8);
+     }
+ 
+--- a/libarchive/archive_read_support_format_rar5.c
++++ b/libarchive/archive_read_support_format_rar5.c
+@@ -1974,8 +1974,11 @@
+ 
+ 	/* Check if window_size is a sane value. Also, if the file is not
+ 	 * declared as a directory, disallow window_size == 0. */
+-	if(window_size > (64 * 1024 * 1024) ||
+-	    (rar5->file.dir == 0 && window_size == 0))
++	if(window_size > (32 * 1024 * 1024)) {
++		archive_set_error(&a->archive, EFBIG, "RAR5 dictionary exceeds workspace memory limit");
++		return ARCHIVE_FATAL;
++	}
++	if(rar5->file.dir == 0 && window_size == 0)
+ 	{
+ 		archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
+ 		    "Declared dictionary size is not supported");
+@@ -2234,7 +2237,11 @@
+ 		return ret;
+ 	}
+ 
+-	rar5->main.volume = (archive_flags & VOLUME) > 0;
++	if(archive_flags & VOLUME) {
++		archive_set_error(&a->archive, EXDEV, "RAR5 multi-volume archive");
++		return ARCHIVE_FATAL;
++	}
++	rar5->main.volume = 0;
+ 	rar5->main.solid = (archive_flags & SOLID) > 0;
+ 
+ 	if(archive_flags & VOLUME_NUMBER) {

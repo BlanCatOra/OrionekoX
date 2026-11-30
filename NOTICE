@@ -61,6 +61,9 @@ License texts ship with the corresponding application assets.
 | [libpng 1.6.48](https://github.com/pnggroup/libpng/tree/v1.6.48) | PNG Reference Library License v2 | OCR PNG processing |
 | [Independent JPEG Group libjpeg v9f](https://www.ijg.org/) | IJG License | OCR JPEG processing |
 | org.json | JSON License | JSON parsing in unit tests |
+| [libarchive 3.8.11](https://github.com/libarchive/libarchive/tree/v3.8.11) | BSD-2-Clause and source-specific notices | Read 7z, RAR4 and RAR5 archives |
+| [liblzma 5.8.4](https://tukaani.org/xz/) | BSD Zero Clause License | Read LZMA and LZMA2 compressed members |
+| [bzip2 1.0.8](https://sourceware.org/bzip2/downloads.html) | bzip2 License | Read bzip2-compressed 7z members |
 
 This software is based in part on the work of the Independent JPEG Group.
 OCR model and native-library license notices are included in the Android OCR assets.

@@ -13,9 +13,11 @@ sdkmanager "platforms;android-37.0" "platforms;android-36" \
   "ndk;28.2.13676358" "ndk;27.2.12479018" "cmake;3.22.1"
 ```
 
-Linux 桌面构建还需要 GTK 3、libsecret-1 和 OpenSSL libcrypto（1.1.1 或以上版本）的开发文件。在 `flutter/` 运行 `flutter build linux` 可生成桌面应用。文件、文件夹、图片和归档使用 GTK 系统窗口。在缺少原生选择器的旧版桌面构建中，模型和旧版记忆的导入可使用 Zenity。保存凭据时，桌面会话需要提供 Secret Service，并在系统钥匙环中设置已解锁的持久化默认集合。
+Linux 桌面构建需要 CMake 3.20 或以上版本，以及 GTK 3、libsecret-1、OpenSSL libcrypto（1.1.1 或以上版本）和 zlib 的开发文件。在 `flutter/` 运行 `flutter build linux` 可生成桌面应用。文件、文件夹、图片和归档使用 GTK 系统窗口。在缺少原生选择器的旧版桌面构建中，模型和旧版记忆的导入可使用 Zenity。保存凭据时，桌面会话需要提供 Secret Service，并在系统钥匙环中设置已解锁的持久化默认集合。
 
 编译 Linux 工作区视频播放器需要可由 `pkg-config` 找到的 libmpv 开发文件。播放时加载系统的 `libmpv.so`。字幕和音轨索引使用 `ffmpeg` 与 `ffprobe`。
+
+工作区归档读取库随 Android 和 Linux 应用从固定源码构建。CMake 校验并解包仓库中的源码归档，解码依赖在本地编译。Android 构建沿用应用选择的 arm64-v8a 或 x86_64，Linux 将库安装到桌面包的 `lib/`。 [源码版本与重建命令](../flutter/native/workspace_archive/vendor/SOURCES.md)
 
 Linux 桌面的「终端」使用当前系统用户的交互式 shell。普通标签从用户主目录开始。「更多操作 → 在本机文件夹中新建」会在所选目录启动 shell。切回聊天再返回可以继续原会话，在页内可保存终端画面和查看历史。关闭应用窗口会结束该窗口的终端。
 

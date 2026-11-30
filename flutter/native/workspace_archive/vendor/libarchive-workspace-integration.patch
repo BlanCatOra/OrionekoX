@@ -1,0 +1,206 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -530,6 +530,11 @@
+ #
+ # Find BZip2
+ #
++IF(TARGET oxworkspace_bzip2)
++  SET(HAVE_LIBBZ2 1)
++  SET(HAVE_BZLIB_H 1)
++  LIST(APPEND ADDITIONAL_LIBS oxworkspace_bzip2)
++ELSE()
+ IF(ENABLE_BZip2)
+   FIND_PACKAGE(BZip2)
+ ELSE()
+@@ -552,6 +557,7 @@
+     ADD_DEFINITIONS(-DUSE_BZIP2_STATIC)
+   ENDIF(USE_BZIP2_DLL)
+ ENDIF(BZIP2_FOUND)
++ENDIF()
+ MARK_AS_ADVANCED(CLEAR BZIP2_INCLUDE_DIR)
+ MARK_AS_ADVANCED(CLEAR BZIP2_LIBRARIES)
+ 
+@@ -559,6 +565,12 @@
+ #
+ # Find LZMA
+ #
++IF(TARGET liblzma)
++  SET(HAVE_LIBLZMA 1)
++  SET(HAVE_LZMA_H 1)
++  SET(HAVE_LZMA_STREAM_ENCODER_MT 0)
++  LIST(APPEND ADDITIONAL_LIBS liblzma)
++ELSE()
+ IF(ENABLE_LZMA)
+   FIND_PACKAGE(LibLZMA)
+ ELSE()
+@@ -590,6 +602,7 @@
+ # LZMA not found and will not be used.
+   SET(HAVE_LZMA_STREAM_ENCODER_MT 0)
+ ENDIF(LIBLZMA_FOUND)
++ENDIF()
+ MARK_AS_ADVANCED(CLEAR LIBLZMA_INCLUDE_DIR)
+ MARK_AS_ADVANCED(CLEAR LIBLZMA_LIBRARY)
+ 
+--- a/libarchive/archive_read_support_format_7zip.c
++++ b/libarchive/archive_read_support_format_7zip.c
+@@ -1046,69 +1046,8 @@
+ 	if (zip->entry_bytes_remaining < 1)
+ 		zip->end_of_entry = 1;
+ 
+-	if ((zip_entry->mode & AE_IFMT) == AE_IFLNK) {
+-		unsigned char *symname = NULL;
+-		size_t symsize = 0;
+-
+-		if (zip->entry_bytes_remaining > 1024 * 1024) {
+-			archive_set_error(&a->archive, ENOMEM,
+-			    "Rejecting malformed 7zip archive: "
+-			    "symlink contents exceed 1 megabyte");
+-			return (ARCHIVE_FATAL);
+-		}
+-
+-		/*
+-		 * Symbolic-name is recorded as its contents. We have to
+-		 * read the contents at this time.
+-		 */
+-		while (zip->entry_bytes_remaining > 0) {
+-			const void *buff;
+-			unsigned char *mem;
+-			size_t size;
+-			int64_t offset;
+-
+-			r = archive_read_format_7zip_read_data(a, &buff,
+-				&size, &offset);
+-			if (r < ARCHIVE_WARN) {
+-				free(symname);
+-				return (r);
+-			}
+-			mem = realloc(symname, symsize + size + 1);
+-			if (mem == NULL) {
+-				free(symname);
+-				archive_set_error(&a->archive, ENOMEM,
+-				    "Can't allocate memory for Symname");
+-				return (ARCHIVE_FATAL);
+-			}
+-			symname = mem;
+-			memcpy(symname+symsize, buff, size);
+-			symsize += size;
+-		}
+-		if (symsize == 0) {
+-			/* If there is no symname, handle it as a regular
+-			 * file. */
+-			zip_entry->mode &= ~AE_IFMT;
+-			zip_entry->mode |= AE_IFREG;
+-			archive_entry_set_mode(entry, zip_entry->mode);
+-		} else {
+-			struct archive_string_conv* utf8_conv;
+-
+-			symname[symsize] = '\0';
+-
+-			/* Symbolic links are embedded as UTF-8 strings */
+-			utf8_conv = archive_string_conversion_from_charset(&a->archive,
+-			    "UTF-8", 1);
+-			if (utf8_conv == NULL) {
+-				free(symname);
+-				return ARCHIVE_FATAL;
+-			}
+-
+-			archive_entry_copy_symlink_l(entry, (const char*)symname, symsize,
+-			    utf8_conv);
+-		}
+-		free(symname);
+-		archive_entry_set_size(entry, 0);
+-	}
++	/* The workspace classifies symlinks by mode. Leave the declared payload
++	 * in the entry stream so callers can account for it before reading it. */
+ 
+ 	return (ret);
+ }
+--- a/libarchive/archive_read_support_format_rar.c
++++ b/libarchive/archive_read_support_format_rar.c
+@@ -412,8 +412,6 @@
+ static int read_header(struct archive_read *, struct archive_entry *, char);
+ static time_t get_time(int);
+ static int read_exttime(const char *, struct rar *, const char *);
+-static int read_symlink_stored(struct archive_read *, struct archive_entry *,
+-                               struct archive_string_conv *);
+ static int read_data_stored(struct archive_read *, const void **, size_t *,
+                             int64_t *);
+ static int read_data_compressed(struct archive_read *, const void **, size_t *,
+@@ -1382,7 +1380,7 @@
+   int ttime;
+   struct archive_string_conv *sconv, *fn_sconv;
+   uint32_t crc32_computed, crc32_read;
+-  int ret = (ARCHIVE_OK), ret2;
++  int ret = (ARCHIVE_OK);
+   char *newptr;
+   size_t newsize;
+ 
+@@ -1853,18 +1851,8 @@
+     ret = (ARCHIVE_WARN);
+   }
+ 
+-  if (((rar->mode) & AE_IFMT) == AE_IFLNK)
+-  {
+-    /* Make sure a symbolic-link file does not have its body. */
+-    rar->bytes_remaining = 0;
+-    archive_entry_set_size(entry, 0);
+-
+-    /* Read a symbolic-link name. */
+-    if ((ret2 = read_symlink_stored(a, entry, sconv)) < (ARCHIVE_WARN))
+-      return ret2;
+-    if (ret > ret2)
+-      ret = ret2;
+-  }
++  /* The workspace does not resolve symlink targets. Expose their declared
++     payload size before any content is consumed. */
+ 
+   if (rar->bytes_remaining == 0)
+     rar->entry_eof = 1;
+@@ -1964,47 +1952,6 @@
+     }
+   }
+   return (0);
+-}
+-
+-static int
+-read_symlink_stored(struct archive_read *a, struct archive_entry *entry,
+-                    struct archive_string_conv *sconv)
+-{
+-  struct rar *rar = a->format->data;
+-  const void *h;
+-  const char *p;
+-  int ret = (ARCHIVE_OK);
+-
+-  if (rar->packed_size > RAR_MAX_SYMLINK_SIZE)
+-  {
+-    archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
+-                      "Unable to read link");
+-    return (ARCHIVE_FATAL);
+-  }
+-  if ((h = rar_read_ahead(a, (size_t)rar->packed_size, NULL)) == NULL)
+-  {
+-    archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
+-                      "Failed to read link");
+-    return (ARCHIVE_FATAL);
+-  }
+-  p = h;
+-
+-  if (archive_entry_copy_symlink_l(entry,
+-      p, (size_t)rar->packed_size, sconv))
+-  {
+-    if (errno == ENOMEM)
+-    {
+-      archive_set_error(&a->archive, ENOMEM,
+-                        "Can't allocate memory for link");
+-      return (ARCHIVE_FATAL);
+-    }
+-    archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
+-                      "link cannot be converted from %s to current locale",
+-                      archive_string_conversion_charset_name(sconv));
+-    ret = (ARCHIVE_WARN);
+-  }
+-  __archive_read_consume(a, rar->packed_size);
+-  return ret;
+ }
+ 
+ static int

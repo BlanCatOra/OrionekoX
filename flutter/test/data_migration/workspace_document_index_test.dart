@@ -120,6 +120,8 @@ void main() {
     await index.preview(file);
 
     final archiveKey = '${file.original!.sha256}.zip';
+    final wrappedDigest = 'd' * 64;
+    final wrappedArchiveKey = '$wrappedDigest.txz';
     final pdfDigest = 'a' * 64;
     final audioDigest = 'b' * 64;
     final videoDigest = 'c' * 64;
@@ -139,7 +141,7 @@ void main() {
     final dbPath = '$statePath.workspace-search-v1.sqlite3';
     final legacy = sqlite3.open(dbPath);
     try {
-      legacy.execute('PRAGMA user_version = 4');
+      legacy.execute('PRAGMA user_version = 5');
       legacy.execute('DELETE FROM sections WHERE document_key = ?', [
         archiveKey,
       ]);
@@ -148,6 +150,16 @@ void main() {
         'archive.tar',
         'archive.tar',
         'Stale archive row',
+      ]);
+      legacy.execute(
+        'INSERT INTO documents VALUES(?, ?, 10, 1, 1, 0, NULL, 0)',
+        [wrappedArchiveKey, wrappedDigest],
+      );
+      legacy.execute('INSERT INTO sections VALUES(?, 0, NULL, ?, ?, ?)', [
+        wrappedArchiveKey,
+        'layer.7z',
+        'layer.7z',
+        '',
       ]);
       for (final entry in media) {
         legacy.execute(
@@ -191,7 +203,19 @@ void main() {
     expect(await index.search([file], 'Stale archive row'), isEmpty);
     final upgraded = sqlite3.open(dbPath);
     try {
-      expect(upgraded.select('PRAGMA user_version').single['user_version'], 5);
+      expect(upgraded.select('PRAGMA user_version').single['user_version'], 6);
+      expect(
+        upgraded.select('SELECT key FROM documents WHERE key = ?', [
+          wrappedArchiveKey,
+        ]),
+        isEmpty,
+      );
+      expect(
+        upgraded.select('SELECT text FROM sections WHERE document_key = ?', [
+          wrappedArchiveKey,
+        ]),
+        isEmpty,
+      );
       for (final entry in media) {
         final record = upgraded.select(
           'SELECT text FROM sections WHERE document_key = ?',
