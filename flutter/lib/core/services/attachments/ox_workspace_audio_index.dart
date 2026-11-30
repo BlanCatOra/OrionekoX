@@ -152,6 +152,7 @@ extension OxWorkspaceAudioIndexing on OxWorkspaceDocumentIndex {
 
   Future<void> forgetAudio(OxWorkspaceFile file) {
     cancelAudio(file);
+    _expireTranscript(file);
     return _serialize(() async {
       final path = _dbPath;
       if (file.original?.imported != true ||
@@ -168,6 +169,7 @@ extension OxWorkspaceAudioIndexing on OxWorkspaceDocumentIndex {
       throw const FormatException('请先停止转写。');
     }
     if (file.displayKind == OxWorkspaceFileKind.video) {
+      _expireTranscript(file);
       await _serialize(
         () => compute(_clearVideoSpeech, (path: _dbPath, key: _audioKey(file))),
       );

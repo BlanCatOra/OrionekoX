@@ -82,7 +82,8 @@ List<OxWorkspaceSearchRow> _find(_Input input) {
   return hits;
 }
 
-Future<List<OxWorkspaceSearchRow>> _run(
+/// 检索文件名和当前可读文本。
+Future<List<OxWorkspaceSearchRow>> searchWorkspaceText(
   String query,
   List<OxWorkspaceSearchDocument> docs,
 ) async {
@@ -99,7 +100,8 @@ Future<List<OxWorkspaceSearchRow>> _run(
 
 /// 只订阅工作区和查询变化。连续输入最多保留一项正在执行的扫描和最新查询。
 class OxWorkspaceSearch extends ChangeNotifier {
-  OxWorkspaceSearch({OxWorkspaceSearchRunner run = _run}) : _runSearch = run;
+  OxWorkspaceSearch({OxWorkspaceSearchRunner run = searchWorkspaceText})
+    : _runSearch = run;
   final OxWorkspaceSearchRunner _runSearch;
   OxWorkspaceStore? _store;
   OxWorkspaceDocumentIndex? _documentIndex;

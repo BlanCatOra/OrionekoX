@@ -55,6 +55,9 @@ typedef OxWorkspaceDocumentHit = ({
   OxWorkspaceFile file,
   int section,
   int? page,
+  int? sourcePage,
+  String? memberPath,
+  bool hasText,
   int? audioStartMs,
   int? subtitleTrackId,
   String location,
@@ -79,6 +82,8 @@ typedef _Match = ({
   String key,
   int section,
   int? page,
+  String? memberPath,
+  bool hasText,
   int? audioStartMs,
   int? subtitleTrackId,
   String location,
@@ -93,6 +98,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   Future<void> _tail = Future.value();
   bool _disposed = false;
   _AudioJob? _audioJob;
+  final _transcriptRevisions = <String, int>{};
   static const _ocrBatch = 4;
   String get _dbPath => '${_originals.statePath}.workspace-search-v1.sqlite3';
 
@@ -103,6 +109,18 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
           file.displayKind == OxWorkspaceFileKind.audio ||
           file.displayKind == OxWorkspaceFileKind.video ||
           OxDocumentExtract.supportsName(file.name));
+
+  int transcriptRevision(OxWorkspaceFile file) =>
+      file.displayKind.isTimedMedia && file.original?.imported == true
+      ? _transcriptRevisions[_audioKey(file)] ?? 0
+      : 0;
+
+  void _expireTranscript(OxWorkspaceFile file) {
+    if (file.displayKind.isTimedMedia && file.original?.imported == true) {
+      final key = _audioKey(file);
+      _transcriptRevisions.update(key, (value) => value + 1, ifAbsent: () => 1);
+    }
+  }
 
   Future<void> prepare(OxWorkspaceFile file) async {
     if (file.displayKind != OxWorkspaceFileKind.audio && supports(file)) {
@@ -235,6 +253,9 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             page: file.displayKind == OxWorkspaceFileKind.pdf
                 ? match.page
                 : null,
+            sourcePage: match.page,
+            memberPath: match.memberPath,
+            hasText: match.hasText,
             audioStartMs: match.audioStartMs,
             subtitleTrackId: match.subtitleTrackId,
             location: match.location,
@@ -608,6 +629,17 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     final short = query.runes.length < 3;
     final scope = keys.toList(growable: false);
     return _database(input.path, (db) {
+      if (short) {
+        db.createFunction(
+          functionName: 'ox_workspace_contains',
+          argumentCount: const AllowedArgumentCount(1),
+          deterministic: true,
+          function: (args) => switch (args[0]) {
+            final String text when pattern.hasMatch(text) => 1,
+            _ => 0,
+          },
+        );
+      }
       final found = <_Match>[];
       const limit = 240;
       for (
@@ -618,7 +650,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         final batch = scope.skip(start).take(400).toList(growable: false);
         final slots = List.filled(batch.length, '?').join(',');
         final predicate = short
-            ? '(instr(lower(text), lower(?)) > 0 OR instr(lower(member), lower(?)) > 0 OR instr(lower(location), lower(?)) > 0)'
+            ? '(ox_workspace_contains(text) OR ox_workspace_contains(member) OR ox_workspace_contains(location))'
             : 'sections MATCH ?';
         final rows = db.select(
           'SELECT sections.document_key, sections.ordinal, page, location, member, text, '
@@ -627,7 +659,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
           'WHERE $predicate AND sections.document_key IN ($slots) '
           'ORDER BY sections.document_key, sections.ordinal LIMIT ?',
           [
-            if (short) ...[query, query, query] else phrase,
+            if (!short) phrase,
             ...batch,
             limit - found.length,
           ],
@@ -639,6 +671,8 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             key: row['document_key'] as String,
             section: row['ordinal'] as int,
             page: section.page,
+            memberPath: section.memberPath,
+            hasText: section.text.trim().isNotEmpty,
             audioStartMs: row['start_ms'] as int?,
             subtitleTrackId: section.subtitleTrackId,
             location: sectionLocation(section),

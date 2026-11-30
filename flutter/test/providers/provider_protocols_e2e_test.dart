@@ -1494,7 +1494,7 @@ void main() {
             {
               'name': 'ox-app.md',
               'description': '应用工作区、作品与桌面卡片',
-              'version': '1',
+              'version': '2',
               'source': 'module',
             },
             {

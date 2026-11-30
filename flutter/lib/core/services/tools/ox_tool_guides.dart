@@ -8,7 +8,7 @@ abstract final class OxToolGuides {
   static const _effectSection = '<!-- chat_effect -->';
 
   static const catalog = <String, ({String description, String version})>{
-    app: (description: '应用工作区、作品与桌面卡片', version: '1'),
+    app: (description: '应用工作区、作品与桌面卡片', version: '2'),
     'ox-container.md': (description: '本机 Ubuntu 容器与 CLI', version: '1'),
     'ox-devices.md': (description: '已配对电脑、手机副屏与设备分享', version: '1'),
   };

@@ -4,11 +4,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
-import '../attachments/ox_workspace_store.dart';
 import '../agents/ox_agent_presence.dart';
 import '../agents/ox_agent_reading_store.dart';
 import '../device_usage/ox_device_usage_sharing.dart';
 import '../diary/ox_agent_diary_store.dart';
+import '../attachments/ox_workspace_store.dart';
 import '../ox_mcp_elicitation.dart';
 import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_activity_tool.dart';
@@ -28,6 +28,7 @@ import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'ox_workspace_document_tools.dart';
 import 'ox_workspace_publish.dart';
 
 /// 发起工具调用的会话归属，由应用提供。
@@ -52,6 +53,7 @@ class OxChatToolInvocation {
     this.sharedDiary,
     this.onReadingPage,
     this.onSkillRead,
+    this.onWorkspaceRead,
     this.canDescribeChatEffect,
     this.requestMcpConnection,
     this.requestCredential,
@@ -69,6 +71,7 @@ class OxChatToolInvocation {
   final OxSharedDiaryToolAccess? sharedDiary;
   final void Function(OxAgentReadingPage)? onReadingPage;
   final void Function(OxSkillEntry)? onSkillRead;
+  final void Function(List<OxWorkspaceToolSource>)? onWorkspaceRead;
   final bool Function()? canDescribeChatEffect;
   final OxRequestMcpConnection? requestMcpConnection;
   final OxRequestCredential? requestCredential;
@@ -489,6 +492,13 @@ class OxToolExecutor {
             toolName == OxSkillReadTool.name
             ? OxSkillReadTool.traceSummary(arguments['action'])
             : null;
+        final workspaceSummary = spec.source == OxToolSource.builtin
+            ? switch (toolName) {
+                OxWorkspaceDocumentTools.searchName => '已检索工作区',
+                'workspace_read' => '已处理工作区读取',
+                _ => null,
+              }
+            : null;
         final reminderStatus = spec.source == OxToolSource.builtin &&
                 toolName == OxScheduleReminderTool.name
             ? (jsonDecode(out.text) as Map)['status']
@@ -516,7 +526,7 @@ class OxToolExecutor {
               : reminderStatus == 'recorded' ? '提醒已有记录'
               : followUpStatus == 'scheduled' ? '已安排跟进'
               : followUpStatus == 'recorded' ? '跟进已有记录'
-              : readingSummary ?? skillSummary ?? accountSummary ?? switch (diaryStatus) {
+              : readingSummary ?? skillSummary ?? workspaceSummary ?? accountSummary ?? switch (diaryStatus) {
             'saved' => '已写入日记本',
             'removed' => '日记已移除',
             _ => artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??

@@ -14,6 +14,7 @@ const oxEagerToolsForSearch = {
   'memory_search',
   'skill_read',
   'workspace_list',
+  'workspace_search',
   'workspace_read',
 };
 

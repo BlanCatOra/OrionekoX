@@ -1419,6 +1419,8 @@ class OxAppProviders extends ChangeNotifier {
       memoryStore: memoryStore,
       homeAppsStore: homeAppsStore,
       workspaceStore: workspaceStore,
+      workspaceDocumentIndex: workspaceDocumentIndex,
+      isCurrentWorkspaceFile: isCurrentWorkspaceFile,
       activeAgentId: () => _currentAgentId,
       embeddingModel: () => _embeddingModel,
       readSessionSummaries: memorySessionSummaries,
@@ -2292,15 +2294,15 @@ class OxAppProviders extends ChangeNotifier {
     workspaceVideoFrames?.forget(original).ignore();
   }
 
-  bool _currentWorkspaceOriginal(OxWorkspaceFile file) =>
+  bool isCurrentWorkspaceFile(OxWorkspaceFile file) =>
       !_disposed &&
       (file.ownerId.isEmpty || workspaceAgent(file.ownerId) != null) &&
       identical(workspaceStore.byPath(file.path, ownerId: file.ownerId), file);
 
   Future<File?> resolveImportedWorkspaceOriginal(OxWorkspaceFile file) async {
-    if (file.original case final source? when source.imported && _currentWorkspaceOriginal(file)) {
+    if (file.original case final source? when source.imported && isCurrentWorkspaceFile(file)) {
       final original = await workspaceOriginalFiles?.resolve(source);
-      if (_currentWorkspaceOriginal(file)) return original;
+      if (isCurrentWorkspaceFile(file)) return original;
     }
     return null;
   }
@@ -2308,7 +2310,7 @@ class OxAppProviders extends ChangeNotifier {
   Future<bool> exportWorkspaceOriginal(OxWorkspaceFile file) async {
     final source = file.original;
     final disk = persistence;
-    if (source == null || disk == null || !_currentWorkspaceOriginal(file)) {
+    if (source == null || disk == null || !isCurrentWorkspaceFile(file)) {
       throw const OxWorkspaceConflict();
     }
     if (source.imported) {
@@ -2333,7 +2335,7 @@ class OxAppProviders extends ChangeNotifier {
     if (verified == null) {
       throw const FormatException('原件已更改或无法读取。');
     }
-    if (!_currentWorkspaceOriginal(file)) throw const OxWorkspaceConflict();
+    if (!isCurrentWorkspaceFile(file)) throw const OxWorkspaceConflict();
     return OxWorkspaceDocuments.exportOriginal(file.name, source, verified);
   }
 

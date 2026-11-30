@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
+import 'package:orionekox/core/services/tools/ox_workspace_document_tools.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
@@ -232,6 +233,12 @@ class OxToolPresentation {
           title: '查看桌面卡片',
           icon: Icons.dashboard_outlined,
           category: '桌面',
+        );
+      case OxWorkspaceDocumentTools.searchName:
+        return const OxToolPresentation(
+          title: '搜索工作区',
+          icon: Icons.manage_search_rounded,
+          category: '工作区',
         );
       case 'workspace_read':
       case 'file_read':

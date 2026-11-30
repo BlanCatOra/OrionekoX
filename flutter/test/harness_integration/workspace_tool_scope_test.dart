@@ -350,6 +350,7 @@ void main() {
     OxBuiltinTools.registerMissingSpecs(registry);
     for (final name in [
       'workspace_list',
+      'workspace_search',
       'workspace_read',
       'workspace_write',
     ]) {
