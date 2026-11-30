@@ -6,6 +6,7 @@ import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_avatars.dart';
+import 'package:orionekox/core/services/backup/ox_backup_chat_assets.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
@@ -209,6 +210,7 @@ typedef OxBackupImportPlan = ({
   Map<String, dynamic> state,
   Map<String, dynamic>? incomingMemory,
   OxBackupAvatarPlan avatars,
+  OxBackupChatAssets chatAssets,
   OxBackupWallpaperPlan wallpaper,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
@@ -233,7 +235,9 @@ typedef _ArchiveInput = ({
 });
 typedef _ArchiveData = ({
   Map data,
+  bool external,
   OxBackupAvatarPlan avatars,
+  OxBackupChatAssets chatAssets,
   OxBackupWallpaperPlan wallpaper,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
@@ -338,6 +342,7 @@ class OxBackupService {
     final raw = Map<String, dynamic>.of(readState());
     final workspace = raw.remove(OxBackupWorkspace.localKey);
     raw.remove(OxPersistenceService.legacyAndroidImportKey);
+    raw.remove(OxBackupChatAssets.key);
     raw..remove(OxBackupWorkspace.key)..remove(OxBackupWaifu.key)..remove(OxBackupWaifu.pendingKey);
     final state = OxStateSecretCodec.sanitizeForBackupExport(raw);
     if (workspaceFiles.isNotEmpty) {
@@ -480,6 +485,7 @@ class OxBackupService {
 
     final current = readState();
     late OxBackupAvatarPlan avatars;
+    late OxBackupChatAssets chatAssets;
     late OxBackupWallpaperPlan wallpaper;
     OxWorkflowBackup? workflow;
     OxWorkflowBackupCounts? workflowCounts;
@@ -499,12 +505,13 @@ class OxBackupService {
       waifu = OxBackupWaifu.inspect(decoded, data)?.review(_waifu);
       workspace = OxBackupWorkspace.inspect(decoded, data)?.merge(current[OxBackupWorkspace.localKey]).counts;
       avatars = _avatars.inspect(data, current);
+      chatAssets = OxBackupChatAssets.inspect(data);
       wallpaper = OxBackupWallpaper.inspect(data);
       if (wallpaper.hasImage) onWallpaper?.call(wallpaper);
       workflow = _workflows(decoded, chatSources.data);
+      final filtered = _ownedChatData(current, chatSources.data);
+      foreignSessions = filtered.foreign.length;
       if (workflow != null) {
-        final filtered = _ownedChatData(current, chatSources.data);
-        foreignSessions = filtered.foreign.length;
         workflowCounts = workflow.preview(_avatars.statePath, {
           for (final key in ['agents', 'chatSessions'])
             key: _mergeValue(current[key], filtered.data[key] ?? current[key], [key]),
@@ -515,7 +522,7 @@ class OxBackupService {
     } on Exception {
       return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
     }
-    var entries = avatars.count + (wallpaper.hasImage ? 1 : 0) + (workspace?.added ?? 0) + (waifu?.added ?? 0);
+    var entries = avatars.count + chatAssets.count + (wallpaper.hasImage ? 1 : 0) + (workspace?.added ?? 0) + (waifu?.added ?? 0);
     var conflicts = 0;
     var preserved = (workspace?.retainedLocal ?? 0) + (waifu?.retained ?? 0);
     var missing = avatars.missing + (wallpaper.missing ? 1 : 0) + (waifu?.unavailable ?? 0);
@@ -645,7 +652,9 @@ class OxBackupService {
     _checkScope(parsed, data);
     return (
       data: data,
+      external: const {'kelivo', 'rikkaHub'}.contains(parsed['source']),
       avatars: OxBackupAvatars(input.statePath).inspect(data, input.current),
+      chatAssets: OxBackupChatAssets.inspect(data),
       wallpaper: OxBackupWallpaper.inspect(data),
       waifu: OxBackupWaifu.inspect(parsed, data),
       workflows: _workflows(parsed, data),
@@ -663,8 +672,7 @@ class OxBackupService {
         : OxWorkflowBackup.decode(sourceData[OxWorkflowBackup.key], owner: archive.workflows?.owner);
     final hasArchives = sourceData.containsKey('chatMessages') &&
         (OxLocalCompaction.containsArchives(current) || OxLocalCompaction.containsArchives(sourceData));
-    final data = workflows != null || hasArchives
-        ? _ownedChatData(current, sourceData).data : sourceData;
+    final data = _ownedChatData(current, sourceData).data;
     final incomingMemory = data['memoryStore'];
     if (incomingMemory is Map && readMemory != null) {
       merged['memoryStore'] = localMemory;
@@ -672,10 +680,26 @@ class OxBackupService {
     for (final entry in data.entries) {
       final key = entry.key.toString();
       if (key == OxPersistenceService.legacyAndroidImportKey) continue;
+      if (key == OxBackupChatAssets.key) continue;
       if (key == OxBackupWaifu.key || key == OxWorkflowBackup.key || key == OxBackupWorkspace.key || key == OxBackupWorkspace.localKey) continue;
       final incoming = key == 'mcpServers' && entry.value is List
           ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]
           : entry.value;
+      if (incoming case {'skills': final List skills}
+          when archive.external && key == 'skillStore') {
+        final local = merged[key];
+        final names = <Object?>{
+          if (local case {'skills': final List installed})
+            for (final row in installed.whereType<Map>()) row['name'],
+        };
+        merged[key] = _mergeValue(local, {
+          'skills': [
+            for (final row in skills.whereType<Map>())
+              if (!names.contains(row['name'])) row,
+          ],
+        }, [key]);
+        continue;
+      }
       if (key == 'chatQuoteDrafts' && incoming is Map) {
         final owners = OxWorkflowBackup.sessionOwners(data);
         final existingOwners = OxWorkflowBackup.sessionOwners(current);
@@ -724,6 +748,7 @@ class OxBackupService {
       workspace: workspace,
       waifu: archive.waifu,
       avatars: archive.avatars,
+      chatAssets: archive.chatAssets,
       wallpaper: archive.wallpaper,
       workflows: workflows,
       restoresChatSessions: data['chatSessions'] is List && (data['chatSessions'] as List).isNotEmpty,
@@ -916,6 +941,11 @@ class OxBackupService {
   /// - 其他（会话、消息、Provider 等）：`id`
   String Function(dynamic) _identityKeyFor(List<String> path) {
     final joined = path.join('/');
+    if (joined == 'skillStore/skills') {
+      return (item) => item is Map && item['name'] is String
+          ? item['name'] as String
+          : '';
+    }
     // memoryStore/agents/<agentId> 下的列表是记忆记录。
     if (joined.startsWith('memoryStore/agents/')) {
       return (dynamic item) {

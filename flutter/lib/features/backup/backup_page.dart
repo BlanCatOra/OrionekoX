@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_documents.dart';
+import 'package:orionekox/core/services/backup/ox_external_backup_documents.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
@@ -115,6 +116,7 @@ class _BackupPageState extends State<BackupPage> {
   final TextEditingController _backupCtrl = TextEditingController();
   String? _loadedArchive;
   String _inputLabel = '';
+  String? _externalSummary;
   bool _choosingDocument = false;
   static const _maxEditorLength = 32 * 1024;
   // 给 Android 剪贴板的 UTF-16 文本和 Binder 包装预留空间。
@@ -284,11 +286,17 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
-  void _loadArchive(String raw, {required bool fromFile}) {
+  void _loadArchive(
+    String raw, {
+    required bool fromFile,
+    String? label,
+    String? externalSummary,
+  }) {
     _importDone = false;
+    _externalSummary = externalSummary;
     if (fromFile || raw.length > _maxEditorLength) {
       _loadedArchive = raw;
-      _inputLabel = fromFile ? '已读取备份文件' : '已粘贴快照';
+      _inputLabel = label ?? (fromFile ? '已读取备份文件' : '已粘贴快照');
       _backupCtrl.clear();
     } else {
       _loadedArchive = null;
@@ -321,8 +329,35 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
-  Future<void> _selectDocument({required bool save}) async {
-    if (_choosingDocument || _importing) return;
+  Future<void> _pickExternalSource() async {
+    final source = await OxSheet.show<OxExternalBackupSource>(
+      context,
+      title: '选择备份来源',
+      child: Builder(
+        builder: (sheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final source in OxExternalBackupSource.values)
+              OxListTile(
+                title: source.label,
+                leading: const Icon(Icons.archive_outlined),
+                showChevron: true,
+                onTap: () => Navigator.of(sheet).pop(source),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && source != null) {
+      await _selectDocument(save: false, external: source);
+    }
+  }
+
+  Future<void> _selectDocument({
+    required bool save,
+    OxExternalBackupSource? external,
+  }) async {
+    if (_choosingDocument || _importing || _importingOperit) return;
     final snapshot = _lastDocument;
     final history = _history;
     final provider = widget.providers;
@@ -343,10 +378,28 @@ class _BackupPageState extends State<BackupPage> {
           setState(_readHistory);
           OxToast.show(context, feedback);
         }
+      } else if (external != null) {
+        final document = await OxExternalBackupDocuments.open(external);
+        if (document == null || !mounted || widget.providers != provider) return;
+        _loadArchive(
+          document.json,
+          fromFile: true,
+          label: '${external.label} 备份',
+          externalSummary: [
+            if (document.agents > 0) '${document.agents} 个 Agent',
+            if (document.providers > 0) '${document.providers} 个 Provider',
+            if (document.conversations > 0) '${document.conversations} 段会话',
+            if (document.mcpServers > 0) '${document.mcpServers} 个停用的 MCP',
+            if (document.attachments > 0) '${document.attachments} 份附件原件',
+            if (document.skills > 0) '${document.skills} 个技能',
+          ].join(' · '),
+        );
       } else {
         final input = await OxBackupDocuments.open();
         if (mounted && input != null) _loadArchive(input, fromFile: true);
       }
+    } on FormatException catch (error) {
+      if (mounted) OxToast.show(context, error.message);
     } catch (_) {
       if (mounted) {
         OxToast.show(context, save ? '无法写入备份文件，请检查所选位置' : '无法读取备份文件，请检查文件和读取权限');
@@ -436,7 +489,7 @@ class _BackupPageState extends State<BackupPage> {
     }
 
     // 先预检，再按实际影响提示。
-    if (_preflighting || _importing) return;
+    if (_preflighting || _importing || _choosingDocument) return;
     final raw = _incoming;
     await _runPreflight();
     if (!mounted || _incoming != raw) return;
@@ -447,6 +500,7 @@ class _BackupPageState extends State<BackupPage> {
       context,
       title: '确认执行导入',
       message: [
+        ?_externalSummary,
         if (preflight.settingsOnly)
           '将更新 ${preflight.conflicts} 项设置。'
         else
@@ -481,7 +535,9 @@ class _BackupPageState extends State<BackupPage> {
       setState(() {
         _importing = false;
         _importDone = true;
-        _importSummary = preflight.settingsOnly
+        _importSummary = _externalSummary != null
+            ? '备份已合并'
+            : preflight.settingsOnly
             ? '已更新 ${preflight.conflicts} 项设置'
             : '导入完成：已处理 ${preflight.entries} 项，覆盖 ${preflight.conflicts} 项';
         _importWarning = importRes.warningMessage;
@@ -681,6 +737,15 @@ class _BackupPageState extends State<BackupPage> {
                                     ? null : () => _selectDocument(save: false),
                               ),
                               OxButton(
+                                label: '导入其他应用',
+                                icon: Icons.move_to_inbox_outlined,
+                                tone: OxButtonTone.ghost,
+                                size: OxButtonSize.compact,
+                                onPressed: _choosingDocument || _importing || _importingOperit
+                                    ? null
+                                    : _pickExternalSource,
+                              ),
+                              OxButton(
                                 label: '粘贴快照',
                                 icon: Icons.content_paste_rounded,
                                 tone: OxButtonTone.ghost,
@@ -713,6 +778,7 @@ class _BackupPageState extends State<BackupPage> {
                           if (_loadedArchive != null)
                             OxListTile(
                               title: _inputLabel,
+                              subtitle: _externalSummary,
                               trailing: OxButton(
                                 label: '清除',
                                 tone: OxButtonTone.ghost,
@@ -721,6 +787,7 @@ class _BackupPageState extends State<BackupPage> {
                                     ? null
                                     : () => setState(() {
                                         _loadedArchive = null;
+                                        _externalSummary = null;
                                         _previewRevision++;
                                         _preflighting = false;
                                         _preflight = null;

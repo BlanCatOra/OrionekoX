@@ -4403,6 +4403,7 @@ class OxAppProviders extends ChangeNotifier {
       try {
         if (plan.avatars.count > 0) await plan.avatars.write(merged);
         await plan.wallpaper.write(persistence?.filePath, merged);
+        await plan.chatAssets.write(persistence?.filePath, merged);
         final svc = persistence;
         if (svc != null) {
           final current = svc.loadSync();
@@ -4447,7 +4448,7 @@ class OxAppProviders extends ChangeNotifier {
           }
           saved = true;
           await restoreFromDiskAsync(restoreWorkflows: workflowId != null, restoreWorkspace: false);
-          if (workflowId == null && plan.chatSourceCopies.isNotEmpty && plan.restoresChatSessions) {
+          if (workflowId == null && plan.restoresChatSessions) {
             onWorkflowBackupRestored?.call(svc.loadSync());
           }
           if (waifu != null && _waifuRestoreError != null) throw FormatException(_waifuRestoreError!);
@@ -4497,10 +4498,17 @@ class OxAppProviders extends ChangeNotifier {
         }
         _restoreSettings(hydrated);
         saved = true;
+        if (plan.restoresChatSessions) onWorkflowBackupRestored?.call(hydrated);
         if (!_disposed) notifyListeners();
         return const OxVaultImportResult(skippedUnreadableSecrets: 0);
       } finally {
-        if (!saved) await plan.avatars.rollback();
+        if (!saved) {
+          try {
+            await plan.avatars.rollback();
+          } finally {
+            await plan.chatAssets.rollback();
+          }
+        }
       }
     });
   }
