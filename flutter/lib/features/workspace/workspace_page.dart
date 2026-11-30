@@ -697,6 +697,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   initialPage:
                       identical(_focus?.file, file) ? _focus?.documentPage : null,
                   query: identical(_focus?.file, file) ? _focus!.query : '',
+                  showImageText: !identical(_focus?.file, file) ||
+                      _focus?.imageSimilarity == null,
                 ),
             ],
           ],

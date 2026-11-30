@@ -160,9 +160,12 @@ abstract final class OxWorkspaceDocuments {
     return path == null ? null : _readText(File(path));
   }
 
-  static Future<OxPickedWorkspaceFile?> pick() async {
+  static Future<OxPickedWorkspaceFile?> pick({bool imageOnly = false}) async {
     if (defaultTargetPlatform == TargetPlatform.android) {
-      final data = await _channel.invokeMapMethod<String, Object?>('openWorkspaceFile');
+      final data = await _channel.invokeMapMethod<String, Object?>(
+        'openWorkspaceFile',
+        imageOnly ? const {'imageOnly': true} : null,
+      );
       if (data == null) return null;
       final name = data['name'];
       final path = data['path'];
@@ -187,7 +190,9 @@ abstract final class OxWorkspaceDocuments {
       }
       throw const FormatException('未能读取所选文件的名称和内容。');
     }
-    final path = await _pickLinux();
+    final path = await _pickLinux(
+      extensions: imageOnly ? const ['png', 'jpg', 'jpeg', 'webp', 'gif'] : null,
+    );
     if (path == null) return null;
     final file = File(path);
     final name = filename(file.uri.pathSegments.last);

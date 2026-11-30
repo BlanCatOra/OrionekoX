@@ -39,6 +39,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_document_index.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_original_files.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_vision_index.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_workspaces.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_group_history.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_groups.dart' show oxLegacyGroupHistoryKey;
@@ -2082,6 +2083,10 @@ class OxAppProviders extends ChangeNotifier {
   late final OxWorkspaceDocumentIndex? workspaceDocumentIndex = workspaceOriginalFiles == null
       ? null
       : OxWorkspaceDocumentIndex(workspaceOriginalFiles!);
+  late final OxWorkspaceVisionIndex? workspaceVisionIndex =
+      workspaceOriginalFiles == null || !OxWorkspaceVisionIndex.supported
+      ? null
+      : OxWorkspaceVisionIndex(workspaceStore, workspaceOriginalFiles!);
   OxAgentSummary? workspaceAgent(String id) =>
       _agents.where((agent) => agent.id == id).firstOrNull;
   late final OxPhoneDisplayCaptureStore? phoneDisplayCaptures =
@@ -2268,6 +2273,7 @@ class OxAppProviders extends ChangeNotifier {
       // 目录异常时保留待清理原件。
     }
     workspaceDocumentIndex?.forget(original).ignore();
+    workspaceVisionIndex?.forget(original).ignore();
   }
 
   bool _currentWorkspaceOriginal(OxWorkspaceFile file) =>
@@ -5719,6 +5725,7 @@ class OxAppProviders extends ChangeNotifier {
     agentReading.dispose();
     agentAccounts.dispose();
     deviceUsage.close();
+    workspaceVisionIndex?.dispose();
     workspaceStore.dispose();
     workspaceDocumentIndex?.dispose();
     if (_desktopHost case final host?) unawaited(host.close());

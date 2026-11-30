@@ -6,6 +6,7 @@ import '../chat_features/ox_search_text.dart';
 import 'ox_workspace_document_index.dart';
 import 'ox_workspace_documents.dart';
 import 'ox_workspace_store.dart';
+import 'ox_workspace_vision_index.dart';
 
 typedef OxWorkspaceSearchDocument = ({
   String name,
@@ -39,6 +40,7 @@ class OxWorkspaceSearchHit {
     this.documentPage,
     this.audioStartMs,
     this.subtitleTrackId,
+    this.imageSimilarity,
   });
   final OxWorkspaceFile file;
   final String title, location, snippet;
@@ -46,6 +48,7 @@ class OxWorkspaceSearchHit {
   final int? start, end;
   final String query;
   final int? documentSection, documentPage, audioStartMs, subtitleTrackId;
+  final double? imageSimilarity;
 }
 
 List<OxWorkspaceSearchRow> _find(_Input input) {
@@ -97,13 +100,29 @@ class OxWorkspaceSearch extends ChangeNotifier {
   final OxWorkspaceSearchRunner _runSearch;
   OxWorkspaceStore? _store;
   OxWorkspaceDocumentIndex? _documentIndex;
+  OxWorkspaceVisionIndex? _vision;
+  Float32List? _referenceImage;
   String _query = '';
   String _ownerId = '';
   int _generation = 0;
   Timer? _debounce;
   bool _running = false, _disposed = false;
-  List<OxWorkspaceSearchHit> hits = const [];
-  bool pending = false;
+  List<OxWorkspaceSearchHit> _literalHits = const [], _imageHits = const [];
+  int _visionVersion = -1;
+  bool _pending = false, _visionRunning = false, _visionDirty = false;
+  bool get pending => _pending || _visionRunning;
+  List<OxWorkspaceSearchHit> get hits {
+    if (_imageHits.isEmpty) return _literalHits;
+    final literalPaths = {
+      for (final hit in _literalHits) (hit.file.ownerId, hit.file.path),
+    };
+    return [
+      ..._literalHits,
+      for (final hit in _imageHits)
+        if (!literalPaths.contains((hit.file.ownerId, hit.file.path))) hit,
+    ];
+  }
+
   String? error;
 
   void update(
@@ -111,23 +130,33 @@ class OxWorkspaceSearch extends ChangeNotifier {
     String query, {
     String ownerId = '',
     OxWorkspaceDocumentIndex? documentIndex,
+    OxWorkspaceVisionIndex? vision,
+    Float32List? referenceImage,
   }) {
     query = query.trim();
     if (identical(store, _store) &&
         identical(documentIndex, _documentIndex) &&
+        identical(vision, _vision) &&
+        identical(referenceImage, _referenceImage) &&
         query == _query &&
         ownerId == _ownerId) {
       return;
     }
     _store?.removeListener(_queue);
     _documentIndex?.removeListener(_queue);
+    _vision?.removeListener(_visionChanged);
+    if (!identical(vision, _vision)) _vision?.showScope(null);
     _store = store;
     _documentIndex = documentIndex;
     _query = query;
     _ownerId = ownerId;
-    if (query.isNotEmpty) {
+    _vision = vision;
+    _referenceImage = referenceImage;
+    _vision?.showScope(store == null ? null : ownerId);
+    _vision?.addListener(_visionChanged);
+    if (query.isNotEmpty || referenceImage != null) {
       _store?.addListener(_queue);
-      _documentIndex?.addListener(_queue);
+      if (referenceImage == null) _documentIndex?.addListener(_queue);
     }
     _queue();
   }
@@ -135,29 +164,35 @@ class OxWorkspaceSearch extends ChangeNotifier {
   void _queue() {
     _generation++;
     _debounce?.cancel();
-    hits = const [];
+    _literalHits = _imageHits = const [];
     error = null;
-    pending =
+    _visionVersion = _vision?.resultsVersion ?? -1;
+    _visionDirty =
+        _store != null &&
+        _vision?.ready == true &&
+        (_referenceImage != null || _query.isNotEmpty);
+    _pending =
+        _referenceImage == null &&
         _query.isNotEmpty &&
         (_store?.hasFiles == true ||
             (_ownerId.isNotEmpty &&
                 _store?.filesForOwner(_ownerId).isNotEmpty == true));
-    if (pending) {
-      _debounce = Timer(const Duration(milliseconds: 120), _scan);
+    if (_pending || _visionDirty) {
+      _debounce = Timer(const Duration(milliseconds: 120), () {
+        unawaited(_scan());
+        unawaited(_scanVision());
+      });
     }
     notifyListeners();
   }
 
   Future<void> _scan() async {
-    if (_running || _disposed || !pending) return;
+    if (_running || _disposed || !_pending) return;
     _running = true;
     final generation = _generation;
     final query = _query;
     final index = _documentIndex;
-    final files = [
-      ..._store!.files,
-      if (_ownerId.isNotEmpty) ..._store!.filesForOwner(_ownerId),
-    ];
+    final files = _files;
     final docs = <OxWorkspaceSearchDocument>[];
     final counts = <(String, String), int>{};
     final ordinals = <int>[];
@@ -180,7 +215,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
     try {
       final rows = await _runSearch(query, docs);
       if (_disposed || generation != _generation) return;
-      hits = [
+      _literalHits = [
         for (final row in rows)
           OxWorkspaceSearchHit(
             files[row.index],
@@ -198,12 +233,12 @@ class OxWorkspaceSearch extends ChangeNotifier {
           ),
       ];
       if (index != null && files.any(OxWorkspaceDocumentIndex.supports)) {
-        if (hits.isNotEmpty) notifyListeners();
+        if (_literalHits.isNotEmpty) notifyListeners();
         final documentHits = await index.search(files, query);
         if (_disposed || generation != _generation) return;
         final positions = {for (final (i, file) in files.indexed) file: i};
-        hits = [
-          ...hits,
+        _literalHits = [
+          ..._literalHits,
           for (final hit in documentHits)
             if (positions[hit.file] case final i?)
               OxWorkspaceSearchHit(
@@ -230,10 +265,84 @@ class OxWorkspaceSearch extends ChangeNotifier {
       _running = false;
       if (!_disposed) {
         if (generation == _generation) {
-          pending = false;
+          _pending = false;
           notifyListeners();
-        } else if (pending && _debounce?.isActive != true) {
+        } else if (_pending && _debounce?.isActive != true) {
           unawaited(_scan());
+        }
+      }
+    }
+  }
+
+  List<OxWorkspaceFile> get _files {
+    final store = _store;
+    return store == null
+        ? []
+        : [
+            ...store.files,
+            if (_ownerId.isNotEmpty) ...store.filesForOwner(_ownerId),
+          ];
+  }
+
+  void _visionChanged() {
+    final vision = _vision;
+    if (_disposed ||
+        vision == null ||
+        vision.resultsVersion == _visionVersion) {
+      return;
+    }
+    _visionVersion = vision.resultsVersion;
+    if (!vision.ready) {
+      _imageHits = const [];
+      _visionDirty = false;
+      notifyListeners();
+    } else if (_store != null &&
+        (_referenceImage != null || _query.isNotEmpty)) {
+      _visionDirty = true;
+      if (_debounce?.isActive != true) unawaited(_scanVision());
+    }
+  }
+
+  Future<void> _scanVision() async {
+    final vision = _vision;
+    if (_disposed || _visionRunning || !_visionDirty || vision?.ready != true) {
+      return;
+    }
+    final generation = _generation;
+    _visionRunning = true;
+    _visionDirty = false;
+    notifyListeners();
+    try {
+      final matches = await vision!.search(
+        files: _files,
+        text: _query,
+        reference: _referenceImage,
+      );
+      if (_disposed || generation != _generation || !vision.ready) return;
+      _imageHits = [
+        for (final match in matches)
+          OxWorkspaceSearchHit(
+            match.file,
+            OxWorkspaceDocuments.displayName(match.file) ?? match.file.path,
+            _referenceImage == null ? '图片内容' : '相似图片',
+            '',
+            true,
+            null,
+            null,
+            imageSimilarity: match.similarity,
+          ),
+      ];
+    } on Exception {
+      if (!_disposed && generation == _generation && _referenceImage != null) {
+        _imageHits = const [];
+        error = '图片匹配未完成，请重新选择参考图。';
+      }
+    } finally {
+      _visionRunning = false;
+      if (!_disposed) {
+        notifyListeners();
+        if (_visionDirty && _debounce?.isActive != true) {
+          unawaited(_scanVision());
         }
       }
     }
@@ -255,6 +364,8 @@ class OxWorkspaceSearch extends ChangeNotifier {
     _debounce?.cancel();
     _store?.removeListener(_queue);
     _documentIndex?.removeListener(_queue);
+    _vision?.removeListener(_visionChanged);
+    _vision?.showScope(null);
     super.dispose();
   }
 }

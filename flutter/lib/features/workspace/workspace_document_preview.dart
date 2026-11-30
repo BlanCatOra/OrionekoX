@@ -8,12 +8,14 @@ class _WorkspaceDocumentPreview extends StatefulWidget {
     this.initialSection,
     this.initialPage,
     this.query = '',
+    this.showImageText = true,
   });
 
   final OxWorkspaceFile file;
   final OxAppProviders providers;
   final int? initialSection, initialPage;
   final String query;
+  final bool showImageText;
 
   @override
   State<_WorkspaceDocumentPreview> createState() =>
@@ -42,7 +44,10 @@ class _WorkspaceDocumentPreviewState extends State<_WorkspaceDocumentPreview> {
   @override
   void didUpdateWidget(covariant _WorkspaceDocumentPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.providers, widget.providers)) _read();
+    if (!identical(oldWidget.providers, widget.providers) ||
+        oldWidget.showImageText != widget.showImageText) {
+      _read();
+    }
     if (oldWidget.initialSection != widget.initialSection ||
         oldWidget.initialPage != widget.initialPage) {
       _section = widget.initialSection ?? 0;
@@ -54,6 +59,10 @@ class _WorkspaceDocumentPreviewState extends State<_WorkspaceDocumentPreview> {
     _raster = null;
     if (widget.file.displayKind == OxWorkspaceFileKind.image) {
       _image = widget.providers.resolveImportedWorkspaceOriginal(widget.file);
+      if (!widget.showImageText) {
+        _document = null;
+        return;
+      }
     }
     if (OxWorkspaceDocumentIndex.supports(widget.file)) {
       _document = _index?.preview(widget.file);

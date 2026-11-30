@@ -7,6 +7,10 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'src/ox_siglip2_tokenizer.dart';
+
+export 'src/ox_siglip2_tokenizer.dart' show OxSiglip2Tokenizer;
+
 @Native<Int64 Function(Pointer<Utf8>)>(symbol: 'ox_embedding_free_space')
 external int _freeSpace(Pointer<Utf8> path);
 @Native<Int Function(Pointer<Utf8>)>(symbol: 'ox_embedding_sync_path')
@@ -59,6 +63,38 @@ external int _run(
 @Native<Void Function(Pointer<Void>)>(symbol: 'ox_embedding_close')
 external void _close(Pointer<Void> model);
 
+@Native<Pointer<Void> Function(Pointer<Utf8>, Int, Pointer<Uint8>, Size)>(
+  symbol: 'ox_embedding_open_siglip2',
+)
+external Pointer<Void> _openSiglip2(
+  Pointer<Utf8> path,
+  int image,
+  Pointer<Uint8> error,
+  int size,
+);
+@Native<
+  Int Function(
+    Pointer<Void>,
+    Pointer<Void>,
+    Size,
+    Pointer<Float>,
+    Pointer<Uint8>,
+    Size,
+  )
+>(symbol: 'ox_embedding_run_siglip2')
+external int _runSiglip2(
+  Pointer<Void> model,
+  Pointer<Void> input,
+  int length,
+  Pointer<Float> result,
+  Pointer<Uint8> error,
+  int size,
+);
+
+final _cleanup = NativeFinalizer(
+  Native.addressOf<NativeFunction<Void Function(Pointer<Void>)>>(_close),
+);
+
 final class OxCpuEmbeddingSession implements Finalizable {
   OxCpuEmbeddingSession._(this._pointer, this.outputDimension) {
     _cleanup.attach(this, _pointer, detach: this);
@@ -67,9 +103,6 @@ final class OxCpuEmbeddingSession implements Finalizable {
   static const graniteDimension = 384;
   static const maxTokens = 512;
   final int outputDimension;
-  static final _cleanup = NativeFinalizer(
-    Native.addressOf<NativeFunction<Void Function(Pointer<Void>)>>(_close),
-  );
   Pointer<Void> _pointer;
 
   static int? freeSpace(String path) {
@@ -145,6 +178,89 @@ final class OxCpuEmbeddingSession implements Finalizable {
       }
       return Float32List.fromList(values.asTypedList(outputDimension));
     });
+  }
+
+  void close() {
+    if (_pointer == nullptr) return;
+    _cleanup.detach(this);
+    _close(_pointer);
+    _pointer = nullptr;
+  }
+}
+
+/// SigLIP 2 Base Patch16 224 的单个 CPU 模型会话。
+final class OxCpuSiglip2Session implements Finalizable {
+  OxCpuSiglip2Session._(this._pointer, this._image) {
+    _cleanup.attach(this, _pointer, detach: this);
+  }
+
+  factory OxCpuSiglip2Session.openText(String modelPath) =>
+      _openModel(modelPath, image: false);
+
+  factory OxCpuSiglip2Session.openImage(String modelPath) =>
+      _openModel(modelPath, image: true);
+
+  static const dimension = 768;
+  static const imageSize = 224;
+  static const pixelCount = 3 * imageSize * imageSize;
+  static const _errorSize = 512;
+
+  final bool _image;
+  Pointer<Void> _pointer;
+
+  static OxCpuSiglip2Session _openModel(
+    String modelPath, {
+    required bool image,
+  }) => using((arena) {
+    final error = arena<Uint8>(_errorSize);
+    final handle = _openSiglip2(
+      modelPath.toNativeUtf8(allocator: arena),
+      image ? 1 : 0,
+      error,
+      _errorSize,
+    );
+    if (handle == nullptr) throw StateError(error.cast<Utf8>().toDartString());
+    return OxCpuSiglip2Session._(handle, image);
+  });
+
+  Float32List embedTokens(Int64List tokens) {
+    if (_image) throw StateError('图像模型需要像素输入。');
+    RangeError.checkValueInInterval(
+      tokens.length,
+      OxSiglip2Tokenizer.tokenCount,
+      OxSiglip2Tokenizer.tokenCount,
+      'tokens.length',
+    );
+    return using((arena) {
+      final ids = arena<Int64>(tokens.length);
+      ids.asTypedList(tokens.length).setAll(0, tokens);
+      return _embed(ids.cast(), tokens.length, arena);
+    });
+  }
+
+  Float32List embedPixels(Float32List pixels) {
+    if (!_image) throw StateError('文本模型需要 token 输入。');
+    RangeError.checkValueInInterval(
+      pixels.length,
+      pixelCount,
+      pixelCount,
+      'pixels.length',
+    );
+    return using((arena) {
+      final values = arena<Float>(pixels.length);
+      values.asTypedList(pixels.length).setAll(0, pixels);
+      return _embed(values.cast(), pixels.length, arena);
+    });
+  }
+
+  Float32List _embed(Pointer<Void> input, int length, Arena arena) {
+    if (_pointer == nullptr) throw StateError('模型会话已关闭。');
+    final values = arena<Float>(dimension);
+    final error = arena<Uint8>(_errorSize);
+    if (_runSiglip2(_pointer, input, length, values, error, _errorSize) == 0) {
+      throw StateError(error.cast<Utf8>().toDartString());
+    }
+    return Float32List.fromList(values.asTypedList(dimension));
   }
 
   void close() {

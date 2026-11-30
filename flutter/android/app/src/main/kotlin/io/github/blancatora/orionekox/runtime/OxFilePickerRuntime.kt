@@ -254,7 +254,11 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
         val intent = when (method) {
             "openWorkspaceText", "openWorkspaceFile", "importUbuntuFile" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
+                type = if (method == "openWorkspaceFile" && call.argument<Boolean>("imageOnly") == true) {
+                    "image/*"
+                } else {
+                    "*/*"
+                }
             }
             "exportUbuntuFile" -> {
                 val name = call.argument<String>("name")

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data' show Float32List;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
@@ -10,8 +11,13 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_vision_index.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/settings/ox_data_usage.dart'
+    show formatBytes;
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -84,6 +90,9 @@ class _SearchPageState extends State<SearchPage> {
   SearchScope _scope = SearchScope.all;
   String _query = '';
   final _workspace = OxWorkspaceSearch();
+  Float32List? _reference;
+  String? _referenceName, _pictureError;
+  bool _loadingReference = false;
   List<SearchResultHit> _visibleHits = const [];
   _SearchHitKey? _selection;
   int _selectedIndex = -1;
@@ -130,6 +139,8 @@ class _SearchPageState extends State<SearchPage> {
     _query,
     ownerId: widget.providers?.currentAgentId ?? '',
     documentIndex: widget.providers?.workspaceDocumentIndex,
+    vision: widget.providers?.workspaceVisionIndex,
+    referenceImage: _reference,
   );
 
   @override
@@ -139,6 +150,8 @@ class _SearchPageState extends State<SearchPage> {
     if (!identical(oldWidget.providers, widget.providers)) {
       oldWidget.providers?.removeListener(_onProvidersChanged);
       widget.providers?.addListener(_onProvidersChanged);
+      _reference = null;
+      _referenceName = null;
       _syncWorkspace();
     }
     if (!identical(oldWidget.runtime, widget.runtime)) {
@@ -170,6 +183,7 @@ class _SearchPageState extends State<SearchPage> {
     setState(() {
       if (value.trim() != _query.trim()) _selection = null;
       _query = value;
+      _pictureError = null;
       _resultsChanged = true;
       _revealSelection = true;
     });
@@ -179,11 +193,81 @@ class _SearchPageState extends State<SearchPage> {
   void _chooseScope(SearchScope scope) {
     setState(() {
       _scope = scope;
+      if (scope != SearchScope.file) {
+        _reference = null;
+        _referenceName = null;
+        _pictureError = null;
+      }
       _resultsChanged = true;
       _revealSelection = true;
     });
     _syncWorkspace();
     if (_desktop) _queryFocus.requestFocus();
+  }
+
+  void _clearReference() {
+    setState(() {
+      _reference = null;
+      _referenceName = null;
+      _pictureError = null;
+      _resultsChanged = true;
+    });
+    _syncWorkspace();
+    if (_desktop) _queryFocus.requestFocus();
+  }
+
+  Future<void> _showPictureSearch(OxWorkspaceVisionIndex index) async {
+    _queryFocus.unfocus();
+    unawaited(index.check());
+    final pick = await OxSheet.show<bool>(
+      context,
+      title: '图片检索',
+      child: _ImageSearchOptions(index: index),
+    );
+    if (!mounted || !identical(widget.providers?.workspaceVisionIndex, index)) {
+      return;
+    }
+    if (!index.ready && _reference != null) _clearReference();
+    if (pick != true || !index.ready) return;
+    final providers = widget.providers;
+    final agent = providers?.currentAgentId;
+    OxPickedWorkspaceFile? file;
+    setState(() {
+      _loadingReference = true;
+      _pictureError = null;
+    });
+    try {
+      file = await OxWorkspaceDocuments.pick(imageOnly: true);
+      if (file == null) return;
+      final path = file.path;
+      if (path == null ||
+          OxWorkspaceFileKind.fromPath(file.name) !=
+              OxWorkspaceFileKind.image) {
+        throw const FormatException('请选择 JPG、PNG、WebP 或 GIF 图片。');
+      }
+      final vector = await index.encodeReference(path);
+      if (!mounted ||
+          !identical(widget.providers, providers) ||
+          providers?.currentAgentId != agent ||
+          !index.ready) {
+        return;
+      }
+      setState(() {
+        _reference = vector;
+        _referenceName = file!.name;
+        _scope = SearchScope.file;
+        _selection = null;
+        _resultsChanged = _revealSelection = true;
+      });
+      _syncWorkspace();
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _pictureError = error.message);
+    } on Exception {
+      if (mounted) setState(() => _pictureError = '未能打开参考图片，请重新选择。');
+    } finally {
+      await file?.release();
+      if (mounted) setState(() => _loadingReference = false);
+    }
   }
 
   KeyEventResult _handleKey(FocusNode _, KeyEvent event) {
@@ -340,7 +424,8 @@ class _SearchPageState extends State<SearchPage> {
 
   List<SearchResultHit> get _results {
     final q = _query.trim();
-    if (q.isEmpty) return const <SearchResultHit>[];
+    final image = _reference != null;
+    if (q.isEmpty && !image) return const <SearchResultHit>[];
 
     final pattern = OxSearchText.literal(q);
     final hits = <SearchResultHit>[];
@@ -348,10 +433,11 @@ class _SearchPageState extends State<SearchPage> {
     final runtime = widget.runtime;
 
     if (providers != null) {
-      if (_scope == SearchScope.all ||
-          _scope == SearchScope.session ||
-          _scope == SearchScope.memory ||
-          _scope == SearchScope.tool) {
+      if (!image &&
+          (_scope == SearchScope.all ||
+              _scope == SearchScope.session ||
+              _scope == SearchScope.memory ||
+              _scope == SearchScope.tool)) {
         final now = DateTime.now().millisecondsSinceEpoch;
         final service = OxSearchService(
           sessions: () =>
@@ -397,7 +483,8 @@ class _SearchPageState extends State<SearchPage> {
         }
       }
 
-      if (_scope == SearchScope.all || _scope == SearchScope.agent) {
+      if (!image &&
+          (_scope == SearchScope.all || _scope == SearchScope.agent)) {
         for (final ag in providers.agents) {
           final match = pattern.firstMatch(ag.systemPrompt);
           if (pattern.hasMatch(ag.name) || match != null) {
@@ -429,12 +516,15 @@ class _SearchPageState extends State<SearchPage> {
                   ? file.location
                   : '${providers.workspaceAgent(file.file.ownerId)?.name ?? '专属工作区'} · ${file.location}',
               snippet: file.snippet,
-              score: 0.85,
+              score: file.imageSimilarity == null
+                  ? (file.title.toLowerCase() == q.toLowerCase() ? 1.0 : 0.85)
+                  : 0.55 + 0.23 * file.imageSimilarity!.clamp(0.0, 1.0),
               workspace: file,
             ),
           );
         }
         for (final app in providers.homeAppsStore.apps) {
+          if (image) break;
           final match = pattern.firstMatch(app.content);
           if (pattern.hasMatch(app.title) || match != null) {
             hits.add(
@@ -452,7 +542,9 @@ class _SearchPageState extends State<SearchPage> {
       }
     }
 
-    if (providers != null && (_scope == SearchScope.all || _scope == SearchScope.settings)) {
+    if (!image &&
+        providers != null &&
+        (_scope == SearchScope.all || _scope == SearchScope.settings)) {
       final term = q.toLowerCase();
       for (final setting in OxSearchSetting.values) {
         final score = setting.score(term);
@@ -504,7 +596,8 @@ class _SearchPageState extends State<SearchPage> {
       SearchScope.file => c.statusSuccess,
       _ => c.contentSecondary,
     };
-    return Container(
+    final image = hit.workspace?.file;
+    final leading = Container(
       width: 34,
       height: 34,
       decoration: BoxDecoration(
@@ -518,7 +611,24 @@ class _SearchPageState extends State<SearchPage> {
         ),
       ),
       alignment: Alignment.center,
-      child: Icon(_scopeIcon(hit.scope), size: 17, color: iconColor),
+      child: Icon(
+        image?.displayKind == OxWorkspaceFileKind.image
+            ? Icons.image_outlined
+            : _scopeIcon(hit.scope),
+        size: 17,
+        color: iconColor,
+      ),
+    );
+    if (pv == null ||
+        image?.displayKind != OxWorkspaceFileKind.image ||
+        image?.original?.imported != true) {
+      return leading;
+    }
+    return _ImageSearchThumbnail(
+      key: ValueKey((image!.ownerId, image.path, image.original!.sha256)),
+      providers: pv,
+      file: image,
+      fallback: leading,
     );
   }
 
@@ -559,7 +669,7 @@ class _SearchPageState extends State<SearchPage> {
                       Expanded(
                         child: OxSearchHighlight(
                           hit.title,
-                          query: _query,
+                          query: _reference == null ? _query : '',
                           baseStyle: t.typography.body.copyWith(
                             fontWeight: FontWeight.w600,
                             color: c.contentPrimary,
@@ -647,18 +757,45 @@ class _SearchPageState extends State<SearchPage> {
     final motion = OxMotionScope.of(context);
     final hits = _revealSelection && !_resultsChanged ? _visibleHits : _results;
     _syncSelection(hits, motion);
-    final hasQuery = _query.trim().isNotEmpty;
+    final image = _reference != null;
+    final hasQuery = _query.trim().isNotEmpty || image;
+    final vision = widget.providers?.workspaceVisionIndex;
 
     final content = <Widget>[
-      OxTextField(
-        controller: _queryController,
-        focusNode: _queryFocus,
-        autofocus: _desktop,
-        hint: '搜索本机内容与设置',
-        prefixIcon: Icons.search_rounded,
-        showClearButton: true,
-        onChanged: _editQuery,
-      ),
+      if (image)
+        OxCard(
+          padding: EdgeInsetsDirectional.only(
+            start: sp.cardPadding,
+            end: sp.xs,
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.image_outlined, size: 20, color: c.accentInk),
+              SizedBox(width: sp.sm),
+              Expanded(
+                child: Text(
+                  _referenceName ?? '参考图',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                onPressed: _clearReference,
+                tooltip: '清除参考图',
+                icon: const Icon(Icons.close_rounded, size: 20),
+              ),
+            ],
+          ),
+        )
+      else
+        OxTextField(
+          controller: _queryController,
+          focusNode: _queryFocus,
+          autofocus: _desktop,
+          hint: '搜索本机内容与设置',
+          prefixIcon: Icons.search_rounded,
+          showClearButton: true,
+          onChanged: _editQuery,
+        ),
       SizedBox(height: sp.sm),
       OxChoiceChipGroup<SearchScope>(
         scrollable: false,
@@ -673,6 +810,26 @@ class _SearchPageState extends State<SearchPage> {
         onChanged: _chooseScope,
       ),
       SizedBox(height: sp.md),
+      if (_loadingReference)
+        const LinearProgressIndicator(semanticsLabel: '正在读取参考图'),
+      if (_pictureError case final message?)
+        Text(message, style: t.typography.bodyMuted.copyWith(color: c.danger)),
+      if (vision != null &&
+          hasQuery &&
+          (_scope == SearchScope.file || _scope == SearchScope.all))
+        ListenableBuilder(
+          listenable: vision,
+          builder: (context, _) =>
+              vision.indexing && vision.total > vision.indexed
+              ? Padding(
+                  padding: EdgeInsets.only(bottom: sp.sm),
+                  child: Text(
+                    '图片索引 ${vision.indexed}/${vision.total}',
+                    style: t.typography.label.copyWith(color: c.inkMuted),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
       if (hits.isEmpty) ...[
         OxCard(
           child: SizedBox(
@@ -695,6 +852,8 @@ class _SearchPageState extends State<SearchPage> {
                     _workspace.error ??
                         (_workspace.pending
                             ? '正在查询工作区文件…'
+                            : image
+                            ? '未找到相似图片'
                             : hasQuery
                             ? '未找到“$_query”的相关记录'
                             : '输入关键词检索本机内容'),
@@ -735,6 +894,15 @@ class _SearchPageState extends State<SearchPage> {
     ];
     final page = OxPageScaffold(
       title: '全局搜索',
+      trailing: vision == null
+          ? null
+          : IconButton(
+              tooltip: '图片检索',
+              icon: const Icon(Icons.image_search_rounded),
+              onPressed: _loadingReference
+                  ? null
+                  : () => _showPictureSearch(vision),
+            ),
       children: _desktop
           ? [
               Column(
@@ -753,4 +921,157 @@ class _SearchPageState extends State<SearchPage> {
           )
         : page;
   }
+}
+
+class _ImageSearchOptions extends StatelessWidget {
+  const _ImageSearchOptions({required this.index});
+
+  final OxWorkspaceVisionIndex index;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return ListenableBuilder(
+      listenable: index,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'SigLIP 2 · ${formatBytes(OxWorkspaceVisionIndex.downloadBytes)}',
+            style: t.typography.bodyMuted,
+          ),
+          if (index.ready) ...[
+            SizedBox(height: t.spacing.xs),
+            Text(
+              '已索引 ${index.indexed}/${index.total} 张图片',
+              style: t.typography.label,
+            ),
+            if (index.skipped > 0)
+              Text('${index.skipped} 张图片未索引', style: t.typography.label),
+          ],
+          if (index.installing) ...[
+            SizedBox(height: t.spacing.md),
+            LinearProgressIndicator(
+              semanticsLabel: '模型下载进度',
+              value:
+                  (index.receivedBytes / OxWorkspaceVisionIndex.downloadBytes)
+                      .clamp(0.0, 1.0),
+            ),
+            SizedBox(height: t.spacing.xs),
+            Text(formatBytes(index.receivedBytes), style: t.typography.label),
+          ],
+          if (index.error case final message?) ...[
+            SizedBox(height: t.spacing.sm),
+            Text(
+              message,
+              style: t.typography.bodyMuted.copyWith(color: t.colors.danger),
+            ),
+          ],
+          SizedBox(height: t.spacing.md),
+          if (index.ready) ...[
+            OxButton(
+              label: '选择参考图',
+              icon: Icons.image_outlined,
+              onPressed: index.checking
+                  ? null
+                  : () => Navigator.of(context).pop(true),
+            ),
+            SizedBox(height: t.spacing.xs),
+            OxButton(
+              label: '移除模型',
+              tone: OxButtonTone.ghost,
+              onPressed: index.checking
+                  ? null
+                  : () => unawaited(index.remove()),
+            ),
+          ] else if (index.installing)
+            OxButton(
+              label: '取消下载',
+              tone: OxButtonTone.secondary,
+              onPressed: index.cancelInstall,
+            )
+          else
+            OxButton(
+              label: index.removing
+                  ? '正在移除'
+                  : index.checking
+                  ? '正在校验'
+                  : '下载模型',
+              icon: index.checking || index.removing
+                  ? null
+                  : Icons.download_outlined,
+              busy: index.checking || index.removing,
+              onPressed: index.checking || index.removing
+                  ? null
+                  : () => unawaited(index.install()),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ImageSearchThumbnail extends StatefulWidget {
+  const _ImageSearchThumbnail({
+    super.key,
+    required this.providers,
+    required this.file,
+    required this.fallback,
+  });
+  final OxAppProviders providers;
+  final OxWorkspaceFile file;
+  final Widget fallback;
+
+  @override
+  State<_ImageSearchThumbnail> createState() => _ImageSearchThumbnailState();
+}
+
+class _ImageSearchThumbnailState extends State<_ImageSearchThumbnail> {
+  late Future<ImageProvider?> _image = _resolve();
+
+  Future<ImageProvider?> _resolve() async {
+    final file = await widget.providers.resolveImportedWorkspaceOriginal(
+      widget.file,
+    );
+    return file == null
+        ? null
+        : ResizeImage(
+            FileImage(file),
+            width: 112,
+            height: 112,
+            policy: ResizeImagePolicy.fit,
+          );
+  }
+
+  @override
+  void didUpdateWidget(_ImageSearchThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.file, widget.file) ||
+        oldWidget.providers != widget.providers) {
+      _image = _resolve();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<ImageProvider?>(
+    future: _image,
+    builder: (context, snapshot) =>
+        switch (snapshot.connectionState == ConnectionState.done
+        ? snapshot.data
+        : null) {
+          final image? => ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image(
+              image: image,
+              width: 34,
+              height: 34,
+              fit: BoxFit.cover,
+              excludeFromSemantics: true,
+              errorBuilder: (context, error, stack) => widget.fallback,
+            ),
+          ),
+          null => widget.fallback,
+        },
+  );
 }
