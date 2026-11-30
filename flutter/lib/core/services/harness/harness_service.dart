@@ -1,16 +1,21 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, VoidCallback;
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 
 import 'harness_attachment.dart';
 import 'harness_connection_code.dart';
 import 'harness_continuations.dart';
+import 'harness_digest.dart';
 import 'harness_sessions.dart';
 import 'harness_native_sessions.dart';
 import 'harness_terminal.dart';
 import 'harness_transport.dart';
 import 'harness_types.dart';
+
+part 'harness_gui_routes.dart';
 
 /// Harness 服务的对外门面。
 ///
@@ -21,10 +26,14 @@ class OxHarnessService {
     OxHarnessConversationStore? store,
     OxHarnessTransport? transport,
     OxVaultClient? routeVault,
+    Directory? guiBackupDirectory,
     this.stagingDirectory,
   })  : _store = store ?? OxHarnessMemoryConversationStore(),
         _transport = transport ?? OxHarnessTransport() {
     _sessions = OxHarnessSessions(_store, routeVault: routeVault);
+    _guiRoutes = _GuiBackupRouter(
+      _transport, routeVault ?? OxPlatformVaultClient(), guiBackupDirectory,
+    );
   }
 
   /// 用应用私有目录建立服务，会话记录落在 `<root>/oxharness/`。
@@ -40,6 +49,7 @@ class OxHarnessService {
       store: OxHarnessFileConversationStore(harnessRoot),
       transport: transport,
       routeVault: routeVault,
+      guiBackupDirectory: Directory('${harnessRoot.path}${Platform.pathSeparator}gui-backup'),
       stagingDirectory: staging ??
           Directory(
             '${root.path}${Platform.pathSeparator}ox-harness-upload-staging',
@@ -256,12 +266,36 @@ class OxHarnessService {
 
   Future<List<OxGuiShare>> listGuiShares(
     OxHarnessConnectionConfig config, {required OxHarnessCall call}
-  ) => _transport.listGuiShares(config, call: call);
+  ) => _guiRoutes.read(config, call,
+      (route, _, _) => _transport.listGuiShares(route, call: call));
+
+  Listenable get guiBackupRouteChanges => _guiRoutes;
+
+  Future<String?> guiBackupEndpoint(OxHarnessConnectionConfig source) =>
+      _guiRoutes.savedEndpoint(source);
+
+  String? activeGuiBackupEndpoint(OxHarnessConnectionConfig source) =>
+      _guiRoutes.activeEndpoint(source);
+
+  Future<void> pairGuiBackup(OxHarnessConnectionConfig source, {
+    required String endpoint,
+    required String code,
+    required String name,
+    required bool Function() stillCurrent,
+    required OxHarnessCall call,
+  }) => _guiRoutes.pair(source, endpoint: endpoint, code: code, name: name,
+      stillCurrent: stillCurrent, call: call);
+
+  Future<void> removeGuiBackup(OxHarnessConnectionConfig source, {
+    required bool Function() stillCurrent,
+    required OxHarnessCall call,
+  }) => _guiRoutes.remove(source, stillCurrent: stillCurrent, call: call);
 
   Future<OxGuiHistoryPage> readGuiHistory(
     OxHarnessConnectionConfig config, OxGuiShare share, {
     required int after, required OxHarnessCall call,
-  }) => _transport.readGuiHistory(config, share, after: after, call: call);
+  }) => _guiRoutes.read(config, call, (route, _, _) =>
+      _transport.readGuiHistory(route, share, after: after, call: call));
 
   Future<OxGuiActivitySnapshot> readGuiActivity(
     OxHarnessConnectionConfig config,
@@ -269,13 +303,14 @@ class OxHarnessService {
     String? known,
     Duration wait = Duration.zero,
     OxHarnessCall? call,
-  }) => _transport.readGuiActivity(
-    config,
-    share,
-    known: known,
-    wait: wait,
-    call: call,
-  );
+  }) {
+    final request = call ?? OxHarnessCall();
+    return _guiRoutes.read(config, request, (route, switched, _) =>
+        _transport.readGuiActivity(route, share,
+          known: switched ? null : known,
+          wait: switched ? Duration.zero : wait,
+          call: request));
+  }
 
   Future<String> continueGuiShare(
     OxHarnessConnectionConfig config,
@@ -287,8 +322,8 @@ class OxHarnessService {
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
     OxHarnessAttachment? attachment,
-  }) => _transport.continueGuiShare(
-    config,
+  }) => _guiRoutes.write(config, call, (route) => _transport.continueGuiShare(
+    route,
     share,
     after: after,
     turnId: turnId,
@@ -298,7 +333,7 @@ class OxHarnessService {
     onEvent: onEvent,
     attachment: attachment,
     staging: stagingDirectory,
-  );
+  ));
 
   Future<String> replayGuiShare(
     OxHarnessConnectionConfig config,
@@ -308,15 +343,19 @@ class OxHarnessService {
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
     void Function()? onReady,
-  }) => _transport.replayGuiShare(
-    config,
-    share,
-    turnId: turnId,
-    call: call,
-    onText: onText,
-    onEvent: onEvent,
-    onReady: onReady,
-  );
+  }) {
+    var opened = false;
+    return _guiRoutes.read(config, call,
+      (route, _, ready) => _transport.replayGuiShare(route, share,
+        turnId: turnId, call: call, onText: onText, onEvent: onEvent,
+        onReady: () {
+          opened = true;
+          ready();
+          onReady?.call();
+        }),
+      canSwitch: () => !opened,
+    );
+  }
 
   Future<OxGuiAttachmentCopy> openGuiAttachment(
     OxHarnessConnectionConfig config,
@@ -328,12 +367,17 @@ class OxHarnessService {
     if (staging == null) {
       throw const OxHarnessException('本机附件暂存目录未就绪。');
     }
-    return _transport.openGuiAttachment(
+    return _guiRoutes.read(
       config,
-      share,
-      turn: turn,
-      call: call,
-      staging: staging,
+      call,
+      (route, _, ready) => _transport.openGuiAttachment(
+        route,
+        share,
+        turn: turn,
+        call: call,
+        staging: staging,
+        onReady: ready,
+      ),
     );
   }
 
@@ -344,14 +388,14 @@ class OxHarnessService {
     required String approvalId,
     required bool allow,
     required OxHarnessCall call,
-  }) => _transport.decideGuiPermission(
-    config,
+  }) => _guiRoutes.write(config, call, (route) => _transport.decideGuiPermission(
+    route,
     share,
     turnId: turnId,
     approvalId: approvalId,
     allow: allow,
     call: call,
-  );
+  ));
 
   Future<void> decidePermission(
     OxHarnessConnectionConfig config, {
@@ -369,6 +413,7 @@ class OxHarnessService {
   final Directory? stagingDirectory;
 
   late final OxHarnessSessions _sessions;
+  late final _GuiBackupRouter _guiRoutes;
 
   /// 会话游标门面。
   OxHarnessSessions get sessions => _sessions;

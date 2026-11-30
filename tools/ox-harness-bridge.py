@@ -25,6 +25,9 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     POST   /v1/watch                       {code, after}  -> public turn events
     GET / POST / DELETE /v1/sessions/<id>/gui-share   managed project owner publication
     GET    /v1/gui-shares                      paired project discovery
+    GET    /v1/gui-link                        paired device and GUI origin
+    POST / DELETE /v1/gui-link                 {alternate_id} -> issue a link ticket or revoke the alternate
+    POST   /v1/gui-link/accept                 {link_ticket} from the alternate credential
     POST   /v1/sessions/<alias>/gui-history    {receipt, after}
     POST   /v1/sessions/<alias>/gui-activity   {receipt, known?, wait_ms?}
     POST   /v1/sessions/<alias>/gui-replay    {receipt, turn_id}  -> NDJSON
@@ -84,7 +87,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.49"
+BRIDGE_VERSION = "0.61.50"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -4541,8 +4544,11 @@ class DevicePairing:
     """Exchange one-time codes and manage credentials in the Host's private SQLite database."""
     ttl = 300
     max_attempts = 5
+    link_ticket_ttl = 120
+    max_link_tickets = 64
     id_pattern = re.compile(r"oxd_[0-9a-f]{16}")
     token_pattern = re.compile(r"oxdt_[A-Za-z0-9_-]{43}")
+    link_ticket_pattern = re.compile(r"oxgl_[A-Za-z0-9_-]{43}")
 
     def __init__(self, root: Path, master: str):
         self.path = root / "device-pairing.sqlite3"
@@ -4572,6 +4578,7 @@ class DevicePairing:
             with closing(sqlite3.connect(uri, uri=True, timeout=1, isolation_level=None)) as db:
                 if write:
                     db.execute("PRAGMA secure_delete = ON")
+                    db.execute("PRAGMA foreign_keys = ON")
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 yield db
                 db.commit()
@@ -4604,6 +4611,14 @@ class DevicePairing:
                 opened REAL NOT NULL, monotonic REAL NOT NULL, remaining INTEGER NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL, digest BLOB NOT NULL UNIQUE)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS gui_links (
+                primary_id TEXT PRIMARY KEY NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                alternate_id TEXT NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE,
+                CHECK(primary_id != alternate_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS gui_link_tickets (
+                primary_id TEXT PRIMARY KEY NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                alternate_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                digest BLOB NOT NULL UNIQUE, opened REAL NOT NULL, monotonic REAL NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS sharing_challenge (
                 singleton INTEGER PRIMARY KEY CHECK(singleton = 1), nonce BLOB NOT NULL, route TEXT)""")
             if not any(column[1] == "route" for column in db.execute("PRAGMA table_info(sharing_challenge)")):
@@ -4615,8 +4630,10 @@ class DevicePairing:
             elif not self.matches(self.admin_proof(saved[0]), saved[1]):
                 db.execute("UPDATE host SET proof=? WHERE singleton=1", (self.admin_proof(saved[0]),))
                 db.execute("DELETE FROM challenge")
+                db.execute("DELETE FROM gui_link_tickets")
             if clear_sharing:
                 self.remove_sharing_challenge(db)
+                db.execute("DELETE FROM gui_link_tickets")
 
     def registered_master(self, db):
         saved = db.execute("SELECT salt, proof FROM host WHERE singleton=1").fetchone()
@@ -4700,6 +4717,101 @@ class DevicePairing:
         except SessionOperationError:
             return False
 
+    def require_gui_device(self, db, token):
+        if self.token_pattern.fullmatch(token) and self.registered_master(db):
+            digest = self.token_digest(token)
+            row = db.execute("SELECT id FROM devices WHERE digest=?", (digest,)).fetchone()
+            if row is not None:
+                return row[0], digest
+        raise SessionOperationError(401, "unauthorized", "use an active paired device credential")
+
+    @staticmethod
+    def gui_link_for(db, ident):
+        return db.execute("SELECT primary_id, alternate_id FROM gui_links WHERE primary_id=? OR alternate_id=?",
+                          (ident, ident)).fetchone()
+
+    def gui_link_status(self, token):
+        with self.connection() as db:
+            ident, _ = self.require_gui_device(db, token)
+            primary, alternate = self.gui_link_for(db, ident) or (ident, None)
+            return {"ok": True, "device_id": ident, "primary_id": primary, "alternate_id": alternate}
+
+    def gui_origin_digest(self, token):
+        with self.connection() as db:
+            ident, digest = self.require_gui_device(db, token)
+            primary = db.execute("""SELECT devices.digest FROM gui_links JOIN devices ON devices.id=gui_links.primary_id
+                                    WHERE gui_links.alternate_id=?""", (ident,)).fetchone()
+            return primary[0] if primary is not None else digest
+
+    def authorizes_gui_origin(self, digest):
+        try:
+            with self.connection() as db:
+                return (self.registered_master(db) and db.execute("""SELECT 1 FROM devices
+                    WHERE digest=? AND NOT EXISTS (SELECT 1 FROM gui_links WHERE alternate_id=devices.id)""",
+                    (digest,)).fetchone() is not None)
+        except SessionOperationError:
+            return False
+
+    def issue_gui_link(self, token, alternate):
+        with self.connection(write=True) as db:
+            primary, _ = self.require_gui_device(db, token)
+            relationship = self.gui_link_for(db, primary)
+            if relationship is not None and relationship[0] != primary:
+                raise SessionOperationError(403, "gui_link_primary_required", "use the primary device credential")
+            if db.execute("SELECT 1 FROM devices WHERE id=?", (alternate,)).fetchone() is None:
+                raise SessionOperationError(404, "device_not_found", "device not found")
+            if primary == alternate or self.gui_link_for(db, alternate) is not None:
+                raise SessionOperationError(409, "gui_link_conflict", "choose a different unlinked paired device")
+            now, monotonic = time.time(), time.monotonic()
+            db.execute("""DELETE FROM gui_link_tickets WHERE primary_id=? OR opened<=? OR opened>?
+                          OR monotonic<=? OR monotonic>?""",
+                       (primary, now - self.link_ticket_ttl, now, monotonic - self.link_ticket_ttl, monotonic))
+            if db.execute("SELECT count(*) FROM gui_link_tickets").fetchone()[0] >= self.max_link_tickets:
+                raise SessionOperationError(429, "gui_link_busy", "too many active GUI link tickets")
+            ticket = "oxgl_" + secrets.token_urlsafe(32)
+            db.execute("INSERT INTO gui_link_tickets VALUES (?,?,?,?,?)",
+                       (primary, alternate, self.token_digest(ticket), now, monotonic))
+            return {"ok": True, "link_ticket": ticket}
+
+    def accept_gui_link(self, token, ticket):
+        unavailable = SessionOperationError(404, "gui_link_unavailable", "GUI link is unavailable")
+        with self.connection(write=True) as db:
+            alternate, _ = self.require_gui_device(db, token)
+            invitation = db.execute("""SELECT primary_id, opened, monotonic FROM gui_link_tickets
+                                       WHERE digest=? AND alternate_id=?""",
+                                    (self.token_digest(ticket), alternate)).fetchone()
+            if invitation is None or self.gui_link_for(db, alternate) is not None:
+                raise unavailable
+            primary, opened, monotonic = invitation
+            if (not 0 <= time.time() - opened < self.link_ticket_ttl
+                    or not 0 <= time.monotonic() - monotonic < self.link_ticket_ttl):
+                raise unavailable
+            previous = self.gui_link_for(db, primary)
+            if previous is not None and previous[0] != primary:
+                raise unavailable
+            db.execute("""INSERT INTO gui_links VALUES (?,?)
+                          ON CONFLICT(primary_id) DO UPDATE SET alternate_id=excluded.alternate_id""",
+                       (primary, alternate))
+            db.execute("DELETE FROM gui_link_tickets WHERE primary_id IN (?,?) OR alternate_id IN (?,?)",
+                       (primary, alternate, primary, alternate))
+            if previous is not None:
+                db.execute("DELETE FROM devices WHERE id=?", (previous[1],))
+        return {"ok": True}
+
+    @staticmethod
+    def revoke_gui_alternate(db, primary, alternate):
+        db.execute("DELETE FROM gui_link_tickets WHERE primary_id=?", (primary,))
+        db.execute("DELETE FROM devices WHERE id=?", (alternate,))
+
+    def delete_gui_link(self, token, alternate):
+        with self.connection(write=True) as db:
+            caller, _ = self.require_gui_device(db, token)
+            link = self.gui_link_for(db, caller)
+            if link is None or link[1] != alternate:
+                raise SessionOperationError(404, "gui_link_unavailable", "GUI link is unavailable")
+            self.revoke_gui_alternate(db, *link)
+        return {"ok": True}
+
     def list_devices(self):
         with self.connection() as db:
             self.require_admin(db)
@@ -4711,6 +4823,13 @@ class DevicePairing:
             raise ValueError("设备 ID 格式无效。请从 --list-devices 复制。")
         with self.connection(write=True) as db:
             self.require_admin(db)
+            # Local device management also accepts databases created before GUI linking.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gui_links'").fetchone():
+                link = self.gui_link_for(db, ident)
+                if link is not None:
+                    self.revoke_gui_alternate(db, *link)
+                    if link[1] == ident:
+                        return
             if not db.execute("DELETE FROM devices WHERE id=?", (ident,)).rowcount:
                 raise ValueError("未找到这个设备 ID。")
 
@@ -5554,8 +5673,9 @@ class Bridge:
                 if self.closing.is_set() or peer_closed():
                     raise ClientDisconnected
                 with self.gui_share_lock:
-                    share, _ = self.checked_gui_share(alias, body["receipt"], device_token=device_token)
-                    turns = [self.gui_activity_row(share, row, device) for row in self.continuations.gui_activity(share)]
+                    origin = self.device_pairing.gui_origin_digest(device_token)
+                    share, _ = self.checked_gui_share(alias, body["receipt"])
+                    turns = [self.gui_activity_row(share, row, origin) for row in self.continuations.gui_activity(share)]
                     encoded = json.dumps(turns, sort_keys=True, separators=(",", ":")).encode("ascii")
                     revision = hashlib.sha256(encoded).hexdigest()
                     remaining = deadline - time.monotonic()
@@ -5579,7 +5699,7 @@ class Bridge:
                 with changed:
                     self.gui_activity_waiters.remove(key)
 
-    def gui_activity_row(self, share, row, device):
+    def gui_activity_row(self, share, row, origin):
         status = row["status"]
         updated = row["updated_at_ms"]
         can_approve = False
@@ -5600,7 +5720,7 @@ class Bridge:
                     elif self.permission_pending(pending, time.monotonic()):
                         status = "waiting_for_approval"
                         approval_origin = replay.gui_approval_origin(pending["gui_scope"])
-                        scope = replay.gui_approval_for(share.alias, device)
+                        scope = replay.gui_approval_for(share.alias, origin)
                         can_approve = scope is not None and pending["gui_scope"] is scope
                     elif not replay.finishing:
                         stage = replay.gui_stage
@@ -5644,9 +5764,10 @@ class Bridge:
                 or choice not in ("allow_once", "reject")):
             raise ValueError("invalid GUI permission decision")
         with self.gui_share_lock:
-            share, sess = self.checked_gui_share(alias, body["receipt"], device_token=device_token)
+            origin = self.device_pairing.gui_origin_digest(device_token)
+            share, sess = self.checked_gui_share(alias, body["receipt"])
             replay = self.replay(share.sid, turn_id)
-            scope = replay.gui_approval_for(alias, self.device_pairing.token_digest(device_token)) if replay else None
+            scope = replay.gui_approval_for(alias, origin) if replay else None
             if scope is None:
                 raise SessionOperationError(404, "gui_permission_unavailable", "GUI approval is unavailable")
             if (self.closing.is_set() or replay.cancelled
@@ -5663,7 +5784,7 @@ class Bridge:
                 self.checked_gui_share(scope.alias, share.receipt)
             except SessionOperationError:
                 return False
-            return self.device_pairing.authorizes_digest(scope.device_digest)
+            return self.device_pairing.authorizes_gui_origin(scope.device_digest)
 
     @contextmanager
     def gui_share_attachment(self, alias, body, *, device_token):
@@ -5752,7 +5873,6 @@ class Bridge:
             attachment_id = attachment["id"]
             turn["attachments"] = [{"id": attachment_id}]
         fingerprint = GuiShare.fingerprint(alias, after, text, attachment_id)
-        gui_scope = None
         with self.gui_share_lock:
             share, _ = self.checked_gui_share(alias, receipt, device_token=device_token)
             if interactive:
@@ -5760,9 +5880,10 @@ class Bridge:
                     raise SessionOperationError(409, "gui_approvals_unsupported", "this GUI share does not support approvals")
                 if device_token is None:
                     raise SessionOperationError(401, "unauthorized", "use the paired device credential")
-                gui_scope = GuiApprovalScope(alias, turn_id, self.device_pairing.token_digest(device_token))
                 turn["interactive_permissions"] = True
             if chunks is None:
+                gui_scope = (GuiApprovalScope(alias, turn_id, self.device_pairing.gui_origin_digest(device_token))
+                             if interactive else None)
                 return self.submit_continuation(share.sid, turn, turn_id, after, fingerprint,
                                                 gui_share=share, gui_scope=gui_scope)
         if not self.gui_upload_slots.acquire(blocking=False):
@@ -5779,6 +5900,8 @@ class Bridge:
                 staged.seek(0)
                 with self.gui_share_lock:
                     share, _ = self.checked_gui_share(alias, receipt, device_token=device_token)
+                    gui_scope = (GuiApprovalScope(alias, turn_id, self.device_pairing.gui_origin_digest(device_token))
+                                 if interactive else None)
                     return self.submit_continuation(share.sid, turn, turn_id, after, fingerprint, gui_share=share,
                                                     gui_attachment=(attachment, staged), gui_scope=gui_scope)
         finally:
@@ -7621,11 +7744,12 @@ class Handler(BaseHTTPRequestHandler):
         return replay, body["receipt"]
 
     def gui_replay_events(self, alias, receipt, token, replay, lines):
-        approvals = replay.gui_approval_for(alias, self.bridge.device_pairing.token_digest(token)) is not None
         for line in lines:
             try:
                 with self.bridge.gui_share_lock:
-                    share, _ = self.bridge.checked_gui_share(alias, receipt, device_token=token)
+                    origin = self.bridge.device_pairing.gui_origin_digest(token)
+                    share, _ = self.bridge.checked_gui_share(alias, receipt)
+                    approvals = replay.gui_approval_for(alias, origin) is not None
                     pending_approval_origin = functools.partial(
                         self.bridge.gui_replay_pending_approval_origin, share.sid, replay)
                     projected = gui_continuation_event(alias, line, approvals=approvals,
@@ -7705,6 +7829,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path == "/v1/gui-link":
+            self.handle_gui_link()
+            return
         publication = GUI_SHARE_PATH.fullmatch(self.path)
         if publication:
             if not self.authorized():
@@ -7909,9 +8036,54 @@ class Handler(BaseHTTPRequestHandler):
         except ConnectionError:
             pass
 
+    def handle_gui_link(self):
+        self.close_connection = True
+        if not self.server.sharing or not self.bridge.args.managed_sharing:
+            self.send_json(403, {"ok": False, "code": "device_sharing_required"})
+            return
+        token = self.headers["Authorization"][7:]
+        pairing = self.bridge.device_pairing
+        try:
+            self.connection.settimeout(5)
+            if self.command == "GET":
+                key = self.bridge.continuity.public_key()
+                if not key:
+                    raise SessionOperationError(503, "host_identity_unavailable", "Host identity is unavailable")
+                self.send_json(200, {**pairing.gui_link_status(token), "continuity_public_key": key})
+                return
+            if (self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding")
+                    or len(self.headers.get_all("Content-Length", [])) != 1):
+                raise ValueError("invalid GUI link request")
+            accept = self.path == "/v1/gui-link/accept"
+            field, pattern = (("link_ticket", pairing.link_ticket_pattern) if accept
+                              else ("alternate_id", pairing.id_pattern))
+            body = self.read_body(2048)
+            value = body.get(field)
+            if set(body) != {field} or not isinstance(value, str) or not pattern.fullmatch(value):
+                raise ValueError("invalid GUI link request")
+            with self.bridge.gui_share_lock:
+                if accept:
+                    result = pairing.accept_gui_link(token, value)
+                elif self.command == "DELETE":
+                    result = pairing.delete_gui_link(token, value)
+                else:
+                    result = pairing.issue_gui_link(token, value)
+            if accept or self.command == "DELETE":
+                self.bridge.notify_gui_activity()
+            self.send_json(200, result)
+        except SessionOperationError as exc:
+            self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
+        except (ValueError, TimeoutError):
+            self.send_json(400, {"ok": False, "code": "invalid_gui_link_request", "error": "invalid GUI link request"})
+        except ConnectionError:
+            pass
+
     def do_POST(self):
         if self.path == "/v1/pairing/redeem":
             self.redeem_device()
+            return
+        if self.path in ("/v1/gui-link", "/v1/gui-link/accept"):
+            self.handle_gui_link()
             return
         if not self.authorized():
             self.close_connection = True
@@ -8139,6 +8311,9 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def do_DELETE(self):
+        if self.path == "/v1/gui-link":
+            self.handle_gui_link()
+            return
         if not self.authorized():
             self.send_json(401, {"ok": False, "error": "unauthorized"})
             return
@@ -8824,7 +8999,8 @@ class ManagedSharing:
                 if not isinstance(ident, str) or not pairing.id_pattern.fullmatch(ident):
                     raise SessionOperationError(400, "invalid_request", "invalid device ID")
                 try:
-                    pairing.revoke(ident)
+                    with self.bridge.gui_share_lock:
+                        pairing.revoke(ident)
                 except ValueError:
                     raise SessionOperationError(404, "device_not_found", "device not found") from None
                 self.bridge.notify_gui_activity()

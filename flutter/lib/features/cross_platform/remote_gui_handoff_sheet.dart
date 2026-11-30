@@ -23,6 +23,7 @@ import 'package:ox_chat/ox_chat.dart' show OxEditorialMarkdown;
 import 'package:ox_motion/ox_motion.dart';
 
 import 'remote_gui_attachment_preview.dart';
+import 'remote_gui_backup_connection_sheet.dart';
 import 'remote_harness_agents.dart';
 
 class OxRemoteGuiHandoffSheet extends StatefulWidget {
@@ -138,6 +139,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   OxHarnessAttachmentProgress? _attachmentProgress;
   bool _attachmentUnavailable = false;
   ValueNotifier<bool>? _previewScope;
+  ValueNotifier<bool>? _backupScope;
+  Listenable? _backupRoutes;
+  String? _activeBackupEndpoint;
+  Timer? _backupNoticeTimer;
   Object? _picker;
   bool _shareUnavailable = false;
   DateTime? _sharesReadAt, _draftUntil;
@@ -174,6 +179,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   bool get _retry => _submission != null && !_sent && !_attachmentUnavailable;
   bool get _shareAvailable =>
       !_shareUnavailable && _draftUntil?.isAfter(DateTime.now()) == true;
+  bool get _hasPairedConnection => _config?.pairedDeviceToken != null;
   bool get _canEditAttachment =>
       _share?.supportsAttachment == true &&
       _shareAvailable &&
@@ -205,9 +211,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     WidgetsBinding.instance.removeObserver(this);
     widget.providers.removeListener(_configurationChanged);
     widget.providers.guiActivity.removeListener(_activityChanged);
+    _backupRoutes?.removeListener(_backupRouteChanged);
+    _backupNoticeTimer?.cancel();
     _flushDraft();
     _detach();
     _previewScope?.value = false;
+    _backupScope?.value = false;
     _shareExpiry?.cancel();
     _historyRefreshTimer?.cancel();
     _picker = null;
@@ -309,6 +318,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _flushDraft();
     _detach();
     _previewScope?.value = false;
+    _backupScope?.value = false;
     _share = null;
     _focusTurnId = null;
     _activity = null;
@@ -372,6 +382,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _turns = const [];
     _nextAfter = 0;
     _previewScope?.value = false;
+    _backupScope?.value = false;
     _shareExpiry?.cancel();
     _shareUnavailable = true;
     _sendAfter = null;
@@ -398,6 +409,104 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   void _showShareList() {
     FocusScope.of(context).unfocus();
     setState(_leaveShare);
+  }
+
+  void _observeBackupRoute() {
+    _backupRoutes?.removeListener(_backupRouteChanged);
+    _backupRoutes = _hasPairedConnection
+        ? widget.providers.harnessService.guiBackupRouteChanges
+        : null;
+    _backupRoutes?.addListener(_backupRouteChanged);
+    _backupRouteChanged();
+  }
+
+  void _clearBackupNotice() {
+    _activeBackupEndpoint = null;
+    _backupNoticeTimer?.cancel();
+    _backupNoticeTimer = null;
+  }
+
+  void _backupRouteChanged() {
+    final config = _config;
+    if (!mounted || config == null || !_hasPairedConnection) return;
+    final endpoint = widget.providers.harnessService.activeGuiBackupEndpoint(
+      config,
+    );
+    if (endpoint == _activeBackupEndpoint) return;
+    setState(() {
+      _clearBackupNotice();
+      _activeBackupEndpoint = endpoint;
+      if (endpoint != null) {
+        _backupNoticeTimer = Timer(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _backupNoticeTimer = null);
+        });
+      }
+    });
+  }
+
+  Widget _backupAction({bool enabled = true}) => OxIconButton(
+    icon: Icons.link_rounded,
+    semanticLabel: '备用连接',
+    tooltip: '备用连接',
+    onPressed: enabled ? _openGuiBackupConnection : null,
+  );
+
+  Future<void> _openGuiBackupConnection() async {
+    final config = _config;
+    final agentId = _agentId;
+    final share = _share;
+    if (config == null ||
+        agentId == null ||
+        !_hasPairedConnection ||
+        _backupScope != null ||
+        (share != null && !_shareAvailable)) {
+      return;
+    }
+    final parentRoute = ModalRoute.of(context);
+    final scope = ValueNotifier(true);
+    _backupScope = scope;
+    bool current() {
+      if (!mounted ||
+          !scope.value ||
+          !identical(_backupScope, scope) ||
+          _agentId != agentId ||
+          !identical(_config, config) ||
+          !identical(_share, share) ||
+          (share != null && !_shareAvailable) ||
+          widget.providers.persistence?.hasPendingUnlock == true) {
+        return false;
+      }
+      final agent = widget.providers.activeAgentById(agentId);
+      return agent != null &&
+          widget.providers.resolveHarnessConfig(agent).memoryBinding ==
+              config.memoryBinding;
+    }
+
+    var paired = false;
+    FocusScope.of(context).unfocus();
+    try {
+      await OxSheet.show<void>(
+        context,
+        title: '备用连接',
+        child: ValueListenableBuilder<bool>(
+          valueListenable: scope,
+          builder: (context, available, _) => available
+              ? OxGuiBackupConnectionSheet(
+                  source: config,
+                  service: widget.providers.harnessService,
+                  stillCurrent: current,
+                  onPaired: () => paired = true,
+                )
+              : _status(context, '电脑连接或共享对话已变更，请重新打开备用连接。'),
+        ),
+      );
+    } finally {
+      final refreshList =
+          paired && share == null && current() && parentRoute?.isCurrent == true;
+      _backupScope = null;
+      scope.dispose();
+      if (refreshList) await _refreshShareList();
+    }
   }
 
   Future<void> _openHistoryAttachment(
@@ -881,9 +990,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         }
         _agentId = null;
         _config = null;
+        _clearBackupNotice();
         _shares = null;
         _notice = '电脑连接已更改，请重新选择远端 Agent。';
       });
+      _observeBackupRoute();
     } else if (_share == null) {
       setState(() {});
     }
@@ -1015,10 +1126,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     if (_agentId == agent.id) return;
     setState(() {
       _leaveShare();
+      _clearBackupNotice();
       _agentId = agent.id;
       _config = widget.providers.resolveHarnessConfig(agent);
       _shares = null;
     });
+    _observeBackupRoute();
     await _listShares();
   }
 
@@ -1053,6 +1166,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       draftUnavailable = true;
     }
     setState(() {
+      _backupScope?.value = false;
       _share = share;
       _focusTurnId = focusTurnId;
       _following = focusTurnId == null;
@@ -1634,7 +1748,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     final share = _share;
     return PopScope(
       onPopInvokedWithResult: (popped, _) {
-        if (popped) _detach();
+        if (popped) {
+          _backupScope?.value = false;
+          _detach();
+        }
       },
       child: share == null
           ? _chooseChat(context)
@@ -1669,7 +1786,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
             agent: agent,
             selected: agent.id == _agentId,
             onTap: () async => _chooseAgent(agent),
+            trailing: agent.id == _agentId && _hasPairedConnection
+                ? _backupAction()
+                : null,
           ),
+        if (_backupNoticeTimer != null) _status(context, '已切换到备用连接'),
         if (_busy) _status(context, '正在读取共享聊天…'),
         if (_notice case final notice?) _status(context, notice),
         if (canStopShowing)
@@ -1912,7 +2033,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       if (_turns.isEmpty && submission == null && _sendAfter != null)
         _status(context, '本次分享还没有接续记录。'),
     ];
-    final canShowOnToday = _config?.pairedDeviceToken != null;
+    final canShowOnToday = _hasPairedConnection;
     final showingOnToday = _activity != null;
     final followAction = canShowOnToday && (_shareAvailable || showingOnToday)
         ? Align(
@@ -1965,6 +2086,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           tooltip: '刷新历史',
           onPressed: _busy || !_shareAvailable ? null : _refreshHistory,
         ),
+        if (_hasPairedConnection) _backupAction(enabled: _shareAvailable),
       ],
     );
     final attachment = share.supportsAttachment ? _attachment : null;
@@ -2072,10 +2194,14 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
             MediaQuery.textScalerOf(context).scale(16) > 22;
         final pinTitle =
             !compact || (canShowOnToday && bounds.maxHeight >= 340);
+        final backupNotice = _backupNoticeTimer == null
+            ? null
+            : _status(context, '已切换到备用连接');
         final heading = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (!pinTitle) titleRow,
+            if (!pinTitle && backupNotice != null) backupNotice,
             if (!pinTitle && followAction != null) followAction,
             if (_recentMessages.isNotEmpty)
               _recentHistory(context, bounds.maxHeight),
@@ -2085,6 +2211,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (pinTitle) titleRow,
+            if (pinTitle && backupNotice != null) backupNotice,
             if (pinTitle && followAction != null) followAction,
             if (!compact) heading,
             Expanded(

@@ -695,6 +695,7 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config,
     String expectedKey, {
     required OxHarnessCall call,
+    bool guiRoute = false,
   }) async {
     final token = config.pairedDeviceToken;
     if (token == null) {
@@ -713,11 +714,15 @@ class OxHarnessTransport {
         call: call, followRedirects: false,
       );
       if (response.statusCode == 401 || response.statusCode == 403) {
+        if (guiRoute) {
+          throw const OxGuiDeviceAccessDenied('请核对已配对的项目和设备凭据。');
+        }
         throw const _HarnessReplayDisconnected('新地址拒绝此设备凭据。请重新配对。');
       }
       if (response.statusCode != 200) {
         final message = '新地址无法核验电脑身份（HTTP ${response.statusCode}）。';
         if (_retryableTurnStatus(response.statusCode)) {
+          if (guiRoute) throw OxGuiConnectionInterrupted(message);
           throw _HarnessReplayRouteUnavailable(message);
         }
         throw OxHarnessException(message);

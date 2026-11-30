@@ -200,10 +200,10 @@ extension OxGuiActivityTransport on OxHarnessTransport {
       throw _invalidGuiActivity;
     } on IOException {
       call?.throwIfCancelled();
-      throw const OxHarnessException('无法连接主机，请检查项目共享。');
+      throw const OxGuiConnectionInterrupted('无法连接主机，请检查项目共享。');
     } on TimeoutException {
       call?.throwIfCancelled();
-      throw const OxHarnessException('主机响应超时，请重试。');
+      throw const OxGuiConnectionInterrupted('主机响应超时，请重试。');
     } finally {
       client.close(force: true);
     }

@@ -759,6 +759,72 @@ class DevicePairingTest(unittest.TestCase):
         self.assertEqual(sorted(status for status, _ in results), [201, 403])
         self.assertEqual(len(json.loads(self.cli("--list-devices"))), 1)
 
+    def test_gui_link_migrates_legacy_pairings_and_bounds_pending_tickets(self):
+        pairing = self.host.device_pairing
+        primary, alternate, extra = [self.redeem(pairing.issue(), name)[1]
+                                     for name in ("Phone", "Alternate", "Reader")]
+        with pairing.connection(write=True) as db:
+            db.execute("DROP TABLE gui_link_tickets")
+            db.execute("DROP TABLE gui_links")
+        self.cli("--revoke-device", extra["device"]["id"])
+        self.stop()
+        self.start()
+        pairing = self.host.device_pairing
+        self.assertEqual({item["id"] for item in pairing.list_devices()},
+                         {primary["device"]["id"], alternate["device"]["id"]})
+        ident = alternate["device"]["id"]
+        with mock.patch.object(pairing, "max_link_tickets", 1), \
+                mock.patch.object(bridge.time, "time", return_value=1000.0) as wall, \
+                mock.patch.object(bridge.time, "monotonic", return_value=2000.0) as clock:
+            expired = pairing.issue_gui_link(primary["token"], ident)["link_ticket"]
+            with pairing.connection() as db:
+                self.assertEqual(db.execute("SELECT digest FROM gui_link_tickets").fetchall(),
+                                 [(hashlib.sha256(expired.encode()).digest(),)])
+            with self.assertRaises(bridge.SessionOperationError) as failure:
+                pairing.issue_gui_link(alternate["token"], primary["device"]["id"])
+            self.assertEqual((failure.exception.status, failure.exception.code), (429, "gui_link_busy"))
+            wall.return_value += pairing.link_ticket_ttl
+            clock.return_value += pairing.link_ticket_ttl
+            with self.assertRaises(bridge.SessionOperationError) as failure:
+                pairing.accept_gui_link(alternate["token"], expired)
+            self.assertEqual((failure.exception.status, failure.exception.code), (404, "gui_link_unavailable"))
+            ticket = pairing.issue_gui_link(primary["token"], ident)["link_ticket"]
+            self.assertEqual(pairing.accept_gui_link(alternate["token"], ticket), {"ok": True})
+        self.assertEqual(pairing.gui_origin_digest(alternate["token"]), pairing.token_digest(primary["token"]))
+        self.assertFalse(pairing.authorizes_gui_origin(pairing.token_digest(alternate["token"])))
+        self.stop()
+        self.start()
+        self.assertEqual(self.host.device_pairing.gui_link_status(primary["token"])["alternate_id"], ident)
+        self.cli("--revoke-device", primary["device"]["id"])
+        self.assertEqual(self.host.device_pairing.list_devices(), [])
+        for device in (primary, alternate):
+            self.assertFalse(self.host.device_pairing.authorizes(device["token"]))
+
+    def test_gui_link_concurrent_accepts_bind_alternate_once(self):
+        pairing = self.host.device_pairing
+        first, second, alternate = [self.redeem(pairing.issue(), name)[1]
+                                    for name in ("Phone A", "Phone B", "Alternate")]
+        ident = alternate["device"]["id"]
+        tickets = [pairing.issue_gui_link(device["token"], ident)["link_ticket"] for device in (first, second)]
+        ready = threading.Barrier(2)
+
+        def accept(ticket):
+            connection = bridge.DevicePairing(pairing.path.parent, self.master)
+            ready.wait(timeout=2)
+            try:
+                connection.accept_gui_link(alternate["token"], ticket)
+            except bridge.SessionOperationError as error:
+                return error.status, error.code
+            return 200, None
+
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(accept, tickets))
+        self.assertCountEqual(results, [(200, None), (404, "gui_link_unavailable")])
+        winner, loser = (first, second) if results[0][0] == 200 else (second, first)
+        self.assertEqual(pairing.gui_link_status(winner["token"])["alternate_id"], ident)
+        self.assertEqual(pairing.gui_link_status(alternate["token"])["primary_id"], winner["device"]["id"])
+        self.assertIsNone(pairing.gui_link_status(loser["token"])["alternate_id"])
+
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "requires a separate Linux loopback address")
 class ManagedSharingTest(unittest.TestCase):
@@ -946,6 +1012,123 @@ class ManagedSharingTest(unittest.TestCase):
     def receive_gui_activity(conn):
         with conn.getresponse() as response:
             return response.status, json.loads(response.read())
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for Host identity")
+    def test_gui_link_authentication_replacement_and_revocation(self):
+        self.start_host()
+        self.share()
+        primary_id, primary = self.pair()
+        first_id, first = self.pair()
+        next_id, replacement = self.pair()
+        other_id, other = self.pair()
+        path = "/v1/gui-link"
+
+        def call(method, token, body=None, *, accept=False, shared=True):
+            return self.request(method, path + ("/accept" if accept else ""), body, token=token, shared=shared)
+
+        def error(result, status, code):
+            self.assertEqual((result[0], result[1]["code"]), (status, code))
+
+        def issue(ident):
+            status, body = call("POST", primary, {"alternate_id": ident})
+            self.assertEqual(status, 200)
+            self.assertRegex(body["link_ticket"], r"^oxgl_[A-Za-z0-9_-]{43}$")
+            return {"link_ticket": body["link_ticket"]}
+
+        def linked(token, ident, alternate):
+            self.assertEqual(call("GET", token), (200, {"ok": True, "device_id": ident, "primary_id": primary_id,
+                                                       "alternate_id": alternate, "continuity_public_key": key}))
+
+        error(call("GET", self.token, shared=False), 403, "device_sharing_required")
+        for credential in (None, self.token, "invalid"):
+            error(call("GET", credential), 401, "unauthorized")
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as conn:
+            conn.putrequest("GET", path)
+            for credential in (primary, first):
+                conn.putheader("Authorization", "Bearer " + credential)
+            conn.endheaders()
+            with conn.getresponse() as response:
+                error((response.status, json.loads(response.read())), 401, "unauthorized")
+        key = call("GET", primary)[1]["continuity_public_key"]
+        self.assertRegex(key, r"^[89a-f][0-9a-f]{511}$")
+        linked(primary, primary_id, None)
+        error(call("POST", primary, {"alternate_id": [first_id]}), 400, "invalid_gui_link_request")
+        error(call("POST", primary, {"alternate_id": first_id, "credential": first}), 400, "invalid_gui_link_request")
+        error(call("POST", primary, {"alternate_id": "oxd_" + "0" * 16}), 404, "device_not_found")
+        error(call("POST", primary, {"alternate_id": primary_id}), 409, "gui_link_conflict")
+        wrong = issue(first_id)
+        ticket = issue(first_id)
+        error(call("POST", first, wrong, accept=True), 404, "gui_link_unavailable")
+        error(call("POST", replacement, ticket, accept=True), 404, "gui_link_unavailable")
+        self.assertEqual(call("POST", first, ticket, accept=True), (200, {"ok": True}))
+        error(call("POST", first, ticket, accept=True), 404, "gui_link_unavailable")
+        linked(primary, primary_id, first_id)
+        linked(first, first_id, first_id)
+        error(call("POST", first, {"alternate_id": next_id}), 403, "gui_link_primary_required")
+        error(call("POST", other, {"alternate_id": primary_id}), 409, "gui_link_conflict")
+        error(call("DELETE", other, {"alternate_id": first_id}), 404, "gui_link_unavailable")
+        error(call("DELETE", primary, {"alternate_id": next_id}), 404, "gui_link_unavailable")
+
+        ticket = issue(next_id)
+        error(call("POST", other, ticket, accept=True), 404, "gui_link_unavailable")
+        linked(first, first_id, first_id)
+        self.assertEqual(call("POST", replacement, ticket, accept=True), (200, {"ok": True}))
+        error(call("GET", first), 401, "unauthorized")
+        error(call("DELETE", primary, {"alternate_id": first_id}), 404, "gui_link_unavailable")
+        linked(replacement, next_id, next_id)
+        ticket = issue(other_id)
+        self.assertEqual(call("DELETE", replacement, {"alternate_id": next_id}), (200, {"ok": True}))
+        error(call("GET", replacement), 401, "unauthorized")
+        error(call("POST", other, ticket, accept=True), 404, "gui_link_unavailable")
+        linked(primary, primary_id, None)
+
+        self.assertEqual(call("POST", other, issue(other_id), accept=True), (200, {"ok": True}))
+        self.assertEqual(self.command("device_revoke", deviceId=other_id), {})
+        error(call("GET", other), 401, "unauthorized")
+        linked(primary, primary_id, None)
+        end_id, end = self.pair()
+        self.assertEqual(call("POST", end, issue(end_id), accept=True), (200, {"ok": True}))
+        self.assertEqual(self.command("device_revoke", deviceId=primary_id), {})
+        for credential in (primary, end):
+            error(call("GET", credential), 401, "unauthorized")
+        self.assertEqual(self.command("devices_list"), {"devices": []})
+
+    def test_gui_link_revocation_closes_alternate_replay_and_keeps_primary_approval(self):
+        fixture_bin = self.root / "bin"
+        fixture_bin.mkdir()
+        cli = fixture_bin / "codex"
+        cli.write_text(f"#!{sys.executable}\n" + CODEX_FIXTURE)
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        _, primary = self.pair()
+        alternate_id, alternate = self.pair()
+
+        def request(method, path, body, token):
+            return self.request(method, path, body, token=token, shared=True)
+
+        link = "/v1/gui-link"
+        target = {"alternate_id": alternate_id}
+        status, ticket = request("POST", link, target, primary)
+        self.assertEqual(status, 200)
+        self.assertEqual(request("POST", link + "/accept", {"link_ticket": ticket["link_ticket"]}, alternate),
+                         (200, {"ok": True}))
+        _, share = self.publish_approval_session("codex")
+        path = f"/v1/sessions/{share['session_id']}"
+        replay = {"receipt": share["receipt"], "turn_id": bridge.uuid.uuid4().hex}
+        body = {**replay, "after": share["after"], "text": "codex approval", "interactive_permissions": True}
+        with self.gui_stream(path + "/gui-continuations", body, alternate) as original:
+            before = self.through_gui_event(original, "permission_request")
+            choice = {**replay, "approval_id": before[-1]["approval_id"], "decision": "allow_once"}
+            with self.gui_stream(path + "/gui-replay", replay, primary) as active:
+                self.assertEqual(self.through_gui_event(active, "permission_request"), before)
+                self.assertEqual(request("DELETE", link, target, primary), (200, {"ok": True}))
+                self.assertEqual(request("POST", path + "/gui-permission", choice, alternate)[0], 401)
+                self.assertTrue(self.gui_activity(share, primary)["turns"][0]["can_approve"])
+                self.assertEqual(request("POST", path + "/gui-permission", choice, primary), (200, {"ok": True}))
+                remaining = list(active)
+                self.assertEqual((remaining[-1]["type"], remaining[-1]["text"]), ("done", "Codex 回复"))
+            self.assertEqual(list(original), [])
 
     def test_gui_approval_is_bound_to_the_submitting_device_and_replay(self):
         fixture_bin = self.root / "bin"
@@ -2357,6 +2540,87 @@ else:
             self.assertEqual([json.loads(line) for line in response if line.strip()], before + after)
         saved, = json.loads((self.state / "sessions.json").read_text())["sessions"]
         self.assertEqual(saved["turn_count"], 2)
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for Host identity")
+    def test_gui_turn_and_approval_resume_on_linked_shared_route(self):
+        fixture = self.tailscale_cli()
+        cli = fixture / "codex"
+        cli.write_text(f"#!{sys.executable}\n" + CODEX_FIXTURE)
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture)
+        self.share()
+        primary_id, primary = self.pair()
+        _, observer = self.pair()
+        endpoint = self.tailscale_share()["tailscaleEndpoint"]
+        code = self.command("pair_issue_tailscale")["code"]
+        status, device = self.tailscale_request("POST", "/v1/pairing/redeem", {"code": code, "name": "Alternate"})
+        self.assertEqual(status, 201)
+        alternate_id, alternate = device["device"]["id"], device["token"]
+        self.assertNotEqual(primary, alternate)
+
+        link = "/v1/gui-link"
+        key = self.request("GET", link, token=primary, shared=True)[1]["continuity_public_key"]
+        status, current = self.tailscale_request("GET", link, token=alternate)
+        self.assertEqual((status, current["continuity_public_key"]), (200, key))
+        nonce = "e" * 64
+        status, proof = self.tailscale_request("GET", "/v1/host-identity?nonce=" + nonce, token=alternate)
+        self.assertEqual(status, 200)
+        self.assertTrue(valid_host_signature(key, proof["proof"],
+                        f"ox-host-continuity-v1:{nonce}:{alternate}:{endpoint}".encode()))
+
+        _, share = self.publish_approval_session("codex")
+        path = f"/v1/sessions/{share['session_id']}"
+        turn_id = bridge.uuid.uuid4().hex
+        replay = {"receipt": share["receipt"], "turn_id": turn_id}
+        body = {**replay, "after": share["after"], "text": "codex approval", "interactive_permissions": True}
+        with self.gui_stream(path + "/gui-continuations", body, primary) as original:
+            before = self.through_gui_event(original, "permission_request")
+            approval = before[-1]
+            choice = {**replay, "approval_id": approval["approval_id"], "decision": "allow_once"}
+            self.assertEqual(self.tailscale_request("POST", path + "/gui-permission", choice, token=alternate)[0], 404)
+            self.assertFalse(self.gui_activity(share, observer)["turns"][0]["can_approve"])
+            with self.gui_stream(path + "/gui-replay", replay, observer) as observer_events:
+                public = self.through_gui_event(observer_events, "permission")
+            self.assertEqual(public[-1], {"type": "permission", "session_id": share["session_id"],
+                                          "event_seq": approval["event_seq"], "approval_origin": "phone"})
+
+            status, ticket = self.request("POST", link, {"alternate_id": alternate_id}, token=primary, shared=True)
+            self.assertEqual(status, 200)
+            invitation = {"link_ticket": ticket["link_ticket"]}
+            status, rejected = self.tailscale_request("POST", link + "/accept", invitation, token=alternate, login=None)
+            self.assertEqual((status, rejected["code"]), (403, "tailscale_identity_required"))
+            self.assertEqual(self.tailscale_request("POST", link + "/accept", invitation, token=alternate),
+                             (200, {"ok": True}))
+            status, linked = self.tailscale_request("GET", link, token=alternate)
+            self.assertEqual((status, linked["primary_id"], linked["alternate_id"]), (200, primary_id, alternate_id))
+            pending = self.gui_activity(share, primary)
+            self.assertEqual(self.tailscale_request("POST", path + "/gui-activity", {"receipt": share["receipt"]},
+                                                    token=alternate), (200, pending))
+            self.assertTrue(pending["turns"][0]["can_approve"])
+            self.assertEqual(self.command("share_stop_lan")["endpoint"], endpoint)
+            self.assertEqual(list(original), [])
+        with self.assertRaises(ConnectionRefusedError):
+            socket.create_connection((self.shared, self.share_port), timeout=1).close()
+
+        with self.tailscale_response("POST", path + "/gui-replay", replay, token=alternate) as response:
+            self.assertEqual((response.status, response.getheader("X-Ox-Turn-Id")), (200, turn_id))
+            resumed = (json.loads(line) for line in response if line.strip())
+            self.assertEqual(self.through_gui_event(resumed, "permission_request"), before)
+            for _ in range(2):
+                self.assertEqual(self.tailscale_request("POST", path + "/gui-permission", choice, token=alternate),
+                                 (200, {"ok": True}))
+            after = list(resumed)
+        self.assertEqual([row["event_seq"] for row in before + after], list(range(1, len(before + after) + 1)))
+        self.assertEqual([row.get("approval_id") for row in after if row["type"] == "permission_answered"],
+                         [approval["approval_id"]])
+        self.assertEqual((after[-1]["type"], after[-1]["text"]), ("done", "Codex 回复"))
+        with self.tailscale_response("POST", path + "/gui-continuations", body, token=alternate) as response:
+            self.assertEqual((response.status, response.getheader("X-Ox-Turn-Id")), (200, turn_id))
+            received = [json.loads(line) for line in response if line.strip()]
+        self.assertEqual(received, before[:-1] + [{"type": "permission_resolved", "session_id": share["session_id"],
+                                                   "event_seq": approval["event_seq"]}] + after)
+        saved, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual((saved["native"], saved["turn_count"]), ("codex-thread-fixture", 2))
 
     def test_tailscale_preflight_rejects_occupied_ports_and_unavailable_https(self):
         config = {"TCP": {"443": {"HTTP": True}},

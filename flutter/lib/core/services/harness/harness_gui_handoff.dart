@@ -58,6 +58,25 @@ class OxGuiConnectionInterrupted extends OxHarnessException {
   const OxGuiConnectionInterrupted(super.message);
 }
 
+class OxGuiReplayNeedsHistory extends OxGuiConnectionInterrupted {
+  const OxGuiReplayNeedsHistory(super.message);
+}
+
+class OxGuiDeviceAccessDenied extends OxGuiShareAccessDenied {
+  const OxGuiDeviceAccessDenied(super.message);
+}
+
+class OxGuiLinkUnavailable extends OxHarnessException {
+  const OxGuiLinkUnavailable(super.message);
+}
+
+typedef OxGuiLinkIdentity = ({
+  String deviceId,
+  String primaryId,
+  String? alternateId,
+  String hostKey,
+});
+
 class OxGuiPermissionUnavailable extends OxHarnessException {
   const OxGuiPermissionUnavailable(super.message);
 }
@@ -236,8 +255,14 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     if (code == 'gui_share_unavailable') {
       return const OxGuiShareAccessDenied('这条共享对话已结束，请回到列表。');
     }
+    if (code == 'gui_link_primary_required') {
+      return const OxHarnessException('请从主连接设置备用地址。');
+    }
+    if (code == 'gui_link_unavailable') {
+      return const OxGuiLinkUnavailable('这项连接关联已失效，请重新配对。');
+    }
     if (status == 401 || status == 403) {
-      return const OxGuiShareAccessDenied('请核对已配对的项目和设备凭据。');
+      return const OxGuiDeviceAccessDenied('请核对已配对的项目和设备凭据。');
     }
     if (status == 409 && code == 'gui_permission_unavailable') {
       return const OxGuiPermissionUnavailable('审批已过期或已在别处处理。');
@@ -247,9 +272,12 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     }
     if (code == 'gui_turn_unavailable' ||
         (status == 410 && code == 'turn_already_received')) {
-      return const OxGuiConnectionInterrupted('正在核对电脑保存的原回复。');
+      return const OxGuiReplayNeedsHistory('正在核对电脑保存的原回复。');
     }
     return OxHarnessException(switch (code) {
+      'gui_link_conflict' => '这台设备已有连接关联。请使用新的配对码。',
+      'device_not_found' => '备用地址的配对未找到，请重新配对。',
+      'gui_link_busy' => '电脑正在处理其他配对，请稍后再试。',
       'gui_sharing_inactive' => '请在「设备 → 从手机连接」开启此项目的共享。',
       'gui_session_not_ready' => '请在桌面的这条对话完成一轮消息后再试。',
       'gui_share_limit' => '当前项目共享的对话已达上限。',
@@ -271,6 +299,63 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
         _ => '主机未确认接续（HTTP $status）。',
       },
     });
+  }
+
+  static final _linkedDevice = RegExp(r'^oxd_[0-9a-f]{16}$');
+  static final _linkTicket = RegExp(r'^oxgl_[A-Za-z0-9_-]{43}$');
+  static final _linkHostKey = RegExp(r'^[89a-f][0-9a-f]{511}$');
+
+  Future<OxGuiLinkIdentity> readGuiLink(
+    OxHarnessConnectionConfig config, {
+    required OxHarnessCall call,
+  }) async {
+    final data = await _guiRequest(config, '/v1/gui-link', 'GET',
+        maxBytes: 2048, call: call);
+    if (data case {
+      'device_id': final String device,
+      'primary_id': final String primary,
+      'alternate_id': final String? alternate,
+      'continuity_public_key': final String hostKey,
+    } when validGuiLinkIdentity(device, primary, alternate, hostKey)) {
+      return (deviceId: device, primaryId: primary,
+          alternateId: alternate, hostKey: hostKey);
+    }
+    throw const OxHarnessException('主机返回的配对身份无效。');
+  }
+
+  static bool validGuiLinkIdentity(
+    String device, String primary, String? alternate, String hostKey,
+  ) => _linkedDevice.hasMatch(device) && _linkedDevice.hasMatch(primary) &&
+      _linkHostKey.hasMatch(hostKey) &&
+      (alternate == null ? device == primary :
+        _linkedDevice.hasMatch(alternate) && alternate != primary &&
+        (device == primary || device == alternate));
+
+  Future<String> issueGuiLink(
+    OxHarnessConnectionConfig config, String alternate, {
+    required OxHarnessCall call,
+  }) async {
+    final data = await _guiRequest(config, '/v1/gui-link', 'POST',
+        body: {'alternate_id': alternate}, maxBytes: 2048, call: call);
+    final ticket = data['link_ticket'];
+    if (ticket is String && _linkTicket.hasMatch(ticket)) return ticket;
+    throw const OxHarnessException('主机返回的配对关联无效。');
+  }
+
+  Future<void> acceptGuiLink(
+    OxHarnessConnectionConfig config, String ticket, {
+    required OxHarnessCall call,
+  }) async {
+    await _guiRequest(config, '/v1/gui-link/accept', 'POST',
+        body: {'link_ticket': ticket}, maxBytes: 2048, call: call);
+  }
+
+  Future<void> deleteGuiLink(
+    OxHarnessConnectionConfig config, String alternate, {
+    required OxHarnessCall call,
+  }) async {
+    await _guiRequest(config, '/v1/gui-link', 'DELETE',
+        body: {'alternate_id': alternate}, maxBytes: 2048, call: call);
   }
 
   Future<String?> _readGuiOwnerConnection(
@@ -593,6 +678,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     required OxHarnessContinuation turn,
     required OxHarnessCall call,
     required Directory staging,
+    void Function()? onReady,
   }) async {
     _checkGuiReceiver(config, share);
     final attachment = turn.attachment;
@@ -673,14 +759,18 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       if (received != attachment.bytes || digest.hex != attachment.sha256) {
         throw const OxHarnessException('收到的附件与原文件校验不一致。');
       }
+      onReady?.call();
       complete = true;
       return copy;
-    } on IOException {
+    } on FileSystemException {
       call.throwIfCancelled();
       throw const OxHarnessException('附件接收未完成，请检查连接与存储后重试。');
+    } on IOException {
+      call.throwIfCancelled();
+      throw const OxGuiConnectionInterrupted('附件接收未完成，请检查连接后重试。');
     } on TimeoutException {
       call.throwIfCancelled();
-      throw const OxHarnessException('等待附件超时，请重试。');
+      throw const OxGuiConnectionInterrupted('等待附件超时，请重试。');
     } finally {
       if (cancelToken != null) call.detachCancelHook(cancelToken);
       client.close(force: true);

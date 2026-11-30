@@ -21,11 +21,13 @@ class OxRemoteHarnessAgentTile extends StatelessWidget {
     required this.agent,
     required this.selected,
     required this.onTap,
+    this.trailing,
   });
 
   final OxAgentSummary agent;
   final bool selected;
   final VoidCallback onTap;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => OxListTile(
@@ -34,6 +36,7 @@ class OxRemoteHarnessAgentTile extends StatelessWidget {
     leading: Icon(
       selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
     ),
+    trailing: trailing,
     selected: selected,
     onTap: onTap,
   );

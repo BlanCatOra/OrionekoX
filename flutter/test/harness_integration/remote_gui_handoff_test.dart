@@ -13,6 +13,8 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/attachments/ox_shared_attachment_documents.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/harness/harness_transport.dart'
+    show OxGuiHandoffTransport;
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -637,6 +639,44 @@ void main() {
     await tester.tap(chip);
     await tester.pump();
   }
+
+  testWidgets('附件校验完成后连接已切换时清理临时副本', (tester) async {
+    withAttachmentRead = true;
+    final folder = Directory.systemTemp.createTempSync('ox-stale-preview-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await show(tester, OxHarnessService.withRoot(folder));
+    await tester.runAsync(() async {
+      final transport = OxHarnessTransport();
+      final staging = Directory('${folder.path}/preview');
+      final config = OxHarnessConnectionConfig(
+        harness: 'codex',
+        endpoint: 'http://127.0.0.1:${host.port}/project',
+        token: token,
+      );
+      final call = OxHarnessCall();
+      final shared = (await transport.listGuiShares(config, call: call)).single;
+      final history = await transport.readGuiHistory(
+        config,
+        shared,
+        after: 0,
+        call: call,
+      );
+      const changed = OxGuiConnectionInterrupted('连接已切换');
+      await expectLater(
+        transport.openGuiAttachment(
+          config,
+          shared,
+          turn: history.turns.single,
+          call: call,
+          staging: staging,
+          onReady: () => throw changed,
+        ),
+        throwsA(same(changed)),
+      );
+      expect(previews, hasLength(1));
+      expect(await staging.list().toList(), isEmpty);
+    });
+  });
 
   testWidgets('点按后取回真实正文和图片，关闭与到期都释放预览内容', (tester) async {
     withAttachmentRead = true;

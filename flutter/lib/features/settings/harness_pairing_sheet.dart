@@ -7,7 +7,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 typedef OxHostPairingReceipt = ({String id, String name, String token});
 
-class HarnessPairingSheet extends StatefulWidget {
+class HarnessPairingSheet extends StatelessWidget {
   const HarnessPairingSheet({
     super.key,
     required this.endpoint,
@@ -27,10 +27,37 @@ class HarnessPairingSheet extends StatefulWidget {
   redeem;
 
   @override
-  State<HarnessPairingSheet> createState() => _HarnessPairingSheetState();
+  Widget build(BuildContext context) =>
+      HarnessPairingForm<OxHostPairingReceipt>(
+        endpoint: endpoint,
+        redeem: redeem,
+        initialCode: initialCode,
+        submitLabel: submitLabel,
+        onPaired: (receipt) => Navigator.of(context).pop(receipt),
+      );
 }
 
-class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
+class HarnessPairingForm<T> extends StatefulWidget {
+  const HarnessPairingForm({
+    super.key,
+    required this.endpoint,
+    required this.redeem,
+    required this.onPaired,
+    this.initialCode = '',
+    this.submitLabel = '配对',
+  });
+
+  final String endpoint;
+  final String initialCode;
+  final String submitLabel;
+  final Future<T> Function(String code, String name, OxHarnessCall call) redeem;
+  final ValueChanged<T> onPaired;
+
+  @override
+  State<HarnessPairingForm<T>> createState() => _HarnessPairingFormState<T>();
+}
+
+class _HarnessPairingFormState<T> extends State<HarnessPairingForm<T>> {
   final _name = TextEditingController(
     text: switch (defaultTargetPlatform) {
       TargetPlatform.android || TargetPlatform.iOS => '我的手机',
@@ -66,7 +93,7 @@ class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
       if (mounted &&
           !call.isCancelled &&
           ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.of(context).pop(receipt);
+        widget.onPaired(receipt);
       }
     } on OxHarnessException catch (e) {
       if (mounted && !call.isCancelled) {
@@ -83,7 +110,7 @@ class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    return PopScope<OxHostPairingReceipt>(
+    return PopScope<Object?>(
       onPopInvokedWithResult: (popped, receipt) {
         if (popped && receipt == null) _request?.cancel();
       },
