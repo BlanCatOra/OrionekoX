@@ -31,7 +31,7 @@ flutter build apk --debug --no-pub --target-platform android-arm64
 
 产物是 `flutter/build/app/outputs/flutter-apk/app-debug.apk`。从仓库根目录运行 `tools/push-latest-apk.sh "$ADB_SERIAL"`，可在指定设备安装、核对并启动调试包。可在序列号后传入指定 APK 路径。单独查看本地 APK 信息可运行 `tools/verify_apk.sh`，传入 APK 路径和设备序列号可核对已安装的版本和文件。架构和包名见[调试包](debug-build.md)。用于分发的 APK 按[发布流程](RELEASING.md)构建。
 
-应用图标使用原有双耳矢量。安装 `rsvg-convert` 后，可在仓库根目录运行 `python3 tools/generate-ox-brand-icons.py --flutter`，为 Android 桌面、通知、Flutter 界面和 Linux 桌面重新导出资源。
+应用图标源文件位于 `flutter/assets/branding/ox_ears_white.xml`。安装 `rsvg-convert` 后，在仓库根目录运行 `python3 tools/generate-ox-brand-icons.py`，重新导出 Android 启动器、通知、Flutter 界面与 Linux 桌面图标。
 
 ### Docker 调试包
 

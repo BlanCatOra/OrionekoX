@@ -193,11 +193,7 @@ class MainActivity : FlutterActivity() {
             applicationContext, flutterEngine.dartExecutor.binaryMessenger,
         ) { installer -> containerRuntime?.ubuntuTerminalBuilder(installer) }
 
-        // 局域网设备发现：NSD 有界扫描。
-        //
-        // 原生 OxDeviceDiscovery 在 TMessagesProj 模块里，Flutter 工程
-        // 只 include 了 :terminalnative，那个类编译时不可见。这里用
-        // runtime/OxDeviceDiscoveryRuntime.kt 的等价实现。
+        // 通过 Android NSD 扫描局域网中的 Ox Host。
         val discoveryRuntime = OxDeviceDiscoveryRuntime(applicationContext)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
