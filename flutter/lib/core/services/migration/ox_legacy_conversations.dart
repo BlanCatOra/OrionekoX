@@ -54,7 +54,7 @@ Future<OxLegacyConversations> oxPlanLegacyConversations({
   final drafts = _mapCopy(current['chatDrafts']);
   final candidates = agentIds.entries.where(
     (entry) =>
-        _safeComponent(entry.key) &&
+        oxLegacySafePathComponent(entry.key) &&
         agents.containsKey(entry.value) &&
         !completed.contains(entry.key),
   );
@@ -189,7 +189,7 @@ int _integer(Object? raw) => switch (raw) {
   _ => 0,
 };
 
-int _timestamp(Object? raw) {
+int oxLegacyTimestamp(Object? raw) {
   final value = _integer(raw);
   return value >= -8640000000000000 && value <= 8640000000000000 ? value : 0;
 }
@@ -203,7 +203,7 @@ String _timeLabel(int ms) {
 }
 
 final _pathControl = RegExp(r'[\x00-\x1f\x7f/\\]');
-bool _safeComponent(String value) =>
+bool oxLegacySafePathComponent(String value) =>
     value.isNotEmpty &&
     value != '.' &&
     value != '..' &&
@@ -226,7 +226,7 @@ Future<Map<String, FileSystemEntity>> _readDirectory(String path) async {
   };
 }
 
-Future<FileStat?> _regularFile(String path) async {
+Future<FileStat?> oxLegacyRegularFile(String path) async {
   if (await FileSystemEntity.type(path, followLinks: false) !=
       FileSystemEntityType.file) {
     return null;
@@ -238,6 +238,49 @@ Future<FileStat?> _regularFile(String path) async {
               (stat.mode & posixTypeMask) == posixRegularFile)
       ? stat
       : null;
+}
+
+Set<String> oxLegacyFilesAliases(Directory files, String path) {
+  final aliases = {
+    path,
+    files.absolute.path.replaceFirst(RegExp(r'[/\\]+$'), ''),
+  };
+  if (Platform.isAndroid) {
+    for (final alias in aliases.toList()) {
+      final match = RegExp(r'^/data/(?:user/0|data)/([^/]+)/files$')
+          .firstMatch(alias);
+      if (match != null) {
+        final package = match.group(1);
+        aliases
+          ..add('/data/user/0/$package/files')
+          ..add('/data/data/$package/files');
+      }
+    }
+  }
+  return aliases;
+}
+
+List<Map<String, dynamic>> oxDecodeLegacyChatJournal(String snapshot) {
+  final raw = jsonDecode(snapshot);
+  if (raw is! List || raw.any((row) => row is! Map<String, dynamic>)) {
+    throw const FormatException('旧版对话的记录格式无效。');
+  }
+  return raw.cast<Map<String, dynamic>>();
+}
+
+Future<List<Map<String, dynamic>>?> oxReadLegacyChatJournal(String dir) async {
+  final entries = await _readDirectory(dir);
+  // Android AtomicFile.openRead 优先恢复旧式 .bak，.new 仍未提交。
+  final name = entries.containsKey('chat.json.bak')
+      ? 'chat.json.bak'
+      : 'chat.json';
+  if (!entries.containsKey(name)) return null;
+  final file = '$dir/$name';
+  if (await oxLegacyRegularFile(file) == null ||
+      await File(file).resolveSymbolicLinks() != file) {
+    throw const FormatException('旧版对话文件不可读取。');
+  }
+  return oxDecodeLegacyChatJournal(await File(file).readAsString());
 }
 
 class _LegacyRoot {
@@ -254,25 +297,9 @@ class _LegacyRoot {
   static Future<_LegacyRoot> open(Directory files) async {
     final path = await files.resolveSymbolicLinks();
     final entries = await _readDirectory(path);
-    final aliases = {
-      path,
-      files.absolute.path.replaceFirst(RegExp(r'[/\\]+$'), ''),
-    };
-    if (Platform.isAndroid) {
-      for (final alias in aliases.toList()) {
-        final match = RegExp(r'^/data/(?:user/0|data)/([^/]+)/files$')
-            .firstMatch(alias);
-        if (match != null) {
-          final package = match.group(1);
-          aliases
-            ..add('/data/user/0/$package/files')
-            ..add('/data/data/$package/files');
-        }
-      }
-    }
     return _LegacyRoot(
       path,
-      aliases,
+      oxLegacyFilesAliases(files, path),
       entries.containsKey('oxagents')
           ? await _readDirectory('$path/oxagents')
           : {},
@@ -285,7 +312,7 @@ class _LegacyRoot {
   Future<({String text, int modifiedAt})?> readDraft(String name) async {
     if (!drafts.containsKey(name)) return null;
     final draft = '$path/oxdrafts/$name';
-    final stat = await _regularFile(draft);
+    final stat = await oxLegacyRegularFile(draft);
     if (stat == null) throw const FormatException('旧版草稿不可读取。');
     final text = await File(draft).readAsString();
     return text.trim().isEmpty
@@ -295,22 +322,7 @@ class _LegacyRoot {
 
   Future<List<Map<String, dynamic>>> readChat(String source) async {
     if (!agents.containsKey(source)) return const [];
-    final dir = '$path/oxagents/$source';
-    final entries = await _readDirectory(dir);
-    // Android AtomicFile.openRead 优先恢复旧式 .bak，.new 仍未提交。
-    final name = entries.containsKey('chat.json.bak')
-        ? 'chat.json.bak'
-        : 'chat.json';
-    if (!entries.containsKey(name)) return const [];
-    final file = '$dir/$name';
-    if (await _regularFile(file) == null) {
-      throw const FormatException('旧版对话文件不可读取。');
-    }
-    final raw = jsonDecode(await File(file).readAsString());
-    if (raw is! List || raw.any((row) => row is! Map<String, dynamic>)) {
-      throw const FormatException('旧版对话的记录格式无效。');
-    }
-    return raw.cast<Map<String, dynamic>>();
+    return await oxReadLegacyChatJournal('$path/oxagents/$source') ?? const [];
   }
 
   Future<({String path, int bytes, String digest})?> verifyAttachment(
@@ -325,7 +337,7 @@ class _LegacyRoot {
     if (alias == null) return null;
     final parts = storedPath.substring(alias.length + 1).split('/');
     if (parts.length < 4 ||
-        !parts.every(_safeComponent) ||
+        !parts.every(oxLegacySafePathComponent) ||
         parts[1] != source) {
       return null;
     }
@@ -344,7 +356,7 @@ class _LegacyRoot {
         }
       }
       owned = '$owned/${parts.last}';
-      final stat = await _regularFile(owned);
+      final stat = await oxLegacyRegularFile(owned);
       if (stat == null ||
           stat.size <= 0 ||
           await File(owned).resolveSymbolicLinks() != owned) {
@@ -382,8 +394,8 @@ Map<String, dynamic>? _objectField(Object? raw) => switch (_decodeField(raw)) {
   _ => null,
 };
 
-final class _LegacyRow {
-  _LegacyRow(this.raw, this.sourceId, this.id);
+final class OxLegacyChatRow {
+  OxLegacyChatRow(this.raw, this.sourceId, this.id);
 
   final Map<String, dynamic> raw;
   final String sourceId, id;
@@ -392,7 +404,7 @@ final class _LegacyRow {
   String get text => _string(raw['content']);
   String get kind => _string(raw['kind']);
   String get turn => _string(raw['turn_id']);
-  int get time => _timestamp(raw['ts']);
+  int get time => oxLegacyTimestamp(raw['ts']);
   bool get contextSkip => raw['context_skip'] == true;
   late final wire = _objectField(raw['context_message']);
   late final payload = _objectField(raw['payload']);
@@ -435,7 +447,7 @@ final class _LegacyRow {
   };
 }
 
-String _sourceMessageId(Map<String, dynamic> raw) {
+String oxLegacySourceMessageId(Map<String, dynamic> raw) {
   final recorded = _string(raw['id']);
   if (recorded.isNotEmpty) return recorded;
   final text = _string(raw['content']);
@@ -451,10 +463,13 @@ String _sourceMessageId(Map<String, dynamic> raw) {
   return sha1.convert(javaUtf8).toString().substring(0, 16);
 }
 
+String oxLegacyMessageId(String conversation, String sourceId, int occurrence) =>
+    'legacy-msg-${_sha256(jsonEncode([conversation, sourceId, occurrence]))}';
+
 class _LegacyTurn {
   _LegacyTurn(this.user);
-  final _LegacyRow? user;
-  final rows = <_LegacyRow>[];
+  final OxLegacyChatRow? user;
+  final rows = <OxLegacyChatRow>[];
 }
 
 Future<List<Map<String, dynamic>>> _convertRows(
@@ -462,22 +477,22 @@ Future<List<Map<String, dynamic>>> _convertRows(
   String source,
   List<Map<String, dynamic>> raw,
 ) async {
-  final rows = <_LegacyRow>[];
+  final rows = <OxLegacyChatRow>[];
   final occurrences = <String, int>{};
   final session = _sessionId(source);
   for (final item in raw) {
-    final original = _sourceMessageId(item);
+    final original = oxLegacySourceMessageId(item);
     final count = occurrences.update(
       original,
       (value) => value + 1,
       ifAbsent: () => 0,
     );
-    final id = 'legacy-msg-${_sha256(jsonEncode([session, original, count]))}';
-    rows.add(_LegacyRow(item, original, id));
+    final id = oxLegacyMessageId(session, original, count);
+    rows.add(OxLegacyChatRow(item, original, id));
   }
 
   final leading = _LegacyTurn(null);
-  final userTurns = <_LegacyRow, _LegacyTurn>{};
+  final userTurns = <OxLegacyChatRow, _LegacyTurn>{};
   final bySourceId = <String, _LegacyTurn?>{};
   for (final row in rows.where((row) => row.isUser)) {
     final turn = _LegacyTurn(row);
@@ -504,7 +519,7 @@ Future<List<Map<String, dynamic>>> _convertRows(
     if (userRow != null) result.add(userRow);
     final canIncludeTurn =
         user == null || (userRow != null && userRow['historicalOnly'] != true);
-    final segmentGroups = <String, List<_LegacyRow>>{};
+    final segmentGroups = <String, List<OxLegacyChatRow>>{};
     for (final row in turn.rows) {
       if (row.isSegment && row.turn.isNotEmpty) {
         segmentGroups.putIfAbsent(row.turn, () => []).add(row);
@@ -531,21 +546,21 @@ Future<List<Map<String, dynamic>>> _convertRows(
 Future<Map<String, dynamic>?> _convertMessage(
   _LegacyRoot root,
   String source,
-  _LegacyRow row,
+  OxLegacyChatRow row,
   String turn, {
   bool historicalOnly = false,
-  List<_LegacyRow>? split,
+  List<OxLegacyChatRow>? split,
 }) async {
   final segments = <OxReplySegment>[];
   var time = 0;
   final canonical = <String>{};
-  for (final part in split ?? const <_LegacyRow>[]) {
+  for (final part in split ?? const <OxLegacyChatRow>[]) {
     if (part.canonicalText case final String text
         when !part.contextSkip && text.trim().isNotEmpty) {
       canonical.add(text);
     }
     if (part.text.isEmpty) continue;
-    final due = _timestamp(part.raw['available_at']);
+    final due = oxLegacyTimestamp(part.raw['available_at']);
     final available = due > 0 ? due : part.time;
     if (available > time) time = available;
     segments.add(OxReplySegment(part.text, time));
@@ -562,7 +577,7 @@ Future<Map<String, dynamic>?> _convertMessage(
   final availableAttachment = attachments
       .where((item) => item.hasLocalFile)
       .firstOrNull;
-  final tool = row.isTool ? _toolTrace(row) : null;
+  final tool = row.isTool ? oxLegacyToolTrace(row) : null;
   var text = textFromSource;
   if (text.trim().isEmpty && row.isUser && availableAttachment != null) {
     text = availableAttachment.kind == OxAttachmentKind.image
@@ -623,7 +638,7 @@ Future<Map<String, dynamic>?> _convertMessage(
   };
 }
 
-String? _reaction(List<_LegacyRow> parts) {
+String? _reaction(List<OxLegacyChatRow> parts) {
   for (final row in parts) {
     final single = _string(row.raw['reaction']);
     if (oxChatReactionChoices.containsKey(single)) return single;
@@ -637,7 +652,7 @@ String? _reaction(List<_LegacyRow> parts) {
   return null;
 }
 
-Map<String, dynamic> _toolTrace(_LegacyRow row) {
+Map<String, dynamic> oxLegacyToolTrace(OxLegacyChatRow row) {
   final payload = row.payload;
   final calls = row.wire?['tool_calls'];
   final call = calls is List && calls.isNotEmpty ? calls.first : null;
@@ -685,7 +700,7 @@ Map<String, dynamic> _toolTrace(_LegacyRow row) {
 Future<List<OxChatAttachment>> _attachments(
   _LegacyRoot root,
   String source,
-  _LegacyRow row,
+  OxLegacyChatRow row,
 ) async {
   final image = _string(row.raw['image_path']);
   final file = _string(row.raw['file_path']);

@@ -38,6 +38,8 @@ import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_workspaces.dart';
+import 'package:orionekox/core/services/migration/ox_legacy_group_history.dart';
+import 'package:orionekox/core/services/migration/ox_legacy_groups.dart' show oxLegacyGroupHistoryKey;
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
@@ -1029,6 +1031,31 @@ class OxAppProviders extends ChangeNotifier {
   late final OxThemeSkinService themeSkinService =
       OxThemeSkinService.fromStatePath(persistence?.filePath ?? '');
   final OxPersistenceService? persistence;
+  List<OxLegacyGroupHistory> _legacyGroupHistory = const [];
+  List<OxLegacyGroupHistory> get legacyGroupHistory => _legacyGroupHistory;
+
+  Future<bool> removeLegacyGroupHistory(String id) async {
+    final disk = persistence;
+    if (disk == null || _disposed) return false;
+    var removed = false;
+    await disk.migrateLegacyAndroidState((current) async {
+      final groups = current[oxLegacyGroupHistoryKey];
+      if (groups is! List) return null;
+      final remaining = [
+        for (final row in groups)
+          if (row is! Map || row['id'] != id) row,
+      ];
+      if (remaining.length == groups.length) return null;
+      removed = true;
+      return {...current, oxLegacyGroupHistoryKey: remaining};
+    });
+    if (!removed || _disposed) return false;
+    _legacyGroupHistory = OxLegacyGroupHistory.readAll(
+      disk.loadSync()[oxLegacyGroupHistoryKey],
+    );
+    notifyListeners();
+    return true;
+  }
   late final OxAssessmentStore assessmentStore = OxAssessmentStore(
     persistence?.filePath,
   );
@@ -3825,6 +3852,11 @@ class OxAppProviders extends ChangeNotifier {
   void _restoreSettings(Map<String, dynamic>? data, {bool motionOnly = false}) {
     _suppressThemeSave = true;
     try {
+      if (!motionOnly) {
+        _legacyGroupHistory = OxLegacyGroupHistory.readAll(
+          data?[oxLegacyGroupHistoryKey],
+        );
+      }
       if (!motionOnly && data != null && data.isNotEmpty) _applyLoadedData(data);
       final motion = data?['motion'];
       if (motion is Map<String, dynamic>) {

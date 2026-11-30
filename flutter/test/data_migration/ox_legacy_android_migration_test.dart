@@ -7,6 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_android_migration.dart';
+import 'package:orionekox/core/services/migration/ox_legacy_groups.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -30,6 +31,69 @@ void main() {
       filePath: state.path,
       vaultClient: vault,
     );
+  });
+
+  test('已有配置和专属文件的回执时补迁群聊，部分失败可重试', () async {
+    final first = Directory('${files.path}/oxgroups/501')
+      ..createSync(recursive: true);
+    final second = Directory('${files.path}/oxgroups/502')
+      ..createSync(recursive: true);
+    final valid = jsonEncode([
+      {
+        'id': 'original-1',
+        'role': 'assistant',
+        'sender': 'Cedar Finch',
+        'owner_id': 'cedar',
+        'content': 'The harbor is open.',
+        'ts': 1000,
+      },
+    ]);
+    File('${first.path}/chat.json').writeAsStringSync(valid);
+    final secondLog = File('${second.path}/chat.json')..writeAsStringSync('{');
+    await persistence.saveConfirmed({
+      'agents': [
+        {'id': 'cedar-copy', 'name': 'Cedar Finch'},
+      ],
+      'chatDrafts': {'personal': 'unrelated draft'},
+      receiptKey: {
+        'version': 1,
+        'completed': true,
+        'workspacesCompleted': true,
+        'agentIds': {'cedar': 'cedar-copy'},
+      },
+    });
+    final migration = OxLegacyAndroidMigration(
+      persistence,
+      readPreferences: () async => throw StateError('已有配置收据'),
+      readGroupPreferences: () async => {
+        'chat_501': 'cedar',
+        'chat_502': 'cedar',
+        'name_501': 'Harbor',
+        'name_502': 'Harbor',
+      },
+    );
+    await migration.run(files);
+    final initial = persistence.loadSync();
+    expect(initial[receiptKey]['groupsCompleted'], false);
+    expect(initial[receiptKey]['groups'], ['501']);
+    expect(initial['chatDrafts'], {'personal': 'unrelated draft'});
+    final groups = initial[oxLegacyGroupHistoryKey] as List;
+    expect(groups.single['messages'].single['sender'], 'Cedar Finch');
+
+    final providers = OxAppProviders(persistence: persistence);
+    addTearDown(providers.dispose);
+    providers.restoreFromDisk();
+    expect(await providers.removeLegacyGroupHistory('501'), true);
+    expect(providers.legacyGroupHistory, isEmpty);
+
+    secondLog.writeAsStringSync(valid);
+    await migration.run(files);
+    final updated = persistence.loadSync();
+    expect(updated[receiptKey]['groupsCompleted'], true);
+    expect(updated[receiptKey]['groups'], ['501', '502']);
+    expect(updated['chatDrafts'], {'personal': 'unrelated draft'});
+    expect((updated[oxLegacyGroupHistoryKey] as List).single['id'], '502');
+    expect(File('${first.path}/chat.json').readAsStringSync(), valid);
   });
 
   test('已有旧版迁移收据时仅补迁专属文件，移除后保持收据', () async {

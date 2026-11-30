@@ -41,7 +41,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var binaryDocumentContents: ByteArray? = null
     private var returnBackupName = false
     private var exchangeName: String? = null
-    private var workspaceOriginal: OxWorkspaceOriginalExport? = null
+    private var originalSnapshot: ((File, File) -> File)? = null
     private val exchange = OxContainerExchange(activity.applicationContext)
 
     /** 请求码，避开 MainActivity 已用的。 */
@@ -100,7 +100,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive", "pickGraniteEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
             "openWorkspaceText", "saveWorkspaceText", "saveSharedAttachment", "exportWorkspaceOriginal",
-            "pickUbuntuArchive" -> pickDocument(call, result)
+            "exportLegacyGroupAttachment", "pickUbuntuArchive" -> pickDocument(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -282,12 +282,17 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     result.error("WORKSPACE_ORIGINAL", "原件记录无效，请重新打开该文件。", null)
                     return
                 }
-                workspaceOriginal = source
-                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/octet-stream"
-                    putExtra(Intent.EXTRA_TITLE, source.name)
+                originalSnapshot = source::snapshot
+                attachmentDocument(source.name)
+            }
+            "exportLegacyGroupAttachment" -> {
+                val source = OxLegacyGroupAttachmentExport.parse(call.arguments)
+                if (source == null) {
+                    result.error("LEGACY_GROUP_ATTACHMENT_DOCUMENT", "旧版群聊附件记录无效。", null)
+                    return
                 }
+                originalSnapshot = { files, cache -> source.snapshot(files, cache) }
+                attachmentDocument(source.name, source.mime)
             }
             "saveSharedAttachment" -> {
                 val name = call.argument<String>("name")
@@ -301,12 +306,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 }
                 val mime = call.argument<String>("mime")
                 binaryDocumentContents = bytes
-                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = mime?.takeIf { it.length <= 120 && SHARED_ATTACHMENT_MIME.matches(it) }
-                        ?: "application/octet-stream"
-                    putExtra(Intent.EXTRA_TITLE, name)
-                }
+                attachmentDocument(name, mime)
             }
             "saveCharacterCard" -> {
                 val bytes = call.argument<ByteArray>("bytes")
@@ -397,10 +397,18 @@ class OxFilePickerRuntime(private val activity: Activity) {
             textDocumentContents = null
             backupContents = null
             binaryDocumentContents = null
-            workspaceOriginal = null
+            originalSnapshot = null
             result.error("PICKER_UNAVAILABLE", "无法打开系统文件选择器", null)
         }
     }
+
+    private fun attachmentDocument(name: String, mime: String? = null): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime?.takeIf { it.length <= 120 && ATTACHMENT_DOCUMENT_MIME.matches(it) }
+                ?: "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, name)
+        }
 
     private fun pickFiles(
         call: MethodCall,
@@ -444,8 +452,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         val document = pendingDocument
         val outgoingFile = exchangeName
         exchangeName = null
-        val original = workspaceOriginal
-        workspaceOriginal = null
+        val snapshotOriginal = originalSnapshot
+        originalSnapshot = null
         val includeBackupName = returnBackupName
         returnBackupName = false
         val contents = backupContents
@@ -465,6 +473,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             val code = when (document) {
                 "saveSharedAttachment" -> "SHARED_ATTACHMENT_DOCUMENT"
                 "exportWorkspaceOriginal" -> "WORKSPACE_ORIGINAL"
+                "exportLegacyGroupAttachment" -> "LEGACY_GROUP_ATTACHMENT_DOCUMENT"
                 else -> null
             }
             if (code != null) {
@@ -493,8 +502,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     val value: Any = when (document) {
                         "importUbuntuFile" -> exchange.receive(uri, displayName(uri))
                         "exportUbuntuFile" -> exchange.send(requireNotNull(outgoingFile), uri)
-                        "exportWorkspaceOriginal" -> {
-                            val snapshot = requireNotNull(original).snapshot(activity.filesDir, activity.cacheDir)
+                        "exportWorkspaceOriginal", "exportLegacyGroupAttachment" -> {
+                            val snapshot = requireNotNull(snapshotOriginal)(activity.filesDir, activity.cacheDir)
                             try {
                                 val output = activity.contentResolver.openOutputStream(uri, "wt")
                                     ?: throw IllegalStateException("无法打开保存位置")
@@ -555,6 +564,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "openWorkspaceText" || document == "saveWorkspaceText" -> "WORKSPACE_DOCUMENT"
                                 document == "saveSharedAttachment" -> "SHARED_ATTACHMENT_DOCUMENT"
                                 document == "exportWorkspaceOriginal" -> "WORKSPACE_ORIGINAL"
+                                document == "exportLegacyGroupAttachment" -> "LEGACY_GROUP_ATTACHMENT_DOCUMENT"
                                 archive -> "BACKUP_DOCUMENT"
                                 document == "pickUbuntuArchive" -> "UBUNTU_ARCHIVE_READ"
                                 embedding -> "EMBEDDING_ARCHIVE_READ"
@@ -565,6 +575,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "saveWorkspaceText" -> "无法保存文件，请检查目标位置"
                                 document == "saveSharedAttachment" -> "无法保存附件副本，请检查保存位置。"
                                 document == "exportWorkspaceOriginal" -> "无法导出原件，请检查原件和保存位置。"
+                                document == "exportLegacyGroupAttachment" -> "无法导出旧版群聊附件，请检查原件和保存位置。"
                                 document == "importUbuntuFile" -> "无法传入文件，请检查存储空间及所选文件"
                                 document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
                                 document == "openTranscript" -> "无法读取对话文件，请选择聊天 JSON、JSONL、Markdown 或 ZIP、SQLite 备份"
@@ -688,7 +699,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     companion object {
         private const val MAX_SHARED_ATTACHMENT_BYTES = 16 * 1024 * 1024
         private const val GRANITE_ARCHIVE_BYTES = 123_549_550L + 2 * 1024 * 1024
-        private val SHARED_ATTACHMENT_MIME =
+        private val ATTACHMENT_DOCUMENT_MIME =
             Regex("^[a-z0-9][a-z0-9!#\$&^_.+-]*/[a-z0-9][a-z0-9!#\$&^_.+-]*$")
         private const val MAX_THEME_BYTES = 16 * 1024 * 1024 + ((16 * 1024 * 1024 + 2) / 3) * 4
         private const val AVATAR_CACHE = "avatar-selections"

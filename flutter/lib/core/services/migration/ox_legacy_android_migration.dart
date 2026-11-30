@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../credentials/ox_credential_vault.dart';
 import '../ox_persistence_service.dart';
 import 'ox_legacy_conversations.dart';
+import 'ox_legacy_groups.dart';
 import 'ox_legacy_profiles.dart';
 import 'ox_legacy_workspaces.dart';
 
@@ -12,6 +13,7 @@ class OxLegacyAndroidMigration {
   const OxLegacyAndroidMigration(
     this.persistence, {
     this.readPreferences = _readPreferences,
+    this.readGroupPreferences = _readGroupPreferences,
     this.unwrapCredentials = _unwrapCredentials,
   });
 
@@ -20,11 +22,16 @@ class OxLegacyAndroidMigration {
 
   final OxPersistenceService persistence;
   final Future<Map<String, Object?>> Function() readPreferences;
+  final Future<Map<String, Object?>> Function() readGroupPreferences;
   final Future<Map<String, String?>> Function(Map<String, String>)
   unwrapCredentials;
 
   static Future<Map<String, Object?>> _readPreferences() async =>
       await _channel.invokeMapMethod<String, Object?>('readPreferences') ??
+      const {};
+
+  static Future<Map<String, Object?>> _readGroupPreferences() async =>
+      await _channel.invokeMapMethod<String, Object?>('readGroupPreferences') ??
       const {};
 
   static Future<Map<String, String?>> _unwrapCredentials(
@@ -44,40 +51,75 @@ class OxLegacyAndroidMigration {
       }
       final prior = saved as Map?;
       if (prior?['completed'] == true &&
-          prior?['workspacesCompleted'] == true) {
+          prior?['workspacesCompleted'] == true &&
+          prior?['groupsCompleted'] == true) {
         return null;
       }
       final profilesState = prior?['completed'] == true
           ? current
           : await _planProfiles(files, current, prior);
-      if (profilesState == null) return null;
-      final receipt = profilesState[key] as Map;
-      final savedPaths = receipt['workspacePaths'];
-      final workspaces = await oxPlanLegacyWorkspaces(
-        files: files,
-        current: profilesState,
-        agentIds: OxPersistenceService.legacyAndroidAgentIds(receipt),
-        completedPaths: {
-          if (savedPaths is Map)
-            for (final entry in savedPaths.entries)
-              if (entry.key is String && entry.value is List)
-                entry.key as String: (entry.value as List)
-                    .whereType<String>()
-                    .toList(),
-        },
-      );
+      var state = profilesState ?? current;
+      final receipt = Map<String, dynamic>.from(state[key] as Map? ?? const {});
+      final agentIds = OxPersistenceService.legacyAndroidAgentIds(receipt);
+      if (profilesState != null && receipt['workspacesCompleted'] != true) {
+        final savedPaths = receipt['workspacePaths'];
+        final workspaces = await oxPlanLegacyWorkspaces(
+          files: files,
+          current: state,
+          agentIds: agentIds,
+          completedPaths: {
+            if (savedPaths is Map)
+              for (final entry in savedPaths.entries)
+                if (entry.key is String && entry.value is List)
+                  entry.key as String: (entry.value as List)
+                      .whereType<String>()
+                      .toList(),
+          },
+        );
+        state = workspaces.state;
+        receipt['workspacesCompleted'] =
+            receipt['completed'] == true && !workspaces.hasPending;
+        if (workspaces.completedPaths.isNotEmpty) {
+          receipt['workspacePaths'] = workspaces.completedPaths;
+        }
+      }
+      if (receipt['groupsCompleted'] != true) {
+        final preferences = await _groupPreferencesOrRetry();
+        if (preferences != null && preferences.isNotEmpty) {
+          final savedGroups = receipt['groups'];
+          final groups = await oxPlanLegacyGroups(
+            files: files,
+            current: state,
+            preferences: preferences,
+            agentIds: agentIds,
+            completedSourceIds: {
+              if (savedGroups is List) ...savedGroups.whereType<String>(),
+            },
+          );
+          state = groups.state;
+          receipt['groupsCompleted'] = !groups.hasPending;
+          receipt['groups'] = groups.completedSourceIds.toList()..sort();
+        } else if (preferences != null && receipt.isNotEmpty) {
+          receipt['groupsCompleted'] = true;
+        }
+      }
+      if (receipt.isEmpty) return null;
       final next = <String, dynamic>{
-        ...workspaces.state,
-        key: {
-          ...receipt,
-          'workspacesCompleted':
-              receipt['completed'] == true && !workspaces.hasPending,
-          if (workspaces.completedPaths.isNotEmpty)
-            'workspacePaths': workspaces.completedPaths,
-        },
+        ...state,
+        key: {...receipt, 'version': _revision},
       };
       return OxStateSecretCodec.deepEquals(next, current) ? null : next;
     });
+  }
+
+  Future<Map<String, Object?>?> _groupPreferencesOrRetry() async {
+    try {
+      return await readGroupPreferences();
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
   }
 
   Future<Map<String, dynamic>?> _planProfiles(

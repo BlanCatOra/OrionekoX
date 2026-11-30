@@ -15,6 +15,7 @@ import org.xml.sax.ext.DefaultHandler2
 internal object OxLegacyUserData {
     private const val CHANNEL = "orionekox/legacy_user_data"
     private const val WORKFLOW_PREFIX = "ox.autowake."
+    private val groupPreferenceKey = Regex("(chat|name|log|created)_([1-9][0-9]{0,18})")
     private val migratedStrings = setOf(
         "ox.provider.id",
         "ox.provider.base_url",
@@ -30,6 +31,7 @@ internal object OxLegacyUserData {
 
     fun attach(context: Context, messenger: BinaryMessenger, vault: OxVaultRuntime) {
         val file = preferenceFile(context)
+        val groupFile = File(context.applicationInfo.dataDir, "shared_prefs/ox_groups.xml")
         MethodChannel(messenger, CHANNEL, StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue())
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -37,6 +39,11 @@ internal object OxLegacyUserData {
                         result.success(readPreferences(file))
                     } catch (_: Exception) {
                         result.error("LEGACY_PREFERENCES_READ_FAILED", "无法读取旧版配置。", null)
+                    }
+                    "readGroupPreferences" -> try {
+                        result.success(readGroupPreferences(groupFile))
+                    } catch (_: Exception) {
+                        result.error("LEGACY_GROUP_PREFERENCES_READ_FAILED", "无法读取旧版群组配置。", null)
                     }
                     "unwrapCredentials" -> {
                         val raw = (call.arguments as? Map<*, *>)?.get("values") as? Map<*, *>
@@ -58,6 +65,12 @@ internal object OxLegacyUserData {
     fun readPreferences(file: File): Map<String, String> = readSnapshot(file) { name, tag ->
         (tag == "string" && name in migratedStrings) || (tag == "float" && name == "chat_temperature")
     }.mapValues { (_, value) -> value.toString() }
+
+    fun readGroupPreferences(file: File): Map<String, Any> = readSnapshot(file) { name, tag ->
+        val (key, id) = groupPreferenceKey.matchEntire(name)?.destructured ?: return@readSnapshot false
+        val expectedTag = if (key == "created") "boolean" else "string"
+        tag == expectedTag && id.toLongOrNull() != null
+    }
 
     fun readChatSplitMode(context: Context): String? =
         readSnapshot(preferenceFile(context)) { name, tag ->

@@ -55,6 +55,7 @@ import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/legacy_group_history_page.dart';
 import 'package:orionekox/features/chat/message_branches_page.dart';
 import 'package:orionekox/features/chat/message_detail_page.dart';
 import 'package:orionekox/features/chat/quote_forward_page.dart';
@@ -2243,6 +2244,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             _closeDrawer(restoreFocus: false);
             widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
           },
+          onOpenLegacyGroups: (query) {
+            _closeDrawer(restoreFocus: false);
+            widget.router.pushSubRoute(
+              OxSubRouteId.legacyGroupHistory,
+              onTab: OxMainTab.chat,
+              params: {if (query.isNotEmpty) 'query': query},
+            );
+          },
           onSelectDestination: _selectDestination,
           onSelectChatSession: _selectChatSession,
           onCreateNewChat: _createNewChat,
@@ -4081,6 +4090,19 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           workflows: _workflows,
           openChat: _openReplyTask,
           diarySharing: _diarySharingFor(entry, agentId),
+        );
+      case OxSubRouteId.legacyGroupHistory:
+        return LegacyGroupHistoryPage(
+          key: ValueKey(entry),
+          providers: widget.providers,
+          history: _searchHistory[entry] ??= PageStorageBucket(),
+          groupId: entry.targetId,
+          initialQuery: entry.params['query'] ?? '',
+          onOpenGroup: (id, query) => widget.router.pushSubRoute(
+            OxSubRouteId.legacyGroupHistory,
+            targetId: id,
+            params: {if (query.isNotEmpty) 'query': query},
+          ),
         );
       case OxSubRouteId.agentPersona:
         return PersonaEditorPage(

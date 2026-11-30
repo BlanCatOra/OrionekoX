@@ -1,6 +1,7 @@
 package io.github.blancatora.orionekox.runtime
 
 import java.io.File
+import java.io.InputStream
 import java.security.MessageDigest
 
 internal class OxWorkspaceOriginalExport private constructor(
@@ -20,38 +21,10 @@ internal class OxWorkspaceOriginalExport private constructor(
         return original
     }
 
-    fun snapshot(files: File, cache: File): File {
-        val original = source(files)
-        val lastModified = original.lastModified()
-        val temporary = File.createTempFile("ox-workspace-", ".tmp", cache)
-        try {
-            val digest = sha256?.let { MessageDigest.getInstance("SHA-256") }
-            var remaining = byteCount
-            original.inputStream().use { input ->
-                temporary.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val length = input.read(buffer)
-                        if (length < 0) break
-                        remaining -= length.toLong()
-                        require(remaining >= 0)
-                        output.write(buffer, 0, length)
-                        digest?.update(buffer, 0, length)
-                    }
-                }
-            }
-            require(remaining == 0L && source(files).lastModified() == lastModified)
-            if (digest != null) {
-                val actual = digest.digest().joinToString("") {
-                    (it.toInt() and 0xff).toString(16).padStart(2, '0')
-                }
-                require(actual == sha256)
-            }
-            return temporary
-        } catch (error: Exception) {
-            temporary.delete()
-            throw error
-        }
+    fun snapshot(files: File, cache: File): File = snapshotVerifiedOriginal(
+        cache, "ox-workspace-", byteCount, sha256,
+    ) {
+        source(files)
     }
 
     companion object {
@@ -83,5 +56,47 @@ internal class OxWorkspaceOriginalExport private constructor(
             }
             return OxWorkspaceOriginalExport(name, agent, path, size, modifiedAt, sha256)
         }
+    }
+}
+
+internal fun snapshotVerifiedOriginal(
+    cache: File,
+    prefix: String,
+    byteCount: Long,
+    sha256: String?,
+    openSource: (File) -> InputStream = { it.inputStream() },
+    resolveSource: () -> File,
+): File {
+    val original = resolveSource()
+    val lastModified = original.lastModified()
+    val temporary = File.createTempFile(prefix, ".tmp", cache)
+    var verified = false
+    try {
+        val digest = sha256?.let { MessageDigest.getInstance("SHA-256") }
+        var remaining = byteCount
+        openSource(original).use { input ->
+            temporary.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val length = input.read(buffer)
+                    if (length < 0) break
+                    remaining -= length.toLong()
+                    require(remaining >= 0)
+                    output.write(buffer, 0, length)
+                    digest?.update(buffer, 0, length)
+                }
+            }
+        }
+        require(remaining == 0L && resolveSource().lastModified() == lastModified)
+        if (digest != null) {
+            val actual = digest.digest().joinToString("") {
+                (it.toInt() and 0xff).toString(16).padStart(2, '0')
+            }
+            require(actual == sha256)
+        }
+        verified = true
+        return temporary
+    } finally {
+        if (!verified) temporary.delete()
     }
 }
