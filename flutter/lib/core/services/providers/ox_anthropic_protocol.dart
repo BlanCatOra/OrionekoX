@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:orionekox/core/services/providers/ox_anthropic_tool_search.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 
 /// Anthropic Messages 协议实现（`/messages`）。
@@ -65,6 +66,7 @@ class OxAnthropicProtocol extends OxProviderProtocol {
   }) {
     final systemBuf = StringBuffer();
     final convertedMessages = <Map<String, dynamic>>[];
+    final toolSearch = OxAnthropicToolSearch.plan(model, tools, options);
 
     var idx = 0;
     while (idx < messages.length) {
@@ -117,9 +119,15 @@ class OxAnthropicProtocol extends OxProviderProtocol {
                 'name': rb['name']?.toString() ?? '',
                 'input': _decodeToolInputObject(rb['arguments']),
               });
+            } else if (toolSearch != null &&
+                OxAnthropicToolSearch.isSearchBlock(rb)) {
+              blocks.add(Map<String, dynamic>.from(rb));
             }
           }
           if (blocks.isNotEmpty) {
+            if (toolSearch != null) {
+              OxAnthropicToolSearch.discoveredNames(blocks, toolSearch.names);
+            }
             convertedMessages.add(<String, dynamic>{
               'role': 'assistant',
               'content': blocks,
@@ -239,7 +247,9 @@ class OxAnthropicProtocol extends OxProviderProtocol {
     };
 
     if (tools.isNotEmpty) {
-      final convertedTools = <Map<String, dynamic>>[];
+      final convertedTools = <Map<String, dynamic>>[
+        if (toolSearch != null) OxAnthropicToolSearch.declaration,
+      ];
       for (final t in tools) {
         final fn = t['function'];
         if (fn is Map) {
@@ -252,6 +262,8 @@ class OxAnthropicProtocol extends OxProviderProtocol {
             'input_schema': schema is Map
                 ? Map<String, dynamic>.from(schema)
                 : <String, dynamic>{'type': 'object'},
+            if (toolSearch?.deferred.contains(fn['name']) == true)
+              'defer_loading': true,
           });
         } else if (t['name'] is String && t['input_schema'] is Map) {
           convertedTools.add(Map<String, dynamic>.from(t));
@@ -463,6 +475,11 @@ class OxAnthropicProtocol extends OxProviderProtocol {
       final block = map['content_block'];
       if (block is! Map) return null;
       final blockType = block['type']?.toString() ?? '';
+      if (OxAnthropicToolSearch.isSearchBlock(block)) {
+        return OxProviderStreamEvent(
+          contentBlocks: [_toolSearchBlock(blockIndex, block)],
+        );
+      }
       if (blockType == 'tool_use') {
         final id = block['id']?.toString() ?? '';
         final name = block['name']?.toString() ?? '';
@@ -676,6 +693,13 @@ class OxAnthropicProtocol extends OxProviderProtocol {
     return parseStreamEvent(trimmed);
   }
 
+  static OxProviderContentBlockDelta _toolSearchBlock(int index, Map block) =>
+      OxProviderContentBlockDelta(
+        index: index,
+        type: block['type'] as String,
+        serverBlock: Map<String, dynamic>.from(block),
+      );
+
   OxProviderUsage? _usage(Map message) => OxProviderUsage.read(
     message['usage'], input: 'input_tokens', output: 'output_tokens',
     cacheRead: 'cache_read_input_tokens', cacheWrite: 'cache_creation_input_tokens',
@@ -691,7 +715,9 @@ class OxAnthropicProtocol extends OxProviderProtocol {
       final block = content[i];
       if (block is! Map) continue;
       final blockType = block['type']?.toString() ?? '';
-      if (blockType == 'text' && block['text'] is String) {
+      if (OxAnthropicToolSearch.isSearchBlock(block)) {
+        contentBlocks.add(_toolSearchBlock(i, block));
+      } else if (blockType == 'text' && block['text'] is String) {
         final t = block['text'] as String;
         textBuf.write(t);
         contentBlocks.add(

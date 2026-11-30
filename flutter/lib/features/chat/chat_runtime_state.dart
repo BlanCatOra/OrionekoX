@@ -36,6 +36,8 @@ import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_mcp_elicitation.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/providers/ox_anthropic_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_anthropic_tool_search.dart';
 import 'package:orionekox/core/services/providers/ox_image_generation.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
@@ -364,6 +366,7 @@ class _MutableContentBlock {
   String name;
   String arguments;
   bool hasTextField;
+  Map<String, dynamic>? serverBlock;
 }
 
 /// 单轮工具调用在 `reply.toolChain` 中的位置与调用快照。
@@ -432,6 +435,8 @@ class _SseConversation {
   final List<Map<String, dynamic>> messages;
   // 工具结果会随同轮历史重发，每次写入前都核对来源。
   final memoryToolResults = <_MemoryToolResult>[];
+  final toolSearchReferences = <String, OxToolRegistration>{};
+  bool hasToolSearchHistory = false;
   final skillReads = <OxToolExecutionResult, _SkillToolRead>{};
   final userQuestionResults = <_UserQuestionAuthorization>[];
   final mcpElicitationCatalogs = <OxToolRegistration, OxMcpCatalog>{};
@@ -3836,13 +3841,13 @@ class OxChatRuntimeController extends ChangeNotifier {
             '_attachments': List<OxChatAttachment>.of(m.attachments),
         });
       } else {
+        final blocks = m.replayContentBlocks
+            .where((block) => !OxAnthropicToolSearch.isSearchBlock(block))
+            .toList(growable: false);
         history.add(<String, Object?>{
           'role': 'assistant',
           'content': m.text,
-          if (m.replayContentBlocks.isNotEmpty)
-            'content_blocks': List<Map<String, dynamic>>.of(
-              m.replayContentBlocks,
-            ),
+          if (blocks.isNotEmpty) 'content_blocks': blocks,
         });
       }
     }
@@ -6484,6 +6489,18 @@ class OxChatRuntimeController extends ChangeNotifier {
                     in outgoingTools.map(OxOperitToolPrompt.nameOf).whereType<String>())
                   name: registeredTools[name]!,
               };
+        final toolSearch = protocol is OxAnthropicProtocol
+            ? OxAnthropicToolSearch.plan(model ?? '', outgoingTools, requestOptions)
+            : null;
+        const toolSearchChanged = FormatException('工具搜索授权已更改，请重新发送。');
+        if (conversation.hasToolSearchHistory &&
+            (toolSearch == null ||
+                conversation.toolSearchReferences.entries.any(
+                  (entry) =>
+                      offeredTools[entry.key]?.registration != entry.value,
+                ))) {
+          throw toolSearchChanged;
+        }
         void checkOfferedTools() {
           final currentAgent = providers!.activeAgentById(toolContext.agentId)!;
           final currentTools = currentAgent.allowsAppToolCalls
@@ -6495,6 +6512,28 @@ class OxChatRuntimeController extends ChangeNotifier {
           )) {
             throw const FormatException('工具授权已更改，请重新发送');
           }
+        }
+        void checkToolSearchAuthorization(OxAnthropicToolSearchPlan plan) {
+          if (!ownsTurn()) throw toolSearchChanged;
+          final recipient = conversation.imageRecipient;
+          if (recipient != null) {
+            final currentAgent = providers!.activeAgentById(toolContext.agentId)!;
+            final current = providers.resolveProviderForAgent(currentAgent);
+            final live = current == null
+                ? null
+                : OxAnthropicToolSearch.plan(
+                    model ?? '',
+                    outgoingTools,
+                    current.toRequestOptions(agent: currentAgent, model: model),
+                  );
+            if (!recipient.hasSameChatDestination(current) ||
+                current?.capabilitiesForModel(model).supportsTools != true ||
+                live == null ||
+                !setEquals(plan.deferred, live.deferred)) {
+              throw toolSearchChanged;
+            }
+          }
+          checkOfferedTools();
         }
         final requestPrompt = prepared;
         final requestRecallAuthorized = recallAuthorized;
@@ -6603,6 +6642,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   _notifySafely();
                 },
           beforeRequestWrite: frame == null && adjusted == null &&
+                  toolSearch == null &&
                   checkInputAuthorization == null &&
                   clarification == null &&
                   conversation.memoryToolResults.isEmpty &&
@@ -6804,6 +6844,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                           ).isNotEmpty)) {
                     throw const FormatException(_SkillToolRead.unavailable);
                   }
+                  if (toolSearch != null) checkToolSearchAuthorization(toolSearch);
                 },
           onRequestSent: depth != 0
               ? null
@@ -6872,6 +6913,11 @@ class OxChatRuntimeController extends ChangeNotifier {
           },
           onToolCall: (targetSid, delta) {
             if (!accepts(targetSid)) {
+              return;
+            }
+            // Anthropic 用 input_json_delta 同时传输端侧和服务端工具的参数。
+            if (delta.hasExplicitIndex &&
+                _indexedContentBlocks[delta.index]?.serverBlock != null) {
               return;
             }
             reply._providerAttachmentProgress = null;
@@ -6955,21 +7001,49 @@ class OxChatRuntimeController extends ChangeNotifier {
           for (final slot in _toolCallSlots.values)
             if (slot.hasProviderCallId) slot.traceIndex: slot.callId,
         };
+        final searchBlocks = <_MutableContentBlock, Map<String, dynamic>>{
+          if (toolSearch != null)
+            for (final block in _orderedContentBlocks())
+              if (block.serverBlock case final server?)
+                block: OxAnthropicToolSearch.completeBlock(server, block.arguments),
+        };
+        if (toolSearch != null && searchBlocks.isNotEmpty) {
+          final discovered = OxAnthropicToolSearch.discoveredNames(
+            searchBlocks.values,
+            toolSearch.names,
+          );
+          conversation.hasToolSearchHistory = true;
+          for (final name in discovered) {
+            conversation.toolSearchReferences[name] = offeredTools[name]!.registration;
+          }
+        }
+        OxToolRegistration? registrationFor(String name) {
+          final registration = offeredTools[name]?.registration;
+          if (toolSearch?.deferred.contains(name) == true &&
+              conversation.toolSearchReferences[name] != registration) {
+            return null;
+          }
+          return registration;
+        }
         roundCalls = <_RoundToolCall>[
           for (var i = roundStartTraceIndex; i < reply.toolChain.length; i++)
             _RoundToolCall(
               traceIndex: i,
               trace: reply.toolChain[i],
-              registration: offeredTools[reply.toolChain[i].toolName]?.registration,
+              registration: registrationFor(reply.toolChain[i].toolName),
               replayId: replayIds[i],
             ),
         ];
-        roundContentBlocks = _finalizeRoundContentBlocks(roundCalls);
+        roundContentBlocks = _finalizeRoundContentBlocks(roundCalls, searchBlocks);
         if (roundCalls.isEmpty) {
           if (_hasSignedBlocks(roundContentBlocks)) {
             reply.replayContentBlocks
               ..clear()
-              ..addAll(roundContentBlocks);
+              ..addAll(
+                roundContentBlocks.where(
+                  (block) => !OxAnthropicToolSearch.isSearchBlock(block),
+                ),
+              );
           }
           _finishSseSuccess(
             operation: operation,
@@ -7790,6 +7864,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         delta.index,
         () => _MutableContentBlock(index: delta.index, type: delta.type),
       );
+      if (delta.serverBlock != null) slot.serverBlock = delta.serverBlock;
       if (slot.type.isEmpty && delta.type.isNotEmpty) {
         slot.type = delta.type;
       }
@@ -7864,23 +7939,25 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
   }
 
+  Iterable<_MutableContentBlock> _orderedContentBlocks() sync* {
+    final sortedKeys = _indexedContentBlocks.keys.toList()..sort();
+    for (final key in sortedKeys) {
+      yield _indexedContentBlocks[key]!;
+    }
+    yield* _sequentialContentBlocks;
+  }
+
   /// 按升序 `index` 与到达顺序生成当前轮次的完整内容块列表，用于续轮原样回放。
   List<Map<String, dynamic>> _finalizeRoundContentBlocks(
     List<_RoundToolCall> roundCalls,
+    Map<_MutableContentBlock, Map<String, dynamic>> searchBlocks,
   ) {
-    if (_indexedContentBlocks.isEmpty && _sequentialContentBlocks.isEmpty) {
-      return const <Map<String, dynamic>>[];
-    }
-    final sortedKeys = _indexedContentBlocks.keys.toList()..sort();
-    final ordered = <_MutableContentBlock>[
-      for (final k in sortedKeys) _indexedContentBlocks[k]!,
-      ..._sequentialContentBlocks,
-    ];
-
     final out = <Map<String, dynamic>>[];
     var toolCursor = 0;
-    for (final b in ordered) {
-      if (b.type == 'tool_use') {
+    for (final b in _orderedContentBlocks()) {
+      if (searchBlocks[b] case final search?) {
+        out.add(search);
+      } else if (b.type == 'tool_use') {
         final matchedCall = toolCursor < roundCalls.length
             ? roundCalls[toolCursor].trace
             : null;

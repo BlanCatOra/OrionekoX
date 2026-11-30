@@ -172,6 +172,7 @@ class OxProviderConfig {
     this.stop = '',
     this.toolChoice = 'auto',
     this.parallelToolCalls = true,
+    this.nativeToolSearch = false,
     this.extraBody = '',
     this.timeoutSec = 30,
     this.maxRetries = 2,
@@ -236,6 +237,7 @@ class OxProviderConfig {
   final String stop;
   final String toolChoice;
   final bool parallelToolCalls;
+  final bool nativeToolSearch;
   final String extraBody;
   final int timeoutSec;
   final int maxRetries;
@@ -346,6 +348,7 @@ class OxProviderConfig {
       reasoningBudget: reasoningBudget > 0 ? reasoningBudget : null,
       toolChoice: resolvedToolChoice,
       parallelToolCalls: parallelToolCalls,
+      nativeToolSearch: nativeToolSearch,
       extraBody: extraBody,
     );
   }
@@ -412,6 +415,7 @@ class OxProviderConfig {
     String? stop,
     String? toolChoice,
     bool? parallelToolCalls,
+    bool? nativeToolSearch,
     String? extraBody,
     int? timeoutSec,
     int? maxRetries,
@@ -447,6 +451,7 @@ class OxProviderConfig {
       stop: stop ?? this.stop,
       toolChoice: toolChoice ?? this.toolChoice,
       parallelToolCalls: parallelToolCalls ?? this.parallelToolCalls,
+      nativeToolSearch: nativeToolSearch ?? this.nativeToolSearch,
       extraBody: extraBody ?? this.extraBody,
       timeoutSec: timeoutSec ?? this.timeoutSec,
       maxRetries: maxRetries ?? this.maxRetries,
@@ -488,6 +493,7 @@ class OxProviderConfig {
     if (stop.isNotEmpty) 'stop': stop,
     'toolChoice': toolChoice,
     'parallelToolCalls': parallelToolCalls,
+    if (nativeToolSearch) 'nativeToolSearch': true,
     if (extraBody.isNotEmpty) 'extraBody': extraBody,
     'timeoutSec': timeoutSec,
     'maxRetries': maxRetries,
@@ -592,6 +598,7 @@ class OxProviderConfig {
       stop: parsedStop,
       toolChoice: rawToolChoice is String ? rawToolChoice : 'auto',
       parallelToolCalls: rawParallel is bool ? rawParallel : true,
+      nativeToolSearch: json['nativeToolSearch'] == true,
       extraBody: parsedExtraBody,
       timeoutSec: (json['timeoutSec'] as num?)?.toInt() ?? 30,
       maxRetries: (json['maxRetries'] as num?)?.toInt() ?? 2,

@@ -79,6 +79,7 @@ class OxProviderContentBlockDelta {
     this.arguments = '',
     this.replaceArguments = false,
     this.hasTextField = false,
+    this.serverBlock,
   });
 
   /// 内容块在响应中的槽位序号。
@@ -119,6 +120,9 @@ class OxProviderContentBlockDelta {
 
   /// 原始块是否显式包含 `text` 字段。
   final bool hasTextField;
+
+  /// 服务商执行的内容块，可供该协议续轮原样回放。
+  final Map<String, dynamic>? serverBlock;
 }
 
 /// 单条流式事件或响应解析结果。
@@ -253,6 +257,7 @@ class OxProviderRequestOptions {
     this.reasoningBudget,
     this.toolChoice = 'auto',
     this.parallelToolCalls = true,
+    this.nativeToolSearch = false,
     this.extraBody = '',
   });
 
@@ -268,6 +273,7 @@ class OxProviderRequestOptions {
   final int? reasoningBudget;
   final String toolChoice;
   final bool parallelToolCalls;
+  final bool nativeToolSearch;
   final String extraBody;
 
   bool get requestsStructuredOutput {

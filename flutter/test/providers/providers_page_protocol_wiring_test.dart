@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 
@@ -117,6 +118,11 @@ void main() {
     await tester.ensureVisible(advancedToggle);
     await tester.tap(advancedToggle);
     await tester.pumpAndSettle();
+    final toolSearch = find.byWidgetPredicate(
+      (widget) => widget is OxSwitch && widget.semanticLabel == '工具搜索',
+    );
+    expect(toolSearch, findsNothing);
+    expect(store.activeProvider!.nativeToolSearch, isFalse);
 
     final anthropicChip = find.text('Anthropic');
     await tester.ensureVisible(anthropicChip);
@@ -135,6 +141,11 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(store.activeProvider!.protocol, 'anthropic');
+    expect(tester.widget<OxSwitch>(toolSearch).value, isFalse);
+    await tester.ensureVisible(toolSearch);
+    await tester.tap(toolSearch);
+    await tester.pumpAndSettle();
+    expect(store.activeProvider!.nativeToolSearch, isTrue);
 
     final rawSaved = persistence.loadSync();
     final rawProviders = rawSaved['providers'] as List<dynamic>;
@@ -142,6 +153,7 @@ void main() {
         .whereType<Map<String, dynamic>>()
         .singleWhere((p) => p['id'] == 'custom_gw');
     expect(savedCustom['protocol'], 'anthropic');
+    expect(savedCustom['nativeToolSearch'], isTrue);
 
     final restoredStore = OxAppProviders(persistence: persistence);
     addTearDown(restoredStore.dispose);
@@ -150,6 +162,7 @@ void main() {
       (p) => p.id == 'custom_gw',
     );
     expect(restoredCustom.protocol, 'anthropic');
+    expect(restoredCustom.nativeToolSearch, isTrue);
     expect(
       restoredStore.providers.singleWhere((p) => p.id == 'anthropic').protocol,
       'anthropic',

@@ -60,6 +60,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     'max',
   ];
   bool _customMaxTokens = false;
+  bool _nativeToolSearch = false;
   int _maxTokens = 0;
   double? _temperature;
   double? _topP;
@@ -290,6 +291,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _modelCaps.supportsThinking != capabilities.supportsThinking ||
         _modelCaps.supportsLongContext != capabilities.supportsLongContext ||
         _thinkingLevel != p.thinkingLevel ||
+        _nativeToolSearch != p.nativeToolSearch ||
         _maxTokens != p.maxTokens ||
         _temperature != p.temperature ||
         _topP != p.topP ||
@@ -310,6 +312,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _draftApiKey = p.apiKey;
     _draftModel = p.selectedModel;
     _thinkingLevel = p.thinkingLevel;
+    _nativeToolSearch = p.nativeToolSearch;
     _maxTokens = p.maxTokens;
     _customMaxTokens = p.maxTokens > 0;
     _temperature = p.temperature;
@@ -362,6 +365,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       models: updatedModels,
       userAdded: true,
       thinkingLevel: _thinkingLevel,
+      nativeToolSearch: _nativeToolSearch,
       maxTokens: _customMaxTokens ? _maxTokens : 0,
       temperature: _temperature,
       clearTemperature: _temperature == null,
@@ -1451,6 +1455,24 @@ class _ProvidersPageState extends State<ProvidersPage> {
             Text('协议', style: t.typography.label),
             SizedBox(height: sp.xs + 2),
             _buildProtocolGrid(t),
+            if (_draftProtocol == 'anthropic') ...[
+              SizedBox(height: sp.sm),
+              OxListTile(
+                title: '工具搜索',
+                subtitle: '在支持的 Claude 模型上按需加载工具定义',
+                showDivider: false,
+                trailing: OxSwitch(
+                  value: _nativeToolSearch,
+                  semanticLabel: '工具搜索',
+                  onChanged: _saving
+                      ? null
+                      : (enabled) {
+                          setState(() => _nativeToolSearch = enabled);
+                          _saveCurrentProvider();
+                        },
+                ),
+              ),
+            ],
             SizedBox(height: sp.md),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

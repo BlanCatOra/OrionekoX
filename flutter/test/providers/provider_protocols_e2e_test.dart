@@ -804,6 +804,186 @@ void main() {
       expect(h.runtime.messages.last.text, 'claude-followup');
     });
 
+    for (final scenario in ['发现并执行', '撤权阻断续轮', '旧模型保持普通调用']) {
+      test('Anthropic Tool Search $scenario', () async {
+        const path = 'evening-plan.md';
+        const text = '晚班阅览计划。';
+        const args = {'path': path, 'content': text, 'scope': 'agent'};
+        const discovered = {
+          'type': 'tool_search_tool_result',
+          'tool_use_id': 'srvtoolu_catalogue',
+          'content': {
+            'type': 'tool_search_tool_search_result',
+            'tool_references': [
+              {'type': 'tool_reference', 'tool_name': 'workspace_write'},
+            ],
+          },
+        };
+        final native = scenario != '旧模型保持普通调用';
+        final revoke = scenario == '撤权阻断续轮';
+        final model = native ? 'claude-sonnet-4-6' : 'claude-opus-4-1-20250805';
+        final h = await setupProtocolHarness(
+          buildProvider: (port) => OxProviderConfig(
+            id: 'anthropic_tool_search',
+            name: 'Claude',
+            endpoint: 'http://127.0.0.1:$port/v1',
+            protocol: 'anthropic',
+            models: [model],
+            selectedModel: model,
+            nativeToolSearch: true,
+          ),
+          onRequest: (request, index, _) async {
+            final response = request.response;
+            response.headers.contentType = ContentType(
+              'text',
+              'event-stream',
+              charset: 'utf-8',
+            );
+            void event(String type, int index, Map<String, Object?> block) {
+              final key = type == 'content_block_delta' ? 'delta' : 'content_block';
+              response.write('event: $type\ndata: ${jsonEncode({
+                'type': type,
+                'index': index,
+                if (type != 'content_block_stop') key: block,
+              })}\n\n');
+            }
+
+            if (index == 1) {
+              if (native) {
+                event('content_block_start', 0, {
+                  'type': 'text', 'text': '正在找编目工具。',
+                });
+                event('content_block_stop', 0, {});
+                event('content_block_start', 1, {
+                  'type': 'server_tool_use',
+                  'id': 'srvtoolu_catalogue',
+                  'name': 'tool_search_tool_bm25',
+                });
+                for (final part in ['{"query":', '"保存工作区文本","limit":2}']) {
+                  event('content_block_delta', 1, {
+                    'type': 'input_json_delta', 'partial_json': part,
+                  });
+                }
+                event('content_block_stop', 1, {});
+                event('content_block_start', 2, discovered);
+                event('content_block_stop', 2, {});
+              }
+              final toolIndex = native ? 3 : 0;
+              event('content_block_start', toolIndex, {
+                'type': 'tool_use',
+                'id': 'toolu_catalogue',
+                'name': 'workspace_write',
+                'input': <String, dynamic>{},
+              });
+              event('content_block_delta', toolIndex, {
+                'type': 'input_json_delta',
+                'partial_json': jsonEncode(args),
+              });
+              event('content_block_stop', toolIndex, {});
+            } else {
+              event('content_block_delta', 0, {
+                'type': 'text_delta', 'text': '阅览计划已保存。',
+              });
+            }
+            writeSuccessfulStreamEnd(response, 'anthropic', usedTool: index == 1);
+            await response.close();
+          },
+        );
+        h.providers.ensureBuiltinTools();
+        h.providers.toolRegistry.setEnabled('shell_exec', false);
+
+        expect(await h.runtime.sendMessageWithActiveConfig('保存阅览计划。'), isTrue);
+        expect(h.recorded, hasLength(1));
+        final first = h.recorded.single;
+        expect(first.uri.path, '/v1/messages');
+        expect(first.headers['anthropic-version'], '2023-06-01');
+        final tools = {
+          for (final row in (first.body['tools'] as List).whereType<Map>())
+            row['name']: row,
+        };
+        expect(tools.containsKey('shell_exec'), isFalse);
+        expect(tools['skill_read']?.containsKey('defer_loading'), isFalse);
+        if (native) {
+          expect(tools['tool_search_tool_bm25'], {
+            'name': 'tool_search_tool_bm25',
+            'type': 'tool_search_tool_bm25_20251119',
+          });
+          expect(tools['workspace_write']?['defer_loading'], isTrue);
+        } else {
+          expect(tools.containsKey('tool_search_tool_bm25'), isFalse);
+          expect(tools['workspace_write']?.containsKey('defer_loading'), isFalse);
+        }
+        expect(tools['workspace_write']?['input_schema']['required'], ['path', 'content']);
+
+        final reply = h.runtime.messages.last;
+        expect(reply.approvalStatus, OxApprovalStatus.pending);
+        expect(reply.toolChain.single.toolName, 'workspace_write');
+        expect(reply.toolChain.single.callId, 'toolu_catalogue');
+        expect(
+          h.providers.workspaceStore.byPath(path, ownerId: 'agent_proto'),
+          isNull,
+        );
+        final finished = Completer<void>();
+        var revoked = false;
+        void complete() {
+          if (revoke && !revoked && reply.toolChain.single.success) {
+            revoked = true;
+            h.providers.toolRegistry.setEnabled('workspace_write', false);
+          }
+          if (!finished.isCompleted &&
+              (reply.deliveryState == 'sent' || reply.deliveryState == 'failed')) {
+            finished.complete();
+          }
+        }
+
+        h.runtime.addListener(complete);
+        try {
+          h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+          await finished.future.timeout(const Duration(seconds: 5));
+        } finally {
+          h.runtime.removeListener(complete);
+        }
+        expect(reply.toolChain.single.success, isTrue);
+        expect(
+          h.providers.workspaceStore.byPath(path, ownerId: 'agent_proto')?.content,
+          text,
+        );
+
+        if (revoke) {
+          expect(revoked, isTrue);
+          expect(h.recorded, hasLength(1));
+          expect(h.runtime.lastErrorMessage, contains('工具搜索授权已更改'));
+        } else {
+          expect(h.recorded, hasLength(2));
+          expect(h.recorded.last.body['tools'], first.body['tools']);
+          final messages = h.recorded.last.body['messages'] as List;
+          expect((messages[messages.length - 2] as Map)['content'], [
+            if (native) ...[
+              {'type': 'text', 'text': '正在找编目工具。'},
+              {
+                'type': 'server_tool_use',
+                'id': 'srvtoolu_catalogue',
+                'name': 'tool_search_tool_bm25',
+                'input': {'query': '保存工作区文本', 'limit': 2},
+              },
+              discovered,
+            ],
+            {
+              'type': 'tool_use',
+              'id': 'toolu_catalogue',
+              'name': 'workspace_write',
+              'input': args,
+            },
+          ]);
+          final result = ((messages.last as Map)['content'] as List).single as Map;
+          expect(result['type'], 'tool_result');
+          expect(result['tool_use_id'], 'toolu_catalogue');
+          expect(result['content'], contains('已写入 Agent 工作区文件 $path'));
+          expect(reply.text, '阅览计划已保存。');
+        }
+      });
+    }
+
     for (final protocol in ['openai', 'openai-responses', 'anthropic']) {
       test('$protocol 按需列出、读取技能并停止重发已撤回的正文', () async {
         const skill = OxSkillEntry(
