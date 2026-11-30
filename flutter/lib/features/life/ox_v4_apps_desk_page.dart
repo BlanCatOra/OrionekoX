@@ -384,7 +384,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
         type: OxHomeAppType.countdown,
         title: '倒数日',
         span: 1,
-        targetDays: 7,
       ),
     );
     _store.add(
@@ -726,7 +725,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
           ),
           SizedBox(height: t.spacing.md),
           OxButton(
-            label: '添加精选四件套',
+            label: '添加常用应用',
             icon: Icons.layers_outlined,
             expanded: true,
             onPressed: _addCuratedDeskSet,
@@ -1653,12 +1652,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
           statusLine = '已过 $dateStr';
         }
       }
-    } else if (app.targetDays > 0) {
-      computedDays = app.targetDays;
-      statusLine = '点按设置具体目标日期';
     } else {
-      computedDays = null;
-      statusLine = '点按添加倒数日或纪念日';
+      computedDays = app.targetDays > 0 ? app.targetDays : null;
+      statusLine = '设置日期';
     }
 
     return GestureDetector(
@@ -1668,8 +1664,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(
-            height: 26,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 26),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -1757,8 +1753,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
       children: [
         Padding(
           padding: EdgeInsets.only(right: _store.isEditing ? 18 : 0),
-          child: SizedBox(
-            height: 26,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -1782,41 +1778,17 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                 ),
                 if (!_store.isEditing) ...[
                   const SizedBox(width: 2),
-                  Semantics(
-                    button: true,
-                    label: '新增待办',
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _addTodoPrompt(context),
-                      child: SizedBox(
-                        width: 36,
-                        height: 26,
-                        child: Center(
-                          child: Container(
-                            width: 26,
-                            height: 26,
-                            decoration: BoxDecoration(
-                              color: dark
-                                  ? const Color(0x30FFFFFF)
-                                  : c.contentPrimary.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: dark
-                                    ? const Color(0x52FFFFFF)
-                                    : c.borderStrong.withValues(alpha: 0.25),
-                                width: 0.9,
-                              ),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              Icons.add_rounded,
-                              size: 16,
-                              color: dark ? const Color(0xFFFFFFFF) : fg,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  OxIconButton(
+                    icon: Icons.add_rounded,
+                    semanticLabel: '新增待办',
+                    tone: OxIconButtonTone.tinted,
+                    circular: true,
+                    visualSize: 28,
+                    iconSize: 16,
+                    color: dark
+                        ? Color.lerp(c.brandPrimary, Colors.white, 0.65)
+                        : c.accentInk,
+                    onPressed: () => _addTodoPrompt(context),
                   ),
                 ],
               ],
@@ -1829,7 +1801,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
             behavior: HitTestBehavior.opaque,
             onTap: _store.isEditing ? null : () => _addTodoPrompt(context),
             child: Text(
-              '轻点添加待办事项…',
+              '暂无待办',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: t.typography.bodyMuted.copyWith(
@@ -1975,35 +1947,20 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                       ),
                     ),
                   ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.edit_outlined,
-                        size: 13,
-                        color: c.contentPrimary.withValues(
-                          alpha: t.brightness == Brightness.dark ? 0.72 : 0.66,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '点按可写',
-                        style: t.typography.label.copyWith(
-                          fontSize: t.typography.sp(11.5, max: 15.9),
-                          fontWeight: FontWeight.w500,
-                          color: c.contentPrimary.withValues(
-                            alpha: t.brightness == Brightness.dark ? 0.72 : 0.66,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  if (!_store.isEditing)
+                    Icon(
+                      Icons.edit_outlined,
+                      size: 15,
+                      color: c.contentSecondary,
+                    ),
                 ],
               ),
             ),
             const SizedBox(height: 6),
             Text(
-              hasText ? app.content : '记录本机灵感、待办备忘或工作流摘要…',
+              hasText ? app.content : '空白便笺',
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
               style: t.typography.resolvedBodyReading.copyWith(
                 fontSize: t.typography.sp(14, max: 19.3),
                 height: hasText ? 1.85 : 1.5,

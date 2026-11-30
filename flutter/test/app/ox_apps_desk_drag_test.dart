@@ -41,9 +41,13 @@ void main() {
   testWidgets('编辑时可从保存左侧添加应用，取消回滚，保存后持久化', (tester) async {
     final providers = OxAppProviders();
     await openDesk(tester, providers);
-    await tester.tap(find.text('添加精选四件套'));
+    await tester.tap(find.text('添加常用应用'));
     await tester.pumpAndSettle();
     final store = providers.homeAppsStore;
+    expect(
+      store.apps.singleWhere((app) => app.type == OxHomeAppType.countdown).targetDays,
+      0,
+    );
     final count = store.apps.length;
     final add = find.bySemanticsLabel('添加桌面应用');
     final save = find.bySemanticsLabel('保存应用布局');
@@ -75,7 +79,7 @@ void main() {
   testWidgets('应用入口长按拖动保持锚点，混合尺寸预览只在有效松手后排列', (tester) async {
     final providers = OxAppProviders();
     await openDesk(tester, providers);
-    await tester.tap(find.text('添加精选四件套'));
+    await tester.tap(find.text('添加常用应用'));
     await tester.pumpAndSettle();
     final before = order(providers);
     final [calendar, countdown, todo, note] = before;

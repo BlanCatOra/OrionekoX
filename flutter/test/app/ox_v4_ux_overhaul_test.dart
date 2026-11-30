@@ -191,7 +191,7 @@ void main() {
       await tester.tap(find.text('应用'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('添加精选四件套'));
+      await tester.tap(find.text('添加常用应用'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('编辑'));
@@ -331,7 +331,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('应用'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('添加精选四件套'));
+      await tester.tap(find.text('添加常用应用'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('编辑'));
       await tester.pumpAndSettle();
