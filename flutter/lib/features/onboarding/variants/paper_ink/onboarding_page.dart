@@ -225,9 +225,11 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
             style: ty.label,
             semanticsLabel: '第 $_sectionNumber 段，共 $_sectionCount 段',
           ),
-          TextButton(
+          OxButton(
+            label: _guided ? '稍后' : '跳过',
+            tone: OxButtonTone.ghost,
+            size: OxButtonSize.compact,
             onPressed: _submitting ? null : widget.onSkip,
-            child: Text(widget.providers == null ? '跳过' : '稍后'),
           ),
         ],
       ),
@@ -1180,7 +1182,6 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
   }
 
   Widget _buildBottomBar(OxThemeTokens t, OnboardingDraft draft) {
-    final c = t.colors;
     final sp = t.spacing;
     final isLast = draft.currentStep == OnboardingStep.ready;
     final providers = widget.providers;
@@ -1189,101 +1190,33 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     final enabled = sharedConnection
         ? _connectionReady(providers, draft)
         : _controller.canProceed;
-    if (providers != null) {
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          sp.pageHorizontal,
-          sp.sm,
-          sp.pageHorizontal,
-          sp.md,
-        ),
-        child: OxButton(
-          label: isLast ? '完成并进入首页' : '继续',
-          expanded: true,
-          busy: _submitting,
-          onPressed: !enabled || _submitting
-              ? null
-              : () async {
-                  if (isLast) {
-                    setState(() => _submitting = true);
-                    try {
-                      await widget.onComplete?.call(draft);
-                    } finally {
-                      if (mounted) setState(() => _submitting = false);
-                    }
-                  } else if (sharedConnection) {
-                    _controller.jumpTo(OnboardingStep.firstAgent);
-                  } else {
-                    _controller.next();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        sp.pageHorizontal,
+        sp.sm,
+        sp.pageHorizontal,
+        sp.md,
+      ),
+      child: OxButton(
+        label: isLast ? '完成并进入首页' : '继续',
+        expanded: true,
+        busy: _submitting,
+        onPressed: !enabled || _submitting
+            ? null
+            : () async {
+                if (isLast) {
+                  setState(() => _submitting = true);
+                  try {
+                    await widget.onComplete?.call(draft);
+                  } finally {
+                    if (mounted) setState(() => _submitting = false);
                   }
-                },
-        ),
-      );
-    }
-
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: sp.pageHorizontal,
-        vertical: sp.md,
-      ),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(top: BorderSide(color: c.border)),
-      ),
-      child: Row(
-        children: [
-          if (_controller.canGoBack)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _controller.back,
-              child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: sp.lg,
-                  vertical: sp.md,
-                ),
-                decoration: BoxDecoration(
-                  color: c.surfaceSubtle,
-                  borderRadius: t.radius.controlBorderRadius,
-                  border: Border.all(color: c.border),
-                ),
-                child: Text('上一步', style: t.typography.label),
-              ),
-            ),
-          if (_controller.canGoBack) SizedBox(width: sp.sm),
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: (enabled && !_submitting)
-                  ? () async {
-                      if (isLast) {
-                        setState(() => _submitting = true);
-                        try {
-                          await widget.onComplete?.call(draft);
-                        } finally {
-                          if (mounted) setState(() => _submitting = false);
-                        }
-                      } else {
-                        _controller.next();
-                      }
-                    }
-                  : null,
-              child: Container(
-                alignment: Alignment.center,
-                padding: EdgeInsets.symmetric(vertical: sp.md),
-                decoration: BoxDecoration(
-                  color: enabled ? c.accent : c.surfaceSubtle,
-                  borderRadius: t.radius.controlBorderRadius,
-                ),
-                child: Text(
-                  isLast ? '完成并进入首页' : '继续',
-                  style: t.typography.label.copyWith(
-                    color: enabled ? c.accentOn : c.inkMuted,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
+                } else if (sharedConnection) {
+                  _controller.jumpTo(OnboardingStep.firstAgent);
+                } else {
+                  _controller.next();
+                }
+              },
       ),
     );
   }
