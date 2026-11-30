@@ -1843,7 +1843,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       agentId: _runtime.activeSession.agentId,
     );
     Widget messageAt(BuildContext context, int index) {
-      if (index == 0) return _buildThreadHeader(tokens, hasMessages: true);
+      if (index == 0) {
+        return RepaintBoundary(
+          child: _buildThreadHeader(tokens, hasMessages: true),
+        );
+      }
       final message = messages[index - 1];
       final previous = index > 1 ? messages[index - 2] : null;
       final sameSender = previous?.isUser == message.isUser &&
@@ -1889,6 +1893,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (anchorIndex < 0) {
       return ListView.builder(
         controller: _scrollCtrl,
+        addRepaintBoundaries: false,
         physics: _LatestReplyScrollPhysics(
           followsLatest: () => _canFollowLatest && _streamingThisSession,
         ),
@@ -1914,6 +1919,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             delegate: SliverChildBuilderDelegate(
               (context, index) => messageAt(context, anchorIndex - index),
               childCount: anchorIndex + 1,
+              addRepaintBoundaries: false,
               semanticIndexCallback: (_, index) => anchorIndex - index,
             ),
           ),
@@ -1925,6 +1931,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             delegate: SliverChildBuilderDelegate(
               (context, index) => messageAt(context, anchorIndex + 1 + index),
               childCount: messages.length - anchorIndex,
+              addRepaintBoundaries: false,
               semanticIndexOffset: anchorIndex + 1,
             ),
           ),

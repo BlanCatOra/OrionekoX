@@ -56,7 +56,7 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
   );
   static const _rimWidth = 11.0;
   late ui.FlutterView _view;
-  late ui.ImageFilter _blur;
+  late ImageFilterConfig _blur;
   late ImageFilterConfig _config;
   (Rect, RRect, double, Size)? _geometry;
 
@@ -108,9 +108,10 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
 
   void _configure() {
     _geometry = null;
-    _blur = ui.ImageFilter.blur(
+    _blur = ImageFilterConfig.blur(
       sigmaX: widget.blurSigma,
       sigmaY: widget.blurSigma,
+      bounded: true,
     );
     _config = _LocationFilter(_resolve);
   }
@@ -193,7 +194,7 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
         widget.strength == 0) {
       return ClipRRect(
         borderRadius: corners,
-        child: BackdropFilter(filter: _blur, child: widget.child),
+        child: BackdropFilter(filterConfig: _blur, child: widget.child),
       );
     }
     return ClipRRect(
@@ -203,7 +204,7 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
         children: [
           Positioned.fill(
             child: BackdropFilter(
-              filter: _blur,
+              filterConfig: _blur,
               child: const SizedBox.expand(),
             ),
           ),

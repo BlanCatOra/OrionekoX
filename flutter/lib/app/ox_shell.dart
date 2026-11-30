@@ -1729,13 +1729,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   alignment: Alignment.center,
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(cornerR),
-                                    child: ColorFiltered(
-                                      colorFilter: ColorFilter.mode(
-                                        Colors.black
-                                            .withValues(alpha: 0.14 * sp),
-                                        BlendMode.darken,
-                                      ),
-                                      child: stage,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        stage,
+                                        IgnorePointer(
+                                          child: ColoredBox(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.14 * sp,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -1778,160 +1783,152 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                       (motion.physicsEnabled && !isWide)
                                           ? drawerMaxW * 0.055 * drawerP
                                           : 0.0;
-                                  final double drawerScale =
-                                      (motion.physicsEnabled && !isWide)
-                                          ? (1.0 - 0.012 * drawerP)
-                                          : 1.0;
                                   return ExcludeFocus(
                                     excluding: modalOpen,
                                     child: ExcludeSemantics(
                                       excluding: modalOpen,
                                       child: Transform.translate(
                                         offset: Offset(drawerShiftX, 0),
-                                        child: Transform.scale(
-                                          scale: drawerScale,
-                                          alignment: Alignment.centerRight,
-                                          child: Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              Offstage(
-                                                offstage: overlaySettled,
-                                                child: ExcludeSemantics(
-                                                  excluding: overlaySecondary,
-                                                  child: IgnorePointer(
-                                                    ignoring: overlaySecondary,
-                                                    child: ExcludeFocus(
-                                                      excluding:
-                                                          overlaySecondary,
-                                                      child: TickerMode(
-                                                        enabled:
-                                                            !overlaySecondary,
-                                                        child: Transform
-                                                            .translate(
-                                                          offset: fadeOnly
-                                                              ? Offset.zero
-                                                              : Offset(
-                                                                  -screenW *
-                                                                      0.20 *
-                                                                      visualP,
-                                                                  0,
-                                                                ),
-                                                          child: Stack(
-                                                            fit: StackFit
-                                                                .expand,
-                                                            children: [
-                                                              rootChild!,
-                                                              if (visualP >
-                                                                  0.001)
-                                                                IgnorePointer(
-                                                                  child:
-                                                                      ColoredBox(
-                                                                    color: t
-                                                                        .colors
-                                                                        .surfaceOverlay
-                                                                        .withValues(
-                                                                      alpha: 0.24 *
-                                                                          visualP,
-                                                                    ),
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            Offstage(
+                                              offstage: overlaySettled,
+                                              child: ExcludeSemantics(
+                                                excluding: overlaySecondary,
+                                                child: IgnorePointer(
+                                                  ignoring: overlaySecondary,
+                                                  child: ExcludeFocus(
+                                                    excluding:
+                                                        overlaySecondary,
+                                                    child: TickerMode(
+                                                      enabled:
+                                                          !overlaySecondary,
+                                                      child: Transform
+                                                          .translate(
+                                                        offset: fadeOnly
+                                                            ? Offset.zero
+                                                            : Offset(
+                                                                -screenW *
+                                                                    0.20 *
+                                                                    visualP,
+                                                                0,
+                                                              ),
+                                                        child: Stack(
+                                                          fit: StackFit
+                                                              .expand,
+                                                          children: [
+                                                            rootChild!,
+                                                            if (visualP >
+                                                                0.001)
+                                                              IgnorePointer(
+                                                                child:
+                                                                    ColoredBox(
+                                                                  color: t
+                                                                      .colors
+                                                                      .surfaceOverlay
+                                                                      .withValues(
+                                                                    alpha: 0.24 *
+                                                                        visualP,
                                                                   ),
                                                                 ),
-                                                            ],
-                                                          ),
+                                                              ),
+                                                          ],
                                                         ),
                                                       ),
                                                     ),
                                                   ),
                                                 ),
                                               ),
-                                              if ((showOverlay || widget.router.memoryVisit != null) &&
-                                                  _cachedOverlayWidget != null)
-                                                Positioned.fill(
-                                                  child: _keepMemoryOrigin(
-                                                    visible: showOverlay,
-                                                    modalOpen: modalOpen,
-                                                    child: fadeOnly
-                                                        ? Opacity(
-                                                            opacity: p,
+                                            ),
+                                            if ((showOverlay || widget.router.memoryVisit != null) &&
+                                                _cachedOverlayWidget != null)
+                                              Positioned.fill(
+                                                child: _keepMemoryOrigin(
+                                                  visible: showOverlay,
+                                                  modalOpen: modalOpen,
+                                                  child: fadeOnly
+                                                      ? Opacity(
+                                                          opacity: p,
+                                                          child:
+                                                              _cachedOverlayWidget!,
+                                                        )
+                                                      : Transform.translate(
+                                                          offset: Offset(
+                                                            screenW *
+                                                                (1.0 -
+                                                                    visualP),
+                                                            0,
+                                                          ),
+                                                          child:
+                                                              RepaintBoundary(
                                                             child:
-                                                                _cachedOverlayWidget!,
-                                                          )
-                                                        : Transform.translate(
-                                                            offset: Offset(
-                                                              screenW *
-                                                                  (1.0 -
-                                                                      visualP),
-                                                              0,
-                                                            ),
-                                                            child:
-                                                                RepaintBoundary(
+                                                                DecoratedBox(
+                                                              decoration: (visualP >
+                                                                          0.001 &&
+                                                                      visualP <
+                                                                          0.999)
+                                                                  ? BoxDecoration(
+                                                                      boxShadow: [
+                                                                        BoxShadow(
+                                                                          color:
+                                                                              t.colors.shadowColor,
+                                                                          blurRadius:
+                                                                              28,
+                                                                          offset:
+                                                                              const Offset(-8, 0),
+                                                                        ),
+                                                                      ],
+                                                                    )
+                                                                  : const BoxDecoration(),
                                                               child:
-                                                                  DecoratedBox(
-                                                                decoration: (visualP >
-                                                                            0.001 &&
-                                                                        visualP <
-                                                                            0.999)
-                                                                    ? BoxDecoration(
-                                                                        boxShadow: [
-                                                                          BoxShadow(
-                                                                            color:
-                                                                                t.colors.shadowColor,
-                                                                            blurRadius:
-                                                                                28,
-                                                                            offset:
-                                                                                const Offset(-8, 0),
-                                                                          ),
-                                                                        ],
-                                                                      )
-                                                                    : const BoxDecoration(),
-                                                                child:
-                                                                    AnimatedSwitcher(
-                                                                  duration: motion
-                                                                      .expandDuration,
-                                                                  switchInCurve:
-                                                                      OxMotionSpec
-                                                                          .expandCollapseCurve,
-                                                                  switchOutCurve:
-                                                                      Curves
-                                                                          .easeIn,
-                                                                  transitionBuilder:
-                                                                      (
-                                                                    childWidget,
+                                                                  AnimatedSwitcher(
+                                                                duration: motion
+                                                                    .expandDuration,
+                                                                switchInCurve:
+                                                                    OxMotionSpec
+                                                                        .expandCollapseCurve,
+                                                                switchOutCurve:
+                                                                    Curves
+                                                                        .easeIn,
+                                                                transitionBuilder:
+                                                                    (
+                                                                  childWidget,
+                                                                  animation,
+                                                                ) {
+                                                                  final slide = Tween<
+                                                                      Offset>(
+                                                                    begin:
+                                                                        const Offset(
+                                                                      0.05,
+                                                                      0,
+                                                                    ),
+                                                                    end: Offset
+                                                                        .zero,
+                                                                  ).animate(
                                                                     animation,
-                                                                  ) {
-                                                                    final slide = Tween<
-                                                                        Offset>(
-                                                                      begin:
-                                                                          const Offset(
-                                                                        0.05,
-                                                                        0,
-                                                                      ),
-                                                                      end: Offset
-                                                                          .zero,
-                                                                    ).animate(
-                                                                      animation,
-                                                                    );
-                                                                    return FadeTransition(
-                                                                      opacity:
-                                                                          animation,
+                                                                  );
+                                                                  return FadeTransition(
+                                                                    opacity:
+                                                                        animation,
+                                                                    child:
+                                                                        SlideTransition(
+                                                                      position:
+                                                                          slide,
                                                                       child:
-                                                                          SlideTransition(
-                                                                        position:
-                                                                            slide,
-                                                                        child:
-                                                                            childWidget,
-                                                                      ),
-                                                                    );
-                                                                  },
-                                                                  child:
-                                                                      _cachedOverlayWidget!,
-                                                                ),
+                                                                          childWidget,
+                                                                    ),
+                                                                  );
+                                                                },
+                                                                child:
+                                                                    _cachedOverlayWidget!,
                                                               ),
                                                             ),
                                                           ),
-                                                  ),
+                                                        ),
                                                 ),
-                                            ],
-                                          ),
+                                              ),
+                                          ],
                                         ),
                                       ),
                                     ),

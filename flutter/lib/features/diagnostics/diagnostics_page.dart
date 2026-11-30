@@ -94,6 +94,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                             ? OxBadgeTone.success
                             : OxBadgeTone.warning),
                   ),
+                  SizedBox(width: sp.xs),
+                  OxIconButton(
+                    icon: Icons.restart_alt_rounded,
+                    semanticLabel: '重置帧采样',
+                    tooltip: '重置帧采样',
+                    onPressed: () => setState(OxFrameTelemetry.instance.reset),
+                  ),
                 ],
               ),
               SizedBox(height: sp.sm),

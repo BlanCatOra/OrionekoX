@@ -53,12 +53,12 @@ class OxFrameTelemetrySnapshot {
 
   String get summaryLine {
     if (totalFrames == 0) {
-      return '暂无采样帧 · 滑动页面后刷新查看实时渲染耗时';
+      return '滑动页面后重新检测';
     }
     final jankPct = (jankRatio * 100).toStringAsFixed(1);
     final rate = refreshRateHz;
     final display = rate == null ? '' : '屏幕 ${rate.toStringAsFixed(0)} Hz · ';
-    return '$display采样 $totalFrames 帧 · 掉帧 $jankFrames ($jankPct% / 重度 $severeJankFrames) · '
+    return '$display采样 $totalFrames 帧 · 超预算 $jankFrames ($jankPct% / 重度 $severeJankFrames) · '
         'UI P50/P90 ${uiP50Ms.toStringAsFixed(1)}/${uiP90Ms.toStringAsFixed(1)}ms · '
         'Raster P50/P90 ${rasterP50Ms.toStringAsFixed(1)}/${rasterP90Ms.toStringAsFixed(1)}ms · '
         'Span P90/Max ${spanP90Ms.toStringAsFixed(1)}/${spanMaxMs.toStringAsFixed(1)}ms';
@@ -75,10 +75,10 @@ class OxFrameTelemetry {
   final Int32List _uiUs = Int32List(_capacity);
   final Int32List _rasterUs = Int32List(_capacity);
   final Int32List _spanUs = Int32List(_capacity);
+  final Uint8List _budgetLevel = Uint8List(_capacity);
 
   int _writeCursor = 0;
   int _sampleCount = 0;
-  int _totalFrames = 0;
   int _jankFrames = 0;
   int _severeJankFrames = 0;
   double? _refreshRateHz;
@@ -93,7 +93,6 @@ class OxFrameTelemetry {
   void reset() {
     _writeCursor = 0;
     _sampleCount = 0;
-    _totalFrames = 0;
     _jankFrames = 0;
     _severeJankFrames = 0;
     _refreshRateHz = null;
@@ -113,20 +112,21 @@ class OxFrameTelemetry {
       _uiUs[_writeCursor] = ui;
       _rasterUs[_writeCursor] = raster;
       _spanUs[_writeCursor] = span;
-      _writeCursor = (_writeCursor + 1) % _capacity;
-      if (_sampleCount < _capacity) {
+      if (_sampleCount == _capacity) {
+        final previous = _budgetLevel[_writeCursor];
+        if (previous > 0) _jankFrames--;
+        if (previous == 2) _severeJankFrames--;
+      } else {
         _sampleCount += 1;
       }
 
-      _totalFrames += 1;
-      // 并发栅格化下以 UI 与 Raster 单线程真实耗时较大者判定单帧掉帧，避免跨帧流水线虚报。
+      // 构建和栅格可以流水线执行，以较慢的一段与同一时刻的刷新预算比较。
       final bottleneck = ui > raster ? ui : raster;
-      if (bottleneck > budgetUs) {
-        _jankFrames += 1;
-      }
-      if (bottleneck > budgetUs * 2) {
-        _severeJankFrames += 1;
-      }
+      final level = bottleneck > budgetUs * 2 ? 2 : (bottleneck > budgetUs ? 1 : 0);
+      _budgetLevel[_writeCursor] = level;
+      _writeCursor = (_writeCursor + 1) % _capacity;
+      if (level > 0) _jankFrames++;
+      if (level == 2) _severeJankFrames++;
     }
   }
 
@@ -144,7 +144,7 @@ class OxFrameTelemetry {
     }
 
     return OxFrameTelemetrySnapshot(
-      totalFrames: _totalFrames,
+      totalFrames: n,
       jankFrames: _jankFrames,
       severeJankFrames: _severeJankFrames,
       uiP50Ms: pctMs(uiSorted, 0.50),
