@@ -435,7 +435,7 @@ void main() {
       });
 
       // 1. 打开导入弹层，粘贴合成 fixture 并解析应用到草稿预览
-      await tester.tap(find.text('导入 JSON'));
+      await tester.tap(find.text('导入主题'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, syntheticImportJson);
       await tester.tap(find.text('解析并应用'));
@@ -509,8 +509,8 @@ void main() {
       );
 
       // 3. 重新导入并进行二次微调（修改强调色、圆角、字重与背景强度），另存为改版预设，再确认保存
-      await _scrollTo(tester, find.text('导入 JSON'));
-      await tester.tap(find.text('导入 JSON'));
+      await _scrollTo(tester, find.text('导入主题'));
+      await tester.tap(find.text('导入主题'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, syntheticImportJson);
       await tester.tap(find.text('解析并应用'));
@@ -742,7 +742,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('导入 JSON'));
+      await tester.tap(find.text('导入主题'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, '{ broken_json: ');
       await tester.tap(find.text('解析并应用'));
@@ -799,7 +799,7 @@ void main() {
         'uiFont': 'UninstalledCustomDisplayFont',
       });
 
-      await tester.tap(find.text('导入 JSON'));
+      await tester.tap(find.text('导入主题'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, missingAssetsFixture);
       await tester.tap(find.text('解析并应用'));

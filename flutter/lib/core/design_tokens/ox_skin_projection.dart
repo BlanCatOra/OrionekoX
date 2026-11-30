@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/services/settings/ox_skin_fonts.dart';
 
 import 'ox_appearance_types.dart';
 import 'ox_contrast_audit.dart';
@@ -16,6 +17,28 @@ abstract final class OxSkinProjection {
     'snow_crystal': '纸张纹理',
     'snow_drift': '纸张纹理',
   };
+
+  /// 将聊天专用的气泡配色与边框投影到实际消息背景。
+  static BoxDecoration? chatBubble({
+    required OxAppearanceConfig? config,
+    required OxSkinDocument? document,
+    required OxThemeTokens tokens,
+    required bool outgoing,
+  }) {
+    final color = outgoing ? config?.bubbleOutHex : config?.bubbleInHex;
+    if (config == null || color == null) return null;
+    final bubble = _optMap(document?.components['bubble']);
+    final alpha = _tryDouble(bubble['alpha'])?.clamp(0.0, 1.0) ?? 1.0;
+    final fill = Color(color);
+    final width = config.borderWidth ?? 0.0;
+    return BoxDecoration(
+      color: fill.withValues(alpha: fill.a * alpha),
+      borderRadius: BorderRadius.circular(config.customRadius),
+      border: width > 0
+          ? Border.all(color: tokens.colors.border, width: width)
+          : null,
+    );
+  }
 
   /// 从皮肤文档解析基础主题变体。
   static OxThemeVariant variantFromDocument(
@@ -513,6 +536,7 @@ abstract final class OxSkinProjection {
     OxSkinScopeKey? scope,
     double externalFontScale = 1.0,
     bool highContrast = false,
+    OxSkinFontFamilies? previewFonts,
   }) {
     final base = OxThemes.of(baseVariant);
     final effectiveCfg = scope != null && document != null
@@ -780,6 +804,7 @@ abstract final class OxSkinProjection {
       baseVariant: baseVariant,
       colors: projectedColors,
       externalFontScale: externalFontScale,
+      previewFonts: previewFonts,
     );
 
     // 间距、圆角、组件描边、材质参数与动效投影
@@ -825,7 +850,22 @@ abstract final class OxSkinProjection {
             isDark ? const Color(0xFF161A24) : const Color(0xFFEAE2D3),
             0.35,
           )!;
-    final projectedGradient = LinearGradient(
+    final shellBg = _optMap(document?.shell['background']);
+    final legacyGradientIndex = _tryDouble(shellBg['gradientIndex'])?.round();
+    final (gradientStart, gradientEnd) = switch (legacyGradientIndex) {
+      1 => (Alignment.centerLeft, Alignment.centerRight),
+      2 => (Alignment.topLeft, Alignment.bottomRight),
+      _ => (Alignment.topCenter, Alignment.bottomCenter),
+    };
+    final legacySolid = legacyGradientIndex != null && shellBg['mode'] == 'solid';
+    final legacyGradient = legacyGradientIndex != null && shellBg['mode'] == 'gradient';
+    final projectedGradient = legacySolid || legacyGradient
+        ? LinearGradient(
+            begin: gradientStart,
+            end: gradientEnd,
+            colors: [resolvedCanvas, legacySolid ? resolvedCanvas : secondaryCanvas],
+          )
+        : LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
       colors: <Color>[
@@ -862,6 +902,7 @@ abstract final class OxSkinProjection {
     required OxThemeVariant baseVariant,
     required OxColorTokens colors,
     double externalFontScale = 1.0,
+    OxSkinFontFamilies? previewFonts,
   }) {
     final (uiFamily, uiFallback) = _resolveUiFontStack(
       config.uiFontFamily,
@@ -869,9 +910,11 @@ abstract final class OxSkinProjection {
     );
     final (monoFamily, monoFallback) = _resolveMonoFontStack(config.monoFontFamily);
     return base.withAppearance(
-      uiFamily: uiFamily,
+      uiFamily:
+          previewFonts?.chat ?? OxSkinFont.familyAtPath(config.customFontPath) ?? uiFamily,
       uiFallback: uiFallback,
-      monoFamily: monoFamily,
+      monoFamily:
+          previewFonts?.code ?? OxSkinFont.familyAtPath(config.customCodeFontPath) ?? monoFamily,
       monoFallback: monoFallback,
       fontScale: (config.fontScale * externalFontScale).clamp(0.75, 1.65),
       bodyLineHeight: config.lineHeight,

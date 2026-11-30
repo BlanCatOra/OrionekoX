@@ -141,9 +141,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     OxThemeTokens preview() =>
-        OxThemeScope.of(tester.element(find.text('导入 JSON')));
+        OxThemeScope.of(tester.element(find.text('导入主题')));
     expect(preview().brightness, Brightness.dark);
-    await tester.tap(find.text('导入 JSON'));
+    await tester.tap(find.text('导入主题'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, jsonEncode(_theme()));
     await tester.tap(find.text('解析并应用'));

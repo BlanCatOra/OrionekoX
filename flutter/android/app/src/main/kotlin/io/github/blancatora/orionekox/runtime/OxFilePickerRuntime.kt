@@ -332,7 +332,10 @@ class OxFilePickerRuntime(private val activity: Activity) {
                         "application/x-sqlite3", "application/octet-stream"
                     )
                 } else {
-                    arrayOf("application/json", "text/plain", "application/octet-stream")
+                    arrayOf(
+                        "application/json", "text/plain", "application/zip",
+                        "application/x-zip-compressed", "application/octet-stream"
+                    )
                 }
                 putExtra(Intent.EXTRA_MIME_TYPES, types)
             }

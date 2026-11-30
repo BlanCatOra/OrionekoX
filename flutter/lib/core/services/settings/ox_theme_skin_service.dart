@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,7 +12,9 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
+import 'package:orionekox/core/services/settings/ox_legacy_theme_archive.dart';
 import 'package:orionekox/core/services/settings/ox_skin_documents.dart';
+import 'package:orionekox/core/services/settings/ox_skin_fonts.dart';
 import 'package:orionekox/core/services/settings/ox_skin_transfer.dart';
 import 'package:ox_motion/ox_motion.dart' show OxMotionConfig;
 
@@ -352,6 +355,7 @@ class OxSkinPreviewDraft {
     required this.previewTokens,
     this.importResult,
     this.wallpaper,
+    this.fonts,
   });
 
   final OxThemeVariant baseVariant;
@@ -360,6 +364,7 @@ class OxSkinPreviewDraft {
   final OxThemeTokens previewTokens;
   final OxSkinImportResult? importResult;
   final OxWallpaperPhoto? wallpaper;
+  final OxSkinFonts? fonts;
 }
 
 @immutable
@@ -378,7 +383,10 @@ class OxThemeSkinService extends ChangeNotifier {
 
   factory OxThemeSkinService.withRoot(Directory root) {
     final skinRoot = Directory('${root.path}${Platform.pathSeparator}oxskin');
-    return OxThemeSkinService(store: OxFileSkinStore(skinRoot));
+    return OxThemeSkinService(
+      store: OxFileSkinStore(skinRoot),
+      statePath: '${root.path}${Platform.pathSeparator}orionekox_state.json',
+    );
   }
 
   factory OxThemeSkinService.fromStatePath(String stateFilePath) {
@@ -403,6 +411,7 @@ class OxThemeSkinService extends ChangeNotifier {
   final OxSkinStore _store;
   final String? statePath;
   OxThemeController? _boundController;
+  bool _disposed = false;
 
   OxSkinSavedSnapshot? _savedSnapshot;
   final List<OxAppearancePreset> _presets = <OxAppearancePreset>[];
@@ -510,6 +519,7 @@ class OxThemeSkinService extends ChangeNotifier {
             config: snap.config,
             document: snap.document,
           );
+          _activateCommittedFonts(snap);
         } catch (_) {
           _savedSnapshot = null;
           _lastRestoreWarning = '皮肤数据格式异常，已安全回退至默认主题';
@@ -522,13 +532,17 @@ class OxThemeSkinService extends ChangeNotifier {
   Future<String?> pickImportJson([OxFilePickerService? picker]) =>
       OxSkinDocuments.open(picker);
 
+  Future<OxSkinImportFile?> pickImportFile([OxFilePickerService? picker]) =>
+      OxSkinDocuments.openFile(picker);
+
   /// 只读导入并构建预览草稿：不修改已保存皮肤，也不写入磁盘。
   Future<OxSkinPreviewDraft> importForPreview(
     String rawJson, {
     OxThemeVariant fallbackVariant = OxThemeVariant.paperInk,
     OxSkinDocument? baseDocument,
+    OxLegacyThemeArchive? package,
   }) async {
-    final portable = await OxSkinTransfer.prepareImport(rawJson);
+    final portable = await OxSkinTransfer.prepareImport(package?.json ?? rawJson);
     final brightness = switch (baseDocument?.meta['mode']) {
       'dark' => Brightness.dark,
       'light' => Brightness.light,
@@ -586,19 +600,40 @@ class OxThemeSkinService extends ChangeNotifier {
       baseVariant: resolvedVariant,
       baseDocument: mergedDoc,
     );
-    final previewTokens = OxSkinProjection.project(
+    OxWallpaperPhoto? wallpaper = portable.photo;
+    OxSkinFonts? fonts;
+    if (package != null) {
+      try {
+        if (package.wallpaper case final bytes?) {
+          wallpaper = await OxWallpaperPhoto.fromTheme(bytes);
+        }
+        final chat = package.chatFont;
+        final code = package.codeFont;
+        if (chat != null || code != null) {
+          fonts = (
+            chat: chat == null ? null : await OxSkinFont.preview(chat),
+            code: code == null ? null : await OxSkinFont.preview(code),
+          );
+        }
+      } on FormatException catch (error) {
+        throw OxSkinImportException(error.message);
+      }
+    }
+    final tokens = previewTokens(
       resolvedConfig,
       baseVariant: resolvedVariant,
-      document: syncedDoc,
+      draftDocument: syncedDoc,
+      fonts: fonts,
     );
 
     return OxSkinPreviewDraft(
       baseVariant: resolvedVariant,
       config: resolvedConfig,
       document: syncedDoc,
-      previewTokens: previewTokens,
+      previewTokens: tokens,
       importResult: importResult,
-      wallpaper: portable.photo,
+      wallpaper: wallpaper,
+      fonts: fonts,
     );
   }
 
@@ -609,6 +644,7 @@ class OxThemeSkinService extends ChangeNotifier {
     OxSkinDocument? draftDocument,
     OxSkinScopeKey? scope,
     bool highContrast = false,
+    OxSkinFonts? fonts,
   }) {
     return OxSkinProjection.project(
       draftConfig,
@@ -616,7 +652,61 @@ class OxThemeSkinService extends ChangeNotifier {
       document: draftDocument,
       scope: scope,
       highContrast: highContrast,
+      previewFonts: (chat: fonts?.chat?.family, code: fonts?.code?.family),
     );
+  }
+
+  /// 在确认时暂存主题原件，由设置保存结果决定保留或回收。
+  Future<void> publishDraftAssets(
+    OxAppearanceConfig draft, {
+    OxSkinFonts? fonts,
+    OxWallpaperPhoto? wallpaper,
+    required bool Function() current,
+    required bool Function(OxAppearanceConfig) publish,
+  }) async {
+    if (!current()) return;
+    final staged = fonts == null ? null : await OxStagedSkinFonts.write(statePath, fonts);
+    var accepted = false;
+    try {
+      var config = draft.copyWith(
+        customFontPath: staged?.chatPath,
+        customCodeFontPath: staged?.codePath,
+      );
+      bool saveNow([String? path]) {
+        if (!current()) return false;
+        if (path != null) config = config.copyWith(customWallpaperPath: path);
+        accepted = publish(config);
+        return accepted;
+      }
+
+      if (wallpaper == null) {
+        saveNow();
+      } else {
+        await wallpaper.apply(statePath, current, saveNow);
+      }
+    } finally {
+      if (!accepted) await staged?.rollback();
+    }
+  }
+
+  Future<bool> activateFonts(OxAppearanceConfig config) async {
+    final changed = await Future.wait([
+      OxSkinFont.restoreManaged(statePath, config.customFontPath),
+      OxSkinFont.restoreManaged(statePath, config.customCodeFontPath),
+    ]);
+    return changed.any((value) => value);
+  }
+
+  void _activateCommittedFonts(OxSkinSavedSnapshot snapshot) {
+    unawaited(activateFonts(snapshot.config).then((changed) {
+      if (!changed || _disposed || !identical(_savedSnapshot, snapshot)) return;
+      _boundController?.applyCommittedSkin(
+        variant: snapshot.baseVariant,
+        config: snapshot.config,
+        document: snapshot.document,
+      );
+      notifyListeners();
+    }));
   }
 
   /// 确认保存当前皮肤：通过原子写入持久化屏障后，再更新已保存快照与全局控制器。
@@ -653,6 +743,7 @@ class OxThemeSkinService extends ChangeNotifier {
       isCustomized: true,
     );
     _savedSnapshot = snap;
+    _activateCommittedFonts(snap);
 
     final targetCtrl = controller ?? _boundController;
     if (targetCtrl != null) {
@@ -879,6 +970,7 @@ class OxThemeSkinService extends ChangeNotifier {
           config: snap.config,
           document: snap.document,
         );
+        _activateCommittedFonts(snap);
       } catch (_) {}
     }
     notifyListeners();
@@ -1004,5 +1096,11 @@ class OxThemeSkinService extends ChangeNotifier {
       }
     }
     return out;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

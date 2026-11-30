@@ -23,6 +23,7 @@ class PresetManagerPanel extends StatelessWidget {
     required this.onSaveAsCustomPreset,
     required this.onDeleteCustomPreset,
     required this.onImportJson,
+    this.onImportFile,
     this.onPickImportFile,
     this.activeVariant,
     this.onSelectVariant,
@@ -48,7 +49,9 @@ class PresetManagerPanel extends StatelessWidget {
   /// 解析并导入 JSON；成功返回 null，输入损坏或非法时返回错误说明文本。
   final FutureOr<String?> Function(String jsonText, bool Function() current)
   onImportJson;
-  final Future<String?> Function()? onPickImportFile;
+  final FutureOr<String?> Function(OxSkinImportFile file, bool Function() current)?
+  onImportFile;
+  final Future<OxSkinImportFile?> Function()? onPickImportFile;
 
   Future<OxSkinExport> _resolvedExportJson() =>
       exportJsonBuilder?.call() ??
@@ -455,7 +458,7 @@ class PresetManagerPanel extends StatelessWidget {
                   SizedBox(width: sp.sm),
                   Expanded(
                     child: OxButton(
-                      label: '导入 JSON',
+                      label: '导入主题',
                       tone: OxButtonTone.secondary,
                       size: OxButtonSize.compact,
                       expanded: true,
@@ -522,7 +525,7 @@ class PresetManagerPanel extends StatelessWidget {
     var picking = false;
     await OxSheet.show<void>(
       context,
-      title: '导入预设 JSON',
+      title: '导入外观方案',
       child: OxModalControllers(
         create: () => <TextEditingController>[TextEditingController()],
         builder: (_, ctrls) {
@@ -533,11 +536,11 @@ class PresetManagerPanel extends StatelessWidget {
               bool current() =>
                   sheetCtx.mounted &&
                   ModalRoute.of(sheetCtx)?.isCurrent == true;
-              Future<void> preview(String json) async {
+              Future<void> preview(FutureOr<String?> Function() load) async {
                 if (picking) return;
                 setSheetState(() => picking = true);
                 try {
-                  final error = await onImportJson(json, current);
+                  final error = await load();
                   if (!sheetCtx.mounted || !current()) return;
                   if (error == null) {
                     Navigator.of(sheetCtx).pop();
@@ -552,9 +555,9 @@ class PresetManagerPanel extends StatelessWidget {
               Future<void> pickFile() async {
                 if (picking) return;
                 setSheetState(() => picking = true);
-                String? json;
+                OxSkinImportFile? file;
                 try {
-                  json = await onPickImportFile!();
+                  file = await onPickImportFile!();
                 } on OxSkinImportException catch (error) {
                   if (sheetCtx.mounted) {
                     setSheetState(() => errorText = error.message);
@@ -564,8 +567,11 @@ class PresetManagerPanel extends StatelessWidget {
                 }
                 if (sheetCtx.mounted &&
                     ModalRoute.of(sheetCtx)?.isCurrent == true &&
-                    json != null) {
-                  await preview(json);
+                    file != null) {
+                  final selected = file;
+                  await preview(() => onImportFile != null
+                      ? onImportFile!(selected, current)
+                      : onImportJson(selected.json, current));
                 }
               }
 
@@ -608,6 +614,10 @@ class PresetManagerPanel extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (onPickImportFile != null) ...[
+                    const SizedBox(height: 8),
+                    Text('支持 .oxtheme 主题包和 JSON 文件', style: sheetTokens.typography.bodyMuted),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     children: [
@@ -627,7 +637,7 @@ class PresetManagerPanel extends StatelessWidget {
                         child: OxButton(
                           label: '解析并应用',
                           expanded: true,
-                          onPressed: picking ? null : () => preview(ctrl.text),
+                          onPressed: picking ? null : () => preview(() => onImportJson(ctrl.text, current)),
                         ),
                       ),
                     ],

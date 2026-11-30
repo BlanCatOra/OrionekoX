@@ -84,3 +84,5 @@ Agent 发来提问卡时，选好答案再点「提交答复」。多选题可�
 Kelivo 支持 SQLite 备份 ZIP 和旧版 JSON 会话。早期 OrionekoX 导出的 Chatbox v2 归档也可使用同一入口。RikkaHub 支持设置 JSON 和包含完整 SQLite 快照的 ZIP。
 
 选择「旧版 OrionekoX Agent」可读取 `.oxagent` 的 JSON 或 ZIP 归档。确认后，资料、头像、旧记忆和工作区文件归入新增的 Agent。同名归档各自保存，图片、二进制和无法预览的文本可从工作区导出原件。
+
+在「外观与主题」点「导入主题」可打开 `.oxtheme` 或 JSON。预览包含归档中的壁纸、气泡样式和聊天、代码字体，保存后应用。

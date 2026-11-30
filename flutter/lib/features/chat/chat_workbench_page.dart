@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
@@ -1843,16 +1844,58 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final canEditProfile = !_runtime.multiSelect && m.transcriptAuthor == null;
     final double bodySize = t.typography.body.fontSize ?? 15.0;
     final double metaSize = (bodySize * 0.78).clamp(11.0, 16.0);
+    final controller = widget.providers.themeController;
+    final themeBubble = OxSkinProjection.chatBubble(
+      config: controller.committedConfig,
+      document: controller.committedDocument,
+      tokens: t,
+      outgoing: m.isUser,
+    );
+    final bubbleStyleFields = controller.committedDocument?.components['bubble'];
+    Widget paintBubble({
+      required EdgeInsetsGeometry padding,
+      required BoxDecoration? decoration,
+      required Widget child,
+      double? width,
+    }) {
+      final surface = Container(
+        width: width,
+        padding: padding,
+        decoration: decoration,
+        child: child,
+      );
+      if (themeBubble == null ||
+          selected ||
+          isHighlighted ||
+          bubbleStyleFields is! Map ||
+          bubbleStyleFields['style'] != 'frosted' ||
+          t.glass.blurSigma <= 0 ||
+          !OxGlassScope.allowsBlur(context)) {
+        return surface;
+      }
+      final blur = t.glass.blurSigma;
+      return ClipRRect(
+        borderRadius: themeBubble.borderRadius!,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: surface,
+        ),
+      );
+    }
 
     if (m.isUser) {
       final Color bubbleColor;
-      final Border? bubbleBorder;
-      final BorderRadius bubbleRadius;
+      final BoxBorder? bubbleBorder;
+      final BorderRadiusGeometry bubbleRadius;
 
       if (selected || isHighlighted) {
         bubbleColor = c.selectionBg;
         bubbleBorder = Border.all(color: c.brandPrimary, width: 1.3);
         bubbleRadius = BorderRadius.circular(18);
+      } else if (themeBubble != null) {
+        bubbleColor = themeBubble.color!;
+        bubbleBorder = themeBubble.border;
+        bubbleRadius = themeBubble.borderRadius!;
       } else if (bubbleStyle == 'minimal') {
         bubbleColor = c.surfaceSubtle.withValues(alpha: isDark ? 0.55 : 0.65);
         bubbleBorder = Border(
@@ -1945,7 +1988,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     360,
                   ),
                 ),
-                child: Container(
+                child: paintBubble(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 15,
                     vertical: 11,
@@ -2054,16 +2097,18 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       behavior: HitTestBehavior.translucent,
       onLongPress: () => _openMessageActionsSheet(m),
       onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
-      child: Container(
+      child: paintBubble(
         width: double.infinity,
         padding: showLeftBar
             ? const EdgeInsets.only(left: 12)
-            : EdgeInsets.zero,
+            : themeBubble == null
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: showLeftBar
             ? BoxDecoration(
                 border: Border(left: BorderSide(color: c.accent, width: 2)),
               )
-            : null,
+            : themeBubble,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -10,6 +10,8 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
+import 'package:orionekox/core/services/settings/ox_legacy_theme_archive.dart';
+import 'package:orionekox/core/services/settings/ox_skin_fonts.dart';
 import 'package:orionekox/core/services/settings/ox_skin_transfer.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -68,7 +70,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   late OxSkinDocument _draftDocument;
   bool _hasUnsavedDraft = false;
   OxWallpaperPhoto? _pendingWallpaper;
-  bool _savingWallpaper = false;
+  OxSkinFonts? _pendingFonts;
+  bool _savingAssets = false;
   String? _importNotice;
   bool _importNoticeIsWarning = false;
 
@@ -165,6 +168,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
 
   void _selectDraftVariant(OxThemeVariant nextVariant) {
     _pendingWallpaper = null;
+    _pendingFonts = null;
     final nextConfig = OxAppearanceConfig.forVariant(
       nextVariant,
       fontScale: _draftConfig.fontScale,
@@ -214,6 +218,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
 
   void _applyCustomPreset(OxAppearancePreset preset) {
     _pendingWallpaper = null;
+    _pendingFonts = null;
     final nextVariant = preset.baseVariant;
     final nextDoc =
         preset.document?.copy() ??
@@ -229,34 +234,51 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       _importNotice = '已载入预设「${preset.name}」至预览草稿，点击保存方案生效';
       _importNoticeIsWarning = false;
     });
+    unawaited(_service.activateFonts(preset.config).then((changed) {
+      if (changed && mounted && identical(_draftConfig, preset.config)) {
+        setState(() {});
+      }
+    }));
   }
 
-  Future<void> _withWallpaper(bool Function(OxAppearanceConfig) save) async {
+  void _discardPendingFont(OxSkinAssetKind role) {
+    final pending = _pendingFonts;
+    if (pending == null) return;
+    final chat = role == OxSkinAssetKind.font ? null : pending.chat;
+    final code = role == OxSkinAssetKind.codeFont ? null : pending.code;
+    _pendingFonts = chat == null && code == null ? null : (chat: chat, code: code);
+  }
+
+  Future<void> _withAssets(bool Function(OxAppearanceConfig) save) async {
     final photo = _pendingWallpaper;
+    final fonts = _pendingFonts;
     final draft = _draftConfig;
-    if (photo == null) {
+    if (_savingAssets) return;
+    if (photo == null && fonts == null) {
       save(draft);
       return;
     }
-    if (_savingWallpaper) return;
-    setState(() => _savingWallpaper = true);
+    setState(() => _savingAssets = true);
     try {
-      await photo.apply(
-        widget.providers?.persistence?.filePath,
-        () =>
+      await _service.publishDraftAssets(
+        draft,
+        fonts: fonts,
+        wallpaper: photo,
+        current: () =>
             mounted &&
             identical(_pendingWallpaper, photo) &&
+            identical(_pendingFonts, fonts) &&
             identical(_draftConfig, draft),
-        (path) => save(draft.copyWith(customWallpaperPath: path)),
+        publish: save,
       );
     } catch (_) {
-      if (mounted) OxToast.show(context, '壁纸图片保存失败，请重试。');
+      if (mounted) OxToast.show(context, '主题资源保存失败，请重试。');
     } finally {
-      if (mounted) setState(() => _savingWallpaper = false);
+      if (mounted) setState(() => _savingAssets = false);
     }
   }
 
-  Future<void> _saveAsCustomPreset(String name) => _withWallpaper((config) {
+  Future<void> _saveAsCustomPreset(String name) => _withAssets((config) {
     final saved = _service.saveRevisionAsPreset(
       name: name,
       variant: _draftVariant,
@@ -270,8 +292,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     setState(() {
       _importNotice = '已将当前改版存为预设「${saved.name}」';
       _importNoticeIsWarning = false;
-      if (_pendingWallpaper != null) {
+      if (_pendingWallpaper != null || _pendingFonts != null) {
         _pendingWallpaper = null;
+        _pendingFonts = null;
         _draftConfig = config;
         _draftDocument = OxSkinProjection.syncConfigToDocument(
           config,
@@ -291,20 +314,23 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
 
   Future<String?> _handleImportJson(
     String rawJson,
-    bool Function() current,
-  ) async {
+    bool Function() current, {
+    OxLegacyThemeArchive? package,
+  }) async {
     final draft = _draftConfig;
     try {
       final previewDraft = await _service.importForPreview(
         rawJson,
         fallbackVariant: _draftVariant,
         baseDocument: _draftDocument,
+        package: package,
       );
       if (!mounted || !current() || !identical(draft, _draftConfig)) {
         return null;
       }
       final photo = previewDraft.wallpaper;
       _pendingWallpaper = photo;
+      _pendingFonts = previewDraft.fonts;
       final importRes = previewDraft.importResult;
       final isWarn =
           (importRes != null &&
@@ -322,7 +348,12 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
               );
         _draftDocument = previewDraft.document;
         _hasUnsavedDraft = true;
-        _importNotice = importRes?.summaryMessage;
+        _importNotice = [
+          if (importRes != null) importRes.summaryMessage,
+          if (package != null && photo != null) '含壁纸',
+          if (previewDraft.fonts?.chat != null) '含聊天字体',
+          if (previewDraft.fonts?.code != null) '含代码字体',
+        ].join(' · ');
         _importNoticeIsWarning = isWarn;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -352,8 +383,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     );
   }
 
-  Future<void> _commitSave(BuildContext toastContext) =>
-      _withWallpaper((config) {
+  Future<void> _commitSave(BuildContext toastContext) async {
+    OxSkinSavedSnapshot? saved;
+    await _withAssets((config) {
         final res = _service.saveCommitted(
           variant: _draftVariant,
           config: config,
@@ -369,24 +401,29 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
           OxToast.show(toastContext, err);
           return false;
         }
-        final committed = res.snapshot!;
-        setState(() {
-          _pendingWallpaper = null;
-          _savedSnapshot = committed;
-          _draftVariant = committed.baseVariant;
-          _draftConfig = committed.config;
-          _draftDocument = committed.document.copy();
-          _hasUnsavedDraft = false;
-        });
-        widget.onFontScaleChanged?.call(committed.config.fontScale);
-        widget.onConfigCommitted?.call(committed.config);
-        widget.onMotionChanged?.call(_motionFor(committed.config));
-        OxToast.show(toastContext, '外观方案已生效');
+        saved = res.snapshot;
         return true;
-      });
+    });
+    final committed = saved;
+    if (!mounted || committed == null) return;
+    setState(() {
+      _pendingWallpaper = null;
+      _pendingFonts = null;
+      _savedSnapshot = committed;
+      _draftVariant = committed.baseVariant;
+      _draftConfig = committed.config;
+      _draftDocument = committed.document.copy();
+      _hasUnsavedDraft = false;
+    });
+    widget.onFontScaleChanged?.call(committed.config.fontScale);
+    widget.onConfigCommitted?.call(committed.config);
+    widget.onMotionChanged?.call(_motionFor(committed.config));
+    if (toastContext.mounted) OxToast.show(toastContext, '外观方案已生效');
+  }
 
   void _cancelDraft() {
     _pendingWallpaper = null;
+    _pendingFonts = null;
     setState(() {
       _draftVariant = _savedSnapshot.baseVariant;
       _draftConfig = _savedSnapshot.config;
@@ -412,6 +449,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
 
   void _resetInherited(BuildContext toastContext) {
     _pendingWallpaper = null;
+    _pendingFonts = null;
     final targetVariant = _savedSnapshot.baseVariant;
     final ok = _service.resetToInherited(
       variant: targetVariant,
@@ -446,6 +484,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       _draftConfig,
       baseVariant: _draftVariant,
       draftDocument: _draftDocument,
+      fonts: _pendingFonts,
     );
     final previewMotion = _motionFor(_draftConfig);
     Widget? themeComparison;
@@ -688,7 +727,12 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                               onDeleteCustomPreset:
                                                   _deleteCustomPreset,
                                               onImportJson: _handleImportJson,
-                                              onPickImportFile: () => _service.pickImportJson(
+                                              onImportFile: (file, current) => _handleImportJson(
+                                                file.json,
+                                                current,
+                                                package: file.package,
+                                              ),
+                                              onPickImportFile: () => _service.pickImportFile(
                                                 widget.filePicker,
                                               ),
                                             ),
@@ -710,6 +754,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                           TypographyMotionPanel(
                                             config: _draftConfig,
                                             onChanged: _updateDraft,
+                                            onSelectFont: _discardPendingFont,
                                           ),
                                           if (widget.providers != null) ...[
                                             const SizedBox(height: 16),
@@ -827,7 +872,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                     label: '保存方案',
                                     tone: OxButtonTone.primary,
                                     size: OxButtonSize.compact,
-                                    onPressed: _savingWallpaper
+                                    onPressed: _savingAssets
                                         ? null
                                         : () => _commitSave(previewContext),
                                   ),

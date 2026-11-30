@@ -11,10 +11,12 @@ class TypographyMotionPanel extends StatelessWidget {
     super.key,
     required this.config,
     required this.onChanged,
+    this.onSelectFont,
   });
 
   final OxAppearanceConfig config;
   final void Function(OxAppearanceConfig next) onChanged;
+  final void Function(OxSkinAssetKind kind)? onSelectFont;
 
   static const List<({String id, String label, String sample, String? family, List<String> fallback})>
   _uiFonts = <({String id, String label, String sample, String? family, List<String> fallback})>[
@@ -111,6 +113,7 @@ class TypographyMotionPanel extends StatelessWidget {
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
+                  onSelectFont?.call(OxSkinAssetKind.font);
                   onChanged(
                     config.copyWith(
                       uiFontFamily: f.id,
@@ -186,6 +189,7 @@ class TypographyMotionPanel extends StatelessWidget {
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
+                  onSelectFont?.call(OxSkinAssetKind.codeFont);
                   onChanged(
                     config.copyWith(
                       monoFontFamily: f.id,

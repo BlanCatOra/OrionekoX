@@ -195,9 +195,13 @@ class OxWallpaperPhoto {
       if (!current()) return null;
       final created = !output.existsSync();
       staged.renameSync(output.path);
-      final accepted = publish?.call(output.path) ?? true;
-      if (!accepted && created) output.deleteSync();
-      return accepted ? output.path : null;
+      var accepted = false;
+      try {
+        accepted = publish?.call(output.path) ?? true;
+        return accepted ? output.path : null;
+      } finally {
+        if (!accepted && created) output.deleteSync();
+      }
     } finally {
       if (temp.existsSync()) temp.deleteSync(recursive: true);
     }

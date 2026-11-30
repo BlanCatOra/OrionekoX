@@ -1,17 +1,33 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_linux_document_writer.dart';
+import 'package:orionekox/core/services/settings/ox_legacy_theme_archive.dart';
 import 'package:orionekox/core/services/settings/ox_skin_transfer.dart';
+
+typedef OxSkinImportFile = ({String json, OxLegacyThemeArchive? package});
 
 abstract final class OxSkinDocuments {
   static const _channel = MethodChannel('orionekox/file_picker');
 
   static Future<String?> open([OxFilePickerService? picker]) async {
+    final file = await openFile(picker);
+    if (file?.package != null) {
+      throw const OxSkinImportException('请选择 JSON 文件。');
+    }
+    return file?.json;
+  }
+
+  static Future<OxSkinImportFile?> openFile([
+    OxFilePickerService? picker,
+  ]) async {
     File? copy;
+    Future<void> Function()? release;
     try {
       final String? path;
       var limit = OxSkinTransfer.maxFileBytes;
@@ -25,7 +41,9 @@ abstract final class OxSkinDocuments {
             result.files.length != 1) {
           throw OxSkinImportException(result.message ?? '未能读取所选文件');
         }
-        path = result.files.single.path;
+        final selected = result.files.single;
+        path = selected.path;
+        release = selected.releaseAfterRead;
         limit = OxSkinTransfer.maxTextBytes;
       } else if (Platform.isAndroid) {
         path = await _channel.invokeMethod<String>('openThemeJson');
@@ -33,7 +51,7 @@ abstract final class OxSkinDocuments {
       } else {
         final paths = await _channel.invokeListMethod<String>('pickFiles', {
           'allowMultiple': false,
-          'extensions': ['json'],
+          'extensions': ['json', 'oxtheme'],
         });
         path = paths?.firstOrNull;
       }
@@ -45,15 +63,23 @@ abstract final class OxSkinDocuments {
       if (await file.length() > limit) {
         throw const OxSkinImportException('主题文件超过读取上限。');
       }
-      var length = 0;
-      final stream = file.openRead(0, limit + 1).map((block) {
-        length += block.length;
-        if (length > limit) throw const OxSkinImportException('主题文件超过读取上限。');
-        return block;
-      });
-      return await utf8.decoder.bind(stream).join();
+      final input = BytesBuilder(copy: false);
+      await for (final block in file.openRead(0, limit + 1)) {
+        if (input.length + block.length > limit) {
+          throw const OxSkinImportException('主题文件超过读取上限。');
+        }
+        input.add(block);
+      }
+      final bytes = input.takeBytes();
+      if (bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b) {
+        final package = await Isolate.run(
+          () => oxReadLegacyThemeArchive(bytes),
+        );
+        return (json: package.json, package: package);
+      }
+      return (json: utf8.decode(bytes), package: null);
     } on FormatException {
-      throw const OxSkinImportException('请选择 UTF-8 编码的 JSON 文件');
+      throw const OxSkinImportException('请选择 UTF-8 编码的 JSON 文件或 .oxtheme 主题包。');
     } on FileSystemException {
       throw const OxSkinImportException('无法读取主题文件，请重新选择');
     } on MissingPluginException {
@@ -61,6 +87,7 @@ abstract final class OxSkinDocuments {
     } on PlatformException catch (error) {
       throw OxSkinImportException(error.message ?? '无法打开主题文件');
     } finally {
+      await release?.call();
       if (copy != null && await copy.exists()) await copy.delete();
     }
   }
