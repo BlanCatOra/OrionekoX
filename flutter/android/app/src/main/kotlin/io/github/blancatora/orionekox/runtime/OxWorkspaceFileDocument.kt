@@ -9,17 +9,23 @@ internal object OxWorkspaceFileDocument {
     const val MAX_BYTES = 128L * 1024 * 1024
 
     private val originalExtensions = setOf(
-        "pdf", "docx", "pptx", "xlsx", "odt", "odp", "ods", "zip", "tar", "tgz",
+        "pdf", "docx", "pptx", "xlsx", "odt", "odp", "ods",
+        "zip", "tar", "tgz", "txz", "tbz", "tbz2",
         "png", "jpg", "jpeg", "webp", "gif",
         "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus",
         "mp4", "m4v", "mov", "mkv", "webm",
     )
 
+    fun supportsOriginal(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return lower.substringAfterLast('.', "") in originalExtensions ||
+            lower.endsWith(".tar.gz") || lower.endsWith(".tar.xz") || lower.endsWith(".tar.bz2")
+    }
+
     fun read(context: Context, uri: Uri, name: String?): Map<String, Any> {
         require(OxWorkspaceTextDocument.validName(name)) { "所选文件缺少有效的文件名。" }
         val validName = requireNotNull(name)
-        val lower = validName.lowercase(Locale.ROOT)
-        if (lower.substringAfterLast('.', "") !in originalExtensions && !lower.endsWith(".tar.gz")) {
+        if (!supportsOriginal(validName)) {
             return OxWorkspaceTextDocument.read(context.contentResolver, uri, validName)
         }
 

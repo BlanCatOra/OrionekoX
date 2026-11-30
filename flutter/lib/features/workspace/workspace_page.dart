@@ -66,7 +66,7 @@ class WorkspacePage extends StatefulWidget {
 
 class _WorkspacePageState extends State<WorkspacePage> {
   static const _previewLimit = 32768;
-  static const _importHint = '支持 UTF-8 文本、Office 文档、PDF、图片、音频、视频和 ZIP、TAR。';
+  static const _importHint = '支持 UTF-8 文本、文档、图片、音视频和压缩包。';
   static const _sharedHint = '获准的 Agent 工具可在共享工作区读写文件。$_importHint';
   final _editor = TextEditingController();
   String? _selectedPath;

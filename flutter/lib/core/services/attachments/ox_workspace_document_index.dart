@@ -263,9 +263,9 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       if (managed == null) return null;
       final stat = await managed.stat();
       final name = file.name;
-      final suffix = name.toLowerCase().endsWith('.tar.gz')
-          ? 'tar.gz'
-          : name.split('.').last.toLowerCase();
+      final suffix =
+          OxWorkspaceFileKind.archiveSuffix(name) ??
+          name.split('.').last.toLowerCase();
       final audio = file.displayKind == OxWorkspaceFileKind.audio;
       final video = file.displayKind == OxWorkspaceFileKind.video;
       return (
@@ -379,7 +379,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   static void _prepareSchema(Database db) {
     int version() =>
         db.select('PRAGMA user_version').single['user_version'] as int;
-    if (version() >= 4) return;
+    if (version() >= 5) return;
     db.execute('BEGIN IMMEDIATE');
     try {
       if (version() < 2) {
@@ -401,8 +401,17 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       }
       if (version() < 4) {
         _createVideoTables(db);
-        db.execute('PRAGMA user_version = 4');
       }
+      // 旧归档只记录一层正文。保留文档识别与媒体索引，按需重读这些归档。
+      const oldArchives =
+          "key IN (digest || '.zip', digest || '.tar', "
+          "digest || '.tgz', digest || '.tar.gz')";
+      db.execute(
+        'DELETE FROM sections WHERE document_key IN '
+        '(SELECT key FROM documents WHERE $oldArchives)',
+      );
+      db.execute('DELETE FROM documents WHERE $oldArchives');
+      db.execute('PRAGMA user_version = 5');
       db.execute('COMMIT');
     } catch (_) {
       db.execute('ROLLBACK');

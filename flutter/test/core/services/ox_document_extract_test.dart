@@ -236,7 +236,7 @@ void main() {
     ]);
   });
 
-  test('ZIP 保留安全成员路径，校验正文 CRC，限定嵌套 Office 提取', () {
+  test('ZIP 保留安全成员路径，校验正文 CRC，读取嵌套正文', () {
     final archive = _archive({
       'docs/review.docx': _docx(_paragraph('Nested review')),
       'docs/README': 'Folder contents',
@@ -259,12 +259,13 @@ void main() {
       'docs/review.docx': 'Nested review',
       'docs/README': 'Folder contents',
       'docs/recheck.zip': '',
+      'docs/recheck.zip :: outside.txt': 'Deeper content',
       'docs/illustration.png': '',
       'damaged.txt': '',
     });
   });
 
-  test('TAR 与 gzip 压缩的 TAR 保留成员路径和链接名称', () {
+  test('TAR 及 gzip、xz 和 bzip2 包装保留成员路径和链接名称', () {
     final archive = _archive({
       './reports/README': 'Index report',
       './reports/utf16.txt': [0xff, 0xfe, 0x2a, 0x79, 0x3d, 0xd8, 0x00, 0xde],
@@ -276,6 +277,11 @@ void main() {
       'records.tar': tar,
       'records.tar.gz': gzip.encode(tar),
       'records.tgz': gzip.encode(tar),
+      'records.tar.xz': XZEncoder().encodeBytes(tar),
+      'records.txz': XZEncoder().encodeBytes(tar),
+      'records.tar.bz2': BZip2Encoder().encodeBytes(tar),
+      'records.tbz': BZip2Encoder().encodeBytes(tar),
+      'records.tbz2': BZip2Encoder().encodeBytes(tar),
     }.entries) {
       final result = read(fixture.key, fixture.value);
       expect(result.partial, isFalse);
@@ -292,6 +298,126 @@ void main() {
         },
       );
     }
+  });
+
+  test('混合归档保留完整路径，并继续提取损坏成员后的正文', () {
+    final tar = TarEncoder().encodeBytes(
+      _archive({
+        'plan.txt': 'North gate',
+        'notes.docx': _docx(_paragraph('Reviewed plan')),
+      }),
+    );
+    final corrupt = Uint8List.fromList(gzip.encode(tar));
+    // 改动已经验证的 gzip 末尾 CRC。
+    corrupt[corrupt.length - 8] ^= 1;
+    final result = read(
+      'selection.zip',
+      _zip({
+        'north.tar.gz': gzip.encode(tar),
+        'damaged.tgz': corrupt,
+        'south.zip': _zip({'plan.txt': 'South gate'}),
+        'east.tar': TarEncoder().encodeBytes(
+          _archive({
+            'bundle.txz': XZEncoder().encodeBytes(tar),
+            'bundle.tbz2': BZip2Encoder().encodeBytes(tar),
+          }),
+        ),
+        'last.txt': 'Independent note',
+      }),
+    );
+    expect(result.partial, isTrue);
+    final sections = {
+      for (final section in result.sections) section.memberPath: section,
+    };
+    expect(sections['north.tar.gz :: plan.txt']?.text, 'North gate');
+    expect(sections['south.zip :: plan.txt']?.text, 'South gate');
+    expect(sections['east.tar :: bundle.txz :: plan.txt']?.text, 'North gate');
+    expect(sections['east.tar :: bundle.tbz2 :: plan.txt']?.text, 'North gate');
+    final office = sections['north.tar.gz :: notes.docx']!;
+    expect(office.text, 'Reviewed plan');
+    expect(office.location, '第 1 段');
+    expect(sections['damaged.tgz']?.text, '');
+    expect(sections, isNot(contains('damaged.tgz :: plan.txt')));
+    expect(sections['last.txt']?.text, 'Independent note');
+  });
+
+  test('内层 ZIP 报告的大小与实际解压不符时保留后续成员', () {
+    final bytes = _zip({
+      'first.txt': 'First item',
+      'odd.zip': _zip({'notes.txt': Uint8List(4096)}),
+      'last.txt': 'Last item',
+    });
+    final data = ByteData.sublistView(bytes);
+    var offset = data.getUint32(bytes.length - 6, Endian.little);
+    while (data.getUint32(offset, Endian.little) == 0x02014b50) {
+      final nameSize = data.getUint16(offset + 28, Endian.little);
+      final name = ascii.decode(
+        bytes.sublist(offset + 46, offset + 46 + nameSize),
+      );
+      if (name == 'odd.zip') {
+        data.setUint32(offset + 24, 1, Endian.little);
+        break;
+      }
+      offset +=
+          46 +
+          nameSize +
+          data.getUint16(offset + 30, Endian.little) +
+          data.getUint16(offset + 32, Endian.little);
+    }
+    final result = read('selection.zip', bytes);
+    expect(result.partial, isTrue);
+    expect(
+      {for (final section in result.sections) section.memberPath: section.text},
+      {'first.txt': 'First item', 'odd.zip': '', 'last.txt': 'Last item'},
+    );
+  });
+
+  test('四层归档与组合成员路径共用读取限制', () {
+    final deepest = _zip({'hidden.txt': 'Beyond the depth limit'});
+    final fourth = _zip({'visible.txt': 'Fourth level', 'fifth.zip': deepest});
+    final third = _zip({'fourth.zip': fourth});
+    final second = _zip({'third.zip': third});
+    final longName = '${'a' * 300}.zip';
+    final result = read(
+      'selection.zip',
+      _zip({
+        'second.zip': second,
+        longName: _zip({'${'b' * 208}.txt': 'Beyond the path limit'}),
+        'last.txt': 'Independent note',
+      }),
+    );
+    final members = {
+      for (final section in result.sections) section.memberPath!: section.text,
+    };
+    expect(result.partial, isTrue);
+    expect(
+      members['second.zip :: third.zip :: fourth.zip :: visible.txt'],
+      'Fourth level',
+    );
+    expect(members['second.zip :: third.zip :: fourth.zip :: fifth.zip'], '');
+    expect(members[longName], '');
+    expect(members['last.txt'], 'Independent note');
+    expect(members.keys.every((path) => path.length <= 512), isTrue);
+    expect(members.values, isNot(contains('Beyond the depth limit')));
+    expect(members.values, isNot(contains('Beyond the path limit')));
+  });
+
+  test('内外层共享成员计数，超限后仍保留外层成员名称', () {
+    final result = read(
+      'selection.zip',
+      _zip({
+        'entries.zip': _zip({
+          for (var i = 0; i < 8190; i++) '../skip-$i.txt': '',
+        }),
+        'following.zip': _zip({'inner.txt': 'Beyond the member limit'}),
+        'last.txt': 'Independent note',
+      }),
+    );
+    expect(result.partial, isTrue);
+    expect(
+      {for (final section in result.sections) section.memberPath: section.text},
+      {'entries.zip': '', 'following.zip': '', 'last.txt': 'Independent note'},
+    );
   });
 
   test('ODF 识别命名空间、段落与备注，按重复记录定位工作表范围', () {

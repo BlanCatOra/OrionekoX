@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 
-import 'ox_workspace_store.dart' show OxWorkspaceOriginal;
+import 'ox_workspace_store.dart' show OxWorkspaceFileKind, OxWorkspaceOriginal;
 
 final class OxDocumentSection {
   const OxDocumentSection({
@@ -104,7 +104,9 @@ enum _DocumentKind {
   ods,
   zip,
   tar,
-  tgz;
+  tgz,
+  txz,
+  tbz2;
 
   bool get office => switch (this) {
     docx || pptx || xlsx || odt || odp || ods => true,
@@ -113,7 +115,18 @@ enum _DocumentKind {
 
   static _DocumentKind? of(String name) {
     final lower = name.toLowerCase();
-    if (lower.endsWith('.tar.gz')) return tgz;
+    switch (OxWorkspaceFileKind.archiveSuffix(lower)) {
+      case 'zip':
+        return zip;
+      case 'tar':
+        return tar;
+      case 'tar.gz' || 'tgz':
+        return tgz;
+      case 'tar.xz' || 'txz':
+        return txz;
+      case 'tar.bz2' || 'tbz' || 'tbz2':
+        return tbz2;
+    }
     return switch (_extension(lower)) {
       'docx' => docx,
       'pptx' => pptx,
@@ -121,9 +134,6 @@ enum _DocumentKind {
       'odt' => odt,
       'odp' => odp,
       'ods' => ods,
-      'zip' => zip,
-      'tar' => tar,
-      'tgz' => tgz,
       _ => null,
     };
   }
@@ -140,8 +150,11 @@ const _maxOfficeBytes = 8 * 1024 * 1024;
 const _maxXmlBytes = 4 * 1024 * 1024;
 const _maxPlainBytes = 2 * 1024 * 1024;
 const _maxArchiveEntries = 8192;
+const _maxArchiveDepth = 4;
+const _maxMemberPath = 512;
 const _maxSections = 2048;
 const _maxCharacters = 1024 * 1024;
+const _entryLimit = FormatException('文档归档成员超过读取上限。');
 const _invalidArchive = FormatException('文件归档结构损坏或格式不符。');
 const _invalidOffice = FormatException('Office 文档缺少有效的正文数据。');
 const _changed = FormatException('本机文件已更改，请重新选择附件。');
@@ -169,9 +182,8 @@ final class _Extraction {
   }
 
   void recordEntry() {
-    if (++_entries > _maxArchiveEntries) {
-      throw const FormatException('文档归档成员超过读取上限。');
-    }
+    if (_entries == _maxArchiveEntries) throw _entryLimit;
+    _entries++;
   }
 
   void add(String location, String text, {String? member, int? page}) {
@@ -219,29 +231,17 @@ final class _Extraction {
     }
   }
 
-  void extract(InputStream input, _DocumentKind kind, {String? member}) {
-    if (kind == _DocumentKind.tgz) {
-      final output = OutputMemoryStream();
-      try {
-        final valid = const GZipDecoder().decodeStream(
-          input,
-          output,
-          verify: true,
-          throwOnError: true,
-          maxOutputSize: _availableBytes,
-        );
-        if (!valid) throw _invalidArchive;
-      } on FormatException {
-        throw _invalidArchive;
-      }
-      _availableBytes -= output.length;
-      input = InputMemoryStream(output.getBytes());
-    }
+  void extract(
+    InputStream input,
+    _DocumentKind kind, {
+    String? member,
+    int depth = 1,
+  }) {
     final package = _Package(this);
-    if (kind == _DocumentKind.tar || kind == _DocumentKind.tgz) {
-      package.readTar(input);
-    } else {
+    if (kind.office || kind == _DocumentKind.zip) {
       package.readZip(input);
+    } else {
+      package.readTar(kind == _DocumentKind.tar ? input : _unwrap(input, kind));
     }
     if (!kind.office) {
       for (final entry in package.members.entries) {
@@ -249,7 +249,12 @@ final class _Extraction {
           partial = true;
           break;
         }
-        _archiveSection(entry.key, entry.value);
+        final path = member == null ? entry.key : '$member :: ${entry.key}';
+        if (path.length > _maxMemberPath) {
+          partial = true;
+          continue;
+        }
+        _archiveSection(entry.key, path, entry.value, depth);
       }
       return;
     }
@@ -264,25 +269,87 @@ final class _Extraction {
         office.workbook();
       case _DocumentKind.odt || _DocumentKind.odp || _DocumentKind.ods:
         office.openDocument(kind);
-      case _DocumentKind.zip || _DocumentKind.tar || _DocumentKind.tgz:
+      case _DocumentKind.zip ||
+          _DocumentKind.tar ||
+          _DocumentKind.tgz ||
+          _DocumentKind.txz ||
+          _DocumentKind.tbz2:
         break;
     }
   }
 
-  void _archiveSection(String name, _Member entry) {
+  InputStream _unwrap(InputStream input, _DocumentKind kind) {
+    final limit = _availableBytes;
+    if (limit == 0) throw _invalidArchive;
+    final output = OutputMemoryStream();
+    try {
+      final valid = switch (kind) {
+        _DocumentKind.tgz => const GZipDecoder().decodeStream(
+          input,
+          output,
+          verify: true,
+          maxOutputSize: limit,
+        ),
+        _DocumentKind.txz =>
+          XZDecoder(
+            maxDictionarySize: _maxExpandedBytes,
+            maxPreallocateSize: 0,
+          ).decodeStream(
+            _XzInput(input),
+            output,
+            verify: true,
+            maxOutputSize: limit,
+          ),
+        _DocumentKind.tbz2 => BZip2Decoder().decodeStream(
+          input,
+          output,
+          verify: true,
+          maxOutputSize: limit,
+        ),
+        _ => false,
+      };
+      if (!valid || !input.isEOS) throw _invalidArchive;
+      return InputMemoryStream(output.getBytes());
+    } on FormatException {
+      throw _invalidArchive;
+    } on RangeError {
+      throw _invalidArchive;
+    } finally {
+      // 损坏的数据也可能已解出内容，占用本次提取的共同额度。
+      _availableBytes -= output.length;
+    }
+  }
+
+  void _archiveSection(String name, String path, _Member entry, int depth) {
     final kind = _DocumentKind.of(name);
-    if (kind != null && kind.office) {
+    if (kind != null && (kind.office || entry.load != null)) {
+      if (!kind.office) add(path, '', member: path);
+      if (full ||
+          _entries == _maxArchiveEntries ||
+          (!kind.office && depth == _maxArchiveDepth)) {
+        partial = true;
+        if (kind.office) add(path, '', member: path);
+        return;
+      }
       final previousCount = sections.length;
       try {
         extract(
-          InputMemoryStream(readMember(entry, _maxOfficeBytes)),
+          InputMemoryStream(
+            readMember(
+              entry,
+              kind.office ? _maxOfficeBytes : _maxExpandedBytes,
+            ),
+          ),
           kind,
-          member: name,
+          member: path,
+          depth: depth + 1,
         );
       } on FormatException {
         partial = true;
       }
-      if (sections.length == previousCount) add(name, '', member: name);
+      if (kind.office && sections.length == previousCount) {
+        add(path, '', member: path);
+      }
       return;
     }
 
@@ -309,8 +376,54 @@ final class _Extraction {
         if (knownText) partial = true;
       }
     }
-    add(name, text, member: name);
+    add(path, text, member: path);
   }
+}
+
+// archive 4.7.1 的同步 XZ 解码器在每块前探测一字节，并保留块大小到流末尾。
+// 限制探测次数，使零输出块和填充也受限。
+final class _XzInput extends InputStream {
+  _XzInput(this._input) : super(byteOrder: _input.byteOrder);
+
+  final InputStream _input;
+  int _probes = 0;
+
+  @override
+  InputStream peekBytes(int count, {int offset = 0}) {
+    if (++_probes > 4 * _maxArchiveEntries) throw _entryLimit;
+    return super.peekBytes(count, offset: offset);
+  }
+
+  @override
+  int get position => _input.position;
+  @override
+  set position(int value) => _input.position = value;
+  @override
+  int get length => _input.length;
+  @override
+  bool get isEOS => _input.isEOS;
+  @override
+  bool open() => _input.open();
+  @override
+  Future<void> close() => _input.close();
+  @override
+  void closeSync() => _input.closeSync();
+  @override
+  void reset() => _input.reset();
+  @override
+  void setPosition(int value) => _input.setPosition(value);
+  @override
+  void rewind([int length = 1]) => _input.rewind(length);
+  @override
+  void skip(int length) => _input.skip(length);
+  @override
+  int readByte() => _input.readByte();
+  @override
+  Uint8List toUint8List() => _input.toUint8List();
+  @override
+  InputStream subset({int? position, int? length, int? bufferSize}) =>
+      _input.subset(position: position, length: length, bufferSize: bufferSize)
+        ..byteOrder = byteOrder;
 }
 
 const _textNames = {
@@ -468,10 +581,10 @@ final class _Package {
           _add(name, _Member(header.uncompressedSize, () => _zipData(header)));
         }
       }
-    } on ArchiveException {
-      throw _invalidArchive;
-    } on RangeError {
-      throw _invalidArchive;
+    } on FormatException catch (error) {
+      _stop(error);
+    } on RangeError catch (error) {
+      _stop(error);
     }
     if (directory.filePosition < 0 ||
         directory.numberOfThisDisk != 0 ||
@@ -525,10 +638,18 @@ final class _Package {
           _add(name, _Member(file.size, readable ? () => file.content : null));
         },
       );
-    } on ArchiveException {
-      if (members.isEmpty) throw _invalidArchive;
-      extraction.partial = true;
+    } on FormatException catch (error) {
+      _stop(error);
+    } on RangeError catch (error) {
+      _stop(error);
     }
+  }
+
+  void _stop(Object error) {
+    if (members.isEmpty && !identical(error, _entryLimit)) {
+      throw _invalidArchive;
+    }
+    extraction.partial = true;
   }
 }
 
@@ -536,7 +657,9 @@ String? _memberPath(String raw, {required bool folder}) {
   var name = raw;
   if (name.startsWith('./')) name = name.substring(2);
   if (folder && name.endsWith('/')) name = name.substring(0, name.length - 1);
-  if (name.isEmpty || name.length > 512 || _unsafePath.hasMatch(name)) {
+  if (name.isEmpty ||
+      name.length > _maxMemberPath ||
+      _unsafePath.hasMatch(name)) {
     return null;
   }
   final parts = name.split('/');

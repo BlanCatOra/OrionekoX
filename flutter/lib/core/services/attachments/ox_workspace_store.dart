@@ -25,6 +25,24 @@ enum OxWorkspaceFileKind {
   bool get isText => this == code || this == html;
   bool get isTimedMedia => this == audio || this == video;
 
+  static String? archiveSuffix(String path) {
+    final lower = path.toLowerCase();
+    for (final suffix in const [
+      'zip',
+      'tar',
+      'tar.gz',
+      'tgz',
+      'tar.xz',
+      'txz',
+      'tar.bz2',
+      'tbz',
+      'tbz2',
+    ]) {
+      if (lower.endsWith('.$suffix')) return suffix;
+    }
+    return null;
+  }
+
   /// 按扩展名推断类型。
   static OxWorkspaceFileKind fromPath(String path) {
     final lower = path.toLowerCase();
@@ -46,9 +64,7 @@ enum OxWorkspaceFileKind {
     if (const {'docx', 'pptx', 'xlsx', 'odt', 'odp', 'ods'}.contains(extension)) {
       return OxWorkspaceFileKind.document;
     }
-    if (const {'zip', 'tar', 'tgz'}.contains(extension) || lower.endsWith('.tar.gz')) {
-      return OxWorkspaceFileKind.archive;
-    }
+    if (archiveSuffix(lower) != null) return OxWorkspaceFileKind.archive;
     if (lower.endsWith('.html') || lower.endsWith('.htm')) {
       return OxWorkspaceFileKind.html;
     }
