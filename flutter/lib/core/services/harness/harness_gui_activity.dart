@@ -9,6 +9,17 @@ enum OxGuiActivityStatus {
   stopped,
 }
 
+enum OxGuiApprovalOrigin {
+  desktop,
+  phone;
+
+  static OxGuiApprovalOrigin? decode(Object? value) => switch (value) {
+    'desktop' => desktop,
+    'phone' => phone,
+    _ => null,
+  };
+}
+
 class OxGuiActivityTurn {
   const OxGuiActivityTurn({
     required this.turnId,
@@ -18,6 +29,7 @@ class OxGuiActivityTurn {
     required this.updatedAtMs,
     required this.canApprove,
     this.stage,
+    this.approvalOrigin,
   });
 
   final String turnId;
@@ -27,6 +39,7 @@ class OxGuiActivityTurn {
   final int updatedAtMs;
   final bool canApprove;
   final OxAgentTaskStage? stage;
+  final OxGuiApprovalOrigin? approvalOrigin;
 }
 
 class OxGuiActivitySnapshot {
@@ -110,6 +123,9 @@ OxGuiActivitySnapshot _decodeGuiActivity(Object? data, String sessionId) {
             updatedAtMs: updatedAtMs,
             canApprove: canApprove,
             stage: stage,
+            approvalOrigin: status == OxGuiActivityStatus.waitingForApproval
+                ? OxGuiApprovalOrigin.decode(row['approval_origin'])
+                : null,
           ),
         );
       } else {

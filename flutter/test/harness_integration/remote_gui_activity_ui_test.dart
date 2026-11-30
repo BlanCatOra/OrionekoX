@@ -48,9 +48,14 @@ void main() {
   testWidgets('窄屏关注原 Agent 的共享对话，定位并只读观看指定电脑回合', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 860);
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    final dispatcher = tester.platformDispatcher;
+    dispatcher.textScaleFactorTestValue = 2;
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
     addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(dispatcher.clearTextScaleFactorTestValue);
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
     final now = DateTime.now().millisecondsSinceEpoch;
     final share = 'oxg_${'1' * 32}';
     final otherShare = 'oxg_${'2' * 32}';
@@ -60,9 +65,12 @@ void main() {
     const title = '潮汐巡检';
     const question = '请核对临水台阶';
     const partial = '正在测量台阶';
+    const increment = '已记录测量数据。';
     const answer = '本轮台阶测量已归档。';
     final turnId = 'a' * 32;
     final releaseReplay = Completer<void>();
+    final requestApproval = Completer<void>();
+    final appendReplay = Completer<void>();
     final listedWith = <String>[];
     final history = <({String share, int after})>[];
     final replay = <Map<String, dynamic>>[];
@@ -146,6 +154,8 @@ void main() {
                         : 'running',
                     if (!finished && !waitingForApproval)
                       'stage': activityStage,
+                    if (!finished && waitingForApproval)
+                      'approval_origin': 'desktop',
                     'started_at_ms': now,
                     'updated_at_ms': now,
                     'can_approve': false,
@@ -175,7 +185,7 @@ void main() {
                       'finished_at': seq == 7 && !finished ? null : 101,
                       'user_text': seq == 7 ? question : '第 $seq 条历史问题',
                       'assistant_text': seq == 7
-                          ? (finished ? answer : '')
+                          ? (finished ? '## $answer' : '')
                           : '已记录的历史正文。\n' * 12,
                     },
                 ],
@@ -183,6 +193,7 @@ void main() {
             );
           case 'gui-replay':
             replay.add(body);
+            final focusedReplay = replay.length > 1;
             expect(alias, share);
             expect(body['turn_id'], turnId);
             response
@@ -195,23 +206,37 @@ void main() {
               ..headers.set('x-ox-turn-id', turnId);
             response.writeln(
               jsonEncode({
-                'type': 'permission_request',
-                'session_id': alias,
-                'event_seq': 1,
-                'approval_id': 'b' * 32,
-                'title': '仅电脑可以确认',
-                'detail': '核对资料',
-              }),
-            );
-            response.writeln(
-              jsonEncode({
                 'type': 'text',
                 'session_id': alias,
-                'event_seq': 2,
-                'text': partial,
+                'event_seq': 1,
+                'text': '## $partial\n\n',
               }),
             );
             await response.flush();
+            if (focusedReplay) {
+              await requestApproval.future;
+              response.writeln(
+                jsonEncode({
+                  'type': 'permission',
+                  'session_id': alias,
+                  'event_seq': 2,
+                  'approval_origin': 'desktop',
+                  'title': '仅电脑可以确认',
+                  'detail': '核对资料',
+                }),
+              );
+              await response.flush();
+              await appendReplay.future;
+              response.writeln(
+                jsonEncode({
+                  'type': 'text',
+                  'session_id': alias,
+                  'event_seq': 3,
+                  'text': increment,
+                }),
+              );
+              await response.flush();
+            }
             await releaseReplay.future;
           default:
             mutations.add(action);
@@ -222,6 +247,8 @@ void main() {
       return server;
     }))!;
     addTearDown(() async {
+      if (!requestApproval.isCompleted) requestApproval.complete();
+      if (!appendReplay.isCompleted) appendReplay.complete();
       if (!releaseReplay.isCompleted) releaseReplay.complete();
       await host.close(force: true);
     });
@@ -339,11 +366,15 @@ void main() {
     expect(offline.subtitle, contains('\n最近同步 '));
     monitor.setForeground(true);
     await _until(tester, () => waiting.evaluate().isNotEmpty, '恢复后未收到审批状态');
+    waitingForApproval = false;
+    final responding = progressRow('电脑正在生成回复');
+    await _until(tester, () => responding.evaluate().isNotEmpty, '未恢复生成状态');
     final beforeOpen = listedWith.length;
-    await _tap(tester, waiting);
+    await _tap(tester, responding);
+    final partialText = find.textContaining(partial, findRichText: true);
     await _until(
       tester,
-      () => _text(partial).evaluate().isNotEmpty,
+      () => partialText.evaluate().isNotEmpty,
       '未读到指定回合的流式正文',
     );
     final target = find.byKey(ValueKey(turnId));
@@ -360,11 +391,46 @@ void main() {
       find.descendant(of: detail, matching: _text('北岸记录员')),
       findsOneWidget,
     );
+    for (final (stage, label) in [
+      ('thinking', '电脑正在思考'),
+      ('tool', '电脑正在执行工具'),
+      ('responding', '电脑正在生成回复'),
+    ]) {
+      activityStage = stage;
+      final stageText = find.descendant(of: target, matching: _text(label));
+      await _until(
+        tester,
+        () => stageText.evaluate().isNotEmpty,
+        '未同步轮次阶段 $stage',
+      );
+    }
+    waitingForApproval = true;
+    await tester.runAsync(() async => requestApproval.complete());
+    const approvalLabel = '请在电脑处理审批。';
+    final approval = find.bySemanticsLabel(approvalLabel);
+    await _until(tester, () => approval.evaluate().isNotEmpty, '缺少电脑审批提示');
+    expect(approval, findsOneWidget);
+    expect(_text(approvalLabel), findsOneWidget);
+    final approvalNode = tester.getSemantics(approval);
+    expect(
+      approvalNode,
+      matchesSemantics(label: approvalLabel, isLiveRegion: true),
+    );
+    expect(tester.getRect(_text(approvalLabel)).overlaps(viewport), isTrue);
+    await tester.runAsync(() async => appendReplay.complete());
+    await _until(
+      tester,
+      () => find.textContaining(increment).evaluate().isNotEmpty,
+      '未追加共享回复',
+    );
+    expect(approval, findsOneWidget);
+    expect(tester.getSemantics(approval).id, approvalNode.id);
+    expect(_text('电脑正在生成回复'), findsNothing);
     expect(_text('仅电脑可以确认'), findsNothing);
     expect(find.bySemanticsLabel('允许一次'), findsNothing);
     expect(listedWith.length, greaterThan(beforeOpen));
     expect(listedWith, everyElement('Bearer $northToken'));
-    expect(replay.single['turn_id'], turnId);
+    expect(replay.map((read) => read['turn_id']), [turnId, turnId]);
     expect(history.every((read) => read.share == share), isTrue);
     final beforeFinish = history.length;
 
@@ -380,9 +446,11 @@ void main() {
       tester.getRect(_text(question)).overlaps(tester.getRect(timeline)),
       isTrue,
     );
-    expect(_text(partial), findsNothing);
+    expect(partialText, findsNothing);
+    expect(_text('## $answer'), findsNothing);
+    expect(approval, findsNothing);
     expect(mutations, isEmpty);
-    expect(replay, hasLength(1));
+    expect(replay, hasLength(2));
     revoked = true;
     await _until(
       tester,

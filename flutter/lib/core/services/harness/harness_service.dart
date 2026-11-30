@@ -307,6 +307,7 @@ class OxHarnessService {
     required OxHarnessCall call,
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
+    void Function()? onReady,
   }) => _transport.replayGuiShare(
     config,
     share,
@@ -314,6 +315,7 @@ class OxHarnessService {
     call: call,
     onText: onText,
     onEvent: onEvent,
+    onReady: onReady,
   );
 
   Future<OxGuiAttachmentCopy> openGuiAttachment(

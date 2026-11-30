@@ -28,7 +28,7 @@ export 'harness_sessions.dart'
         OxHarnessSessions;
 export 'harness_transport.dart'
     show OxHarnessTransport, OxGuiShare, OxGuiHistoryPage, OxGuiRecentMessage, OxGuiShareStatus,
-        OxGuiShareAccessDenied, OxGuiAttachmentCopy, oxGuiRecentMessageLimit, oxGuiRecentMessageBytes, oxGuiRecentWireBytes,
-        OxGuiActivitySnapshot, OxGuiActivityTurn, OxGuiActivityStatus, OxGuiActivityUnsupported,
+        OxGuiShareAccessDenied, OxGuiConnectionInterrupted, OxGuiAttachmentCopy, oxGuiRecentMessageLimit, oxGuiRecentMessageBytes, oxGuiRecentWireBytes,
+        OxGuiActivitySnapshot, OxGuiActivityTurn, OxGuiActivityStatus, OxGuiActivityUnsupported, OxGuiApprovalOrigin,
         OxWatchCode, OxWatchEvent, OxWatchEventKind, OxWatchException;
 export 'harness_types.dart';

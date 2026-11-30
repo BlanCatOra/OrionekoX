@@ -1130,35 +1130,44 @@ class OxEditorialMarkdown extends StatelessWidget {
             ),
             child: Row(
               children: <Widget>[
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: theme.borderColor.withValues(alpha: 0.32),
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                  child: Text(
-                    htmlPreview != null ? 'HTML 预览' : displayLang,
-                    style: theme.monoStyle.copyWith(
-                      fontSize: 10.8,
-                      fontWeight: FontWeight.w600,
-                      color: theme.mutedColor,
-                    ),
+                Expanded(
+                  child: Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.borderColor.withValues(alpha: 0.32),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            htmlPreview != null ? 'HTML 预览' : displayLang,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.monoStyle.copyWith(
+                              fontSize: 10.8,
+                              fontWeight: FontWeight.w600,
+                              color: theme.mutedColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (showLineNumbers && htmlPreview == null) ...<Widget>[
+                        const SizedBox(width: 8),
+                        Text(
+                          '${block.lineCount} 行',
+                          style: theme.monoStyle.copyWith(
+                            fontSize: 10.5,
+                            color: theme.mutedColor.withValues(alpha: 0.8),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                if (showLineNumbers && htmlPreview == null) ...<Widget>[
-                  const SizedBox(width: 8),
-                  Text(
-                    '${block.lineCount} 行',
-                    style: theme.monoStyle.copyWith(
-                      fontSize: 10.5,
-                      color: theme.mutedColor.withValues(alpha: 0.8),
-                    ),
-                  ),
-                ],
-                if (showCopyButton) const Spacer(),
                 if (showCopyButton) OxCopyFeedbackButton(
                   onCopy: () =>
                       Clipboard.setData(ClipboardData(text: block.code)),

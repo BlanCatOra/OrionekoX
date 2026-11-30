@@ -916,8 +916,12 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(page["revision"], hashlib.sha256(
             json.dumps(page["turns"], separators=(",", ":"), sort_keys=True).encode()).hexdigest())
         for row in page["turns"]:
-            self.assertEqual(set(row) - {"stage"}, {"turn_id", "sequence", "status", "started_at_ms",
-                                                    "updated_at_ms", "can_approve"})
+            self.assertEqual(set(row) - {"stage", "approval_origin"},
+                             {"turn_id", "sequence", "status", "started_at_ms", "updated_at_ms", "can_approve"})
+            if row["status"] == "waiting_for_approval":
+                self.assertIn(row["approval_origin"], ("desktop", "phone"))
+            else:
+                self.assertNotIn("approval_origin", row)
             if "stage" in row:
                 self.assertEqual(row["status"], "running")
                 self.assertIn(row["stage"], ("thinking", "tool", "responding"))
@@ -981,11 +985,13 @@ class ManagedSharingTest(unittest.TestCase):
         pending, = phone_activity["turns"]
         self.assertEqual((pending["turn_id"], pending["sequence"], pending["status"], pending["can_approve"]),
                          (turn_id, share["after"] + 1, "waiting_for_approval", True))
+        self.assertEqual(pending["approval_origin"], "phone")
         self.assertEqual(observing["turns"], [{**pending, "can_approve": False}])
         choice = {**replay_body, "approval_id": approval_id, "decision": "allow_once"}
         with self.gui_stream(remote + "/gui-replay", replay_body, observer) as reading:
             generic = self.through_gui_event(reading, "permission")
-            self.assertEqual(generic[-1], {"type": "permission", "event_seq": len(before), "session_id": alias})
+            self.assertEqual(generic[-1], {"type": "permission", "event_seq": len(before), "session_id": alias,
+                                           "approval_origin": "phone"})
             with self.gui_stream(remote + "/gui-replay", replay_body, phone) as resumed:
                 self.assertEqual(self.through_gui_event(resumed, "permission_request"), before)
                 self.assertEqual(paired("gui-permission", choice, observer)[0], 404)
@@ -1015,11 +1021,17 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertTrue(all(row["session_id"] == alias for row in complete))
         self.assertNotIn(sid.rsplit("/", 1)[-1], json.dumps(complete))
         self.assertNotIn("codex-thread-fixture", json.dumps(complete))
+        marker = {"type": "permission_resolved", "session_id": alias, "event_seq": approval["event_seq"]}
+        replayed = [*before[:-1], marker, *after]
+        self.assertEqual(paired("gui-replay", replay_body), (200, replayed))
+        self.assertEqual(paired("gui-continuations", body), (200, replayed))
         self.assertEqual([row["event_seq"] for row in other], [row["event_seq"] for row in complete])
         self.assertTrue(all("approval_id" not in row and "detail" not in row for row in other))
         self.assertEqual([row["type"] for row in other if row["type"].startswith("permission")],
                          ["permission", "permission_resolved"])
-        self.assertEqual(paired("gui-continuations", body, observer), (200, other))
+        other_replayed = [*generic[:-1], marker, *other[len(generic):]]
+        self.assertEqual(paired("gui-replay", replay_body, observer), (200, other_replayed))
+        self.assertEqual(paired("gui-continuations", body, observer), (200, other_replayed))
         self.assertEqual(paired("gui-permission", choice), (200, {"ok": True}))
         _, local = self.request("GET", f"{sid}/turns/{turn_id}?after=0", token=self.token)
         self.assertNotIn(approval_id, json.dumps(local))
@@ -1239,11 +1251,13 @@ class ManagedSharingTest(unittest.TestCase):
         row, = waiting["turns"]
         self.assertEqual((row["turn_id"], row["sequence"], row["status"], row["can_approve"]),
                          (turn_id, 2, "waiting_for_approval", False))
+        self.assertEqual(row["approval_origin"], "desktop")
         self.assertNotIn("stage", row)
         replay_body = {"receipt": share["receipt"], "turn_id": turn_id}
         with self.gui_stream(remote + "/gui-replay", replay_body, phone) as events:
             permission = self.through_gui_event(events, "permission")[-1]
-            self.assertEqual(set(permission), {"type", "session_id", "event_seq"})
+            self.assertEqual(permission, {"type": "permission", "session_id": share["session_id"],
+                                          "event_seq": pending["event_seq"], "approval_origin": "desktop"})
         choice = {"decision": "allow_once"}
         approval = {"approval_id": pending["approval_id"]}
         self.assertEqual(self.request("POST", remote + "/gui-permission", {**replay_body, **approval, **choice},
@@ -1279,6 +1293,12 @@ class ManagedSharingTest(unittest.TestCase):
                 self.assertNotIn("stage", ended["turns"][0])
                 self.assertEqual(self.gui_activity(share, phone)["turns"][0]["status"], "completed")
 
+        status, replayed = self.request("POST", remote + "/gui-replay", replay_body, token=phone, shared=True)
+        self.assertEqual(status, 200)
+        self.assertEqual([event for event in replayed if event["type"].startswith("permission")], [
+            {"type": "permission_resolved", "session_id": share["session_id"], "event_seq": pending["event_seq"]},
+            {"type": "permission_resolved", "session_id": share["session_id"], "event_seq": pending["event_seq"] + 1},
+        ])
         _, history = self.request("POST", remote + "/gui-history", history_body, token=phone, shared=True)
         finished_turn, = history["continuations"]
         self.assertEqual((finished_turn["turn_id"], finished_turn["seq"], finished_turn["assistant_text"]),
@@ -3381,9 +3401,62 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
                      "approval_id": approval, **details}
             line = json.dumps(event).encode()
             self.assertEqual(json.loads(bridge.watch_event(line)), {"seq": sequence, "type": public_kind})
-            self.assertEqual(json.loads(bridge.gui_continuation_event(alias, line, approvals=True)),
+            origin = "phone" if kind == "permission_request" else None
+            projected = bridge.gui_continuation_event(
+                alias, line, approvals=True, pending_approval_origin=lambda _: origin)
+            self.assertEqual(json.loads(projected),
                              {"type": kind, "event_seq": sequence, "session_id": alias,
                               "approval_id": approval, **details})
+
+    def test_gui_replay_projects_only_the_current_pending_approval_before_its_result(self):
+        self.bridge.set_gui_sharing(True)
+        self.addCleanup(self.bridge.set_gui_sharing, False)
+        pairing = self.bridge.device_pairing
+        device = pairing.redeem({"code": pairing.issue(), "name": "Replay test"})
+        observer = pairing.redeem({"code": pairing.issue(), "name": "Replay observation test"})
+        self.addCleanup(pairing.revoke, device["device"]["id"])
+        self.addCleanup(pairing.revoke, observer["device"]["id"])
+        with self.executable_fixture("agy-replay-fixture", ACP_FIXTURE):
+            sid = self.create(harness="agy", model="fixture-model")["session_id"]
+            self.assertEqual(self.turn(sid, "ready")[-1]["type"], "done")
+        sess = self.bridge.registry.get(sid)
+        share = self.bridge.publish_gui_share(sid, {})
+        alias, token = share["session_id"], device["token"]
+        replay = bridge.TurnReplay(gui_activity_changed=self.bridge.notify_gui_activity)
+        scope = bridge.GuiApprovalScope(alias, replay.id, pairing.token_digest(token))
+        replay.gui_approval = scope
+        handler = object.__new__(bridge.Handler)
+        handler.server = self.server
+
+        def project(receiver=token):
+            lines = handler.gui_replay_events(alias, share["receipt"], receiver, replay, replay.lines)
+            return [json.loads(line) for line in lines]
+
+        with closing(self.bridge.request_permission(sess, None, "Read file", "notes.txt",
+                                                    time.monotonic() + 60, gui_scope=scope)) as permissions:
+            request = next(permissions)
+            replay.publish(request)
+            approval_id = request["approval_id"]
+            marker = {"type": "permission_resolved", "event_seq": 1, "session_id": alias}
+            self.assertEqual(project(), [marker])
+            with self.bridge.permission_lock:
+                pending = self.bridge.pending_permissions[(sid, approval_id)]
+                pending["published"] = True
+            self.assertEqual(project(), [{**request, "event_seq": 1, "session_id": alias}])
+            settings = (("expired", {"deadline": 0}), ("other_scope", {"gui_scope": bridge.GuiApprovalScope(*scope)}))
+            for case, fields in settings:
+                with self.subTest(case=case), mock.patch.dict(pending, fields):
+                    self.assertEqual(project(), [marker])
+            for field, value in (("gui_approval_id", "0" * 32), ("cancelled", True)):
+                with self.subTest(field=field), mock.patch.object(replay, field, value):
+                    self.assertEqual(project(), [marker])
+            self.assertTrue(self.bridge.decide_permission(sess, approval_id, "reject", gui_scope=scope))
+            self.assertEqual(project(), [marker])
+            self.assertEqual(project(observer["token"]), [marker])
+            replay.publish(next(permissions))
+            answered = {"type": "permission_answered", "event_seq": 2, "session_id": alias,
+                        "approval_id": approval_id, "allowed": False}
+            self.assertEqual(project(), [marker, answered])
 
     def test_gui_share_expiry_releases_pending_permission_and_returns_native_reject(self):
         self.bridge.set_gui_sharing(True)

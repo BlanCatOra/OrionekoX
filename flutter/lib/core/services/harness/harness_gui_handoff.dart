@@ -53,6 +53,11 @@ class OxGuiShareAccessDenied extends OxHarnessException {
   const OxGuiShareAccessDenied(super.message);
 }
 
+/// 可以通过原共享记录核对的连接中断或回放缺失。
+class OxGuiConnectionInterrupted extends OxHarnessException {
+  const OxGuiConnectionInterrupted(super.message);
+}
+
 class OxGuiPermissionUnavailable extends OxHarnessException {
   const OxGuiPermissionUnavailable(super.message);
 }
@@ -212,9 +217,9 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     } on FormatException {
       throw const OxHarnessException('主机返回的接续数据无效。');
     } on IOException {
-      throw const OxHarnessException('无法连接主机，请检查项目共享。');
+      throw const OxGuiConnectionInterrupted('无法连接主机，请检查项目共享。');
     } on TimeoutException {
-      throw const OxHarnessException('主机响应超时，请重试。');
+      throw const OxGuiConnectionInterrupted('主机响应超时，请重试。');
     } finally {
       client.close(force: true);
     }
@@ -237,6 +242,13 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     if (status == 409 && code == 'gui_permission_unavailable') {
       return const OxGuiPermissionUnavailable('审批已过期或已在别处处理。');
     }
+    if (status == 502 || status == 503 || status == 504) {
+      return const OxGuiConnectionInterrupted('暂时无法联系到电脑。');
+    }
+    if (code == 'gui_turn_unavailable' ||
+        (status == 410 && code == 'turn_already_received')) {
+      return const OxGuiConnectionInterrupted('正在核对电脑保存的原回复。');
+    }
     return OxHarnessException(switch (code) {
       'gui_sharing_inactive' => '请在「设备 → 从手机连接」开启此项目的共享。',
       'gui_session_not_ready' => '请在桌面的这条对话完成一轮消息后再试。',
@@ -251,7 +263,6 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       'gui_attachment_storage' => '电脑无法保存附件。请检查项目目录和剩余空间后重试。',
       'gui_attachment_timeout' => '附件传输超时，可以重试同一轮。',
       'gui_attachment_too_large' => '每次可以附上一个不超过 16 MiB 的文件。',
-      'gui_turn_unavailable' => '目前无法接收这轮回复，请刷新历史。',
       _ => switch (status) {
         404 => '主机尚无可用的聊天接续入口。',
         409 => '当前会话已有更新或正在处理，请刷新后重试。',
@@ -529,6 +540,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     required OxHarnessCall call,
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
+    void Function()? onReady,
   }) async {
     _checkGuiReceiver(config, share);
     if (!share.supportsTurnReplay || !_validTurnId(turnId)) {
@@ -542,6 +554,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       call: call,
       onText: onText,
       onEvent: onEvent,
+      onReady: onReady,
     );
   }
 
@@ -691,6 +704,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     required OxHarnessCall call,
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
+    void Function()? onReady,
   }) async {
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
@@ -717,6 +731,8 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       if (response.headers.value('x-ox-turn-id') != turnId) {
         throw const OxHarnessException('主机返回了另一轮回复，请重新读取对话。');
       }
+      call.throwIfCancelled();
+      onReady?.call();
       // 主机校验二进制附件并接收对应轮次后才返回该轮的 200 响应。
       if (upload != null) {
         upload.progress?.call(OxHarnessAttachmentStage.ready, upload.bytes);
@@ -761,13 +777,13 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       );
       stream.close();
       if (stream.outcome != OxHarnessStreamOutcome.done) {
-        throw const OxHarnessException('本轮回复未确认，请刷新对话或重试该轮。');
+        throw const OxGuiConnectionInterrupted('本轮回复未确认，正在核对原对话。');
       }
       return answer;
     } on IOException {
-      throw const OxHarnessException('连接中断，可以重试同一轮。');
+      throw const OxGuiConnectionInterrupted('连接中断，可以重试同一轮。');
     } on TimeoutException {
-      throw const OxHarnessException('等待主机回复超时，可以重试同一轮。');
+      throw const OxGuiConnectionInterrupted('等待主机回复超时，可以重试同一轮。');
     } finally {
       client.close(force: true);
     }
@@ -795,6 +811,9 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
         if (_toolName.hasMatch(event.name)) raw['name'] = event.name;
         if (event.type == 'tool_result') raw['is_error'] = event.isError;
       case 'permission':
+        if (OxGuiApprovalOrigin.decode(event.raw['approval_origin']) case final origin?) {
+          raw['approval_origin'] = origin.name;
+        }
       case 'permission_resolved':
         break;
       case 'permission_request':

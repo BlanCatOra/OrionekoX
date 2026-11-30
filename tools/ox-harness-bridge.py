@@ -84,7 +84,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.48"
+BRIDGE_VERSION = "0.61.49"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -4749,13 +4749,23 @@ GUI_PERMISSION_FIELDS = {
 }
 
 
-def gui_continuation_event(alias, line, *, approvals=False):
+def gui_continuation_event(alias, line, *, approvals=False, pending_approval_origin=None):
     if line == b"\n":
         return line
     event = json.loads(line)
     public = public_turn_event(event)
-    if approvals and (fields := GUI_PERMISSION_FIELDS.get(event["type"])):
-        public["type"] = event["type"]
+    kind = event.get("type")
+    fields = GUI_PERMISSION_FIELDS.get(kind) if approvals else None
+    if kind == "permission_request" and (approvals or pending_approval_origin is not None):
+        origin = pending_approval_origin(event["approval_id"]) if pending_approval_origin is not None else None
+        if origin is None or (approvals and origin != "phone"):
+            # 保留请求的原事件序号，审批结果由对应的结果事件承载。
+            public["type"] = "permission_resolved"
+            fields = None
+        elif not approvals:
+            public["approval_origin"] = origin
+    if fields:
+        public["type"] = kind
         public.update({key: event[key] for key in fields})
     public["event_seq"] = public.pop("seq")
     public["session_id"] = alias
@@ -5175,6 +5185,13 @@ class TurnReplay:
             return scope
         return None
 
+    def gui_approval_origin(self, scope):
+        if scope is not None and scope is self.gui_approval:
+            return "phone"
+        if scope is None and self.gui_owner:
+            return "desktop"
+        return None
+
     def can_watch(self, code):
         now = time.monotonic()
         return (self.watch_code == code and now < self.watch_expires and
@@ -5566,6 +5583,7 @@ class Bridge:
         status = row["status"]
         updated = row["updated_at_ms"]
         can_approve = False
+        approval_origin = None
         stage = None
         if status == "running":
             replay = self.replay(share.sid, row["turn_id"])
@@ -5579,9 +5597,9 @@ class Bridge:
                         updated = max(updated, pending.get("decided_at_ms", 0))
                     if replay.cancelled:
                         status = "stopping"
-                    elif (pending is not None and pending["published"] and pending["value"] is None
-                          and pending["deadline"] > time.monotonic()):
+                    elif self.permission_pending(pending, time.monotonic()):
                         status = "waiting_for_approval"
+                        approval_origin = replay.gui_approval_origin(pending["gui_scope"])
                         scope = replay.gui_approval_for(share.alias, device)
                         can_approve = scope is not None and pending["gui_scope"] is scope
                     elif not replay.finishing:
@@ -5592,7 +5610,8 @@ class Bridge:
             status = "failed"
         return {"turn_id": row["turn_id"], "sequence": row["seq"], "status": status,
                 "started_at_ms": row["started_at_ms"], "updated_at_ms": updated, "can_approve": can_approve,
-                **({"stage": stage} if stage is not None else {})}
+                **({"stage": stage} if stage is not None else {}),
+                **({"approval_origin": approval_origin} if approval_origin is not None else {})}
 
     def gui_share_replay(self, alias, body, *, device_token):
         turn_id = body.get("turn_id")
@@ -5607,6 +5626,15 @@ class Bridge:
             if replay is None:
                 raise SessionOperationError(410, "turn_already_received", "Host already received this turn")
             return replay
+
+    def gui_replay_pending_approval_origin(self, sid, replay, approval_id):
+        with self.permission_lock, replay.changed:
+            if self.closing.is_set() or replay.cancelled or replay.gui_approval_id != approval_id:
+                return None
+            pending = self.pending_permissions.get((sid, approval_id))
+            if self.permission_pending(pending, time.monotonic()):
+                return replay.gui_approval_origin(pending["gui_scope"])
+            return None
 
     def decide_gui_permission(self, alias, body, *, device_token):
         turn_id, approval_id, choice = (body.get(key) for key in ("turn_id", "approval_id", "decision"))
@@ -6103,6 +6131,11 @@ class Bridge:
             with self.permission_lock:
                 self.pending_permissions.pop(key, None)
 
+    @staticmethod
+    def permission_pending(pending, now):
+        return (pending is not None and pending["published"] and pending["value"] is None
+                and pending["deadline"] > now)
+
     def decide_permission(self, sess, approval_id, choice, *, gui_scope=None):
         key = (sess.id, approval_id)
         allowed = choice == "allow_once"
@@ -6117,9 +6150,7 @@ class Bridge:
             if previous is not None:
                 return previous[2] is gui_scope and previous[0] == allowed
             pending = self.pending_permissions.get(key)
-            if (pending is None or pending["value"] is not None
-                    or pending["deadline"] <= now or not pending["published"]
-                    or pending["gui_scope"] is not gui_scope):
+            if not self.permission_pending(pending, now) or pending["gui_scope"] is not gui_scope:
                 return False
             if len(self.permission_receipts) >= 256:
                 del self.permission_receipts[next(iter(self.permission_receipts))]
@@ -7594,10 +7625,14 @@ class Handler(BaseHTTPRequestHandler):
         for line in lines:
             try:
                 with self.bridge.gui_share_lock:
-                    self.bridge.checked_gui_share(alias, receipt, device_token=token)
+                    share, _ = self.bridge.checked_gui_share(alias, receipt, device_token=token)
+                    pending_approval_origin = functools.partial(
+                        self.bridge.gui_replay_pending_approval_origin, share.sid, replay)
+                    projected = gui_continuation_event(alias, line, approvals=approvals,
+                                                       pending_approval_origin=pending_approval_origin)
             except SessionOperationError:
                 return
-            yield gui_continuation_event(alias, line, approvals=approvals)
+            yield projected
 
     def gui_activity_peer_closed(self):
         if self.server.transport_closing:

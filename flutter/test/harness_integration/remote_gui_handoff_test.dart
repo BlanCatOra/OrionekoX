@@ -20,6 +20,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/cross_platform/remote_gui_attachment_preview.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/remote_harness_agents.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 enum _PreviewResponse { verified, badDigest, paused, revoked }
 
@@ -365,8 +366,8 @@ void main() {
               'continuations': rows,
               if (withRecent && after == 0)
                 'recent_messages': const [
-                  {'role': 'user', 'text': '电脑上的原提问'},
-                  {'role': 'assistant', 'text': '电脑上的原答复'},
+                  {'role': 'user', 'text': '**电脑上的原提问**'},
+                  {'role': 'assistant', 'text': '## 电脑上的原答复'},
                 ],
             }),
           );
@@ -560,6 +561,7 @@ void main() {
     of: find.byType(OxTextField),
     matching: find.byType(EditableText),
   );
+  Finder replyText(String text) => find.textContaining(text, findRichText: true);
   Future<void> Function() send(WidgetTester tester, String label) =>
       (label == '重试发送'
               ? tester.widget<OxButton>(button(label)).onPressed!
@@ -616,6 +618,12 @@ void main() {
     }
     expect(ready(), isTrue);
   }
+
+  Future<void> waitForRetry(WidgetTester tester) => waitFor(
+    tester,
+    () => button('重试发送').evaluate().isNotEmpty &&
+        tester.widget<OxButton>(button('重试发送')).onPressed != null,
+  );
 
   Future<void> tapPreview(WidgetTester tester, String name) async {
     final label = '预览附件 $name';
@@ -878,9 +886,8 @@ void main() {
       }
       await request;
     });
-    await tester.pumpAndSettle();
+    await waitForRetry(tester);
     expect(submissions, hasLength(1));
-    expect(button('重试发送'), findsOneWidget);
   }
 
   testWidgets('接续历史在用户消息里显示图片与文件大小，适配窄屏大字', (tester) async {
@@ -927,7 +934,7 @@ void main() {
     await show(tester, OxHarnessService.withRoot(folder), statePath: path);
     await selectShare(tester);
     await disconnectAttachmentSend(tester);
-    expect(find.text('正在整理日程'), findsOneWidget);
+    expect(replyText('正在整理日程'), findsOneWidget);
     expect(find.text('工具动态 · 1'), findsOneWidget);
     final pending = submissions.single['turn_id'] as String;
     final draftFile = Directory('$path.handoff')
@@ -943,7 +950,7 @@ void main() {
     });
     for (
       var attempt = 0;
-      find.text('正在整理日程，已核对。').evaluate().isEmpty && attempt < 30;
+      replyText('正在整理日程，已核对。').evaluate().isEmpty && attempt < 30;
       attempt++
     ) {
       await tester.runAsync(
@@ -956,30 +963,16 @@ void main() {
     ]);
     expect(submissions, hasLength(1));
     expect(uploads, hasLength(1));
-    expect(find.text('正在整理日程，已核对。'), findsOneWidget);
+    expect(replyText('正在整理日程，已核对。'), findsOneWidget);
     expect(find.text('工具动态 · 1'), findsOneWidget);
     expect(find.text('议程.txt'), findsOneWidget);
     expect(find.text(input), findsOneWidget);
     expect(composer(), findsNothing);
     expect(jsonDecode(draftFile.readAsStringSync())['turn'], pending);
 
-    await tester.runAsync(() async {
-      finishReplay.complete();
-      for (var attempt = 0; draftFile.existsSync() && attempt < 30; attempt++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-    });
-    await tester.pumpAndSettle();
-    for (
-      var attempt = 0;
-      composer().evaluate().isEmpty && attempt < 30;
-      attempt++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await tester.runAsync(() async => finishReplay.complete());
+    await waitFor(tester, () =>
+        !draftFile.existsSync() && composer().evaluate().isNotEmpty);
     expect(find.text(answer), findsOneWidget);
     final historicalTurn = find.byKey(ValueKey(pending));
     expect(
@@ -1081,7 +1074,7 @@ void main() {
     await show(tester, service(), statePath: path);
     await selectShare(tester);
     expect(find.text('电脑已收到这条消息。请刷新查看回复。'), findsOneWidget);
-    expect(find.text('电脑正在回复。'), findsOneWidget);
+    expect(find.text('电脑正在处理。'), findsOneWidget);
     expect(composer(), findsNothing);
     expect(button('重试发送'), findsNothing);
     expect(jsonDecode(draft.readAsStringSync())['turn'], pending);
@@ -1213,8 +1206,7 @@ void main() {
       releaseStream.complete();
       await first;
     });
-    await tester.pumpAndSettle();
-    expect(button('重试发送'), findsOneWidget);
+    await waitForRetry(tester);
     expect(privateCopies(path), hasLength(1));
     await closeApp(tester);
 
@@ -1441,18 +1433,19 @@ void main() {
     expect(cursors, [0, 1]);
     expect(find.text(title), findsOneWidget);
     expect(recent, findsOneWidget);
-    expect(find.text('电脑上的原提问'), findsNothing);
+    expect(find.text('**电脑上的原提问**'), findsNothing);
     await tester.ensureVisible(recent);
     await tester.tap(recent);
     await tester.pumpAndSettle();
-    expect(find.text('电脑上的原提问'), findsOneWidget);
+    expect(find.text('**电脑上的原提问**'), findsOneWidget);
     expect(find.text('电脑上的原答复'), findsOneWidget);
+    expect(find.text('## 电脑上的原答复'), findsNothing);
     await tester.tap(recent);
     await tester.pumpAndSettle();
     await tester.enterText(composer(), input);
     await tester.pump();
     expect(tester.widget<OxIconButton>(iconButton('发送')).onPressed, isNull);
-    expect(find.text('电脑正在回复。'), findsOneWidget);
+    expect(find.text('电脑正在处理。'), findsOneWidget);
     running = false;
     await tester.runAsync(send(tester, '刷新历史'));
     await tester.pumpAndSettle();
@@ -1466,7 +1459,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
     });
     await tester.pump();
-    expect(find.text('正在整理日程'), findsOneWidget);
+    expect(replyText('正在整理日程'), findsOneWidget);
     expect(iconButton('发送'), findsNothing);
     expect(composer(), findsNothing);
     expect(find.text('公开思考'), findsNothing);
@@ -1476,9 +1469,8 @@ void main() {
       releaseStream.complete();
       await first;
     });
-    await tester.pumpAndSettle();
+    await waitForRetry(tester);
     expect(find.text(input), findsOneWidget);
-    expect(find.text('重试发送'), findsOneWidget);
     await tester.runAsync(send(tester, '重试发送'));
     await tester.pumpAndSettle();
     expect(submissions, hasLength(2));
@@ -1486,7 +1478,7 @@ void main() {
     expect(submissions.first['after'], 3);
     expect(submissions.first['text'], input);
     expect(submissions.first['turn_id'], matches(r'^[0-9a-f]{32}$'));
-    expect(cursors, [0, 1, 1, 3]);
+    expect(cursors, [0, 1, 1, 3, 3]);
     expect(auth, everyElement('Bearer $token'));
     expect(find.text(answer), findsOneWidget);
     expect(recent, findsOneWidget);
@@ -1576,20 +1568,22 @@ void main() {
     await tester.tap(button('回到最新'));
     await tester.pumpAndSettle();
     expect(scroll.extentAfter, lessThan(2));
-    expect(find.textContaining('随后核对这周的安排'), findsOneWidget);
-    final answerField = find.byWidgetPredicate(
+    final renderedReply = find.byWidgetPredicate(
       (widget) =>
-          widget is EditableText &&
-          widget.readOnly &&
-          widget.controller.text.contains('随后核对这周的安排'),
+          widget is OxEditorialMarkdown &&
+          widget.text.contains('随后核对这周的安排'),
     );
-    expect(answerField, findsOneWidget);
+    expect(renderedReply, findsOneWidget);
+    expect(
+      find.ancestor(of: renderedReply, matching: find.byType(SelectionArea)),
+      findsOneWidget,
+    );
     expect(find.text('内部工具输出'), findsNothing);
     await tester.runAsync(() async {
       releaseStream.complete();
       await first;
     });
-    await tester.pumpAndSettle();
+    await waitForRetry(tester);
     await tester.runAsync(send(tester, '重试发送'));
     await tester.pumpAndSettle();
     expect(submissions, hasLength(2));

@@ -3,7 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/harness/harness.dart'
-    show OxGuiActivityStatus, OxGuiActivityTurn;
+    show OxGuiActivityStatus, OxGuiActivityTurn, OxGuiApprovalOrigin;
 import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
 
 IconData oxAgentActivityIcon(OxAgentActivityKind kind) => switch (kind) {
@@ -67,7 +67,11 @@ String oxAgentRemoteTaskLabel(OxAgentRemoteTask task) =>
       Icons.desktop_windows_outlined,
     ),
     OxGuiActivityStatus.waitingForApproval => (
-      turn!.canApprove ? '电脑端待确认' : '请在电脑审批',
+      switch ((turn!.canApprove, turn.approvalOrigin)) {
+        (true, _) => '等你确认',
+        (false, OxGuiApprovalOrigin.phone) => '请在发起设备审批',
+        _ => '请在电脑审批',
+      },
       Icons.check_circle_outline_rounded,
     ),
     OxGuiActivityStatus.stopping => (

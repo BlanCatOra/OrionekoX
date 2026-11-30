@@ -206,10 +206,10 @@ void main() {
     await expectLater(
       service.readGuiActivity(config, _share),
       throwsA(
-        isA<OxHarnessException>().having(
+        isA<OxGuiConnectionInterrupted>().having(
           (error) => error.message,
           'message',
-          contains('HTTP 503'),
+          '暂时无法联系到电脑。',
         ),
       ),
     );

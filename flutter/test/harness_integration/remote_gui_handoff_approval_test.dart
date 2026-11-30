@@ -14,6 +14,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/remote_harness_agents.dart';
+import 'package:ox_chat/ox_chat.dart' show OxEditorialMarkdown;
 
 const _alias = 'oxg_0123456789abcdef0123456789abcdef';
 const _token = 'fixture-device-token';
@@ -24,6 +25,10 @@ const _answer = '便签已整理。';
 const _approvalTitle = '读取项目便签';
 const _approvalDetail = '读取项目目录中已有的便签与说明。';
 final _receipt = 'r' * 43;
+
+Finder replyText(String text) => find.byWidgetPredicate(
+  (widget) => widget is OxEditorialMarkdown && widget.text == text,
+);
 
 class _HttpWidgetBinding extends AutomatedTestWidgetsFlutterBinding {
   @override
@@ -81,6 +86,7 @@ class _ApprovalHost {
   int permissionStatus = 200;
   String? permissionError;
   void Function(_ReplyStream)? scriptedReply;
+  void Function(_ReplyStream)? scriptedReplay;
 
   String get endpoint => 'http://127.0.0.1:${server.port}/project';
   String get turnId => submissions.single['turn_id'] as String;
@@ -184,6 +190,7 @@ class _ApprovalHost {
         replays.add(body);
         final stream = _ReplyStream(response, body['turn_id'] as String)
           ..request();
+        scriptedReplay?.call(stream);
         await response.flush();
         replayStream.complete(stream);
         return;
@@ -484,9 +491,9 @@ void main() {
       expect(host.approvals, hasLength(1));
       expect(buttonWidget(tester, '允许一次').onPressed, isNull);
       expect(buttonWidget(tester, '拒绝').onPressed, isNull);
-      await tester.runAsync(() => host.rejectOrAccept(0, status: 503));
+      await tester.runAsync(() => host.rejectOrAccept(0, status: 422));
       await waitFor(tester, () => buttonWidget(tester, '拒绝').onPressed != null);
-      expect(find.text('主机未确认接续（HTTP 503）。'), findsOneWidget);
+      expect(find.text('主机未确认接续（HTTP 422）。'), findsOneWidget);
 
       await tester.runAsync(() async {
         buttonWidget(tester, '拒绝').onPressed!();
@@ -515,9 +522,11 @@ void main() {
         stream.emit('text', {'text': '正在整理其余便签。'});
         await stream.response.flush();
       });
-      await waitFor(tester, () => find.text('已拒绝。').evaluate().isNotEmpty);
+      await waitFor(tester, () =>
+          find.text('已拒绝。').evaluate().isNotEmpty &&
+          replyText('正在整理其余便签。').evaluate().isNotEmpty);
       expect(button('允许一次'), findsNothing);
-      expect(find.text('正在整理其余便签。'), findsOneWidget);
+      expect(replyText('正在整理其余便签。'), findsOneWidget);
 
       await tester.runAsync(() async {
         stream.request(_nextApprovalId);
@@ -527,8 +536,44 @@ void main() {
       await waitFor(tester, () => find.text('审批已过期。').evaluate().isNotEmpty);
       expect(button('拒绝'), findsNothing);
       await tester.runAsync(() => host.end(stream));
-      await waitFor(tester, () => find.text(_answer).evaluate().isNotEmpty);
+      await waitFor(tester, () => replyText(_answer).evaluate().isNotEmpty);
       expect(find.text('审批已过期。'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('审批回执中断后读取原轮，回放正文不重复且动作不重发', (tester) async {
+      const initial = '已读一条。';
+      const resumed = '已读一条。还有两条。';
+      host.scriptedReplay = (stream) => stream
+        ..emit('text', {'text': '已读'})
+        ..emit('text', {'text': '一条。还有两条。'});
+      final stream = await send(tester);
+      await tester.runAsync(() async {
+        stream.emit('text', {'text': initial});
+        await stream.response.flush();
+      });
+      await waitFor(tester, () => replyText(initial).evaluate().isNotEmpty);
+      await tester.runAsync(() async {
+        buttonWidget(tester, '允许一次').onPressed!();
+        await host.received(1).timeout(const Duration(seconds: 3));
+        await host.rejectOrAccept(0, status: 503);
+      });
+      await tester.pump();
+      expect(buttonWidget(tester, '允许一次').onPressed, isNull);
+      await waitFor(tester, () => replyText(resumed).evaluate().isNotEmpty);
+      final replay = (await tester.runAsync(
+        () => host.replayStream.future.timeout(const Duration(seconds: 3)),
+      ))!;
+      expect(replyText(initial), findsNothing);
+      expect(replyText(resumed), findsOneWidget);
+      expect(host.replays, [{'receipt': _receipt, 'turn_id': host.turnId}]);
+      expect(host.submissions, hasLength(1));
+      expect(host.approvals, hasLength(1));
+      expect(buttonWidget(tester, '拒绝').onPressed, isNotNull);
+      await tester.runAsync(() => host.end(replay));
+      await waitFor(tester, () => replyText(_answer).evaluate().isNotEmpty);
+      expect(replyText(resumed), findsNothing);
+      expect(button('允许一次'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -584,7 +629,7 @@ void main() {
       await waitFor(tester, () => find.text('已允许一次。').evaluate().isNotEmpty);
       expect(button('允许一次'), findsNothing);
       await tester.runAsync(() => host.end(stream));
-      await waitFor(tester, () => find.text(_answer).evaluate().isNotEmpty);
+      await waitFor(tester, () => replyText(_answer).evaluate().isNotEmpty);
       expect(host.submissions, hasLength(1));
       expect(tester.takeException(), isNull);
     });
