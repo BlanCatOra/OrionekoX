@@ -9,6 +9,7 @@ enum OxSubRouteId {
   chatQuote,
   chatSessionSettings,
   chatSessions,
+  groupChat,
   legacyGroupHistory,
   chatAttachments,
   memoryTimeline,

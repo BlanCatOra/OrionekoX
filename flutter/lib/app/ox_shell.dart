@@ -56,6 +56,8 @@ import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/legacy_group_history_page.dart';
+import 'package:orionekox/features/chat/group_chat_controller.dart';
+import 'package:orionekox/features/chat/group_chat_page.dart';
 import 'package:orionekox/features/chat/message_branches_page.dart';
 import 'package:orionekox/features/chat/message_detail_page.dart';
 import 'package:orionekox/features/chat/quote_forward_page.dart';
@@ -143,6 +145,7 @@ class OxShell extends StatefulWidget {
 class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final OxLifecycleCoordinator _lifecycle;
   late final OxChatRuntimeController _chatRuntime;
+  late final OxGroupChatController _groupChats;
   late final OxChatTaskNotifications _replyNotifications;
   OxIncomingShareInbox? _incomingShares;
   OxAssistantActivationInbox? _assistantActivations;
@@ -215,6 +218,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       persistence: widget.providers.persistence,
       seedInitialDemo: false,
     );
+    _groupChats = OxGroupChatController(widget.providers);
     _openWorkflows();
     _chatRuntime.addListener(_updateRunningFromRoot);
     _chatRuntime.addListener(_checkMemoryVisit);
@@ -267,7 +271,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       providers: widget.providers,
       onSaveSnapshot: widget.onSaveSnapshot,
       onRestoreSnapshot: widget.onRestoreSnapshot,
-      onBackground: _chatRuntime.checkpointActiveReply,
+      onBackground: () {
+        _chatRuntime.checkpointActiveReply();
+        _groupChats.checkpoint();
+      },
       onForegroundChanged: (foreground) {
         widget.providers.guiActivity.setForeground(foreground);
         if (foreground) {
@@ -423,6 +430,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     TerminalBackgroundPage.detach();
     _terminalController.detach();
     _chatRuntime.flushDraftNow();
+    _groupChats.dispose();
     _chatRuntime.dispose();
     _lifecycle.detach();
     super.dispose();
@@ -1138,7 +1146,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _openReplyTask(OxChatTaskRef task) {
-    if (!mounted || _chatRuntime.notificationMessage(task) == null) return;
+    if (!mounted ||
+        (_chatRuntime.notificationMessage(task) == null &&
+            _groupChats.groupForTask(task) == null)) {
+      return;
+    }
     _pendingReplyTask = task;
     _scheduleReplyNavigation();
   }
@@ -1163,14 +1175,19 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       }
       final task = _pendingReplyTask;
       _pendingReplyTask = null;
-      if (task != null && _chatRuntime.notificationMessage(task) != null) {
-        _showReplyTask(task);
-      }
+      if (task != null) _showReplyTask(task);
     });
     binding.ensureVisualUpdate();
   }
 
   void _showReplyTask(OxChatTaskRef task) {
+    final group = _groupChats.groupForTask(task);
+    if (group != null) {
+      widget.router.pushSubRoute(
+        OxSubRouteId.groupChat, onTab: OxMainTab.chat, targetId: group,
+      );
+      return;
+    }
     if (_chatRuntime.notificationMessage(task) == null) return;
     _selectChatSession(task.session);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2243,6 +2260,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onManageAgents: () {
             _closeDrawer(restoreFocus: false);
             widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
+          },
+          onOpenGroups: () {
+            _groupChats.refresh();
+            _closeDrawer(restoreFocus: false);
+            widget.router.pushSubRoute(OxSubRouteId.groupChat, onTab: OxMainTab.chat);
           },
           onOpenLegacyGroups: (query) {
             _closeDrawer(restoreFocus: false);
@@ -4109,6 +4131,23 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           openChat: _openReplyTask,
           diarySharing: _diarySharingFor(entry, agentId),
         );
+      case OxSubRouteId.groupChat:
+        final id = entry.targetId;
+        return id != null
+          ? OxGroupChatPage(
+              key: ValueKey(entry),
+              controller: _groupChats,
+              groupId: id,
+              openArchive: (groupId) => widget.router.pushSubRoute(
+                OxSubRouteId.legacyGroupHistory, targetId: groupId,
+              ),
+            )
+          : OxGroupChatListPage(
+              controller: _groupChats,
+              onOpen: (groupId) => widget.router.pushSubRoute(
+                OxSubRouteId.groupChat, targetId: groupId,
+              ),
+            );
       case OxSubRouteId.legacyGroupHistory:
         return LegacyGroupHistoryPage(
           key: ValueKey(entry),
@@ -4116,6 +4155,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           history: _searchHistory[entry] ??= PageStorageBucket(),
           groupId: entry.targetId,
           initialQuery: entry.params['query'] ?? '',
+          onContinueGroup: (context, group) async {
+            _groupChats.refresh();
+            if (_groupChats.loadingError case final error?) {
+              OxToast.show(context, error);
+              return;
+            }
+            final current = _groupChats.store.byId(group.id) ??
+                await showOxGroupEditor(context, _groupChats, legacy: group);
+            if (context.mounted && current != null) {
+              widget.router.pushSubRoute(OxSubRouteId.groupChat, targetId: current.id);
+            }
+          },
           onOpenGroup: (id, query) => widget.router.pushSubRoute(
             OxSubRouteId.legacyGroupHistory,
             targetId: id,

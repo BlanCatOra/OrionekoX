@@ -115,6 +115,10 @@ class OxToolSpec {
 
   bool get availableToDesktopPet => source == OxToolSource.builtin && name == 'desk_pet_set_svg';
 
+  /// 群聊工具使用当前会话的共同输入与答复。
+  bool get availableToGroupChat =>
+      source == OxToolSource.builtin && name == 'ask_user_question';
+
   /// Agent 的 Operit 工具偏好以包和导出名称为准，调用名称仍绑定已安装版本。
   String get agentPreferenceKey {
     if (source == OxToolSource.mcp && remoteName.isNotEmpty) {

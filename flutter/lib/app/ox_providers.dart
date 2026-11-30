@@ -2592,6 +2592,7 @@ class OxAppProviders extends ChangeNotifier {
     String? recallSessionId,
     bool workflowTools = false,
     bool desktopPet = false,
+    bool groupConversation = false,
     List<String>? characterBookConversation,
   }) {
     final usesLocalTools = !agentUsesHarness(agent);
@@ -2651,7 +2652,8 @@ class OxAppProviders extends ChangeNotifier {
           : OxPromptSyntax.persona,
     );
     final initialProvider = resolveProviderForAgent(agent);
-    final includeCore = !desktopPet && canReadCoreMemory(agent);
+    final includeCore =
+        !desktopPet && !groupConversation && canReadCoreMemory(agent);
 
     bool sameDestination(OxAgentSummary current) {
       final destination = resolveProviderForAgent(current);
@@ -2719,7 +2721,9 @@ class OxAppProviders extends ChangeNotifier {
           ? toolsForAgent(current).where(
                 (tool) => excludedTools?.contains(tool.name) != true && (desktopPet
                     ? tool.availableToDesktopPet
-                    : (!workflowTools && source != 'workflow') || tool.availableToWorkflow),
+                    : groupConversation
+                        ? tool.availableToGroupChat
+                        : (!workflowTools && source != 'workflow') || tool.availableToWorkflow),
               )
           : const <OxToolSpec>[];
       final hasDesktopTools = tools.any(
@@ -2794,6 +2798,9 @@ class OxAppProviders extends ChangeNotifier {
         for (final hit in pinned)
           if (hit.entry.afterCharacter) hit.text,
         if (writing.text.isNotEmpty) writing.text,
+        if (groupConversation)
+          '## 群聊\n以自己的 Agent 身份发言。带署名的历史内容是群成员的发言。'
+          '当前用户消息由本轮选中的成员分别回答。',
       ].join('\n\n');
       List<OxMemoryRecord> recall() {
         if (!activeProfiles.includeRecall ||

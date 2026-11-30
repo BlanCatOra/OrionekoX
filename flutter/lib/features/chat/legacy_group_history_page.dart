@@ -16,6 +16,7 @@ class LegacyGroupHistoryPage extends StatefulWidget {
     required this.providers,
     required this.history,
     required this.onOpenGroup,
+    this.onContinueGroup,
     this.groupId,
     this.initialQuery = '',
   });
@@ -25,6 +26,7 @@ class LegacyGroupHistoryPage extends StatefulWidget {
   final String? groupId;
   final String initialQuery;
   final void Function(String groupId, String query) onOpenGroup;
+  final Future<void> Function(BuildContext, OxLegacyGroupHistory)? onContinueGroup;
 
   @override
   State<LegacyGroupHistoryPage> createState() => _LegacyGroupHistoryPageState();
@@ -269,10 +271,21 @@ class _LegacyGroupHistoryPageState extends State<LegacyGroupHistoryPage> {
             : group.messages.where((row) => row.matches(pattern)).toList();
         return OxPageScaffold(
           title: group.title,
-          trailing: OxIconButton(
-            icon: Icons.delete_outline_rounded,
-            semanticLabel: '移除旧版群聊',
-            onPressed: _removing ? null : () => _remove(group),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.onContinueGroup case final open?)
+                OxIconButton(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  semanticLabel: '继续群聊',
+                  onPressed: () => open(context, group),
+                ),
+              OxIconButton(
+                icon: Icons.delete_outline_rounded,
+                semanticLabel: '移除旧版群聊',
+                onPressed: _removing ? null : () => _remove(group),
+              ),
+            ],
           ),
           listDelegate: _rows(
             [

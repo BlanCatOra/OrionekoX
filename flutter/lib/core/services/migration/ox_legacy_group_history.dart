@@ -9,12 +9,16 @@ class OxLegacyGroupHistory {
     required this.id,
     required this.title,
     required this.members,
+    required this.memberAgentIds,
+    required this.sourceMessages,
     required this.updatedAt,
     required this.messages,
   });
 
   final String id, title;
   final List<String> members;
+  final List<String> memberAgentIds;
+  final List<Map<String, dynamic>> sourceMessages;
   final DateTime? updatedAt;
   final List<OxLegacyGroupMessage> messages;
 
@@ -32,19 +36,37 @@ class OxLegacyGroupHistory {
         continue;
       }
       final title = _text(value['title']);
+      final members = _objects(value['members']);
+      final owners = {
+        for (final member in members)
+          if (member['sourceId'] is String && member['agentId'] is String)
+            member['sourceId']: member['agentId'],
+      };
+      final source = List<Map<String, dynamic>>.unmodifiable(
+        _objects(value['messages']).map(
+          (row) => Map<String, dynamic>.unmodifiable({
+            ...row,
+            if (owners[row['senderSourceId']] case final String owner)
+              'senderAgentId': owner,
+          }),
+        ),
+      );
       histories.add(
         OxLegacyGroupHistory._(
           id: id,
           title: title.isNotEmpty ? title : '群聊 $id',
           members: List.unmodifiable([
-            for (final member in _objects(value['members']))
+            for (final member in members)
               if (_text(member['name']) case final name when name.isNotEmpty)
                 name,
           ]),
+          memberAgentIds: List.unmodifiable([
+            for (final member in members)
+              if (_text(member['agentId']) case final id when id.isNotEmpty) id,
+          ]),
+          sourceMessages: source,
           updatedAt: _legacyTime(value['updatedAtMs']),
-          messages: List.unmodifiable(
-            _objects(value['messages']).map(OxLegacyGroupMessage._),
-          ),
+          messages: List.unmodifiable(source.map(OxLegacyGroupMessage._)),
         ),
       );
     }

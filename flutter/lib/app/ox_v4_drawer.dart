@@ -50,6 +50,7 @@ class OxV4DrawerPanel extends StatefulWidget {
     this.providers,
     this.onSelectAgent,
     this.onManageAgents,
+    this.onOpenGroups,
     this.onOpenLegacyGroups,
   });
 
@@ -72,6 +73,7 @@ class OxV4DrawerPanel extends StatefulWidget {
   final OxAppProviders? providers;
   final ValueChanged<String>? onSelectAgent;
   final VoidCallback? onManageAgents;
+  final VoidCallback? onOpenGroups;
   final ValueChanged<String>? onOpenLegacyGroups;
 
   @override
@@ -372,6 +374,17 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           gap,
         ],
         terminalFirst ? terminalSection : chatSection,
+        if (widget.activeDestination == OxV4NavDestination.chat &&
+            q.isEmpty && widget.onOpenGroups != null)
+          SliverToBoxAdapter(
+            child: OxListTile(
+              title: '群聊',
+              leading: const Icon(Icons.groups_2_outlined),
+              showChevron: true,
+              showDivider: false,
+              onTap: widget.onOpenGroups,
+            ),
+          ),
         if (widget.activeDestination == OxV4NavDestination.chat &&
             providers?.legacyGroupHistory.isNotEmpty == true &&
             widget.onOpenLegacyGroups != null)

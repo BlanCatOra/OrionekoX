@@ -95,6 +95,7 @@ part 'chat_continuation.dart';
 part 'chat_task_activity.dart';
 part 'chat_terminal_adoption.dart';
 part 'chat_native_adoption.dart';
+part 'chat_group_dispatch.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -870,7 +871,7 @@ class OxChatSessionMeta {
 }
 
 enum OxChatInputSource {
-  chat, voice, workflow, desktopPet, planImplementation, planClarification, followUp;
+  chat, voice, workflow, desktopPet, planImplementation, planClarification, followUp, group;
 
   bool get isBackground => this == workflow || this == desktopPet || this == followUp;
 }
@@ -1482,15 +1483,32 @@ class OxChatRuntimeController extends ChangeNotifier {
     bool seedInitialDemo = true,
     bool seedCardGreeting = true,
     bool resumeHarness = true,
+    OxGroupMemberDispatch? groupDispatch,
   }) : _appProviders = appProviders,
-       _persistence = persistence ?? appProviders?.persistence,
+       _groupDispatch = groupDispatch,
+       _persistence = groupDispatch == null ? persistence ?? appProviders?.persistence : null,
        _streamService = streamService ?? OxChatStreamService(),
        _harnessService =
            harnessService ??
            appProviders?.harnessService ??
            OxHarnessService() {
-    final restored = _restoreFromPersistence();
-    if (!restored && seedInitialDemo) {
+    final restored = groupDispatch != null || _restoreFromPersistence();
+    if (groupDispatch case final dispatch?) {
+      final task = dispatch.task;
+      sessions.add(
+        OxChatSessionMeta(
+          id: task.session,
+          title: dispatch.title,
+          agentId: task.agent,
+          updatedAt: '刚刚',
+        ),
+      );
+      activeSessionId = task.session;
+      _sessionMessages[task.session] = List.of(dispatch.history);
+      if (dispatch.attachments.isNotEmpty) {
+        _pendingAttachments[task.session] = List.of(dispatch.attachments);
+      }
+    } else if (!restored && seedInitialDemo) {
       _seedDemoConversation();
     } else if (sessions.isEmpty || activeSessionId.isEmpty) {
       const defaultId = 's_main';
@@ -1510,12 +1528,14 @@ class OxChatRuntimeController extends ChangeNotifier {
       _sessionMessages[defaultId] = initial;
       if (initial.isNotEmpty) _persistSafely();
     }
-    _syncSelectionToAppProviders(restoring: true);
-    _appProviders?.bindChatMemory(
-      this,
-      (agent) => memoryConversationRecords(agent, includeOriginals: false),
-      dreamingChatSource,
-    );
+    if (groupDispatch == null) {
+      _syncSelectionToAppProviders(restoring: true);
+      _appProviders?.bindChatMemory(
+        this,
+        (agent) => memoryConversationRecords(agent, includeOriginals: false),
+        dreamingChatSource,
+      );
+    }
     _appProviders?.addListener(_checkPetAgents);
     _appProviders?.addListener(_checkPendingUserQuestion);
     _appProviders?.addListener(_checkPendingMcpConnection);
@@ -1523,7 +1543,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _appProviders?.addListener(_checkPendingMcpElicitation);
     _appProviders?.addListener(_syncAgentTaskActivity);
     _appProviders?.addListener(_syncAgentRequests);
-    if (resumeHarness) _resumeSavedHarnessTurn();
+    if (resumeHarness && groupDispatch == null) _resumeSavedHarnessTurn();
     _syncAgentTaskActivity();
   }
 
@@ -1539,6 +1559,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   static const int _maxToolRounds = 6;
 
   final OxAppProviders? _appProviders;
+  final OxGroupMemberDispatch? _groupDispatch;
   OxAppProviders? get appProviders => _appProviders;
   final OxPersistenceService? _persistence;
   final _uncommittedReplies = <OxChatMessage>{};
@@ -2074,6 +2095,15 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _persistNow() {
+    if (_groupDispatch case final dispatch?) {
+      final task = dispatch.task;
+      final reply = messagesOf(task.session).where(
+        (row) => !row.isUser && row.id == task.message && row.turnId == task.turn,
+      ).firstOrNull;
+      if (reply != null) dispatch.checkpoint(reply);
+      _releaseCommittedReplies();
+      return;
+    }
     final service = _persistence;
     if (service == null) {
       _releaseCommittedReplies();
@@ -2139,7 +2169,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _syncSelectionToAppProviders({bool restoring = false}) {
-    if (sessions.isEmpty) return;
+    if (sessions.isEmpty || _groupDispatch != null) return;
     _appProviders?.setChatSelection(
       activeSessionId, activeSession.agentId, restoring: restoring,
     );
@@ -3596,6 +3626,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final trimmed = prompt.trim();
     final session = target ?? activeSession;
     final inputSource = retry?.inputSource ?? source;
+    if ((inputSource == OxChatInputSource.group) != (_groupDispatch != null)) {
+      return false;
+    }
     if ((inputSource == OxChatInputSource.planClarification) !=
         (planClarification != null)) {
       return false;
@@ -3610,7 +3643,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
     final pendingNow = List<OxChatAttachment>.of(
-      retry?.attachments ?? (voiceBound == null && inputSource == OxChatInputSource.chat ? _pendingAttachments[session.id] : null) ?? const <OxChatAttachment>[],
+      retry?.attachments ?? (voiceBound == null &&
+              (inputSource == OxChatInputSource.chat ||
+                  inputSource == OxChatInputSource.group)
+          ? _pendingAttachments[session.id]
+          : null) ?? const <OxChatAttachment>[],
     );
     if (trimmed.isEmpty && pendingNow.isEmpty) return false;
     final effectivePrompt = trimmed.isNotEmpty ? trimmed : oxAttachmentOnlyPrompt;
@@ -3803,6 +3840,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         ),
         workflowTools: inputSource == OxChatInputSource.workflow,
         desktopPet: inputSource == OxChatInputSource.desktopPet,
+        groupConversation: inputSource == OxChatInputSource.group,
         sourceAvailable: memorySourceAvailable,
       ),
       protocol: protocol,
@@ -3899,11 +3937,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     final renderPrompt = adopted ? null : providersState.captureTurnPrompt(
       agent,
       characterBookConversation: bookConversation,
+      groupConversation: inputSource == OxChatInputSource.group,
     );
     final renderTemplate = adopted ? null : providersState.captureTurnPrompt(
       agent,
       keepDateVariable: true,
       characterBookConversation: bookConversation,
+      groupConversation: inputSource == OxChatInputSource.group,
     );
     final reqToken = ++_streamTokenCounter;
     // 操作令牌在第一处异步等待之前持有：准备、请求、接收、持久化与
@@ -3981,7 +4021,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final userMessage =
         retry ??
         OxChatMessage(
-          id: 'u_$now',
+          id: _groupDispatch?.task.turn ?? 'u_$now',
           isUser: true,
           text: prompt,
           rawMarkdown: prompt,
@@ -3999,7 +4039,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (retry == null && pending.isNotEmpty) _pendingAttachments.remove(originSessionId);
 
     final reply = OxChatMessage(
-      id: 'a_${now + 1}',
+      id: _groupDispatch?.task.message ?? 'a_${now + 1}',
       isUser: false,
       text: '',
       deliveryState: 'streaming',
@@ -4302,7 +4342,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       inputSource.name,
       const [],
     ).hostText ?? '';
-    final pipeline = adopted || inputSource.isBackground
+    final pipeline = adopted || inputSource.isBackground ||
+            inputSource == OxChatInputSource.group
         ? null
         : providersState.operitPromptPipeline;
 
@@ -6228,7 +6269,8 @@ class OxChatRuntimeController extends ChangeNotifier {
 
         final providers = _appProviders;
         final workflow = conversation.inputSource == OxChatInputSource.workflow;
-        while (!conversation.inputSource.isBackground && providers != null &&
+        final group = conversation.inputSource == OxChatInputSource.group;
+        while (!group && !conversation.inputSource.isBackground && providers != null &&
             (providers.operitChatTools?.hasLegacyPackages ?? false)) {
           final agent = providers.activeAgentById(toolContext.agentId);
           final preparation = agent == null || !agent.allowsAppToolCalls
@@ -6247,12 +6289,14 @@ class OxChatRuntimeController extends ChangeNotifier {
             return;
           }
         }
-        final mcpPreparation = conversation.inputSource.isBackground ? null : providers?.prepareMcpTools(toolContext.agentId);
+        final mcpPreparation = group || conversation.inputSource.isBackground
+            ? null
+            : providers?.prepareMcpTools(toolContext.agentId);
         if (mcpPreparation != null) {
           await mcpPreparation;
           if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
         }
-        if (depth == 0 && !conversation.inputSource.isBackground && providers != null) {
+        if (depth == 0 && !group && !conversation.inputSource.isBackground && providers != null) {
           await providers.deviceUsage.prepare();
           if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
           final scope = providers.diaryShareScope(
@@ -6296,11 +6340,12 @@ class OxChatRuntimeController extends ChangeNotifier {
         final promptSource = depth == 0
             ? switch (inputSource) {
                 OxChatInputSource.planImplementation ||
-                OxChatInputSource.planClarification => 'chat',
+                OxChatInputSource.planClarification ||
+                OxChatInputSource.group => 'chat',
                 _ => inputSource.name,
               }
             : 'tool';
-        final pipeline = conversation.inputSource.isBackground || agent == null
+        final pipeline = group || inputSource.isBackground || agent == null
             ? null : providers?.operitPromptPipeline;
         final authorization = agent == null
             ? null : pipeline?.captureAuthorization(agent.id, sessionId);
@@ -6330,6 +6375,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             for (final tool in providers!.toolsForAgent(agent))
               if ((!workflow || tool.availableToWorkflow) &&
                   (conversation.pet == null || tool.availableToDesktopPet) &&
+                  (!group || tool.availableToGroupChat) &&
                   (tool.name != OxAgentDiaryTool.readName ||
                       tool.source != OxToolSource.builtin ||
                       conversation.diaryShareScope != null) &&
@@ -7210,7 +7256,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _enrollDreamingTurn(String owner, OxChatMessage question) {
-    if (question.inputSource.isBackground) return;
+    if (question.inputSource.isBackground || question.inputSource == OxChatInputSource.group) return;
     final epoch = _appProviders?.memoryStore.dreamingRegistration(owner);
     if (epoch != null) question._dreamingRegistration = (owner, epoch);
   }

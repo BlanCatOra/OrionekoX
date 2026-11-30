@@ -35,6 +35,7 @@ class OxPersistenceService {
   static const MethodChannel _storageChannel =
       MethodChannel('orionekox/storage');
   static const legacyAndroidImportKey = 'legacyAndroidImport';
+  static const groupConversationsKey = 'groupConversations';
 
   static Map<String, String> legacyAndroidAgentIds(Object? receipt) {
     if (receipt is! Map || receipt['version'] != 1) return const {};
@@ -302,6 +303,19 @@ class OxPersistenceService {
     _commitChatFields(raw, chat);
   }
 
+  /// 从磁盘核对群聊快照后原子提交群聊记录，保留其他应用状态。
+  void saveGroupConversationsSync(
+    List<Map<String, dynamic>> conversations, {
+    required Object? expected,
+  }) {
+    final raw = _readRawDiskMapSync(strict: true);
+    if (!OxStateSecretCodec.deepEquals(raw[groupConversationsKey], expected)) {
+      throw StateError('群聊记录已更新，请重新打开后再试。');
+    }
+    _ensureDiskStateInitializedSync(raw);
+    _commitChatFields(raw, {groupConversationsKey: conversations});
+  }
+
   /// 在原会话追加已完成的跟进，保留其他会话、草稿及当前选中的会话。
   bool appendFollowUpReplySync({
     required String agent,
@@ -458,7 +472,8 @@ class OxPersistenceService {
     Map<String, dynamic>? migrationBase,
   }) {
     _ensureDiskStateInitializedSync();
-    final snapshot = OxStateSecretCodec.deepCopyMap(state);
+    final snapshot = OxStateSecretCodec.deepCopyMap(state)
+      ..remove(groupConversationsKey);
     final enqueueRev = ++_revision;
 
     final changedKeysAtEnqueue = <String>{
@@ -472,7 +487,7 @@ class OxPersistenceService {
     };
     final removedKeysAtEnqueue = <String>{
       for (final key in _committedLogicalBase.keys)
-        if (!snapshot.containsKey(key)) key,
+        if (key != groupConversationsKey && !snapshot.containsKey(key)) key,
     };
 
     return _enqueueSerial<void>(() async {
@@ -701,12 +716,13 @@ class OxPersistenceService {
   void saveSync(Map<String, dynamic> state) {
     _ensureDiskStateInitializedSync();
     final deletedSlots = Set<String>.of(_pendingSyncDeletedSlots);
-    final snapshot = OxStateSecretCodec.deepCopyMap(state);
+    final snapshot = OxStateSecretCodec.deepCopyMap(state)
+      ..remove(groupConversationsKey);
     final syncRev = ++_revision;
 
     final removedKeys = <String>[
       for (final key in _committedLogicalBase.keys)
-        if (!snapshot.containsKey(key)) key,
+        if (key != groupConversationsKey && !snapshot.containsKey(key)) key,
     ];
     for (final key in removedKeys) {
       _committedLogicalBase.remove(key);
@@ -995,6 +1011,16 @@ class OxPersistenceService {
           snapshot[workspaceKey] = latestWorkspace;
         } else {
           snapshot.remove(workspaceKey);
+        }
+      }
+
+      if (!snapshot.containsKey(groupConversationsKey) ||
+          (_keyRevision[groupConversationsKey] ?? 0) > importRev) {
+        if (_committedLogicalBase.containsKey(groupConversationsKey)) {
+          snapshot[groupConversationsKey] =
+              _committedLogicalBase[groupConversationsKey];
+        } else {
+          snapshot.remove(groupConversationsKey);
         }
       }
 

@@ -219,6 +219,7 @@ class OxPageScaffold extends StatefulWidget {
     this.subtitle,
     this.showSubtitle = false,
     this.trailing,
+    this.bottom,
     this.showBack = true,
     this.onBack,
     this.onRefresh,
@@ -231,6 +232,7 @@ class OxPageScaffold extends StatefulWidget {
   final String? subtitle;
   final bool showSubtitle;
   final Widget? trailing;
+  final Widget? bottom;
   final bool showBack;
   final VoidCallback? onBack;
   final Future<void> Function()? onRefresh;
@@ -270,7 +272,10 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     final isTerminal = t.id == 'terminal_mono';
 
     final padding = EdgeInsets.all(sp.pageHorizontal);
-    final bottom = OxKeyboardGeometry.of(context).scrollBottomPadding(sp.xl);
+    final keyboard = OxKeyboardGeometry.of(context);
+    final bottom = widget.bottom == null
+        ? keyboard.scrollBottomPadding(sp.xl)
+        : sp.sm;
     final physics = widget.onRefresh == null
         ? null
         : const AlwaysScrollableScrollPhysics();
@@ -334,7 +339,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
                       child: Stack(
                         children: <Widget>[
                           RepaintBoundary(child: scrollBody),
-                          Positioned(
+                          if (widget.bottom == null) Positioned(
                             left: 0,
                             right: 0,
                             bottom: 0,
@@ -357,6 +362,11 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
                         ],
                       ),
                     ),
+                    if (widget.bottom case final bar?)
+                      Padding(
+                        padding: EdgeInsets.only(bottom: keyboard.effectiveBottom),
+                        child: bar,
+                      ),
                   ],
                 ),
               ],
