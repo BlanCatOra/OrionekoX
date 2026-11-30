@@ -375,6 +375,54 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('流光两次扫过之间停止绘制，关闭动效时取消下一次扫描', (tester) async {
+      Widget surface({bool reduceMotion = false}) => MaterialApp(
+        home: OxMotionScope(
+          config: OxMotionConfig(reduceMotion: reduceMotion),
+          child: const Center(
+            child: OxSkeletonShimmer(
+              period: Duration(milliseconds: 500),
+              pauseBetweenSweeps: Duration(seconds: 1),
+              baseColor: Color(0xFFE8E0D1),
+              highlightColor: Color(0xFF7C2A17),
+              child: SizedBox(width: 140, height: 18),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(surface());
+      final sweep = find.descendant(
+        of: find.byType(OxSkeletonShimmer),
+        matching: find.byType(AnimatedBuilder),
+      );
+      final phase =
+          tester.widget<AnimatedBuilder>(sweep).listenable as Animation<double>;
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(phase.value, greaterThan(0));
+      expect(phase.value, lessThan(1));
+      await tester.pump(const Duration(milliseconds: 270));
+      expect(phase.value, 1);
+      expect(phase.status, AnimationStatus.completed);
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(phase.value, 1);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(phase.value, greaterThan(0));
+      expect(phase.value, lessThan(1));
+      await tester.pump(const Duration(milliseconds: 270));
+      expect(phase.value, 1);
+      expect(phase.status, AnimationStatus.completed);
+      await tester.pumpWidget(surface(reduceMotion: true));
+      await tester.pump(const Duration(seconds: 2));
+      expect(sweep, findsNothing);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('OxDragDismissSheet 达到阈值触发关闭，未达阈值回弹，OxParallaxHeader 零异常', (
       tester,
     ) async {

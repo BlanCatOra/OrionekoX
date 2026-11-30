@@ -5,6 +5,7 @@ import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/harness/harness.dart'
     show OxGuiActivityStatus, OxGuiActivityTurn, OxGuiApprovalOrigin;
 import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart' show OxSkeletonShimmer;
 
 IconData oxAgentActivityIcon(OxAgentActivityKind kind) => switch (kind) {
   OxAgentActivityKind.reading => Icons.menu_book_outlined,
@@ -117,6 +118,7 @@ class AgentActivityStatus extends StatelessWidget {
     required this.title,
     required this.icon,
     required this.onTap,
+    this.running = false,
     this.fitTitle = false,
     this.semanticLabel,
   });
@@ -124,6 +126,7 @@ class AgentActivityStatus extends StatelessWidget {
   final String title;
   final IconData icon;
   final VoidCallback onTap;
+  final bool running;
   final bool fitTitle;
   final String? semanticLabel;
 
@@ -133,12 +136,21 @@ class AgentActivityStatus extends StatelessWidget {
     final style = tokens.typography.label.copyWith(
       color: tokens.colors.contentPrimary,
     );
-    final label = Text(
+    final text = Text(
       title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: style,
     );
+    final label = running
+        ? OxSkeletonShimmer(
+            period: const Duration(milliseconds: 1250),
+            pauseBetweenSweeps: const Duration(milliseconds: 1900),
+            baseColor: tokens.colors.contentPrimary,
+            highlightColor: tokens.colors.accentInk,
+            child: text,
+          )
+        : text;
     final spoken = semanticLabel ?? title;
     return Semantics(
       label: spoken,

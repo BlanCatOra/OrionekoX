@@ -101,6 +101,10 @@ void main() {
 
     final sync = DateTime(2001, 3, 4, 9, 17);
     final source = Object();
+    final statusSweep = find.descendant(
+      of: find.byType(AgentActivityStatus),
+      matching: find.byType(ShaderMask),
+    );
     for (final (backend, stage, label) in [
       (OxAgentConversationSource.api, null, '等待回复'),
       (OxAgentConversationSource.api, OxAgentTaskStage.thinking, '正在思考'),
@@ -118,6 +122,7 @@ void main() {
       ]);
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('当前会话 · $label'), findsOneWidget);
+      expect(statusSweep, label == '等待回复' ? findsNothing : findsOneWidget);
     }
     providers.agentPresence.updateRequests(source, const [
       (
@@ -130,6 +135,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('等你选择 · 可用日期'), findsOneWidget);
     expect(find.bySemanticsLabel('当前会话 · 正在执行工具'), findsNothing);
+    expect(statusSweep, findsNothing);
     providers.agentPresence.updateRequests(source, const []);
     providers.agentPresence.updateConversationTasks(source, const []);
 
@@ -207,6 +213,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('正在重连电脑'), findsOneWidget);
     expect(find.bySemanticsLabel(running), findsNothing);
+    expect(statusSweep, findsNothing);
     final memory = Object();
     providers.agentPresence.beginActivity(
       memory,
@@ -215,6 +222,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('正在整理记忆'), findsOneWidget);
+    expect(statusSweep, findsOneWidget);
     expect(find.bySemanticsLabel('正在重连电脑'), findsNothing);
 
     publishRemote(
@@ -232,6 +240,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     final badge = find.bySemanticsLabel('电脑端待确认');
     expect(badge.hitTestable(), findsOneWidget);
+    expect(statusSweep, findsNothing);
     await tester.tap(badge.hitTestable());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));

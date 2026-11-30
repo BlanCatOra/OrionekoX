@@ -2304,6 +2304,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           IconData icon, {
           String? semanticLabel,
           bool fitTitle = true,
+          bool running = false,
         }) => ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxWidth),
           child: OxFadeSlideIn(
@@ -2313,6 +2314,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               icon: icon,
               fitTitle: fitTitle,
               semanticLabel: semanticLabel,
+              running: running,
               onTap: () => widget.router.pushSubRoute(
                 OxSubRouteId.agentToday,
                 targetId: agentId,
@@ -2322,17 +2324,23 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           ),
         );
 
-        Widget taskStatus(String title, String phase, IconData icon) {
+        Widget taskStatus(
+          String title,
+          String phase,
+          IconData icon, {
+          required bool running,
+        }) {
           final subject = title.trim().replaceAll(RegExp(r'\s+'), ' ');
           if (subject.isEmpty ||
               OxChatRuntimeController.isUntitledSession(subject)) {
-            return status(phase, icon);
+            return status(phase, icon, running: running);
           }
           return status(
             subject,
             icon,
             semanticLabel: '$subject · $phase',
             fitTitle: false,
+            running: running,
           );
         }
 
@@ -2345,7 +2353,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           final phase = oxAgentRemoteTaskLabel(task);
           final icon = oxAgentRemotePhaseIcon(task.phase, stage: task.stage);
           return task.phase == OxAgentRemotePhase.running
-              ? taskStatus(task.sessionTitle, phase, icon)
+              ? taskStatus(task.sessionTitle, phase, icon, running: true)
               : status(phase, icon);
         }
 
@@ -2391,6 +2399,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             activity.label,
             oxAgentActivityIcon(activity.kind),
             fitTitle: activity.reading == null,
+            running: true,
           );
         }
 
@@ -2402,6 +2411,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ? oxFollowUpCheckStatusLabel(run.status)
               : run.status.label,
           run.isFollowUp ? Icons.update_rounded : Icons.play_circle_outline,
+          running: run.status == OxWorkflowStatus.running,
         );
 
         if (workflows?.active
@@ -2416,6 +2426,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             task.sessionTitle,
             oxAgentConversationTaskLabel(task),
             oxAgentConversationSourceIcon(task.source, stage: task.stage),
+            running:
+                task.stage != null ||
+                task.source == OxAgentConversationSource.ubuntu,
           );
         }
         final currentRemote = remotes
@@ -2435,7 +2448,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             OxGuiActivitySourceState.live,
             sharedTask.turn,
           );
-          return taskStatus(sharedTask.source.title, label, icon);
+          return taskStatus(
+            sharedTask.source.title,
+            label,
+            icon,
+            running: sharedTask.turn.status == OxGuiActivityStatus.running,
+          );
         }
         if (workflows?.current case final run?) {
           return workflowStatus(run);

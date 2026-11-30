@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -19,6 +20,7 @@ class OxSkeletonShimmer extends StatefulWidget {
     required this.baseColor,
     required this.highlightColor,
     this.period = const Duration(milliseconds: 1450),
+    this.pauseBetweenSweeps = Duration.zero,
     this.enabled = true,
     this.outline,
   });
@@ -27,6 +29,7 @@ class OxSkeletonShimmer extends StatefulWidget {
   final Color baseColor;
   final Color highlightColor;
   final Duration period;
+  final Duration pauseBetweenSweeps;
   final bool enabled;
   final OxShimmerOutline? outline;
 
@@ -36,13 +39,16 @@ class OxSkeletonShimmer extends StatefulWidget {
 
 class _OxSkeletonShimmerState extends State<OxSkeletonShimmer>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final _phase = AnimationController(vsync: this);
+  late final _phase = AnimationController(vsync: this)
+    ..addStatusListener(_scheduleNextSweep);
+  Timer? _nextSweep;
   late bool _foreground;
   ScrollPosition? _position;
   ScrollNotificationObserverState? _observer;
   bool _inViewport = false;
   bool _checkScheduled = false;
   Duration _period = Duration.zero;
+  Duration _pause = Duration.zero;
 
   @override
   void initState() {
@@ -91,6 +97,7 @@ class _OxSkeletonShimmerState extends State<OxSkeletonShimmer>
   void didUpdateWidget(covariant OxSkeletonShimmer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.period != widget.period ||
+        oldWidget.pauseBetweenSweeps != widget.pauseBetweenSweeps ||
         oldWidget.enabled != widget.enabled) {
       _syncAnimation();
       _checkAfterLayout();
@@ -107,13 +114,33 @@ class _OxSkeletonShimmerState extends State<OxSkeletonShimmer>
             (_position == null || _inViewport)
         ? motion.scale(widget.period)
         : Duration.zero;
-    if (_period == period) return;
+    final pause = period > Duration.zero
+        ? motion.scale(widget.pauseBetweenSweeps)
+        : Duration.zero;
+    if (_period == period && _pause == pause) return;
     _period = period;
-    if (period <= Duration.zero) {
-      _phase.stop();
+    _pause = pause;
+    _nextSweep?.cancel();
+    _nextSweep = null;
+    _phase.stop();
+    if (period <= Duration.zero) return;
+    if (pause > Duration.zero) {
+      _startSweep();
     } else {
       _phase.repeat(period: period);
     }
+  }
+
+  void _scheduleNextSweep(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _pause > Duration.zero) {
+      _nextSweep = Timer(_pause, _startSweep);
+    }
+  }
+
+  void _startSweep() {
+    _nextSweep = null;
+    _phase.duration = _period;
+    _phase.forward(from: 0);
   }
 
   void _onScroll(ScrollNotification notification) {
@@ -161,6 +188,7 @@ class _OxSkeletonShimmerState extends State<OxSkeletonShimmer>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _removeScrollListener();
+    _nextSweep?.cancel();
     _phase.dispose();
     super.dispose();
   }
