@@ -203,7 +203,7 @@ void main() {
     expect(await index.search([file], 'Stale archive row'), isEmpty);
     final upgraded = sqlite3.open(dbPath);
     try {
-      expect(upgraded.select('PRAGMA user_version').single['user_version'], 6);
+      expect(upgraded.select('PRAGMA user_version').single['user_version'], 7);
       expect(
         upgraded.select('SELECT key FROM documents WHERE key = ?', [
           wrappedArchiveKey,
@@ -251,6 +251,75 @@ void main() {
       );
     } finally {
       upgraded.close();
+    }
+  });
+
+  test('从 v6 升级只清除含旧版 Office 成员的归档索引', () async {
+    final root = await Directory.systemTemp.createTemp('ox-office-index-');
+    addTearDown(() => root.delete(recursive: true));
+    final statePath = '${root.path}/state.json';
+    final app = OxAppProviders(
+      persistence: OxPersistenceService(
+        filePath: statePath,
+        vaultClient: SyntheticKeyedVault(),
+      ),
+    );
+    addTearDown(app.dispose);
+    final input = await File('${root.path}/regular.zip').writeAsBytes(
+      ZipEncoder().encodeBytes(
+        Archive()..add(ArchiveFile.string('notes.txt', 'Saved archive')),
+      ),
+    );
+    final file = await app.importWorkspaceOriginal(
+      path: input.path,
+      name: 'regular.zip',
+      ownerId: '',
+    );
+    final index = app.workspaceDocumentIndex!;
+    await index.preview(file);
+
+    final dbPath = '$statePath.workspace-search-v1.sqlite3';
+    final prior = sqlite3.open(dbPath);
+    const members = ['Review.PPT', 'notes.doc', 'logs.XlS', 'notes.docx'];
+    try {
+      prior.execute('PRAGMA user_version = 6');
+      for (final (ordinal, member) in members.indexed) {
+        final digest = '${ordinal + 1}' * 64;
+        final key = '$digest.zip';
+        final path = 'team/attachments.zip :: $member';
+        prior.execute(
+          'INSERT INTO documents VALUES(?, ?, 10, 0, 0, 0, NULL, 0)',
+          [key, digest],
+        );
+        prior.execute('INSERT INTO sections VALUES(?, 0, NULL, ?, ?, ?)', [
+          key,
+          path,
+          path,
+          '',
+        ]);
+      }
+    } finally {
+      prior.close();
+    }
+
+    expect((await index.preview(file)).sections.single.text, 'Saved archive');
+    final updated = sqlite3.open(dbPath);
+    try {
+      expect(updated.select('PRAGMA user_version').single['user_version'], 7);
+      expect(
+        updated
+            .select('SELECT COUNT(*) AS total FROM documents')
+            .single['total'],
+        2,
+      );
+      expect(
+        updated
+            .select('SELECT member FROM sections')
+            .map((row) => row['member']),
+        unorderedEquals(['notes.txt', 'team/attachments.zip :: notes.docx']),
+      );
+    } finally {
+      updated.close();
     }
   });
 }

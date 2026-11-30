@@ -7,6 +7,9 @@ import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 
+import 'ox_legacy_excel.dart';
+import 'ox_legacy_powerpoint.dart';
+import 'ox_legacy_word.dart';
 import 'ox_native_archive.dart';
 import 'ox_workspace_store.dart' show OxWorkspaceFileKind, OxWorkspaceOriginal;
 
@@ -109,8 +112,11 @@ abstract final class OxDocumentExtract {
 }
 
 enum _DocumentKind {
+  doc,
   docx,
+  ppt,
   pptx,
+  xls,
   xlsx,
   odt,
   odp,
@@ -124,7 +130,7 @@ enum _DocumentKind {
   rar;
 
   bool get office => switch (this) {
-    docx || pptx || xlsx || odt || odp || ods => true,
+    doc || docx || ppt || pptx || xls || xlsx || odt || odp || ods => true,
     _ => false,
   };
 
@@ -153,8 +159,11 @@ enum _DocumentKind {
         return rar;
     }
     return switch (_extension(lower)) {
+      'doc' => doc,
       'docx' => docx,
+      'ppt' => ppt,
       'pptx' => pptx,
+      'xls' => xls,
       'xlsx' => xlsx,
       'odt' => odt,
       'odp' => odp,
@@ -278,6 +287,19 @@ final class _Extraction {
       );
       return;
     }
+    final legacy = switch (kind) {
+      _DocumentKind.doc => OxLegacyWord.read(input),
+      _DocumentKind.ppt => OxLegacyPowerPoint.read(input),
+      _DocumentKind.xls => OxLegacyExcel.read(input),
+      _ => null,
+    };
+    if (legacy != null) {
+      partial |= legacy.partial;
+      for (final section in legacy.sections) {
+        add(section.location, section.text, member: member, page: section.page);
+      }
+      return;
+    }
     final package = _Package(this);
     if (kind.office || kind == _DocumentKind.zip) {
       package.readZip(input);
@@ -306,7 +328,10 @@ final class _Extraction {
         office.workbook();
       case _DocumentKind.odt || _DocumentKind.odp || _DocumentKind.ods:
         office.openDocument(kind);
-      case _DocumentKind.zip ||
+      case _DocumentKind.doc ||
+          _DocumentKind.ppt ||
+          _DocumentKind.xls ||
+          _DocumentKind.zip ||
           _DocumentKind.tar ||
           _DocumentKind.tgz ||
           _DocumentKind.txz ||
@@ -630,9 +655,6 @@ const _binaryExtensions = {
   'heic',
   'tiff',
   'pdf',
-  'doc',
-  'ppt',
-  'xls',
   'bin',
   'exe',
   'dll',

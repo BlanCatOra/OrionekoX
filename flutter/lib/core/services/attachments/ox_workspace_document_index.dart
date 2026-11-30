@@ -305,7 +305,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         await _verifySource(source);
         return source.pdf ? await _readPdf(source) : await _readImage(source);
       }
-      final document = await compute(_readArchive, source);
+      final document = await compute(_readDocument, source);
       return OxWorkspaceDocumentPreview(
         sections: [
           for (final item in document.sections)
@@ -328,7 +328,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     }
   }
 
-  static OxExtractedDocument _readArchive(_Source source) =>
+  static OxExtractedDocument _readDocument(_Source source) =>
       OxDocumentExtract.read(
         path: source.path,
         name: source.name,
@@ -377,13 +377,14 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   }
 
   static void _prepareSchema(Database db) {
+    const schemaVersion = 7;
     int version() =>
         db.select('PRAGMA user_version').single['user_version'] as int;
-    if (version() >= 6) return;
+    if (version() >= schemaVersion) return;
     db.execute('BEGIN IMMEDIATE');
     try {
       final current = version();
-      if (current >= 6) {
+      if (current >= schemaVersion) {
         db.execute('COMMIT');
         return;
       }
@@ -407,19 +408,28 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       if (current < 4) {
         _createVideoTables(db);
       }
-      // 刷新已有归档，补读以前只收录名称的 7z 和 RAR 成员。
-      final suffixes = OxWorkspaceFileKind.archiveSuffixes
-          .map((suffix) => '.$suffix')
-          .toList(growable: false);
-      final archiveKeys = suffixes.map((_) => 'digest || ?').join(', ');
-      final oldArchives = 'key IN ($archiveKeys)';
-      db.execute(
-        'DELETE FROM sections WHERE document_key IN '
-        '(SELECT key FROM documents WHERE $oldArchives)',
-        suffixes,
-      );
-      db.execute('DELETE FROM documents WHERE $oldArchives', suffixes);
-      db.execute('PRAGMA user_version = 6');
+      if (current < 6) {
+        // 补读旧索引只收录名称的压缩包成员。
+        final suffixes = OxWorkspaceFileKind.archiveSuffixes
+            .map((suffix) => '.$suffix')
+            .toList(growable: false);
+        final archiveKeys = suffixes.map((_) => 'digest || ?').join(', ');
+        final oldArchives = 'key IN ($archiveKeys)';
+        db.execute(
+          'DELETE FROM sections WHERE document_key IN '
+          '(SELECT key FROM documents WHERE $oldArchives)',
+          suffixes,
+        );
+        db.execute('DELETE FROM documents WHERE $oldArchives', suffixes);
+      } else {
+        // 只重建含旧版 Office 成员的归档索引。
+        const legacyArchives =
+            'SELECT document_key FROM sections WHERE '
+            "substr(lower(member), -4) IN ('.doc', '.ppt', '.xls')";
+        db.execute('DELETE FROM documents WHERE key IN ($legacyArchives)');
+        db.execute('DELETE FROM sections WHERE document_key IN ($legacyArchives)');
+      }
+      db.execute('PRAGMA user_version = $schemaVersion');
       db.execute('COMMIT');
     } catch (_) {
       db.execute('ROLLBACK');

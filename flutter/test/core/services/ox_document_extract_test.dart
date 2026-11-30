@@ -109,7 +109,10 @@ void main() {
     final path = put('handoff.bin', bytes).path;
     final digest = sha256.convert(bytes).toString();
     expect(OxDocumentExtract.supportsName('Notes.DOCX'), isTrue);
-    expect(OxDocumentExtract.supportsName('Notes.doc'), isFalse);
+    expect(OxDocumentExtract.supportsName('Notes.DOC'), isTrue);
+    expect(OxDocumentExtract.supportsName('Review.PPT'), isTrue);
+    expect(OxDocumentExtract.supportsName('Register.XLS'), isTrue);
+    expect(OxDocumentExtract.supportsName('Notes.doc.txt'), isFalse);
     expect(OxDocumentExtract.supportsName('Archive.7Z'), isTrue);
     expect(OxDocumentExtract.supportsName('Archive.RAR'), isTrue);
     final result = await Isolate.run(

@@ -6,6 +6,14 @@ import org.junit.Test
 
 class OxWorkspaceFileDocumentTest {
     @Test
+    fun preservesLegacyOfficeOriginals() {
+        for (name in listOf("Review.PPT", "Operations.DOC", "Register.xls")) {
+            assertTrue(name, OxWorkspaceFileDocument.supportsOriginal(name))
+        }
+        assertFalse(OxWorkspaceFileDocument.supportsOriginal("Review.ppt.txt"))
+    }
+
+    @Test
     fun recognizesArchiveSuffixesForOriginalImport() {
         for (name in listOf(
             "examples.zip", "examples.tar", "examples.TAR.GZ", "examples.tgz",

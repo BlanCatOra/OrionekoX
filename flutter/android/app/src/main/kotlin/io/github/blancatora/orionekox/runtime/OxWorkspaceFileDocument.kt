@@ -9,7 +9,7 @@ internal object OxWorkspaceFileDocument {
     const val MAX_BYTES = 128L * 1024 * 1024
 
     private val originalExtensions = setOf(
-        "pdf", "docx", "pptx", "xlsx", "odt", "odp", "ods",
+        "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "odt", "odp", "ods",
         "zip", "tar", "tgz", "txz", "tbz", "tbz2", "7z", "rar",
         "png", "jpg", "jpeg", "webp", "gif",
         "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus",

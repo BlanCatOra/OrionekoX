@@ -59,6 +59,11 @@ void main() {
         OxWorkspaceFileKind.fromPath('a.html'),
         OxWorkspaceFileKind.html,
       );
+      for (final path in ['notes.DOC', 'review.ppt', 'arrivals.XLS']) {
+        expect(OxWorkspaceFileKind.fromPath(path), OxWorkspaceFileKind.document);
+        final previous = OxWorkspaceFile(path: path, content: 'Plain text');
+        expect(previous.displayKind, OxWorkspaceFileKind.code);
+      }
     });
 
     test('更新内容保留上一版本并标记已修改', () {

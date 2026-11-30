@@ -25,6 +25,8 @@ enum OxWorkspaceFileKind {
   bool get isText => this == code || this == html;
   bool get isTimedMedia => this == audio || this == video;
 
+  static const _legacyOfficeExtensions = {'doc', 'ppt', 'xls'};
+
   static const archiveSuffixes = [
     'zip',
     'tar',
@@ -65,7 +67,8 @@ enum OxWorkspaceFileKind {
     if (const {'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus'}.contains(extension)) {
       return OxWorkspaceFileKind.audio;
     }
-    if (const {'docx', 'pptx', 'xlsx', 'odt', 'odp', 'ods'}.contains(extension)) {
+    if (_legacyOfficeExtensions.contains(extension) ||
+        const {'docx', 'pptx', 'xlsx', 'odt', 'odp', 'ods'}.contains(extension)) {
       return OxWorkspaceFileKind.document;
     }
     if (archiveSuffix(lower) != null) return OxWorkspaceFileKind.archive;
@@ -337,6 +340,13 @@ class OxWorkspaceFile {
 
   OxWorkspaceFileKind get displayKind {
     if (!kind.isText) return kind;
+    if (original == null &&
+        name.contains('.') &&
+        OxWorkspaceFileKind._legacyOfficeExtensions.contains(
+          name.split('.').last.toLowerCase(),
+        )) {
+      return kind;
+    }
     final inferred = OxWorkspaceFileKind.fromPath(name);
     return inferred.isText ? kind : inferred;
   }
