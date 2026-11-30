@@ -5,18 +5,60 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../ox_file_picker_service.dart';
+import 'ox_image_mime.dart';
 
 const _side = 224;
 const _maxSide = 8192;
 const _maxPixels = 12 * 1024 * 1024;
 const _maxBytes = OxFilePickerService.maxAttachmentBytes;
+const _maxFrameBytes = 256 * 1024;
+const _maxFrameSide = 960;
 const _unreadable = FormatException('无法读取图片，请重新选择。');
 const _invalidImage = FormatException('图片无法解码，请检查文件是否完整。');
+const _invalidFrame = FormatException('无法解码视频帧。');
 
 /// 将图片的首帧按显示方向转换为 SigLIP 2 的 RGB 张量。
 /// 输出按 CHW 排列，形状为 3 × 224 × 224，数值范围为 [-1, 1]。
-Future<Float32List> prepareWorkspaceVisionPixels(File source) async {
-  final (:width, :height, :data) = await _decode(await _readImageFile(source));
+Future<Float32List> prepareWorkspaceVisionPixels(File source) async =>
+    _preparePixels(await _decode(await _readImageFile(source)));
+
+/// 将内存中的视频 JPEG 帧转换为同一格式的 RGB 张量。
+Future<Float32List> prepareWorkspaceVisionFramePixels(Uint8List jpeg) async =>
+    _preparePixels(await decodeWorkspaceVideoJpeg(jpeg));
+
+/// 校验本机视频帧的编码类型及字节上限。
+void checkWorkspaceVideoJpeg(Uint8List jpeg) {
+  if (jpeg.length > _maxFrameBytes) {
+    throw const FormatException('视频帧不能超过 256 KiB。');
+  }
+  if (jpeg.length < 5 ||
+      oxImageMime(jpeg) != 'image/jpeg' ||
+      jpeg[jpeg.length - 2] != 0xff ||
+      jpeg.last != 0xd9) {
+    throw _invalidFrame;
+  }
+}
+
+/// 按显示方向解码受限 JPEG 帧。调用方负责释放返回的图像。
+Future<ui.Image> decodeWorkspaceVideoJpeg(Uint8List jpeg) async {
+  checkWorkspaceVideoJpeg(jpeg);
+  return _decode(jpeg, videoFrame: true);
+}
+
+Future<Float32List> _preparePixels(ui.Image image) async {
+  final width = image.width;
+  final height = image.height;
+  final ByteData? data;
+  try {
+    data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+  } on Exception {
+    throw _invalidImage;
+  } finally {
+    image.dispose();
+  }
+  if (data == null || data.lengthInBytes != width * height * 4) {
+    throw _invalidImage;
+  }
   final pixels = TransferableTypedData.fromList([Uint8List.sublistView(data)]);
   return Isolate.run(
     () =>
@@ -53,48 +95,45 @@ Future<Uint8List> _readImageFile(File source) async {
   }
 }
 
-Future<({int width, int height, ByteData data})> _decode(
-  Uint8List bytes,
-) async {
+Future<ui.Image> _decode(Uint8List bytes, {bool videoFrame = false}) async {
   ui.ImmutableBuffer? buffer;
   ui.ImageDescriptor? descriptor;
   ui.Codec? codec;
-  ui.Image? image;
   try {
     buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     descriptor = await ui.ImageDescriptor.encoded(buffer);
-    _checkDimensions(descriptor.width, descriptor.height);
+    _checkDimensions(descriptor.width, descriptor.height, videoFrame);
     codec = await descriptor.instantiateCodec();
     // Flutter 解码时应用 EXIF 方向。模型使用图像解码出的 RGB 分量。
-    image = (await codec.getNextFrame()).image;
-    final width = image.width;
-    final height = image.height;
-    _checkDimensions(width, height);
-    final data = await image.toByteData(
-      format: ui.ImageByteFormat.rawStraightRgba,
-    );
-    if (data == null || data.lengthInBytes != width * height * 4) {
-      throw _invalidImage;
+    final image = (await codec.getNextFrame()).image;
+    try {
+      _checkDimensions(image.width, image.height, videoFrame);
+      return image;
+    } on FormatException {
+      image.dispose();
+      rethrow;
     }
-    return (width: width, height: height, data: data);
   } on FormatException {
     rethrow;
   } on Exception {
-    throw _invalidImage;
+    throw videoFrame ? _invalidFrame : _invalidImage;
   } finally {
-    image?.dispose();
     codec?.dispose();
     descriptor?.dispose();
     buffer?.dispose();
   }
 }
 
-void _checkDimensions(int width, int height) {
+void _checkDimensions(int width, int height, bool videoFrame) {
+  final maxSide = videoFrame ? _maxFrameSide : _maxSide;
   if (width <= 0 ||
       height <= 0 ||
-      width > _maxSide ||
-      height > _maxSide ||
+      width > maxSide ||
+      height > maxSide ||
       width * height > _maxPixels) {
+    if (videoFrame) {
+      throw const FormatException('视频帧的宽或高不能超过 960 像素。');
+    }
     throw const FormatException('图片像素超过检索上限，请缩小图片后再试。');
   }
 }

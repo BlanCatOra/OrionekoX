@@ -113,11 +113,33 @@ abstract final class OxWorkspaceVideoLinux {
     }
     return result;
   }
+
+  /// 按播放时间顺序读取 [startMs, endMs) 内的画面。
+  static Future<List<({int timeMs, Uint8List jpeg})>> frames(
+    String path, {
+    required int startMs,
+    required int endMs,
+    required int limit,
+  }) async {
+    if (startMs < 0 || endMs <= startMs || endMs - startMs > 30000) {
+      throw const FormatException('请选择 30 秒以内的有效视频片段。');
+    }
+    if (limit < 1 || limit > 8) {
+      throw const FormatException('一次可读取 1 到 8 帧视频画面。');
+    }
+    final source = await OxWorkspaceLinuxMediaSource.open(path, kind: '视频');
+    final video = await _inspect(source);
+    if (endMs > video.durationMs) {
+      throw const FormatException('所选片段超出视频范围。');
+    }
+    return _FrameWindow(source, video, startMs, endMs).read(limit);
+  }
 }
 
 typedef _Video = ({
   String format,
   int durationMs,
+  int videoIndex,
   int? audioIndex,
   int? audioEndMs,
   ({int width, int height})? size,
@@ -273,6 +295,7 @@ Future<_Video> _probe(OxWorkspaceLinuxMediaSource source) async {
     return (
       format: format!,
       durationMs: duration,
+      videoIndex: video['index'] as int,
       audioIndex: audioId,
       audioEndMs: audioEnd == null ? null : math.min(audioEnd, duration),
       size: _uprightSize(video),
@@ -280,6 +303,256 @@ Future<_Video> _probe(OxWorkspaceLinuxMediaSource source) async {
     );
   }
   throw _invalid;
+}
+
+typedef _FramePacket = ({int pts, int bytes});
+typedef _FrameImage = ({int pts, Uint8List jpeg});
+
+const _frameError = FormatException('无法读取视频画面或核对它的时间。');
+const _frameTimeout = Duration(seconds: 18);
+const _maxFrameBytes = 262144;
+const _maxCandidateJpegBytes = 2 * 1024 * 1024;
+const _scanIntervalUs = 100000;
+const _scanEdge = 96;
+const _scanBytes = _scanEdge * _scanEdge * 3;
+final _packetLine = RegExp(
+  r'^\s*0\s*,\s*-?\d+\s*,\s*(-?\d+)\s*,\s*-?\d+\s*,\s*(\d+)\s*,',
+);
+
+final class _FrameWindow {
+  _FrameWindow(this.source, this.video, int startMs, int endMs)
+    : startUs = startMs * 1000,
+      endUs = endMs * 1000,
+      seekMs = math.max(0, startMs - 1000);
+
+  final OxWorkspaceLinuxMediaSource source;
+  final _Video video;
+  final int startUs, endUs, seekMs;
+  final _clock = Stopwatch()..start();
+
+  Future<List<({int timeMs, Uint8List jpeg})>> read(int limit) async {
+    final selected = limit == 1 ? null : await _select(limit);
+    if (selected?.isEmpty ?? false) return [];
+    final images = await _encode(selected, edge: 960, quality: 6);
+    final oversized = [
+      for (final image in images)
+        if (image.jpeg.length > _maxFrameBytes) image.pts,
+    ];
+    final smaller = oversized.isEmpty
+        ? const <_FrameImage>[]
+        : await _encode(oversized, edge: 480, quality: 12);
+    final replacements = {for (final image in smaller) image.pts: image.jpeg};
+    return [
+      for (final image in images)
+        (
+          timeMs: image.pts ~/ 1000,
+          jpeg: _jpegBytes(replacements[image.pts] ?? image.jpeg),
+        ),
+    ];
+  }
+
+  Future<List<int>> _select(int limit) async {
+    final maxFrames =
+        (endUs - startUs + _scanIntervalUs - 1) ~/ _scanIntervalUs;
+    final (bytes: bytes, packets: packets) = await _capture(
+      filters:
+          "select='isnan(prev_selected_pts)+gte(pts-prev_selected_pts,$_scanIntervalUs)',"
+          'scale=$_scanEdge:$_scanEdge:flags=area',
+      maxFrames: maxFrames,
+      maxBytes: maxFrames * _scanBytes,
+      output: const ['-c:v', 'rawvideo', '-pix_fmt', 'rgb24'],
+      muxer: 'rawvideo',
+    );
+    if (packets.isEmpty) return [];
+    if (packets.any((packet) => packet.bytes != _scanBytes)) throw _frameError;
+
+    final changes = <({int pts, int score})>[];
+    for (var index = 1; index < packets.length; index++) {
+      final score = _changeScore(
+        bytes,
+        (index - 1) * _scanBytes,
+        index * _scanBytes,
+      );
+      if (score >= 8) changes.add((pts: packets[index].pts, score: score));
+    }
+    changes.sort((a, b) {
+      final byScore = b.score.compareTo(a.score);
+      return byScore != 0 ? byScore : a.pts.compareTo(b.pts);
+    });
+    final scenes = <int>[];
+    final sceneBudget = limit * 2 ~/ 3;
+    final sceneSpacing = math.min(500000, (endUs - startUs) ~/ (limit * 4));
+    for (final change in changes) {
+      if (scenes.length == sceneBudget) break;
+      if (scenes.every((pts) => (change.pts - pts).abs() >= sceneSpacing)) {
+        scenes.add(change.pts);
+      }
+    }
+
+    // 保留窗口首帧，再从已选画面覆盖最少的时间段补帧。
+    final chosen = {packets.first.pts, ...scenes};
+    final count = math.min(limit, packets.length);
+    while (chosen.length < count) {
+      var farthest = 0;
+      var bestDistance = 0;
+      for (final packet in packets) {
+        final distance = chosen
+            .map((pts) => (packet.pts - pts).abs())
+            .reduce(math.min);
+        if (distance > bestDistance) {
+          farthest = packet.pts;
+          bestDistance = distance;
+        }
+      }
+      chosen.add(farthest);
+    }
+    return chosen.toList()..sort();
+  }
+
+  Future<List<_FrameImage>> _encode(
+    List<int>? selected, {
+    required int edge,
+    required int quality,
+  }) async {
+    final count = selected?.length ?? 1;
+    final points = selected?.map((pts) => 'eq(pts,$pts)').join('+');
+    const displayWidth = 'iw*if(gt(sar,0),sar,1)';
+    final ratio = 'min(1,$edge/max($displayWidth,ih))';
+    final filters = [
+      if (points != null)
+        "select='(isnan(prev_selected_pts)+gt(pts,prev_selected_pts))*($points)'",
+      "scale=w='max(1,round($displayWidth*$ratio))':"
+          "h='max(1,round(ih*$ratio))':flags=area",
+      'setsar=1',
+    ];
+    final (bytes: bytes, packets: packets) = await _capture(
+      filters: filters.join(','),
+      maxFrames: count,
+      maxBytes: count * _maxCandidateJpegBytes,
+      output: ['-c:v', 'mjpeg', '-q:v', '$quality', '-pix_fmt', 'yuvj420p'],
+      muxer: 'image2pipe',
+    );
+    if (selected != null && packets.length != selected.length) {
+      throw _frameError;
+    }
+    final images = <_FrameImage>[];
+    var offset = 0;
+    for (final (index, packet) in packets.indexed) {
+      if (selected != null && packet.pts != selected[index]) throw _frameError;
+      final end = offset + packet.bytes;
+      images.add((
+        pts: packet.pts,
+        jpeg: Uint8List.sublistView(bytes, offset, end),
+      ));
+      offset = end;
+    }
+    return images;
+  }
+
+  Future<({Uint8List bytes, List<_FramePacket> packets})> _capture({
+    required String filters,
+    required int maxFrames,
+    required int maxBytes,
+    required List<String> output,
+    required String muxer,
+  }) async {
+    final remaining = _frameTimeout - _clock.elapsed;
+    if (remaining <= Duration.zero) {
+      throw const FormatException('本机视频画面处理超过等待时间。');
+    }
+    final metadata = BytesBuilder(copy: false);
+    final bytes = await source.capture(
+      'ffmpeg',
+      [
+        ..._decodeOptions,
+        '-filter_threads', '1',
+        '-max_pixels', '16777216',
+        '-copyts', '-start_at_zero',
+        // 扫描阶段比较画面变化，输出 JPEG 时应用原件的显示旋转。
+        if (muxer == 'rawvideo') '-noautorotate',
+        ..._input(format: video.format, seekMs: seekMs),
+        '-map', '0:${video.videoIndex}',
+        '-an', '-sn', '-dn',
+        '-vf', 'settb=AVTB,trim=start_pts=$startUs:end_pts=$endUs,$filters',
+        '-frames:v', '$maxFrames',
+        '-fps_mode', 'passthrough',
+        '-enc_time_base', '1:1000000',
+        '-avoid_negative_ts', 'disabled',
+        '-threads:v', '1',
+        ...output,
+        '-f', 'tee', '[f=$muxer]pipe:1|[f=framecrc]pipe:2',
+      ],
+      limit: maxBytes,
+      timeout: remaining,
+      failure: _frameError.message,
+      diagnostics: metadata,
+    );
+
+    // 两个输出共用编码数据包，framecrc 提供实际 PTS 和画面字节数。
+    final packets = <_FramePacket>[];
+    var previousMs = startUs ~/ 1000 - 1;
+    var left = bytes.length;
+    var micros = false;
+    for (final line in const LineSplitter().convert(
+      ascii.decode(metadata.takeBytes(), allowInvalid: true),
+    )) {
+      if (line == '#tb 0: 1/1000000') micros = true;
+      final match = _packetLine.firstMatch(line);
+      if (match == null) continue;
+      final pts = int.tryParse(match.group(1)!);
+      final length = int.tryParse(match.group(2)!);
+      if (!micros ||
+          pts == null ||
+          pts < startUs ||
+          pts >= endUs ||
+          pts ~/ 1000 <= previousMs ||
+          length == null ||
+          length <= 0 ||
+          length > left ||
+          packets.length == maxFrames) {
+        throw _frameError;
+      }
+      packets.add((pts: pts, bytes: length));
+      previousMs = pts ~/ 1000;
+      left -= length;
+    }
+    if (left != 0) throw _frameError;
+    return (bytes: bytes, packets: packets);
+  }
+}
+
+int _changeScore(Uint8List bytes, int before, int after) {
+  const tile = 12;
+  var total = 0;
+  var peak = 0;
+  for (var y = 0; y < _scanEdge; y += tile) {
+    for (var x = 0; x < _scanEdge; x += tile) {
+      var change = 0;
+      for (var row = y; row < y + tile; row++) {
+        final start = (row * _scanEdge + x) * 3;
+        for (var pixel = start; pixel < start + tile * 3; pixel++) {
+          change += (bytes[before + pixel] - bytes[after + pixel]).abs();
+        }
+      }
+      peak = math.max(peak, change);
+      total += change;
+    }
+  }
+  // 局部变化也计入分数，用于发现只占画面一角的文字或图形。
+  return math.max(total ~/ _scanBytes, peak ~/ (tile * tile * 3 * 2));
+}
+
+Uint8List _jpegBytes(Uint8List bytes) {
+  final length = bytes.length;
+  if (length < 4 ||
+      length > _maxFrameBytes ||
+      bytes[0] != 0xff ||
+      bytes[1] != 0xd8 ||
+      bytes[length - 2] != 0xff ||
+      bytes[length - 1] != 0xd9) {
+    throw _frameError;
+  }
+  return Uint8List.fromList(bytes);
 }
 
 Future<int> _measure(

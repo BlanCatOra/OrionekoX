@@ -176,8 +176,7 @@ final class OxWorkspaceLinuxMediaSource {
     if (!Platform.isLinux) throw FormatException('此$kind组件适用于 Linux。');
     if (path.trim().isEmpty) throw FormatException('$kind原件已变更，请重新导入。');
     final file = File(path).absolute;
-    if (await FileSystemEntity.type(file.path, followLinks: false) !=
-        FileSystemEntityType.file) {
+    if (!await _isCanonicalFile(file)) {
       throw FormatException('本机找不到可读取的$kind原件。');
     }
     final stat = await file.stat();
@@ -189,15 +188,25 @@ final class OxWorkspaceLinuxMediaSource {
     return OxWorkspaceLinuxMediaSource._(file, _version(stat), kind);
   }
 
-  FormatException get _changed =>
-      FormatException('$_kind原件已变更，请重新导入。');
+  static Future<bool> _isCanonicalFile(File file) async {
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return false;
+    }
+    try {
+      return await file.resolveSymbolicLinks() == file.path;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  FormatException get _changed => FormatException('$_kind原件已变更，请重新导入。');
 
   Future<void> verify() async {
     final stat = await file.stat();
     if (stat.type != FileSystemEntityType.file ||
-        await FileSystemEntity.type(file.path, followLinks: false) !=
-            FileSystemEntityType.file ||
-        _version(stat) != version) {
+        _version(stat) != version ||
+        !await _isCanonicalFile(file)) {
       throw _changed;
     }
   }
@@ -219,22 +228,30 @@ final class OxWorkspaceLinuxMediaSource {
     required int limit,
     required Duration timeout,
     required String failure,
+    BytesBuilder? diagnostics,
   }) async {
+    final clock = Stopwatch()..start();
     final scratch = await Directory.systemTemp.createTemp('ox-media-extract-');
     Process? process;
     try {
       final child = process = await _launch(command, args, scratch: scratch);
+      final remaining = timeout - clock.elapsed;
+      final timeoutError = FormatException('本机$_kind处理超过等待时间。');
+      if (remaining <= Duration.zero) throw timeoutError;
       final result = BytesBuilder(copy: false);
       final stdout = child.stdout.forEach((chunk) {
         if (result.length + chunk.length > limit) throw _tooMuch;
         result.add(chunk);
       });
-      await Future.wait<void>([
-        stdout,
-        _feed(child, read()),
-        _drain(child.stderr, _probeLimit),
-        _expectExit(child, FormatException(failure)),
-      ], eagerError: true).timeout(timeout, onTimeout: () => throw _timeout);
+      await Future.wait<void>(
+        [
+          stdout,
+          _feed(child, read()),
+          _drain(child.stderr, _probeLimit, diagnostics),
+          _expectExit(child, FormatException(failure)),
+        ],
+        eagerError: true,
+      ).timeout(remaining, onTimeout: () => throw timeoutError);
       await verify();
       return result.takeBytes();
     } finally {
@@ -248,7 +265,9 @@ typedef _Audio = ({int index, int durationMs, String format});
 final _inspections =
     <String, ({OxWorkspaceLinuxMediaVersion version, Future<_Audio> audio})>{};
 
-final _inputOptions = OxWorkspaceLinuxMediaSource.inputOptions(_formatWhitelist);
+final _inputOptions = OxWorkspaceLinuxMediaSource.inputOptions(
+  _formatWhitelist,
+);
 
 Future<_Audio> _inspect(OxWorkspaceLinuxMediaSource source) async {
   final path = source.file.path;
@@ -512,11 +531,16 @@ Future<void> _expectExit(Process process, FormatException failure) async {
   if (await process.exitCode != 0) throw failure;
 }
 
-Future<void> _drain(Stream<List<int>> pipe, int limit) async {
+Future<void> _drain(
+  Stream<List<int>> pipe,
+  int limit, [
+  BytesBuilder? output,
+]) async {
   var bytes = 0;
   await for (final chunk in pipe) {
     bytes += chunk.length;
     if (bytes > limit) throw _tooMuch;
+    output?.add(chunk);
   }
 }
 

@@ -106,10 +106,11 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             "exportLegacyGroupAttachment", "pickUbuntuArchive" -> pickDocument(call, result)
             "readWorkspacePdf" -> OxWorkspacePdfText.read(activity, call.arguments, result)
             "readWorkspaceOcr" -> OxWorkspaceOcr.read(activity, call.arguments, result)
+            "readWorkspaceFrameOcr" -> OxWorkspaceOcr.readFrame(activity, call.arguments, result)
             "renderWorkspacePdfPage" -> OxWorkspaceOcr.render(activity, call.arguments, result)
             "workspaceAudioInfo", "workspaceAudioPcm", "playWorkspaceAudio",
             "workspaceAudioPlayback", "stopWorkspaceAudio", "workspaceVideoInfo",
-            "workspaceVideoSubtitles", "playWorkspaceVideo", "setWorkspaceVideoPaused" -> workspaceAudio.handle(call, result)
+            "workspaceVideoSubtitles", "workspaceVideoFrames", "playWorkspaceVideo", "setWorkspaceVideoPaused" -> workspaceAudio.handle(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)

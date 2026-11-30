@@ -15,7 +15,7 @@ typedef OxWorkspaceVisionHit = ({OxWorkspaceFile file, double similarity});
 
 /// 图片向量是原件的派生数据。仅索引共享工作区与当前打开的专属工作区。
 final class OxWorkspaceVisionIndex extends ChangeNotifier {
-  OxWorkspaceVisionIndex(this._store, this._originals)
+  OxWorkspaceVisionIndex(this._store, this._originals, {this.onRemoveModel})
     : _package = OxWorkspaceVisionPackage(
         File(_originals.statePath).parent.path,
       ),
@@ -26,8 +26,10 @@ final class OxWorkspaceVisionIndex extends ChangeNotifier {
   }
 
   static const downloadBytes = OxWorkspaceVisionPackage.downloadBytes;
+  static const modelRevision = OxWorkspaceVisionPackage.revision;
   final OxWorkspaceStore _store;
   final OxWorkspaceOriginalFiles _originals;
+  final Future<void> Function()? onRemoveModel;
   final OxWorkspaceVisionPackage _package;
   final OxWorkspaceVisionCache _cache;
   final _queries = <String, Future<Float32List>>{};
@@ -155,6 +157,7 @@ final class OxWorkspaceVisionIndex extends ChangeNotifier {
     try {
       await _indexing;
       await _cache.clear();
+      await onRemoveModel?.call();
       await _package.remove();
     } on Exception {
       _error = '模型移除未完成，请重试。';
@@ -176,6 +179,30 @@ final class OxWorkspaceVisionIndex extends ChangeNotifier {
     return _encode(directory, pixels);
   }
 
+  Future<Float32List> encodeVideoJpeg(Uint8List jpeg) async {
+    final directory = _directory;
+    if (directory == null) throw const FormatException('请安装图片检索模型。');
+    final pixels = await prepareWorkspaceVisionFramePixels(jpeg);
+    if (_disposed || _directory != directory) {
+      throw const FormatException('图片模型已更改。');
+    }
+    return _encode(directory, pixels);
+  }
+
+  Future<Float32List?> searchVector(
+    String text, {
+    Float32List? reference,
+  }) async {
+    final directory = _directory;
+    final query = text.trim();
+    if (_disposed ||
+        directory == null ||
+        (reference == null && (query.runes.length < 2 || query.length > 512))) {
+      return null;
+    }
+    return reference ?? await _encodeQuery(directory, query);
+  }
+
   Future<List<OxWorkspaceVisionHit>> search({
     required List<OxWorkspaceFile> files,
     required String text,
@@ -183,11 +210,7 @@ final class OxWorkspaceVisionIndex extends ChangeNotifier {
   }) async {
     final directory = _directory;
     final owner = _owner;
-    final query = text.trim();
-    if (_disposed ||
-        directory == null ||
-        owner == null ||
-        (reference == null && (query.runes.length < 2 || query.length > 512))) {
+    if (_disposed || directory == null || owner == null) {
       return [];
     }
     final eligible = <String, List<OxWorkspaceFile>>{};
@@ -198,8 +221,8 @@ final class OxWorkspaceVisionIndex extends ChangeNotifier {
     }
     if (eligible.isEmpty || _indexed == 0) return [];
     final version = _scopeVersion;
-    final vector = reference ?? await _encodeQuery(directory, query);
-    if (!_active(directory, version)) return [];
+    final vector = await searchVector(text, reference: reference);
+    if (vector == null || !_active(directory, version)) return [];
     final ranked = await _cache.search(
       eligible.keys.toSet(),
       vector,

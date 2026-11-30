@@ -18,6 +18,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart'
 import 'package:orionekox/core/services/attachments/ox_workspace_ocr.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_video_frame_index.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart' show formatBytes;
 import 'package:orionekox/core/services/voice/ox_local_speech.dart';
@@ -35,6 +36,7 @@ import 'phone_display_captures_sheet.dart';
 
 part 'workspace_artifact_preview.dart';
 part 'workspace_media_preview.dart';
+part 'workspace_video_frame_controls.dart';
 part 'workspace_csv_table.dart';
 part 'workspace_document_preview.dart';
 
@@ -686,6 +688,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   initialSubtitleTrackId:
                       identical(_focus?.file, file) ? _focus?.subtitleTrackId : null,
                   query: identical(_focus?.file, file) ? _focus!.query : '',
+                  frameMatch: identical(_focus?.file, file) && _focus!.videoFrame
+                      ? _focus : null,
                 )
               else
                 _WorkspaceDocumentPreview(

@@ -19,6 +19,7 @@ import android.system.OsConstants
 import androidx.exifinterface.media.ExifInterface
 import com.googlecode.tesseract.android.TessBaseAPI
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -32,6 +33,8 @@ internal object OxWorkspaceOcr {
     private const val BATCH_PAGES = 4
     private const val OCR_EDGE = 2400
     private const val OCR_PIXELS = 3_600_000L
+    private const val FRAME_EDGE = 960
+    private const val FRAME_BYTES = 256 * 1024
     private const val PREVIEW_EDGE = 1200
     private const val PREVIEW_PIXELS = 900_000L
     private const val PREVIEW_BYTES = 1_500_000
@@ -58,6 +61,7 @@ internal object OxWorkspaceOcr {
         SOURCE("OCR_ORIGINAL_UNAVAILABLE", "无法读取原件，请重新导入。"),
         ENGINE("OCR_ENGINE_UNAVAILABLE", "本机 OCR 模型不可用。"),
         IMAGE("OCR_IMAGE_INVALID", "无法解码图片原件。"),
+        FRAME("OCR_FRAME_INVALID", "无法解码视频帧。"),
         PDF("OCR_PDF_INVALID", "无法打开 PDF，请检查文件是否完整。"),
         ENCRYPTED("OCR_PDF_ENCRYPTED", "PDF 已加密或需要密码。"),
         PAGE("OCR_PAGE_OUT_OF_RANGE", "所选页码超出文档范围。"),
@@ -90,6 +94,29 @@ internal object OxWorkspaceOcr {
                 }
             }
         }
+
+    fun readFrame(activity: Activity, arguments: Any?, result: MethodChannel.Result) {
+        val jpeg = (arguments as? Map<*, *>)?.get("jpeg") as? ByteArray
+        if (jpeg == null) {
+            replyFailure(activity, result, Problem.ARGUMENTS)
+            return
+        }
+        if (jpeg.size !in 5..FRAME_BYTES ||
+            jpeg[0] != 0xff.toByte() || jpeg[1] != 0xd8.toByte() || jpeg[2] != 0xff.toByte() ||
+            jpeg[jpeg.lastIndex - 1] != 0xff.toByte() || jpeg.last() != 0xd9.toByte()
+        ) {
+            replyFailure(activity, result, Problem.FRAME)
+            return
+        }
+        submit(activity, result, Problem.RECOGNITION) { context ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+            if (bounds.outMimeType != "image/jpeg" ||
+                bounds.outWidth !in 1..FRAME_EDGE || bounds.outHeight !in 1..FRAME_EDGE
+            ) throw Failed(Problem.FRAME)
+            readPages(context, 1, null, minimumConfidence = 60f) { decodeFrame(jpeg) }
+        }
+    }
 
     fun render(activity: Activity, arguments: Any?, result: MethodChannel.Result) =
         submit(activity, result, Problem.RENDER) { context ->
@@ -259,17 +286,25 @@ internal object OxWorkspaceOcr {
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inSampleSize = imageSample(bounds.outWidth, bounds.outHeight)
         }
-        val orientation = try {
-            ExifInterface(descriptor.fileDescriptor).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL,
-            )
-        } catch (_: IOException) {
-            ExifInterface.ORIENTATION_NORMAL
-        }
+        val orientation = readOrientation { ExifInterface(descriptor.fileDescriptor) }
         Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
         val pixels = BitmapFactory.decodeFileDescriptor(descriptor.fileDescriptor, null, options)
             ?: throw Failed(Problem.IMAGE)
         return uprightImage(pixels, orientation)
+    }
+
+    private fun decodeFrame(jpeg: ByteArray): Bitmap {
+        val orientation = readOrientation { ExifInterface(ByteArrayInputStream(jpeg)) }
+        val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val pixels = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)
+            ?: throw Failed(Problem.FRAME)
+        return uprightImage(pixels, orientation)
+    }
+
+    private fun readOrientation(open: () -> ExifInterface): Int = try {
+        open().getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (_: IOException) {
+        ExifInterface.ORIENTATION_NORMAL
     }
 
     private fun imageSample(width: Int, height: Int): Int {
@@ -325,6 +360,7 @@ internal object OxWorkspaceOcr {
         context: Context,
         pageCount: Int,
         requested: List<Int>?,
+        minimumConfidence: Float? = null,
         bitmap: (Int) -> Bitmap,
     ): Map<String, Any> {
         val selected = selectPages(pageCount, requested)
@@ -351,7 +387,7 @@ internal object OxWorkspaceOcr {
                     try {
                         pages.add(
                             mapOf("page" to number, "width" to image.width, "height" to image.height,
-                                "lines" to recognizeLines(engine, image, budget)),
+                                "lines" to recognizeLines(engine, image, budget, minimumConfidence)),
                         )
                     } finally {
                         image.recycle()
@@ -364,7 +400,9 @@ internal object OxWorkspaceOcr {
         return mapOf("pages" to pages, "pageCount" to pageCount, "partial" to (selected.partial || budget.truncated))
     }
 
-    private fun recognizeLines(engine: TessBaseAPI, image: Bitmap, budget: Budget): List<Map<String, Any>> {
+    private fun recognizeLines(
+        engine: TessBaseAPI, image: Bitmap, budget: Budget, minimumConfidence: Float?,
+    ): List<Map<String, Any>> {
         val lines = mutableListOf<Map<String, Any>>()
         try {
             engine.setImage(image)
@@ -374,6 +412,7 @@ internal object OxWorkspaceOcr {
                 iterator.begin()
                 val level = TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
                 do {
+                    if (minimumConfidence != null && iterator.confidence(level) < minimumConfidence) continue
                     val text = iterator.getUTF8Text(level)?.trim().orEmpty()
                     val box = iterator.getBoundingRect(level)
                     if (text.isEmpty() || box == null) continue

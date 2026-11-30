@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_ocr.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_ocr_linux.dart';
 
 typedef _Wire = Map<String, Object?>;
@@ -66,6 +67,34 @@ Future<Uint8List> _image(int width, int height, {String? caption}) async {
     picture.dispose();
     paragraph?.dispose();
   }
+}
+
+Future<Uint8List> _jpeg(Uint8List png) async {
+  final process = await Process.start('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'image2pipe',
+    '-c:v',
+    'png',
+    '-i',
+    'pipe:0',
+    '-frames:v',
+    '1',
+    '-c:v',
+    'mjpeg',
+    '-threads',
+    '1',
+    '-f',
+    'image2pipe',
+    'pipe:1',
+  ]);
+  final output = process.stdout.expand((bytes) => bytes).toList();
+  final errors = process.stderr.transform(utf8.decoder).join();
+  process.stdin.add(png);
+  await process.stdin.close();
+  expect(await process.exitCode, 0, reason: await errors);
+  return Uint8List.fromList(await output);
 }
 
 Uint8List _pdf(int pages) {
@@ -128,6 +157,45 @@ void main() {
     expect(line['right'] as double, greaterThan(0.55));
     expect(line['top'] as double, inInclusiveRange(0.40, 0.52));
     expect(line['bottom'] as double, inInclusiveRange(0.54, 0.65));
+  });
+
+  test('通过内存 JPEG 识别入口返回视频帧文字和归一化框', () async {
+    if (!await _englishOcrAvailable() ||
+        !await _hasTool('ffmpeg', '-version')) {
+      markTestSkipped('Tesseract or FFmpeg is unavailable');
+      return;
+    }
+    final jpeg = await _jpeg(await _image(960, 440, caption: 'HARBOR REVIEW'));
+    final result = await OxWorkspaceOcr.readVideoJpeg(jpeg);
+    expect(result.pageCount, 1);
+    final page = result.pages.single;
+    expect((page.number, page.width, page.height), (1, 960, 440));
+    final line = page.lines.single;
+    expect(line.text, 'HARBOR REVIEW');
+    expect(line.left, closeTo(112 / 960, 0.03));
+    expect(line.right, greaterThan(0.55));
+    expect(line.top, inInclusiveRange(0.40, 0.52));
+    expect(line.bottom, inInclusiveRange(0.54, 0.65));
+  });
+
+  test('无文字的 JPEG 视频帧返回一页空结果', () async {
+    if (!await _englishOcrAvailable() ||
+        !await _hasTool('ffmpeg', '-version')) {
+      markTestSkipped('Tesseract or FFmpeg is unavailable');
+      return;
+    }
+    final result = await OxWorkspaceOcr.readVideoJpeg(
+      await _jpeg(await _image(960, 440)),
+    );
+    expect(result.pageCount, 1);
+    final page = result.pages.single;
+    expect((page.number, page.width, page.height), (1, 960, 440));
+    expect(page.lines, isEmpty);
+  });
+
+  test('视频帧识别拒绝其他图像编码', () async {
+    final png = await _image(16, 16);
+    await expectLater(OxWorkspaceOcr.readVideoJpeg(png), throwsFormatException);
   });
 
   test('超限图片在调用识别工具前返回错误', () async {

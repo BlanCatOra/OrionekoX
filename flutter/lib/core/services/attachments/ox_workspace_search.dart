@@ -6,6 +6,7 @@ import '../chat_features/ox_search_text.dart';
 import 'ox_workspace_document_index.dart';
 import 'ox_workspace_documents.dart';
 import 'ox_workspace_store.dart';
+import 'ox_workspace_video_frame_index.dart';
 import 'ox_workspace_vision_index.dart';
 
 typedef OxWorkspaceSearchDocument = ({
@@ -41,6 +42,7 @@ class OxWorkspaceSearchHit {
     this.audioStartMs,
     this.subtitleTrackId,
     this.imageSimilarity,
+    this.videoFrame = false,
   });
   final OxWorkspaceFile file;
   final String title, location, snippet;
@@ -49,6 +51,7 @@ class OxWorkspaceSearchHit {
   final String query;
   final int? documentSection, documentPage, audioStartMs, subtitleTrackId;
   final double? imageSimilarity;
+  final bool videoFrame;
 }
 
 List<OxWorkspaceSearchRow> _find(_Input input) {
@@ -101,6 +104,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
   OxWorkspaceStore? _store;
   OxWorkspaceDocumentIndex? _documentIndex;
   OxWorkspaceVisionIndex? _vision;
+  OxWorkspaceVideoFrameIndex? _frames;
   Float32List? _referenceImage;
   String _query = '';
   String _ownerId = '';
@@ -108,7 +112,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
   Timer? _debounce;
   bool _running = false, _disposed = false;
   List<OxWorkspaceSearchHit> _literalHits = const [], _imageHits = const [];
-  int _visionVersion = -1;
+  int _visionVersion = -1, _frameVersion = -1;
   bool _pending = false, _visionRunning = false, _visionDirty = false;
   bool get pending => _pending || _visionRunning;
   List<OxWorkspaceSearchHit> get hits {
@@ -116,10 +120,21 @@ class OxWorkspaceSearch extends ChangeNotifier {
     final literalPaths = {
       for (final hit in _literalHits) (hit.file.ownerId, hit.file.path),
     };
+    final literalFrames = {
+      for (final hit in _literalHits)
+        if (hit.videoFrame) (hit.file.ownerId, hit.file.path, hit.audioStartMs),
+    };
     return [
       ..._literalHits,
       for (final hit in _imageHits)
-        if (!literalPaths.contains((hit.file.ownerId, hit.file.path))) hit,
+        if (hit.videoFrame
+            ? !literalFrames.contains((
+                hit.file.ownerId,
+                hit.file.path,
+                hit.audioStartMs,
+              ))
+            : !literalPaths.contains((hit.file.ownerId, hit.file.path)))
+          hit,
     ];
   }
 
@@ -131,12 +146,14 @@ class OxWorkspaceSearch extends ChangeNotifier {
     String ownerId = '',
     OxWorkspaceDocumentIndex? documentIndex,
     OxWorkspaceVisionIndex? vision,
+    OxWorkspaceVideoFrameIndex? frames,
     Float32List? referenceImage,
   }) {
     query = query.trim();
     if (identical(store, _store) &&
         identical(documentIndex, _documentIndex) &&
         identical(vision, _vision) &&
+        identical(frames, _frames) &&
         identical(referenceImage, _referenceImage) &&
         query == _query &&
         ownerId == _ownerId) {
@@ -145,15 +162,18 @@ class OxWorkspaceSearch extends ChangeNotifier {
     _store?.removeListener(_queue);
     _documentIndex?.removeListener(_queue);
     _vision?.removeListener(_visionChanged);
+    _frames?.removeListener(_framesChanged);
     if (!identical(vision, _vision)) _vision?.showScope(null);
     _store = store;
     _documentIndex = documentIndex;
     _query = query;
     _ownerId = ownerId;
     _vision = vision;
+    _frames = frames;
     _referenceImage = referenceImage;
     _vision?.showScope(store == null ? null : ownerId);
     _vision?.addListener(_visionChanged);
+    _frames?.addListener(_framesChanged);
     if (query.isNotEmpty || referenceImage != null) {
       _store?.addListener(_queue);
       if (referenceImage == null) _documentIndex?.addListener(_queue);
@@ -167,6 +187,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
     _literalHits = _imageHits = const [];
     error = null;
     _visionVersion = _vision?.resultsVersion ?? -1;
+    _frameVersion = _frames?.revision ?? -1;
     _visionDirty =
         _store != null &&
         _vision?.ready == true &&
@@ -257,6 +278,18 @@ class OxWorkspaceSearch extends ChangeNotifier {
               ),
         ];
       }
+      if (_frames case final index?) {
+        final visualText = await index.search(
+          files: files,
+          ownerId: _ownerId,
+          query: query,
+        );
+        if (_disposed || generation != _generation) return;
+        _literalHits = [
+          ..._literalHits,
+          for (final hit in visualText) _frameHit(hit, query: query),
+        ];
+      }
     } catch (_) {
       if (!_disposed && generation == _generation) {
         error = '工作区文件搜索未完成，请重新输入关键词。';
@@ -303,6 +336,14 @@ class OxWorkspaceSearch extends ChangeNotifier {
     }
   }
 
+  void _framesChanged() {
+    if (_store != null &&
+        (_referenceImage != null || _query.isNotEmpty) &&
+        _frames?.revision != _frameVersion) {
+      _queue();
+    }
+  }
+
   Future<void> _scanVision() async {
     final vision = _vision;
     if (_disposed || _visionRunning || !_visionDirty || vision?.ready != true) {
@@ -319,6 +360,14 @@ class OxWorkspaceSearch extends ChangeNotifier {
         reference: _referenceImage,
       );
       if (_disposed || generation != _generation || !vision.ready) return;
+      final video = await _frames?.search(
+        files: _files,
+        ownerId: _ownerId,
+        query: _query,
+        visual: true,
+        reference: _referenceImage,
+      );
+      if (_disposed || generation != _generation || !vision.ready) return;
       _imageHits = [
         for (final match in matches)
           OxWorkspaceSearchHit(
@@ -331,6 +380,8 @@ class OxWorkspaceSearch extends ChangeNotifier {
             null,
             imageSimilarity: match.similarity,
           ),
+        for (final hit in video ?? const <OxWorkspaceVideoFrameHit>[])
+          _frameHit(hit, reference: _referenceImage != null),
       ];
     } on Exception {
       if (!_disposed && generation == _generation && _referenceImage != null) {
@@ -346,6 +397,31 @@ class OxWorkspaceSearch extends ChangeNotifier {
         }
       }
     }
+  }
+
+  static OxWorkspaceSearchHit _frameHit(
+    OxWorkspaceVideoFrameHit match, {
+    String query = '',
+    bool reference = false,
+  }) {
+    final label = match.similarity == null
+        ? '画面文字'
+        : reference
+        ? '相似画面'
+        : '画面内容';
+    return OxWorkspaceSearchHit(
+      match.file,
+      OxWorkspaceDocuments.displayName(match.file) ?? match.file.path,
+      '${formatWorkspaceAudioTime(match.timeMs)} · $label',
+      match.snippet,
+      true,
+      null,
+      null,
+      query: query,
+      audioStartMs: match.timeMs,
+      imageSimilarity: match.similarity,
+      videoFrame: true,
+    );
   }
 
   static String _location(
@@ -365,6 +441,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
     _store?.removeListener(_queue);
     _documentIndex?.removeListener(_queue);
     _vision?.removeListener(_visionChanged);
+    _frames?.removeListener(_framesChanged);
     _vision?.showScope(null);
     super.dispose();
   }

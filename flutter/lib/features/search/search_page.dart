@@ -140,6 +140,7 @@ class _SearchPageState extends State<SearchPage> {
     ownerId: widget.providers?.currentAgentId ?? '',
     documentIndex: widget.providers?.workspaceDocumentIndex,
     vision: widget.providers?.workspaceVisionIndex,
+    frames: widget.providers?.workspaceVideoFrames,
     referenceImage: _reference,
   );
 
@@ -507,9 +508,11 @@ class _SearchPageState extends State<SearchPage> {
 
       if (_scope == SearchScope.all || _scope == SearchScope.file) {
         for (final file in _workspace.hits) {
+          final anchor = file.videoFrame
+              ? 'frame-${file.audioStartMs}' : file.documentSection ?? -1;
           hits.add(
             SearchResultHit(
-              id: 'workspace_${file.file.ownerId.length}:${file.file.ownerId}:${file.file.path.length}:${file.file.path}:${file.documentSection ?? -1}',
+              id: 'workspace_${file.file.ownerId.length}:${file.file.ownerId}:${file.file.path.length}:${file.file.path}:$anchor',
               scope: SearchScope.file,
               title: file.title,
               locationPath: file.file.ownerId.isEmpty

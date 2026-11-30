@@ -81,6 +81,44 @@ void main() {
     expect(_pixel(pixels, 192, 192), _nearColor(-1, 1, -1));
   });
 
+  test('内存 JPEG 帧和图片文件使用相同的 SigLIP 张量格式', () async {
+    final jpeg = base64Decode(_rotatedJpeg);
+    final pixels = await prepareWorkspaceVisionFramePixels(jpeg);
+    expect(pixels.length, 3 * _plane);
+    expect(pixels.every((value) => value.abs() <= 1), isTrue);
+    expect(
+      pixels,
+      orderedEquals(await prepareWorkspaceVisionPixels(original(jpeg))),
+    );
+  });
+
+  test('内存帧要求完整 JPEG，并限制字节数和尺寸', () async {
+    final jpeg = base64Decode(_rotatedJpeg);
+    final png = await _png(1, 1, [255, 255, 255, 255]);
+    for (final invalid in [
+      png,
+      Uint8List.sublistView(jpeg, 0, jpeg.length - 2),
+      Uint8List.fromList([0xff, 0xd8, 0xff, 0xd9, 0xff, 0xd9]),
+    ]) {
+      await expectLater(
+        prepareWorkspaceVisionFramePixels(invalid),
+        _formatError('无法解码'),
+      );
+    }
+    await expectLater(
+      prepareWorkspaceVisionFramePixels(Uint8List(256 * 1024 + 1)),
+      _formatError('256 KiB'),
+    );
+    final sof = jpeg.indexOf(0xc0);
+    expect(jpeg[sof - 1], 0xff);
+    // 修改 SOF 中的宽度，验证解码像素前会校验尺寸。
+    ByteData.sublistView(jpeg).setUint16(sof + 6, 961);
+    await expectLater(
+      prepareWorkspaceVisionFramePixels(jpeg),
+      _formatError('960 像素'),
+    );
+  });
+
   test('动态 GIF 使用首帧', () async {
     const gif =
         'R0lGODlhAQABAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAA'

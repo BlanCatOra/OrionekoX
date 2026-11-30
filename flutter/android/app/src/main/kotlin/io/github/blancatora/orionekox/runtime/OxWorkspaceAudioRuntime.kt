@@ -16,6 +16,7 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructStat
 import android.view.Surface
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -57,6 +58,8 @@ internal class OxWorkspaceAudioRuntime(
         VIDEO_FORMAT("WORKSPACE_VIDEO_FORMAT", "无法读取此视频格式。"),
         VIDEO_TRACK("WORKSPACE_VIDEO_TRACK", "找不到可读取的内嵌文字字幕。"),
         VIDEO_SUBTITLES("WORKSPACE_VIDEO_SUBTITLES", "无法读取此字幕轨的文字或时间。"),
+        VIDEO_FRAMES("WORKSPACE_VIDEO_FRAMES", "无法读取所选视频画面。"),
+        VIDEO_RANGE("WORKSPACE_VIDEO_RANGE", "画面读取范围超出视频时长或单次处理上限。"),
         VIDEO_LIMIT("WORKSPACE_VIDEO_LIMIT", "视频画面或字幕超出处理上限。"),
         VIDEO_PLAYBACK("WORKSPACE_VIDEO_PLAYBACK", "无法播放此视频。"),
     }
@@ -100,6 +103,25 @@ internal class OxWorkspaceAudioRuntime(
                     val source = parseSource(args)
                     val trackId = timestamp(args["trackId"])
                     submit(result, Problem.VIDEO_SUBTITLES) { videoSubtitles(source, trackId) }
+                }
+                "workspaceVideoFrames" -> {
+                    val source = parseSource(args)
+                    val startMs = timestamp(args["startMs"])
+                    val endMs = timestamp(args["endMs"])
+                    val limit = timestamp(args["limit"])
+                    if (endMs - startMs !in 1..MAX_SLICE_MS || limit !in 1..OxWorkspaceVideoFrames.MAX_FRAMES) {
+                        throw Failed(Problem.VIDEO_RANGE)
+                    }
+                    val requested = visibility
+                    if (!requested.foreground) throw Failed(Problem.CANCELED)
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(18)
+                    submit(result, Problem.VIDEO_FRAMES) {
+                        videoFrames(source, startMs, endMs, limit) {
+                            checkWorker()
+                            if (visibility != requested) throw Failed(Problem.CANCELED)
+                            if (System.nanoTime() - deadline >= 0) throw Failed(Problem.VIDEO_LIMIT)
+                        }
+                    }
                 }
                 "playWorkspaceAudio", "playWorkspaceVideo" -> {
                     val source = parseSource(args)
@@ -179,10 +201,12 @@ internal class OxWorkspaceAudioRuntime(
         (args["ticket"] as? String)?.takeIf { it.length in 1..128 && it.isNotBlank() }
             ?: throw Failed(Problem.ARGUMENTS)
 
+    private fun originalFile(source: Source) =
+        File(File(context.filesDir.canonicalFile, "oxworkspace-documents"), source.digest)
+
     private fun openOriginal(source: Source): ParcelFileDescriptor {
         try {
-            val root = File(context.filesDir.canonicalFile, "oxworkspace-documents")
-            val file = File(root, source.digest)
+            val file = originalFile(source)
             if (file.canonicalFile != file) throw Failed(Problem.ORIGINAL)
             var flags = OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) flags = flags or OsConstants.O_CLOEXEC
@@ -223,6 +247,13 @@ internal class OxWorkspaceAudioRuntime(
                 return
             } catch (error: OxWorkspaceVideoTracks.Failed) {
                 reject(result, videoProblem(error.issue))
+                return
+            } catch (error: OxWorkspaceVideoFrames.Failed) {
+                reject(result, when (error.issue) {
+                    OxWorkspaceVideoFrames.Issue.FORMAT -> Problem.VIDEO_FORMAT
+                    OxWorkspaceVideoFrames.Issue.DECODE -> Problem.VIDEO_FRAMES
+                    OxWorkspaceVideoFrames.Issue.LIMIT -> Problem.VIDEO_LIMIT
+                })
                 return
             } catch (_: Exception) {
                 reject(result, if (closed) Problem.CANCELED else fallback)
@@ -298,7 +329,7 @@ internal class OxWorkspaceAudioRuntime(
     private fun videoInfo(source: Source): Map<String, Any> =
         withVideo(source) { _, metadata, fd ->
             buildMap {
-                put("durationMs", durationMs(metadata.durationUs, fd, source.bytes, Problem.VIDEO_FORMAT))
+                put("durationMs", videoDurationMs(metadata.durationUs, fd, source.bytes))
                 put("hasAudio", metadata.hasAudio)
                 metadata.audioDurationUs?.let {
                     put("audioDurationMs", durationMs(it, fd, source.bytes, Problem.VIDEO_FORMAT))
@@ -317,6 +348,80 @@ internal class OxWorkspaceAudioRuntime(
             val duration = durationMs(metadata.durationUs, fd, source.bytes, Problem.VIDEO_FORMAT)
             OxWorkspaceVideoTracks.read(extractor, track, duration, ::checkWorker).map { it.payload() }
         }
+
+    private fun videoFrames(
+        source: Source,
+        startMs: Int,
+        endMs: Int,
+        limit: Int,
+        checkActive: () -> Unit,
+    ): List<Map<String, Any>> {
+        checkActive()
+        return openOriginal(source).use { fd ->
+            val before = originalSnapshot(source, fd)
+            val frames = try {
+                withExtractor(fd, source.bytes, Problem.VIDEO_FORMAT) { extractor ->
+                    val metadata = OxWorkspaceVideoTracks.inspect(extractor)
+                    if (endMs > metadata.durationUs / 1000 &&
+                        endMs > videoDurationMs(metadata.durationUs, fd, source.bytes)
+                    ) {
+                        throw Failed(Problem.VIDEO_RANGE)
+                    }
+                    val picture = metadata.picture ?: throw Failed(Problem.VIDEO_FORMAT)
+                    OxWorkspaceVideoFrames.read(extractor, picture, startMs, endMs, limit, checkActive)
+                }
+            } finally {
+                if (!sameOriginal(before, originalSnapshot(source, fd))) throw Failed(Problem.ORIGINAL)
+            }
+            checkActive()
+            frames.map { it.payload() }
+        }
+    }
+
+    private fun originalSnapshot(source: Source, fd: ParcelFileDescriptor): StructStat {
+        try {
+            val file = originalFile(source)
+            val opened = Os.fstat(fd.fileDescriptor)
+            if (file.canonicalFile != file || opened.st_size != source.bytes ||
+                !sameOriginal(opened, Os.lstat(file.path))
+            ) throw Failed(Problem.ORIGINAL)
+            return opened
+        } catch (_: ErrnoException) {
+            throw Failed(Problem.ORIGINAL)
+        } catch (_: IOException) {
+            throw Failed(Problem.ORIGINAL)
+        } catch (_: SecurityException) {
+            throw Failed(Problem.ORIGINAL)
+        }
+    }
+
+    private fun sameOriginal(before: StructStat, after: StructStat): Boolean {
+        if (!OsConstants.S_ISREG(after.st_mode) || before.st_dev != after.st_dev ||
+            before.st_ino != after.st_ino || before.st_size != after.st_size ||
+            before.st_mtime != after.st_mtime || before.st_ctime != after.st_ctime
+        ) return false
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1 ||
+            (before.st_mtim == after.st_mtim && before.st_ctim == after.st_ctim)
+    }
+
+    private fun videoDurationMs(trackDurationUs: Long, fd: ParcelFileDescriptor, bytes: Long): Int {
+        // MP4 编辑列表可在首帧前留出间隔。读取播放器使用的容器时长，覆盖尾部画面。
+        val playbackMs = try {
+            val probe = MediaPlayer()
+            try {
+                probe.setDataSource(fd.fileDescriptor, 0L, bytes)
+                probe.prepare()
+                probe.duration
+            } finally {
+                probe.release()
+            }
+        } catch (_: IOException) {
+            0
+        } catch (_: RuntimeException) {
+            0
+        }
+        return if (playbackMs > 0) playbackMs else durationMs(trackDurationUs, fd, bytes, Problem.VIDEO_FORMAT)
+    }
 
     private fun durationMs(track: Track, fd: ParcelFileDescriptor, bytes: Long): Int =
         durationMs(OxWorkspaceVideoTracks.trackDuration(track.format) ?: 0L, fd, bytes, Problem.FORMAT)

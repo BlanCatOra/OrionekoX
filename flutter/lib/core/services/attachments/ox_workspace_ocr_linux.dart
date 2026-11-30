@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'ox_workspace_store.dart' show OxWorkspaceOriginal;
+import 'ox_workspace_vision_pixels.dart' show decodeWorkspaceVideoJpeg;
 
 /// Linux 本地文字识别。页图和文字框共用同一光栅方向。
 abstract final class OxWorkspaceOcrLinux {
@@ -39,12 +40,7 @@ abstract final class OxWorkspaceOcrLinux {
             pdf: pdf,
           );
           partial |= bitmap.partial || recognized.partial;
-          results.add({
-            'page': page,
-            'width': bitmap.width,
-            'height': bitmap.height,
-            'lines': recognized.lines,
-          });
+          results.add(bitmap.pageResult(page, recognized.lines));
         } on FormatException catch (error) {
           firstFailure ??= error;
           partial = true;
@@ -54,6 +50,29 @@ abstract final class OxWorkspaceOcrLinux {
     }
     await file.verify();
     return {'pages': results, 'partial': partial, 'pageCount': pageCount};
+  }
+
+  static Future<Map<String, Object?>> readVideoJpeg(Uint8List jpeg) async {
+    final work = _OcrWork();
+    final image = await decodeWorkspaceVideoJpeg(jpeg);
+    final _Bitmap bitmap;
+    try {
+      bitmap = await _pngBitmap(image);
+    } finally {
+      image.dispose();
+    }
+    final languages = await work.languages();
+    final recognized = await work.recognize(
+      bitmap,
+      language: languages.language,
+      pdf: false,
+      video: true,
+    );
+    return {
+      'pages': [bitmap.pageResult(1, recognized.lines)],
+      'partial': languages.partial || recognized.partial,
+      'pageCount': 1,
+    };
   }
 
   /// 渲染与识别采用相同的 PDF 页图，无需保留本机临时副本。
@@ -169,6 +188,11 @@ final class _Bitmap {
   final int width;
   final int height;
   final bool partial;
+
+  Map<String, Object?> pageResult(
+    int number,
+    List<Map<String, Object?>> lines,
+  ) => {'page': number, 'width': width, 'height': height, 'lines': lines};
 }
 
 void _checkPixels(int width, int height, int maxSide, int maxPixels) {
@@ -208,14 +232,7 @@ Future<_Bitmap> _readImage(_Original source) async {
     image = (await codec.getNextFrame()).image;
     _checkPixels(image.width, image.height, _maxImageSide, _maxImagePixels);
     // 以 Flutter 解出的显示方向输出，保留照片的 EXIF 方向。
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (data == null) throw _badImage;
-    return _Bitmap(
-      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-      image.width,
-      image.height,
-      partial: codec.frameCount > 1,
-    );
+    return await _pngBitmap(image, partial: codec.frameCount > 1);
   } on FormatException {
     rethrow;
   } on Exception {
@@ -225,6 +242,21 @@ Future<_Bitmap> _readImage(_Original source) async {
     codec?.dispose();
     descriptor?.dispose();
     buffer?.dispose();
+  }
+}
+
+Future<_Bitmap> _pngBitmap(ui.Image image, {bool partial = false}) async {
+  try {
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) throw _badImage;
+    return _Bitmap(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      image.width,
+      image.height,
+      partial: partial,
+    );
+  } on Exception {
+    throw _badImage;
   }
 }
 
@@ -337,6 +369,7 @@ final class _OcrWork {
     _Bitmap bitmap, {
     required String language,
     required bool pdf,
+    bool video = false,
   }) async {
     Future<({List<Map<String, Object?>> lines, bool partial})> withMode(
       int mode,
@@ -349,11 +382,16 @@ final class _OcrWork {
         timeout: _time(20),
         failed: '本机文字识别未能读完此页。',
       );
-      return _parseTsv(utf8.decode(output), bitmap.width, bitmap.height);
+      return _parseTsv(
+        utf8.decode(output),
+        bitmap.width,
+        bitmap.height,
+        minimumConfidence: video ? (mode == 11 ? 76 : 60) : null,
+      );
     }
 
-    final result = await withMode(pdf ? 3 : 11);
-    if (pdf && result.lines.isEmpty && !result.partial && !expired) {
+    final result = await withMode(pdf || video ? 3 : 11);
+    if ((pdf || video) && result.lines.isEmpty && !result.partial && !expired) {
       return withMode(11);
     }
     return result;
@@ -516,8 +554,9 @@ final class _Line {
 ({List<Map<String, Object?>> lines, bool partial}) _parseTsv(
   String text,
   int width,
-  int height,
-) {
+  int height, {
+  int? minimumConfidence,
+}) {
   final input = LineSplitter.split(text).iterator;
   if (!input.moveNext() || input.current != _tsvHeader) throw _badTsv;
   if (!input.moveNext()) throw _badTsv;
@@ -545,6 +584,14 @@ final class _Line {
     if (fields.length < 12 || fields[1] != '1') {
       partial = true;
       continue;
+    }
+    if (minimumConfidence != null) {
+      final confidence = double.tryParse(fields[10]);
+      if (confidence == null ||
+          !confidence.isFinite ||
+          confidence < minimumConfidence) {
+        continue;
+      }
     }
     final token = fields
         .skip(11)

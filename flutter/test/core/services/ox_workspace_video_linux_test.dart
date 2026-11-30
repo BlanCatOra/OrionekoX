@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_video_linux.dart';
@@ -22,9 +23,33 @@ Future<void> _ffmpeg(List<String> arguments) async {
   expect(result.exitCode, 0, reason: result.stderr.toString());
 }
 
+Future<({int width, int height, int rgb})> _pixel(
+  Uint8List jpeg,
+  int x,
+  int y,
+) async {
+  final codec = await ui.instantiateImageCodec(jpeg);
+  try {
+    final image = (await codec.getNextFrame()).image;
+    try {
+      final data = (await image.toByteData())!;
+      final offset = (y * image.width + x) * 4;
+      return (
+        width: image.width,
+        height: image.height,
+        rgb: data.getUint32(offset) >> 8,
+      );
+    } finally {
+      image.dispose();
+    }
+  } finally {
+    codec.dispose();
+  }
+}
+
 void main() {
   late Directory dir;
-  late String mp4, mkv, silent;
+  late String mp4, mkv, silent, scenes, shifted;
   late Uint8List sourcePcm;
   var available = false;
 
@@ -130,6 +155,33 @@ void main() {
       'matroska',
       mkv,
     ]);
+    scenes = at('scenes.mp4');
+    shifted = at('scenes-offset.mkv');
+    await _ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=red:s=160x96:r=20:d=4',
+      '-vf',
+      "drawbox=x=0:y=0:w=iw:h=ih:c=blue:t=fill:enable='gte(t,1.7)',"
+          "drawbox=x=30:y=22:w=19:h=10:c=white:t=fill:enable='between(t,2.6,2.75)'",
+      '-c:v',
+      'mpeg4',
+      '-bf',
+      '2',
+      '-threads',
+      '1',
+      scenes,
+    ]);
+    await _ffmpeg([
+      '-i',
+      scenes,
+      '-c',
+      'copy',
+      '-output_ts_offset',
+      '5',
+      shifted,
+    ]);
   });
 
   bool needTools() {
@@ -214,6 +266,156 @@ void main() {
     );
   });
 
+  test('无音轨视频选取首帧、改色、短时局部变化与稀疏样本', () async {
+    if (!needTools()) return;
+    final frames = await OxWorkspaceVideoLinux.frames(
+      scenes,
+      startMs: 0,
+      endMs: 4000,
+      limit: 5,
+    );
+    expect(frames.map((frame) => frame.timeMs), [0, 1700, 2600, 2800, 3900]);
+    expect(
+      frames.map((frame) => frame.jpeg.length),
+      everyElement(inInclusiveRange(4, 262144)),
+    );
+    final red = await _pixel(frames[0].jpeg, 80, 48);
+    final blue = await _pixel(frames[1].jpeg, 80, 48);
+    final white = await _pixel(frames[2].jpeg, 38, 26);
+    expect((red.width, red.height), (160, 96));
+    expect(red.rgb & 0xff0000, greaterThan(0xe00000));
+    expect(red.rgb & 0xff, lessThan(0x20));
+    expect(blue.rgb & 0x0000ff, greaterThan(0xe0));
+    expect(blue.rgb >> 16, lessThan(0x20));
+    expect([
+      for (final shift in [16, 8, 0]) (white.rgb >> shift) & 0xff,
+    ], everyElement(greaterThan(0xf0)));
+  });
+
+  test('非零容器起点与 seek 均保持原播放轴，窗口末点排除', () async {
+    if (!needTools()) return;
+    final frames = await OxWorkspaceVideoLinux.frames(
+      shifted,
+      startMs: 1176,
+      endMs: 3000,
+      limit: 4,
+    );
+    final times = frames.map((frame) => frame.timeMs);
+    expect(times, hasLength(4));
+    expect(times.first, 1200);
+    expect(times, containsAllInOrder([1700, 2600]));
+    expect(times, everyElement(inInclusiveRange(1176, 2999)));
+    final first = await OxWorkspaceVideoLinux.frames(
+      shifted,
+      startMs: 1176,
+      endMs: 1250,
+      limit: 1,
+    );
+    expect(first.single.timeMs, 1200);
+    final empty = await OxWorkspaceVideoLinux.frames(
+      shifted,
+      startMs: 1201,
+      endMs: 1250,
+      limit: 8,
+    );
+    expect(empty, isEmpty);
+  });
+
+  test('拒绝倒序、越界、超过 30 秒或帧数超限的画面请求', () async {
+    if (!needTools()) return;
+    for (final range in [
+      (start: -1, end: 1000, limit: 2),
+      (start: 1000, end: 1000, limit: 2),
+      (start: 1000, end: 4001, limit: 2),
+      (start: 0, end: 30001, limit: 2),
+      (start: 0, end: 1000, limit: 0),
+      (start: 0, end: 1000, limit: 9),
+    ]) {
+      await expectLater(
+        OxWorkspaceVideoLinux.frames(
+          scenes,
+          startMs: range.start,
+          endMs: range.end,
+          limit: range.limit,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('JPEG 应用显示旋转，按显示比例限制最长边', () async {
+    if (!needTools()) return;
+    final landscape = '${dir.path}/landscape.mp4';
+    final portrait = '${dir.path}/portrait.mp4';
+    await _ffmpeg([
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=red:s=1280x640:r=1:d=1',
+      '-vf',
+      'drawbox=x=0:y=320:w=iw:h=320:c=blue:t=fill,setsar=4/3',
+      '-c:v',
+      'mpeg4',
+      '-threads',
+      '1',
+      landscape,
+    ]);
+    final help = (await Process.run('ffmpeg', ['-h', 'full'])).stdout as String;
+    final displayRotation = help.contains('-display_rotation');
+    await _ffmpeg([
+      if (displayRotation) ...['-display_rotation', '90'],
+      '-i',
+      landscape,
+      '-c',
+      'copy',
+      if (!displayRotation) ...['-metadata:s:v:0', 'rotate=90'],
+      portrait,
+    ]);
+    final frames = await OxWorkspaceVideoLinux.frames(
+      portrait,
+      startMs: 0,
+      endMs: 1000,
+      limit: 8,
+    );
+    final jpeg = frames.single.jpeg;
+    expect(frames.single.timeMs, 0);
+    final left = await _pixel(jpeg, 25, 480);
+    final right = await _pixel(jpeg, 335, 480);
+    expect((left.width, left.height), (360, 960));
+    expect(left.rgb & 0xff0000, greaterThan(0xe00000));
+    expect(left.rgb & 0xff, lessThan(0x20));
+    expect(right.rgb & 0x0000ff, greaterThan(0xe0));
+    expect(right.rgb >> 16, lessThan(0x20));
+  });
+
+  test('复杂画面的 JPEG 压缩结果满足单帧上限', () async {
+    if (!needTools()) return;
+    final noise = '${dir.path}/noise.mkv';
+    await _ffmpeg([
+      '-filter_threads',
+      '1',
+      '-f',
+      'lavfi',
+      '-i',
+      "nullsrc=s=960x960:r=1:d=1,geq=lum='random(1)*255':cb='random(1)*255':cr='random(1)*255'",
+      '-c:v',
+      'ffv1',
+      '-threads',
+      '1',
+      noise,
+    ]);
+    final frames = await OxWorkspaceVideoLinux.frames(
+      noise,
+      startMs: 0,
+      endMs: 1000,
+      limit: 1,
+    );
+    expect(frames.single.timeMs, 0);
+    expect(frames.single.jpeg.length, lessThanOrEqualTo(262144));
+    final first = await _pixel(frames.single.jpeg, 0, 0);
+    expect((first.width, first.height), (480, 480));
+  });
+
   test('拒绝非视频、链接和引用其他文件或 HTTP URL 的清单', () async {
     if (!needTools()) return;
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -224,6 +426,8 @@ void main() {
       await request.response.close();
     });
     final outside = Link('${dir.path}/other.mp4')..createSync(mp4);
+    final alias = Link('${dir.path}/alias')..createSync(dir.path);
+    final throughAlias = File('${alias.path}/without-sound.mp4');
     final sound = File('${dir.path}/track.wav');
     final local = File('${dir.path}/local.mkv')
       ..writeAsStringSync("ffconcat version 1.0\nfile '$mp4'\n");
@@ -232,9 +436,18 @@ void main() {
         '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n'
         'http://127.0.0.1:${server.port}/shared.mp4\n#EXT-X-ENDLIST\n',
       );
-    for (final candidate in [outside, sound, local, remote]) {
+    for (final candidate in [outside, throughAlias, sound, local, remote]) {
       await expectLater(
         OxWorkspaceVideoLinux.info(candidate.path),
+        throwsFormatException,
+      );
+      await expectLater(
+        OxWorkspaceVideoLinux.frames(
+          candidate.path,
+          startMs: 0,
+          endMs: 1000,
+          limit: 2,
+        ),
         throwsFormatException,
       );
     }

@@ -10,12 +10,14 @@ class _WorkspaceMediaPreview extends StatefulWidget {
     this.initialMs,
     this.initialSubtitleTrackId,
     this.query = '',
+    this.frameMatch,
   });
 
   final OxWorkspaceFile file;
   final OxAppProviders providers;
   final int? initialMs, initialSubtitleTrackId;
   final String query;
+  final OxWorkspaceSearchHit? frameMatch;
 
   @override
   State<_WorkspaceMediaPreview> createState() => _WorkspaceMediaPreviewState();
@@ -82,6 +84,7 @@ class _WorkspaceMediaPreviewState extends State<_WorkspaceMediaPreview>
     }
     _pause();
     if (_transcribing) _cancelTranscription();
+    if (_isVideo) widget.providers.workspaceVideoFrames?.pause(widget.file);
   }
 
   @override
@@ -510,6 +513,9 @@ class _WorkspaceMediaPreviewState extends State<_WorkspaceMediaPreview>
             .firstOrNull ??
         _sections.firstOrNull;
     final time = formatWorkspaceAudioTime(duration);
+    final frameMatch = _selectedMs == widget.initialMs
+        ? widget.frameMatch
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -599,12 +605,34 @@ class _WorkspaceMediaPreviewState extends State<_WorkspaceMediaPreview>
             ],
           ),
         ],
+        if (video != null)
+          if (widget.providers.workspaceVideoFrames case final index?) ...[
+            SizedBox(height: t.spacing.sm),
+            _WorkspaceVideoFrameControls(
+              index: index,
+              file: widget.file,
+              duration: duration,
+            ),
+          ],
         if (_partialSubtitles) Text('部分字幕已索引', style: t.typography.bodyMuted),
         if (_error case final error?) ...[
           SizedBox(height: t.spacing.sm),
           Text(error, style: t.typography.bodyMuted),
         ],
-        if (section != null) ...[
+        if (frameMatch != null) ...[
+          SizedBox(height: t.spacing.sm),
+          OxListTile(
+            title: frameMatch.location,
+            leading: const Icon(Icons.image_outlined, size: 19),
+            showDivider: false,
+          ),
+          if (frameMatch.snippet.isNotEmpty)
+            OxTextPassage(
+              text: frameMatch.snippet,
+              query: widget.query,
+              style: t.typography.body,
+            ),
+        ] else if (section != null) ...[
           SizedBox(height: t.spacing.sm),
           OxListTile(
             title: section.location,

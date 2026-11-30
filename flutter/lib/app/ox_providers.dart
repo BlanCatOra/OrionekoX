@@ -39,6 +39,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_document_index.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_original_files.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_video_frame_index.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_vision_index.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_workspaces.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_group_history.dart';
@@ -2086,7 +2087,14 @@ class OxAppProviders extends ChangeNotifier {
   late final OxWorkspaceVisionIndex? workspaceVisionIndex =
       workspaceOriginalFiles == null || !OxWorkspaceVisionIndex.supported
       ? null
-      : OxWorkspaceVisionIndex(workspaceStore, workspaceOriginalFiles!);
+      : OxWorkspaceVisionIndex(
+          workspaceStore, workspaceOriginalFiles!,
+          onRemoveModel: () async => await workspaceVideoFrames?.clearVisual(),
+        );
+  late final OxWorkspaceVideoFrameIndex? workspaceVideoFrames =
+      workspaceVisionIndex == null ? null : OxWorkspaceVideoFrameIndex(
+        workspaceStore, workspaceOriginalFiles!, workspaceVisionIndex!,
+      );
   OxAgentSummary? workspaceAgent(String id) =>
       _agents.where((agent) => agent.id == id).firstOrNull;
   late final OxPhoneDisplayCaptureStore? phoneDisplayCaptures =
@@ -2274,6 +2282,7 @@ class OxAppProviders extends ChangeNotifier {
     }
     workspaceDocumentIndex?.forget(original).ignore();
     workspaceVisionIndex?.forget(original).ignore();
+    workspaceVideoFrames?.forget(original).ignore();
   }
 
   bool _currentWorkspaceOriginal(OxWorkspaceFile file) =>
@@ -5725,6 +5734,7 @@ class OxAppProviders extends ChangeNotifier {
     agentReading.dispose();
     agentAccounts.dispose();
     deviceUsage.close();
+    workspaceVideoFrames?.dispose();
     workspaceVisionIndex?.dispose();
     workspaceStore.dispose();
     workspaceDocumentIndex?.dispose();

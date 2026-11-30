@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'ox_workspace_ocr_linux.dart';
+import 'ox_workspace_vision_pixels.dart' show checkWorkspaceVideoJpeg;
 
 final class OxWorkspaceOcrLine {
   const OxWorkspaceOcrLine._({
@@ -133,6 +134,28 @@ abstract final class OxWorkspaceOcr {
     } else {
       throw const FormatException('当前平台没有本机文字识别组件。');
     }
+    return _decodeResult(result, pdf: pdf, pages: pages);
+  }
+
+  /// 识别本机提取的 JPEG 帧，返回以可见帧为基准的文字框。
+  static Future<OxWorkspaceOcrResult> readVideoJpeg(Uint8List jpeg) async {
+    final Map? result;
+    if (Platform.isAndroid) {
+      checkWorkspaceVideoJpeg(jpeg);
+      result = await _invoke<Map>('readWorkspaceFrameOcr', {'jpeg': jpeg});
+    } else if (Platform.isLinux) {
+      result = await OxWorkspaceOcrLinux.readVideoJpeg(jpeg);
+    } else {
+      throw const FormatException('当前平台没有本机文字识别组件。');
+    }
+    return _decodeResult(result, pdf: false);
+  }
+
+  static OxWorkspaceOcrResult _decodeResult(
+    Map? result, {
+    required bool pdf,
+    List<int>? pages,
+  }) {
     if (result
         case {
           'pages': final List values,
