@@ -187,14 +187,13 @@ class OxEditorialMarkdown extends StatelessWidget {
   }
 
   List<_MdBlock> _parseBlocks(
-    String source, {
+    _MarkdownLines lines, {
     bool insidePlan = false,
     int firstLine = 0,
     int firstFenceOrdinal = 0,
     ValueChanged<_MdCheckpoint>? onCheckpoint,
   }) {
     final blocks = <_MdBlock>[];
-    final lines = _MarkdownLines(source);
     var i = 0;
     var fenceOrdinal = firstFenceOrdinal;
     var skipPlansBefore = 0;
@@ -269,7 +268,7 @@ class OxEditorialMarkdown extends StatelessWidget {
       if (plan != null) {
         final markdown = lines.planBody(i, plan);
         final body = _parseBlocks(
-          markdown,
+          _MarkdownLines(markdown),
           insidePlan: true,
           firstFenceOrdinal: fenceOrdinal,
         );
@@ -431,7 +430,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     }
 
     if (blocks.isEmpty) {
-      blocks.add(_MdParagraphBlock(<String>[source]));
+      blocks.add(_MdParagraphBlock(<String>[lines.source]));
     }
     if (checkpoint != null) onCheckpoint!(checkpoint);
     return blocks;
@@ -1531,6 +1530,7 @@ class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
   final _finishedBlocks = <_MdBlock>[];
   final _paragraphs = <_MdParagraphBlock, Widget?>{};
   var _resume = (offset: 0, line: 0, fenceOrdinal: 0);
+  _MarkdownLines? _tailLines;
   late List<_MdBlock> _blocks;
 
   static Object _paragraphStyle(OxEditorialMarkdownTheme theme) => (
@@ -1567,6 +1567,7 @@ class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
       _finishedBlocks.clear();
       _paragraphs.clear();
       _resume = (offset: 0, line: 0, fenceOrdinal: 0);
+      _tailLines = null;
     }
     _parseDocument();
   }
@@ -1576,16 +1577,20 @@ class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
     final tail = markdown.text.substring(_resume.offset);
     if (_finishedBlocks.isNotEmpty && tail.trim().isEmpty) {
       _blocks = _finishedBlocks;
+      _tailLines = null;
       return;
     }
 
+    final lines = _tailLines ?? _MarkdownLines(tail);
+    if (_tailLines != null) lines.append(tail);
     _MdCheckpoint? checkpoint;
     final parsed = markdown._parseBlocks(
-      tail,
+      lines,
       firstLine: _resume.line,
       firstFenceOrdinal: _resume.fenceOrdinal,
       onCheckpoint: (value) => checkpoint = value,
     );
+    _tailLines = checkpoint == null && markdown.streaming ? lines : null;
     if (checkpoint case final end?) {
       // 代码块只保留自己的正文，释放解析时使用的整段输入。
       _finishedBlocks.addAll(

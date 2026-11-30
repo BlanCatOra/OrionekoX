@@ -18,6 +18,14 @@ const _theme = OxEditorialMarkdownTheme(
   syntaxPalette: OxSyntaxPalette.paperInk,
 );
 
+List<String> _rendered(Key key) => [
+  for (final node
+      in find
+          .descendant(of: find.byKey(key), matching: find.byType(RichText))
+          .evaluate())
+    (node.widget as RichText).text.toPlainText(),
+];
+
 void main() {
   testWidgets('追加正文与首次渲染一致，重写正文后重新排版', (tester) async {
     const opening = '# 工作区记录\r\n\r\n第一段 **原文**。\r\n\r\n';
@@ -48,14 +56,6 @@ void main() {
               : null,
           buildPlanQuestionnaire: (ask) => Text(ask.questions.single.title),
         );
-
-    List<String> rendered(Key key) => [
-      for (final node
-          in find
-              .descendant(of: find.byKey(key), matching: find.byType(RichText))
-              .evaluate())
-        (node.widget as RichText).text.toPlainText(),
-    ];
 
     final frames = [
       (opening, true, true),
@@ -92,7 +92,7 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 16));
-      expect(rendered(incremental), rendered(fresh), reason: '第 $index 个分片');
+      expect(_rendered(incremental), _rendered(fresh), reason: '第 $index 个分片');
       if (index == 5) {
         final buttons = find.descendant(
           of: find.byKey(incremental),
@@ -104,6 +104,58 @@ void main() {
         expect(opened, [1]);
       }
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('长代码围栏追加时重新核对尚可增长的末行', (tester) async {
+    final code = List.generate(16, (i) => 'final value$i = $i;').join('\r\n');
+    final beginning = '代码示例\r\n\r\n~~~dart\r\n$code';
+    final frames = [
+      beginning,
+      '$beginning\r\n~~',
+      '$beginning\r\n~~~',
+      '$beginning\r\n~~~more',
+      '$beginning\r\n~~~more\r\n~~~\r',
+      '$beginning\r\n~~~more\r\n~~~\r\n\r\n后续正文',
+    ];
+    const incremental = ValueKey('incremental-fence');
+    final opened = <(String, String)>[];
+    Widget preview(Key key, String text, bool streaming) =>
+        SingleChildScrollView(
+          child: OxEditorialMarkdown(
+            key: key,
+            theme: _theme,
+            text: text,
+            streaming: streaming,
+            onOpenCode: (language, source) => opened.add((language, source)),
+          ),
+        );
+
+    for (final (index, text) in frames.indexed) {
+      final fresh = ValueKey(('fresh-fence', index));
+      final streaming = index != frames.length - 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Row(
+              children: [
+                Expanded(child: preview(incremental, text, streaming)),
+                Expanded(child: preview(fresh, text, streaming)),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(_rendered(incremental), _rendered(fresh), reason: '第 $index 个分片');
+    }
+
+    final full = find.descendant(
+      of: find.byKey(incremental),
+      matching: find.widgetWithText(TextButton, '查看完整代码'),
+    );
+    await tester.ensureVisible(full);
+    await tester.tap(full);
+    expect(opened, [('Dart', '$code\r\n~~~more')]);
     expect(tester.takeException(), isNull);
   });
 }

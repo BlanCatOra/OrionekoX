@@ -2,14 +2,27 @@ part of 'ox_editorial_markdown.dart';
 
 class _MarkdownLines {
   _MarkdownLines(this.source) {
-    var offset = source.indexOf('\n');
+    _indexFrom(0);
+  }
+
+  String source;
+  final _starts = <int>[0];
+  ({int opening, int next})? _openFence;
+
+  /// 增补同一段文本的行位置，调用方已确认旧文本是新文本的前缀。
+  void append(String next) {
+    final start = source.length;
+    source = next;
+    _indexFrom(start);
+  }
+
+  void _indexFrom(int start) {
+    var offset = source.indexOf('\n', start);
     while (offset >= 0) {
       _starts.add(offset + 1);
       offset = source.indexOf('\n', offset + 1);
     }
   }
-  final String source;
-  final _starts = <int>[0];
   int get length => _starts.length;
   int startOf(int index) => _starts[index];
   int _end(int index) {
@@ -46,11 +59,18 @@ class _MarkdownLines {
     final fence = OxMarkdownFence.open(openingLine ?? this[index]);
     if (fence == null) return null;
     final first = index + 1;
-    var stop = first;
+    final previous = _openFence;
+    var stop = previous?.opening == index ? previous!.next : first;
     while (stop < length && !closes(fence, stop)) {
       stop++;
     }
     final closed = stop < length;
+    if (!closed) {
+      // 最后一行还可能继续增长，下一次从该行重新核对结束标记。
+      _openFence = (opening: index, next: length > first ? length - 1 : first);
+    } else if (previous?.opening == index) {
+      _openFence = null;
+    }
     final start = first < length ? _starts[first] : source.length;
     final end = stop > first ? _end(stop - 1) : start;
     final lines = stop > first ? stop - first : 1;
