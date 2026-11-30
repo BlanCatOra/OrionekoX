@@ -37,6 +37,7 @@ class OxAuthorizationCard extends StatelessWidget {
         OxButton(
           label: actionLabel,
           size: OxButtonSize.compact,
+          tone: OxButtonTone.tintedCapsule,
           onPressed: onAction,
         ),
       if (onCancel != null)
@@ -68,11 +69,16 @@ class OxAuthorizationCard extends StatelessWidget {
               child: Text(statusLabel, style: t.typography.label),
             ),
           ),
-          if (detail.isNotEmpty) Text(detail, style: t.typography.bodyMuted),
-          if (accountLabel.isNotEmpty)
-            Text('账号 · $accountLabel', style: t.typography.bodyMuted),
-          if (workspaceLabel.isNotEmpty)
-            Text('工作区 · $workspaceLabel', style: t.typography.bodyMuted),
+          if (detail.isNotEmpty ||
+              accountLabel.isNotEmpty ||
+              workspaceLabel.isNotEmpty) ...[
+            SizedBox(height: t.spacing.xs),
+            if (detail.isNotEmpty) Text(detail, style: t.typography.bodyMuted),
+            if (accountLabel.isNotEmpty)
+              Text('账号 · $accountLabel', style: t.typography.bodyMuted),
+            if (workspaceLabel.isNotEmpty)
+              Text('工作区 · $workspaceLabel', style: t.typography.bodyMuted),
+          ],
           if (buttons.isNotEmpty) ...[
             SizedBox(height: t.spacing.sm),
             Wrap(

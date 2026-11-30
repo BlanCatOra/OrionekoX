@@ -270,6 +270,32 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('批量删除须确认，取消时保留选中与会话', (tester) async {
+    final (:runtime, :router) = await history(tester);
+    await tester.tap(find.text('多选'));
+    await tester.pumpAndSettle();
+    await tester.tap(hit('南岸'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxListTile>(hit('南岸')).selected, isTrue);
+
+    await tester.tap(find.text('删除 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除对话'), findsOneWidget);
+    expect(runtime.sessions.map((session) => session.id), containsAll(['home', 'south']));
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除 1'), findsOneWidget);
+
+    await tester.tap(find.text('删除 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(runtime.sessions.map((session) => session.id), ['home']);
+    expect(runtime.currentDraft, '北岸的草稿');
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.chatSessions);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('大段历史后台检索只发布最新查询的命中和原文片段', (tester) async {
     final (:runtime, :router) = await history(tester);
     runtime.editMessage('note-25', '${'雨' * 64000}曾经有灯塔');

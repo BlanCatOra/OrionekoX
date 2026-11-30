@@ -58,6 +58,7 @@ class _SessionListPageState extends State<SessionListPage> {
   bool _pending = false;
   String get _query => _input.text.trim();
   bool _batchMode = false;
+  bool _confirmingDelete = false;
   bool _importing = false;
   final Set<String> _selected = <String>{};
 
@@ -289,17 +290,34 @@ class _SessionListPageState extends State<SessionListPage> {
     }
   }
 
-  void _deleteSelected() {
+  Future<void> _deleteSelected() async {
     final runtime = widget.runtime;
-    if (runtime != null) {
-      for (final id in _selected.toList()) {
+    if (runtime == null || _selected.isEmpty || _confirmingDelete) return;
+    final targets = runtime.sessions
+        .where((session) => _selected.contains(session.id))
+        .map((session) => session.id)
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+    _confirmingDelete = true;
+    try {
+      final confirmed = await OxDialog.confirm(
+        context,
+        title: '删除对话',
+        message: '将删除 ${targets.length} 个所选对话及其消息。',
+        confirmLabel: '删除',
+        destructive: true,
+      );
+      if (!mounted || !confirmed || !identical(runtime, widget.runtime)) return;
+      for (final id in targets) {
         runtime.deleteSession(id);
       }
+      setState(() {
+        _selected.clear();
+        _batchMode = false;
+      });
+    } finally {
+      _confirmingDelete = false;
     }
-    setState(() {
-      _selected.clear();
-      _batchMode = false;
-    });
   }
 
   Future<void> _renameSession(String sessionId, String currentTitle) async {
@@ -403,7 +421,7 @@ class _SessionListPageState extends State<SessionListPage> {
       children: [
         OxTextField(
           controller: _input,
-          hint: '搜索会话标题、智能体或消息正文',
+          hint: '搜索会话、Agent 或正文',
           prefixIcon: Icons.search_rounded,
           showClearButton: true,
           onChanged: (_) {
@@ -417,7 +435,7 @@ class _SessionListPageState extends State<SessionListPage> {
           compact: true,
           items: const <OxSegmentItem<String>>[
             OxSegmentItem(value: '时间', label: '按时间'),
-            OxSegmentItem(value: '智能体', label: '按智能体'),
+            OxSegmentItem(value: '智能体', label: '按 Agent'),
           ],
           selectedValue: _groupBy,
           onChanged: (g) => setState(() => _groupBy = g),
@@ -484,6 +502,7 @@ class _SessionListPageState extends State<SessionListPage> {
       ),
       title: row.title,
       matchQuery: _query,
+      selected: _batchMode && _selected.contains(row.id),
       subtitle: [
         details.join(' · '),
         if (row.preview.isNotEmpty) row.preview,
