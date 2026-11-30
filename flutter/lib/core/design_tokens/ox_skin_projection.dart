@@ -40,6 +40,34 @@ abstract final class OxSkinProjection {
     );
   }
 
+  /// 按消息气泡的实际底色选择旧版主题的正文色。
+  static Color? legacyBubbleInk({
+    required OxAppearanceConfig? config,
+    required OxSkinDocument? document,
+    required OxThemeTokens tokens,
+    required Color? fill,
+  }) {
+    if (document?.meta['sourceFormat'] != 'oxtheme' || fill == null) return null;
+    final uiInk = tokens.colors.contentPrimary;
+    final ink = config?.inkHex;
+    return _readableInk(
+      ink == null ? uiInk : Color(ink),
+      uiInk,
+      OxContrastAudit.alphaComposite(fill, tokens.colors.canvas),
+    );
+  }
+
+  static Color _readableInk(Color requested, Color fallback, Color surface) {
+    if (OxContrastAudit.contrastRatio(requested, surface) >= 4.5) {
+      return requested;
+    }
+    if (OxContrastAudit.contrastRatio(fallback, surface) >= 4.5) return fallback;
+    return OxContrastAudit.contrastRatio(Colors.white, surface) >=
+            OxContrastAudit.contrastRatio(Colors.black, surface)
+        ? Colors.white
+        : Colors.black;
+  }
+
   /// 从皮肤文档解析基础主题变体。
   static OxThemeVariant variantFromDocument(
     OxSkinDocument doc, {
@@ -619,6 +647,13 @@ abstract final class OxSkinProjection {
       resolvedInkPrimary = isDark
           ? const Color(0xFFF2F4F8)
           : const Color(0xFF1C1B18);
+    }
+    if (document?.meta['sourceFormat'] == 'oxtheme') {
+      resolvedInkPrimary = _readableInk(
+        resolvedInkPrimary,
+        base.colors.inkPrimary,
+        compositeSurface,
+      );
     }
 
     final bool sameBaseSurface = resolvedBrightness == base.brightness &&

@@ -61,11 +61,14 @@ Future<void> showOxLiveMarkdown(
   );
 }
 
-OxEditorialMarkdownTheme buildOxReplyMarkdownTheme(OxThemeTokens t) {
+OxEditorialMarkdownTheme buildOxReplyMarkdownTheme(
+  OxThemeTokens t, {
+  Color? bodyColor,
+}) {
   final c = t.colors;
   return OxEditorialMarkdownTheme(
     bodyStyle: t.typography.resolvedBodyReading.copyWith(
-      color: c.contentPrimary,
+      color: bodyColor ?? c.contentPrimary,
     ),
     monoStyle: t.typography.mono,
     codeBg: c.surfaceMuted,

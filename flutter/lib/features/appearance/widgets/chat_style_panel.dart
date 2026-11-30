@@ -1,14 +1,24 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 /// 外观中心「对话样式与布局」面板：实时预览气泡风格、消息密度、头像昵称与统计显示。
 class ChatStylePanel extends StatelessWidget {
-  const ChatStylePanel({super.key, required this.providers});
+  const ChatStylePanel({
+    super.key,
+    required this.providers,
+    this.draft,
+    this.document,
+  });
 
   final OxAppProviders providers;
+  final OxAppearanceConfig? draft;
+  final OxSkinDocument? document;
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +73,18 @@ class ChatStylePanel extends StatelessWidget {
             bottomRight: Radius.circular(4),
           ),
         };
+        final outgoingBubble = OxSkinProjection.chatBubble(
+          config: draft,
+          document: document,
+          tokens: t,
+          outgoing: true,
+        );
+        final outgoingInk = OxSkinProjection.legacyBubbleInk(
+          config: draft,
+          document: document,
+          tokens: t,
+          fill: outgoingBubble?.color,
+        );
 
         return OxCard(
           child: Column(
@@ -131,7 +153,7 @@ class ChatStylePanel extends StatelessWidget {
                             horizontal: 11,
                             vertical: 7,
                           ),
-                          decoration: BoxDecoration(
+                          decoration: outgoingBubble ?? BoxDecoration(
                             color: userBg,
                             borderRadius: userRadius,
                             border: userBorder,
@@ -140,6 +162,7 @@ class ChatStylePanel extends StatelessWidget {
                             '帮我对比一下这套排版密度。',
                             style: t.typography.body.copyWith(
                               fontSize: t.typography.sp(12.5, max: 17.5),
+                              color: outgoingInk,
                             ),
                           ),
                         ),

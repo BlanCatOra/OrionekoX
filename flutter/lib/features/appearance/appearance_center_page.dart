@@ -760,6 +760,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                             const SizedBox(height: 16),
                                             ChatStylePanel(
                                               providers: widget.providers!,
+                                              draft: _draftConfig,
+                                              document: _draftDocument,
                                             ),
                                           ],
                                           const SizedBox(height: 16),

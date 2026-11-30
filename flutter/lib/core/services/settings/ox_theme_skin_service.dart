@@ -581,11 +581,16 @@ class OxThemeSkinService extends ChangeNotifier {
       }
     }
     if (available.isNotEmpty) importResult = parse();
-    final mergedDoc =
+    final importedDoc =
         baseDocument != null &&
             importResult.sourceFormat != OxSkinDocument.schemaVersion
         ? OxSkinImporter.applyPatch(baseDocument, importResult.patch)
         : importResult.patch;
+    final mergedDoc = package == null
+        ? importedDoc
+        : importedDoc.copyWith(
+            meta: {...importedDoc.meta, 'sourceFormat': 'oxtheme'},
+          );
 
     final resolvedVariant = OxSkinProjection.variantFromDocument(
       mergedDoc,

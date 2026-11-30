@@ -7,6 +7,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -467,6 +468,48 @@ void main() {
       expect(
         Directory('${service.statePath}.$root').listSync(recursive: true),
         isEmpty,
+      );
+    }
+  });
+
+  test('旧版主题在深色消息气泡和浅色界面上分别使用清晰的正文色', () async {
+    const requestedInk = Color(0xFFF8F2DF);
+    final package = oxReadLegacyThemeArchive(
+      _zip({
+        ..._snapshot,
+        'backgroundMode': 'solid',
+        'backgroundArgb': 0xFFF6F3EB,
+        'surfaceHex': 0xFFFFFDF9,
+        'textArgb': requestedInk.toARGB32(),
+        'inBubbleArgb': 0xFF326780,
+        'outBubbleArgb': 0xFF17624E,
+        'bubbleAlpha': 255,
+      }, {}),
+    );
+    final draft = await service.importForPreview(package.json, package: package);
+    final tokens = draft.previewTokens;
+    expect(draft.config.inkHex, requestedInk.toARGB32());
+    for (final surface in [tokens.colors.surfaceElevated, tokens.colors.glassFallback]) {
+      expect(
+        OxContrastAudit.contrastRatio(tokens.colors.inkPrimary, surface),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+    for (final outgoing in [false, true]) {
+      final fill = OxSkinProjection.chatBubble(
+        config: draft.config,
+        document: draft.document,
+        tokens: tokens,
+        outgoing: outgoing,
+      )!.color;
+      expect(
+        OxSkinProjection.legacyBubbleInk(
+          config: draft.config,
+          document: draft.document,
+          tokens: tokens,
+          fill: fill,
+        ),
+        requestedInk,
       );
     }
   });

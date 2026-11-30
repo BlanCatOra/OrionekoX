@@ -1851,6 +1851,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       tokens: t,
       outgoing: m.isUser,
     );
+    final bubbleInk = OxSkinProjection.legacyBubbleInk(
+      config: controller.committedConfig,
+      document: controller.committedDocument,
+      tokens: t,
+      fill: themeBubble?.color,
+    );
     final bubbleStyleFields = controller.committedDocument?.components['bubble'];
     Widget paintBubble({
       required EdgeInsetsGeometry padding,
@@ -2004,7 +2010,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       Text(
                         m.text.isEmpty ? '…' : m.text,
                         style: t.typography.resolvedBodyReading.copyWith(
-                          color: c.contentPrimary,
+                          color: selected || isHighlighted
+                              ? c.contentPrimary
+                              : bubbleInk ?? c.contentPrimary,
                         ),
                       ),
                       if (m.attachments.isNotEmpty) ...[
@@ -2063,6 +2071,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           )
         : null;
     final showLeftBar = selected || (isHighlighted && !hasToolCard);
+    final replyInk = showLeftBar ? null : bubbleInk;
 
     final versions = _runtime.versionsForReply(m);
     final artifacts = <String, (OxWorkspaceArtifactLink, bool)>{
@@ -2134,7 +2143,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         style: t.typography.label.copyWith(
                           fontSize: (metaSize * 1.04).clamp(11.5, 17.0),
                           fontWeight: FontWeight.w600,
-                          color: c.contentPrimary,
+                          color: replyInk ?? c.contentPrimary,
                         ),
                       ),
                     ),
@@ -2170,7 +2179,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         m.timestampLabel,
                         style: t.typography.mono.copyWith(
                           fontSize: (metaSize * 0.90).clamp(10.0, 14.0),
-                          color: c.inkMuted,
+                          color: replyInk ?? c.inkMuted,
                         ),
                       ),
                     ],
@@ -2302,7 +2311,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       ),
                     )
                   : hasReply
-                  ? _buildReply(t, m, m.text, streaming: isStreaming)
+                  ? _buildReply(
+                      t,
+                      m,
+                      m.text,
+                      streaming: isStreaming,
+                      bodyColor: replyInk,
+                    )
                   : _buildReplyStatus(t, m, parkedTerminalReply),
             ),
             if (hasReply && parkedTerminalReply != null) ...[
@@ -2674,6 +2689,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     String text, {
     required bool streaming,
     int? segmentIndex,
+    Color? bodyColor,
   }) {
     final rendered = OxEditorialMarkdown(
       key: const ValueKey('reply-text'),
@@ -2725,7 +2741,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         ),
       ),
       streaming: streaming,
-      theme: buildOxReplyMarkdownTheme(t),
+      theme: buildOxReplyMarkdownTheme(t, bodyColor: bodyColor),
     );
     final revision = _runtime.sessionSelectionRevision;
     final source = message.text;
