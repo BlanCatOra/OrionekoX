@@ -334,11 +334,15 @@ extension OxChatMessageReactions on OxChatRuntimeController {
       return '这条回复已变更，请重新打开。';
     }
     final previous = message._reaction;
+    final session = activeSession;
+    final previousFeedback = session._pendingChatFeedback.toList();
     message._reaction = message.reaction == emoji
         ? null
         : (emoji: emoji, digest: OxHarnessDigest.sha256Hex(message.text));
+    _stageChatFeedback(session, message, 'reaction', message.reaction ?? '');
     if (!_persistSafely()) {
       message._reaction = previous;
+      session._pendingChatFeedback = previousFeedback;
       return '表情未保存，请重试。';
     }
     _notifySafely();

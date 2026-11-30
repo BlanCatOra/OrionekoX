@@ -6,6 +6,8 @@ import io.github.blancatora.orionekox.runtime.OxTerminalSessionService
 import io.github.blancatora.orionekox.runtime.OxReplyNotifications
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,7 +18,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.provider.Settings
+import android.view.Display
 import android.view.View
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -33,12 +37,14 @@ import io.github.blancatora.orionekox.runtime.OxLegacyUserData
 import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
 import io.github.blancatora.orionekox.runtime.OxVoiceAudio
 import io.github.blancatora.orionekox.runtime.OxVaultRuntime
+import io.github.blancatora.orionekox.runtime.OxWirelessPairingService
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantLauncherShortcut
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
 import io.github.blancatora.orionekox.runtime.display.OxSecondaryDisplayBridge
 import io.github.blancatora.orionekox.runtime.speech.OxLocalSpeechBridge
 import io.github.blancatora.orionekox.runtime.usage.OxDeviceUsageChannel
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -115,6 +121,16 @@ class MainActivity : FlutterActivity() {
         releaseLocalSpeech()
         localSpeech = OxLocalSpeechBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         replyNotifications = OxReplyNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/wireless_pairing")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "status" -> result.success(OxWirelessPairingService.status(this))
+                    "start" -> result.success(OxWirelessPairingService.start(this))
+                    "clear" -> result.success(OxWirelessPairingService.clear(this))
+                    "notificationSettings" -> result.success(OxWirelessPairingService.notificationSettings(this))
+                    else -> result.notImplemented()
+                }
+            }
         terminalBackground = OxTerminalBackgroundBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         secondaryDisplay?.close()
         secondaryDisplay = OxSecondaryDisplayBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
@@ -269,21 +285,35 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             OxVaultRuntime.CHANNEL,
         ).setMethodCallHandler { call, result ->
-            vault.handle(call, result)
+            if (call.method == "copySecret") {
+                val value = call.argument<String>("text")
+                val copied = value != null && value.isNotEmpty() && runCatching {
+                    val clip = ClipData.newPlainText("OrionekoX", value)
+                    if (Build.VERSION.SDK_INT >= 24) {
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                        }
+                    }
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                }.isSuccess
+                result.success(copied)
+            } else {
+                vault.handle(call, result)
+            }
         }
         OxLegacyUserData.attach(applicationContext, messenger, vault)
 
-        // 显示刷新率调节通道（支持 60 / 90 / 120 / 144 / 165 Hz 或自动）。
+        // 只列出当前分辨率支持的刷新率。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/display")
             .setMethodCallHandler { call, result ->
-                if (call.method == "setPreferredRefreshRate") {
-                    val hz = (call.argument<Int>("hz") ?: 0).coerceAtLeast(0)
-                    mainHandler.post {
-                        val applied = applyPreferredRefreshRate(hz)
-                        result.success(applied)
+                when (call.method) {
+                    "supportedRefreshRates" -> result.success(sameResolutionModes()
+                        .map { it.refreshRate.roundToInt() }.distinct().sorted())
+                    "setPreferredRefreshRate" -> {
+                        val hz = (call.argument<Int>("hz") ?: 0).coerceAtLeast(0)
+                        result.success(applyPreferredRefreshRate(hz))
                     }
-                } else {
-                    result.notImplemented()
+                    else -> result.notImplemented()
                 }
             }
 
@@ -340,37 +370,23 @@ class MainActivity : FlutterActivity() {
         }.getOrNull()
     }
 
-    private fun applyPreferredRefreshRate(hz: Int): Boolean {
-        return runCatching {
-            val lp = window.attributes
-            if (hz <= 0) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    lp.preferredDisplayModeId = 0
-                }
-                lp.preferredRefreshRate = 0f
-                window.attributes = lp
-                return@runCatching true
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    display
-                } else {
-                    @Suppress("DEPRECATION")
-                    windowManager.defaultDisplay
-                }
-                val modes = activeDisplay?.supportedModes
-                if (modes != null && modes.isNotEmpty()) {
-                    val best = modes.minByOrNull { kotlin.math.abs(it.refreshRate - hz.toFloat()) }
-                    if (best != null) {
-                        lp.preferredDisplayModeId = best.modeId
-                    }
-                }
-            }
-            lp.preferredRefreshRate = hz.toFloat()
-            window.attributes = lp
-            true
-        }.getOrDefault(false)
+    private fun sameResolutionModes(): List<Display.Mode> {
+        @Suppress("DEPRECATION")
+        val current = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+        val active = current?.mode ?: return emptyList()
+        return current.supportedModes.filter {
+            it.physicalWidth == active.physicalWidth && it.physicalHeight == active.physicalHeight
+        }
     }
+
+    private fun applyPreferredRefreshRate(hz: Int): Boolean = runCatching {
+        val requested = sameResolutionModes().firstOrNull { it.refreshRate.roundToInt() == hz }
+        window.attributes = window.attributes.apply {
+            preferredDisplayModeId = requested?.modeId ?: 0
+            preferredRefreshRate = requested?.refreshRate ?: 0f
+        }
+        hz == 0 || requested != null
+    }.getOrDefault(false)
 
     /// 转发选择器结果。
     @Deprecated("FlutterActivity 仍走 onActivityResult 转发")

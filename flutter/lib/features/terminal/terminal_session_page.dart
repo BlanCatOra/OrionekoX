@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -236,24 +237,37 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   }
 
   Future<void> _handlePasswordShortcut() async {
+    final terminal = _controller.activeSession;
+    if (terminal == null || !terminal.alive) return;
+    bool isCurrent() => mounted && terminal.alive &&
+        identical(terminal, _controller.activeSession);
+
     if (_controller.isPasswordActionAvailable) {
       await _controller.fillConfiguredSecret();
       return;
     }
-    final vaultEntries = widget.providers?.customVaultEntries ?? const [];
-    if (vaultEntries.isEmpty) {
+    final vaultEntries = (widget.providers?.customVaultEntries ?? const [])
+        .where((entry) => entry.secret.isNotEmpty && !isOxVaultWrapped(entry.secret))
+        .toList();
+    Future<void> enterPassword() async {
+      if (!isCurrent()) return;
       final manual = await OxDialog.prompt(
         context,
         title: '输入终端密码',
-        label: '仅直接发送给当前终端，不经剪贴板',
+        label: '密码',
+        obscureText: true,
         confirmLabel: '发送',
       );
-      if (!mounted || manual == null || manual.isEmpty) return;
-      await _controller.fillSecretText(manual);
+      if (isCurrent() && manual != null && manual.isNotEmpty) {
+        await _controller.fillSecretText(manual);
+      }
+    }
+    if (vaultEntries.isEmpty) {
+      await enterPassword();
       return;
     }
-    if (!mounted) return;
-    final picked = await OxSheet.show<OxCustomVaultEntry>(
+    if (!isCurrent()) return;
+    final picked = await OxSheet.show<({OxCustomVaultEntry? entry})>(
       context,
       title: '选择凭据填充',
       child: Builder(
@@ -267,23 +281,26 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                 OxListTile(
                   title: e.name,
                   subtitle: e.scope,
-                  onTap: () => Navigator.of(ctx).pop(e),
+                  onTap: () => Navigator.of(ctx).pop((entry: e)),
                 ),
               SizedBox(height: t.spacing.xs),
               OxButton(
                 label: '临时输入一次密码',
                 tone: OxButtonTone.secondary,
                 expanded: true,
-                onPressed: () => Navigator.of(ctx).pop(),
+                onPressed: () => Navigator.of(ctx).pop((entry: null)),
               ),
             ],
           );
         },
       ),
     );
-    if (!mounted) return;
-    if (picked != null && picked.secret.isNotEmpty) {
-      await _controller.fillSecretText(picked.secret);
+    if (!isCurrent() || picked == null) return;
+    final entry = picked.entry;
+    if (entry == null) {
+      await enterPassword();
+    } else if (widget.providers?.customVaultEntries.any((row) => identical(row, entry)) == true) {
+      await _controller.fillSecretText(entry.secret);
     }
   }
 

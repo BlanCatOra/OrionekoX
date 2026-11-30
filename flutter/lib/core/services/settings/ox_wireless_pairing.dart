@@ -1,3 +1,53 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+class OxNativeWirelessPairing {
+  const OxNativeWirelessPairing(this.state);
+
+  final String state;
+
+  static const _channel = MethodChannel('orionekox/wireless_pairing');
+
+  bool get paired => state == 'paired';
+
+  String get label => switch (state) {
+    'searching' => '等待系统配对码',
+    'code' => '等待输入配对码',
+    'pairing' => '正在配对',
+    'paired' => '已配对',
+    'expired' => '配对已超时',
+    'failed' => '配对未完成',
+    _ => '未配对',
+  };
+
+  static Future<OxNativeWirelessPairing?> status() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    final data = await _invoke<Map<Object?, Object?>>('status');
+    if (data == null ||
+        data['state'] is! String ||
+        data['state'] == 'unsupported')
+      return null;
+    return OxNativeWirelessPairing(data['state'] as String);
+  }
+
+  static Future<String?> start() => _invoke<String>('start');
+
+  static Future<bool> clear() async => await _invoke<bool>('clear') == true;
+
+  static Future<bool> openNotificationSettings() async =>
+      await _invoke<bool>('notificationSettings') == true;
+
+  static Future<T?> _invoke<T>(String method) async {
+    try {
+      return await _channel.invokeMethod<T>(method);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+}
+
 enum OxWirelessState {
   off('未开启'),
   notPaired('未配对'),

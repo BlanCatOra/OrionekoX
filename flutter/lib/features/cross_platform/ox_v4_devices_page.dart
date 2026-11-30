@@ -595,6 +595,9 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
         ),
       ),
       const SizedBox(height: 12),
+      if (widget.verifier == null)
+        const _DeviceSurfaceCard(child: OxWirelessPairingPanel())
+      else ...[
       _DeviceSurfaceCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -614,10 +617,6 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
         ),
       ),
       const SizedBox(height: 14),
-      if (widget.verifier == null) ...[
-        const WirelessPairingGuide(),
-        const SizedBox(height: 14),
-      ],
       if (_verifying) ...[
         const OxBlueFlutedGlassBanner(label: '正在校验配对码…'),
         const SizedBox(height: 14),
@@ -689,6 +688,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
           ),
         ],
       ),
+      ],
     ];
   }
 }

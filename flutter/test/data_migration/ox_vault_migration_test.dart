@@ -55,6 +55,40 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
+  test('自定义凭据迁移、修改和删除都经过加密存储', () async {
+    const original = 'synthetic-vault-original';
+    const replacement = 'synthetic-vault-replacement';
+    File(statePath).writeAsStringSync(jsonEncode({
+      'customVaultEntries': [
+        {'id': 'fixture', 'name': '测试条目', 'scope': '终端', 'secret': original},
+      ],
+    }));
+    final vault = SyntheticKeyedVault(deviceKeyId: 'vault-entry');
+    final persistence = await OxPersistenceService.create(
+      overrideFilePath: statePath,
+      vaultClient: vault,
+    );
+    final providers = OxAppProviders(persistence: persistence);
+    addTearDown(providers.dispose);
+    await providers.restoreFromDiskAsync();
+
+    final entry = providers.customVaultEntries.single;
+    expect(entry.secret, original);
+    expect(File(statePath).readAsStringSync(), isNot(contains(original)));
+    final backup = persistence.loadForBackupExportSync();
+    expect(backup['customVaultEntries'].single['secret'], startsWith(oxVaultPrefix));
+
+    expect(await providers.saveCustomVaultEntry(
+      const OxCustomVaultEntry(id: 'fixture', name: '测试条目修改', scope: '终端',
+          secret: replacement, updatedAt: '刚刚'),
+      expected: entry,
+    ), isTrue);
+    expect(await providers.deleteCustomVaultEntry(entry), isFalse);
+    expect(File(statePath).readAsStringSync(), isNot(contains(replacement)));
+    expect(await providers.deleteCustomVaultEntry(providers.customVaultEntries.single), isTrue);
+    expect(persistence.loadForBackupExportSync()['customVaultEntries'], isEmpty);
+  });
+
   group('Platform vault channel and non-Android status reporting', () {
     const channel = MethodChannel(OxVaultClient.channelName);
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -208,25 +209,31 @@ void main() {
   });
 
   group('页面', () {
-    testWidgets('两处入口在校验通道不可用时均保留输入，无 TCP 请求', (tester) async {
+    testWidgets('本机配对状态与远端地址记录独立保存', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('orionekox/wireless_pairing');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'status') return {'state': 'paired'};
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      providers.markWirelessPaired('192.0.2.10', 37123);
+
+      await openPermissionForm(tester);
+
+      expect(find.text('重新配对'), findsOneWidget);
+      expect(providers.wirelessPairing.target, '192.0.2.10:37123');
+    });
+
+    testWidgets('配对通道不可用时两处入口都显示操作指南', (tester) async {
       var attempts = 0;
       await IOOverrides.runZoned(
         () async {
           await openPermissionForm(tester);
-          await tester.enterText(
-            find.byType(TextField).first,
-            '192.0.2.10:37123',
-          );
-          await tester.enterText(find.byType(TextField).last, '123456');
-          await tapVisible(tester, '验证配对码');
-          expect(find.text(oxWirelessPairingUnavailable), findsOneWidget);
-          expect(
-            tester
-                .widget<TextField>(find.byType(TextField).last)
-                .controller
-                ?.text,
-            '123456',
-          );
+          expect(find.byType(TextField), findsNothing);
+          expect(find.textContaining('adb pair IP:端口'), findsOneWidget);
           expect(providers.wirelessPairing.hasTarget, isFalse);
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
@@ -235,17 +242,9 @@ void main() {
             tester,
             OxV4DevicesPage(providers: providers, initialPairMode: true),
           );
-          await tester.enterText(
-            find.byType(TextField).first,
-            '192.0.2.10:37123',
-          );
-          final otp = tester.state<OxOtpCapsuleInputState>(
-            find.byType(OxOtpCapsuleInput),
-          );
-          otp.setCode('123456');
-          await tapVisible(tester, '验证');
-          expect(find.text(oxWirelessPairingUnavailable), findsOneWidget);
-          expect(otp.currentCode, '123456');
+          await tester.pumpAndSettle();
+          expect(find.byType(OxOtpCapsuleInput), findsNothing);
+          expect(find.textContaining('adb pair IP:端口'), findsOneWidget);
           expect(providers.wirelessPairing.hasTarget, isFalse);
         },
         socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
@@ -292,7 +291,7 @@ void main() {
       await tester.enterText(find.byType(TextField).last, '123456');
       await tapVisible(tester, '验证配对码');
       expect(providers.wirelessPairing.state, OxWirelessState.paired);
-      expect(find.textContaining('192.0.2.10:37123 · 已配对'), findsOneWidget);
+      expect(find.text('已配对'), findsOneWidget);
     });
 
     testWidgets('已取消的校验晚回不覆盖新表单', (tester) async {
@@ -335,7 +334,11 @@ void main() {
       expect(providers.wirelessPairing.state, OxWirelessState.unverified);
       await pump(tester, ExternalConnectionsPage(providers: providers));
       expect(find.text('待验证'), findsOneWidget);
-      await openPermissionForm(tester);
+      await openPermissionForm(
+        tester,
+        verifier: ({required host, required port, required code}) async =>
+            const OxPairVerifyResult(ok: false, message: '没有配对回执'),
+      );
       expect(
         tester.widget<TextField>(find.byType(TextField).first).controller?.text,
         '192.0.2.10:37123',

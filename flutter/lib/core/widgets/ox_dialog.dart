@@ -350,6 +350,7 @@ abstract final class OxDialog {
     String initialValue = '',
     String confirmLabel = '保存',
     String cancelLabel = '取消',
+    bool obscureText = false,
   }) {
     final t = OxThemeScope.of(context);
     final motion = OxMotionScope.of(context);
@@ -387,7 +388,7 @@ abstract final class OxDialog {
                       children: <Widget>[
                         Text(title, style: t.typography.cardTitle),
                         SizedBox(height: sp.md),
-                        OxTextField(label: label, controller: ctrl),
+                        OxTextField(label: label, controller: ctrl, obscureText: obscureText),
                         SizedBox(height: sp.lg),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,
@@ -403,7 +404,7 @@ abstract final class OxDialog {
                               label: confirmLabel,
                               onPressed: () => Navigator.of(
                                 dialogContext,
-                              ).pop(ctrl.text.trim()),
+                              ).pop(obscureText ? ctrl.text : ctrl.text.trim()),
                             ),
                           ],
                         ),

@@ -2,10 +2,11 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/settings/ox_display_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
 
-class ShaderBackdropPanel extends StatelessWidget {
+class ShaderBackdropPanel extends StatefulWidget {
   const ShaderBackdropPanel({
     super.key,
     required this.config,
@@ -20,7 +21,34 @@ class ShaderBackdropPanel extends StatelessWidget {
   final ValueChanged<int>? onRefreshRateChanged;
 
   @override
+  State<ShaderBackdropPanel> createState() => _ShaderBackdropPanelState();
+}
+
+class _ShaderBackdropPanelState extends State<ShaderBackdropPanel>
+    with WidgetsBindingObserver {
+  late final _rates = OxDisplayService.supportedRefreshRates();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final config = widget.config;
+    final onChanged = widget.onChanged;
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
@@ -76,7 +104,7 @@ class ShaderBackdropPanel extends StatelessWidget {
                             ),
                           ),
                           child: Text(
-                            '通透度 ${(config.glassStrength * 100).round()}% · ${isPowerSave ? '省电' : '流畅'}',
+                            '通透度 ${(config.glassStrength * 100).round()}%',
                             style: t.typography.label.copyWith(
                               color: c.contentPrimary,
                               fontWeight: FontWeight.w600,
@@ -107,7 +135,7 @@ class ShaderBackdropPanel extends StatelessWidget {
           SizedBox(height: sp.xs),
           OxSegmentedControl<bool>(
             items: const <OxSegmentItem<bool>>[
-              OxSegmentItem(value: false, label: '流畅'),
+              OxSegmentItem(value: false, label: '实时'),
               OxSegmentItem(value: true, label: '省电'),
             ],
             selectedValue: isPowerSave,
@@ -119,23 +147,33 @@ class ShaderBackdropPanel extends StatelessWidget {
               ),
             ),
           ),
-          if (onRefreshRateChanged != null) ...[
+          if (widget.onRefreshRateChanged case final change?) ...[
             SizedBox(height: sp.md),
-            Text('屏幕刷新率', style: t.typography.label),
-            SizedBox(height: sp.xs),
-            OxSegmentedControl<int>(
-              items: const <OxSegmentItem<int>>[
-                OxSegmentItem(value: 0, label: '自动'),
-                OxSegmentItem(value: 60, label: '60Hz'),
-                OxSegmentItem(value: 90, label: '90Hz'),
-                OxSegmentItem(value: 120, label: '120Hz'),
-                OxSegmentItem(value: 144, label: '144Hz'),
+            Row(
+              children: [
+                Expanded(child: Text('屏幕刷新率', style: t.typography.label)),
+                if (View.of(context).display.refreshRate case final hz when hz > 0)
+                  Text('当前 ${hz.round()} Hz', style: t.typography.label.copyWith(color: c.contentSecondary)),
               ],
-              selectedValue: const <int>[0, 60, 90, 120, 144]
-                      .contains(preferredRefreshRate)
-                  ? preferredRefreshRate
-                  : 0,
-              onChanged: onRefreshRateChanged!,
+            ),
+            FutureBuilder<List<int>>(
+              future: _rates,
+              builder: (context, snapshot) {
+                final rates = snapshot.data ?? const <int>[];
+                if (rates.length <= 1) return const SizedBox.shrink();
+                return Padding(
+                  padding: EdgeInsets.only(top: sp.xs),
+                  child: OxSegmentedControl<int>(
+                    items: [
+                      const OxSegmentItem(value: 0, label: '自动'),
+                      for (final rate in rates) OxSegmentItem(value: rate, label: '$rate Hz'),
+                    ],
+                    selectedValue: rates.contains(widget.preferredRefreshRate)
+                        ? widget.preferredRefreshRate : 0,
+                    onChanged: change,
+                  ),
+                );
+              },
             ),
           ],
         ],

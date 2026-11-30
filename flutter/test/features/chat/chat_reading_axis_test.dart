@@ -153,7 +153,7 @@ void main() {
     final streaming = _reply('流式正文');
     for (final target in [completed, streaming]) {
       final rect = tester.getRect(target);
-      expect(rect.left, composer.left);
+      expect(rect.left, closeTo(composer.left + OxThemes.paperInk.spacing.md + 0.8, 0.1));
       expect(rect.right, lessThanOrEqualTo(composer.right));
     }
     final thinking = find.byType(OxThinkingCard);
@@ -203,7 +203,8 @@ void main() {
     chat.highlightMessage(null);
     await tester.pumpAndSettle();
     expect(find.byType(OxStreamingCaret), findsNothing);
-    expect(tester.getTopLeft(streaming).dx, composer.left);
+    expect(tester.getTopLeft(streaming).dx,
+        closeTo(composer.left + OxThemes.paperInk.spacing.md + 0.8, 0.1));
     expect(tester.takeException(), isNull);
   });
 
@@ -219,14 +220,15 @@ void main() {
 
     final inset = OxThemes.paperInk.spacing.pageHorizontal;
     _expectAxis(tester, width: 390 - 2 * inset);
-    expect(tester.getTopLeft(_reply('原来的短回复')).dx, inset);
+    expect(tester.getTopLeft(_reply('原来的短回复')).dx,
+        closeTo(inset + OxThemes.paperInk.spacing.md + 0.8, 0.1));
     await tester.longPress(find.text('查看岸边样本'));
     await tester.pumpAndSettle();
     expect(find.text('消息操作'), findsOneWidget);
     expect(find.text('引用回复'), findsOneWidget);
   });
 
-  testWidgets('长按回答只引用选中的单词，表情贴到原回复', (tester) async {
+  testWidgets('选择文本引用选区，长按把表情贴到原回复', (tester) async {
     final providers = OxAppProviders();
     addTearDown(providers.dispose);
     final chat = _session(providers);
@@ -234,9 +236,12 @@ void main() {
     chat.messages.add(reply);
     await _openChat(tester, chat, providers, size: const Size(390, 844));
 
+    await tester.tap(find.bySemanticsLabel('选择文本'));
+    await tester.pumpAndSettle();
+    final selection = find.byType(SelectionArea);
     final paragraph = tester.renderObject<RenderParagraph>(
       find.descendant(
-        of: _reply('Alpha'),
+        of: selection,
         matching: find.byWidgetPredicate(
           (widget) =>
               widget is RichText &&
@@ -254,13 +259,13 @@ void main() {
     await tester.longPressAt(paragraph.localToGlobal(word));
     await tester.pumpAndSettle();
     expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
-    await tester.tap(find.text('引用回复'));
+    await tester.tap(find.text('引用选区'));
     await tester.pumpAndSettle();
     expect(chat.currentQuote?.excerpt, 'Bravo');
 
-    final reaction = find.text('表情');
-    await tester.ensureVisible(reaction);
-    await tester.tap(reaction);
+    final body = _reply('Alpha');
+    await tester.ensureVisible(body);
+    await tester.longPress(body);
     await tester.pumpAndSettle();
     await tester.tap(find.text('❤️'));
     await tester.pumpAndSettle();
@@ -373,7 +378,8 @@ void main() {
     chat.messages.add(_assistant('short', '这是短回复。'));
     chat.highlightMessage(null);
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(_reply('这是短回复')).dx, initial.left);
+    expect(tester.getTopLeft(_reply('这是短回复')).dx,
+        closeTo(initial.left + OxThemes.paperInk.spacing.md + 0.8, 0.1));
     _expectAxis(tester, width: 920);
     expect(tester.widget<EditableText>(field).controller.text, '保留短草稿');
     expect(tester.takeException(), isNull);

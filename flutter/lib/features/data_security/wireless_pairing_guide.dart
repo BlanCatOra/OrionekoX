@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_task_notifications.dart';
 
 /// 打开 Android 开发者选项，或显示在设备上手动进入的路径。
 class WirelessPairingGuide extends StatefulWidget {
@@ -20,8 +24,7 @@ class _WirelessPairingGuideState extends State<WirelessPairingGuide> {
   Future<void> _openSettings(String method) async {
     bool opened;
     try {
-      opened =
-          await _channel.invokeMethod<bool>(method) ?? false;
+      opened = await _channel.invokeMethod<bool>(method) ?? false;
     } on PlatformException {
       opened = false;
     } on MissingPluginException {
@@ -42,7 +45,7 @@ class _WirelessPairingGuideState extends State<WirelessPairingGuide> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '应用内校验暂不可用。要与电脑配对，请在 Android 11 或更高版本的「开发者选项 → 无线调试」中选择「使用配对码配对设备」。在同一网络的电脑上运行 adb pair IP:配对端口，按提示输入配对码。',
+          '在 Android 的「无线调试」打开配对码，然后在同一网络的电脑上运行 adb pair IP:端口。',
           style: t.typography.bodyMuted,
         ),
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
@@ -66,6 +69,116 @@ class _WirelessPairingGuideState extends State<WirelessPairingGuide> {
         ],
         if (_showManualPath)
           Text('未能打开开发者选项，请在系统设置中手动进入。', style: t.typography.bodyMuted),
+      ],
+    );
+  }
+}
+
+class OxWirelessPairingPanel extends StatefulWidget {
+  const OxWirelessPairingPanel({super.key, this.initial, this.onPaired});
+
+  final OxNativeWirelessPairing? initial;
+  final ValueChanged<OxNativeWirelessPairing>? onPaired;
+
+  @override
+  State<OxWirelessPairingPanel> createState() => _OxWirelessPairingPanelState();
+}
+
+class _OxWirelessPairingPanelState extends State<OxWirelessPairingPanel>
+    with WidgetsBindingObserver {
+  late OxNativeWirelessPairing? _status = widget.initial;
+  bool _starting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    final next = await OxNativeWirelessPairing.status();
+    if (!mounted) return;
+    setState(() => _status = next);
+    if (next?.paired == true) widget.onPaired?.call(next!);
+  }
+
+  Future<void> _start() async {
+    if (_starting) return;
+    setState(() {
+      _starting = true;
+      _error = null;
+    });
+    var status = await OxNativeWirelessPairing.start();
+    if (!mounted) return;
+    if (status == 'permission') {
+      final permission = await OxChatTaskNotifications.permission();
+      if (!mounted) return;
+      if (permission == 'ask') {
+        final requested = await OxChatTaskNotifications.permission(
+          request: true,
+        );
+        if (!mounted) return;
+        if (requested == 'allowed') {
+          status = await OxNativeWirelessPairing.start();
+        }
+      } else {
+        await OxNativeWirelessPairing.openNotificationSettings();
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _starting = false;
+      if (status != 'started') {
+        _error = status == 'permission' ? '请开启配对通知' : '配对服务未启动，请重试';
+      }
+    });
+    if (status == 'started') await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = _status;
+    if (status == null) return const WirelessPairingGuide();
+    final t = OxThemeScope.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OxBadge(
+            label: status.label,
+            tone: status.paired ? OxBadgeTone.success : OxBadgeTone.neutral,
+          ),
+        ),
+        SizedBox(height: t.spacing.sm),
+        Text('在系统的「无线调试」打开配对码，下拉通知输入六位数字。', style: t.typography.body),
+        if (_error case final error?) ...[
+          SizedBox(height: t.spacing.xs),
+          Text(
+            error,
+            style: t.typography.label.copyWith(color: t.colors.danger),
+          ),
+        ],
+        SizedBox(height: t.spacing.md),
+        OxButton(
+          label: status.paired ? '重新配对' : '打开开发者选项',
+          busy: _starting,
+          onPressed: _starting ? null : _start,
+        ),
       ],
     );
   }

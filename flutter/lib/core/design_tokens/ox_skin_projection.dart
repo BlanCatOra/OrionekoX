@@ -40,6 +40,54 @@ abstract final class OxSkinProjection {
     );
   }
 
+  static BoxDecoration defaultChatBubble({
+    required OxThemeTokens tokens,
+    required String style,
+    required bool outgoing,
+  }) {
+    final c = tokens.colors;
+    final dark = tokens.brightness == Brightness.dark;
+    if (style == 'minimal') {
+      final edge = BorderSide(
+        color: outgoing ? c.brandPrimary : c.borderStrong,
+        width: 2,
+      );
+      const radius = Radius.circular(12);
+      const corner = Radius.circular(5);
+      return BoxDecoration(
+        color: c.surfaceSubtle,
+        border: BorderDirectional(start: outgoing ? BorderSide.none : edge,
+            end: outgoing ? edge : BorderSide.none),
+        borderRadius: BorderRadiusDirectional.only(
+          topStart: outgoing ? radius : corner,
+          bottomStart: outgoing ? radius : corner,
+          topEnd: outgoing ? corner : radius,
+          bottomEnd: outgoing ? corner : radius,
+        ),
+      );
+    }
+    final rounded = style == 'bubble';
+    final radius = Radius.circular(rounded ? 22 : 17);
+    const tail = Radius.circular(6);
+    return BoxDecoration(
+      color: outgoing && rounded
+          ? c.brandPrimary.withValues(alpha: dark ? 0.21 : 0.12)
+          : c.readingSurface,
+      borderRadius: BorderRadiusDirectional.only(
+        topStart: radius,
+        topEnd: radius,
+        bottomStart: outgoing ? radius : tail,
+        bottomEnd: outgoing ? tail : radius,
+      ),
+      border: Border.all(
+        color: outgoing && rounded
+            ? c.brandPrimary.withValues(alpha: dark ? 0.42 : 0.27)
+            : c.borderSubtle,
+        width: 0.8,
+      ),
+    );
+  }
+
   /// 按消息气泡的实际底色选择旧版主题的正文色。
   static Color? legacyBubbleInk({
     required OxAppearanceConfig? config,

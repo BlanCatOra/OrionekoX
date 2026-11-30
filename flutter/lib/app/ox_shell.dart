@@ -4196,9 +4196,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           preferredRefreshRate: widget.providers.preferredRefreshRate,
           onMotionChanged: widget.providers.updateMotion,
           onFontScaleChanged: widget.providers.updateFontScale,
-          onRefreshRateChanged: (hz) {
-            widget.providers.setPreferredRefreshRate(hz);
-            unawaited(OxDisplayService.setPreferredRefreshRate(hz));
+          onRefreshRateChanged: (hz) async {
+            final applied = await OxDisplayService.setPreferredRefreshRate(hz);
+            if (mounted && applied) widget.providers.setPreferredRefreshRate(hz);
           },
           onConfigCommitted: widget.providers.applySkinWallpaper,
         );

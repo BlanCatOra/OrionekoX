@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -102,7 +103,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    test('会话重名自动递增编号，且结构化压缩保留动态 keepRecent 与六段交接摘要', () {
+    test('会话重名自动递增，显式旧参数保留指定消息与六段交接摘要', () {
       final providers = OxAppProviders();
       addTearDown(providers.dispose);
       providers.updateCompactKeepRecent(3);
@@ -131,7 +132,7 @@ void main() {
         );
       }
 
-      final res = runtime.compactLocalSessionHistory();
+      final res = runtime.compactLocalSessionHistory(keepRecent: 3);
       expect(res.ok, isTrue);
       expect(res.removedCount, equals(5));
       // 1 条结构化压缩摘要 + 3 条保留消息
@@ -404,6 +405,11 @@ void main() {
       expect(find.text('日夜模式'), findsOneWidget);
       expect(find.text('日出日落'), findsOneWidget);
 
+      const display = MethodChannel('orionekox/display');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(display, (_) async => [60, 120]);
+      addTearDown(() => messenger.setMockMethodCallHandler(display, null));
+      int? requestedHz;
       await tester.pumpWidget(
         wrap(
           Scaffold(
@@ -412,7 +418,7 @@ void main() {
               child: ShaderBackdropPanel(
                 config: const OxAppearanceConfig(),
                 onChanged: (_) {},
-                onRefreshRateChanged: (_) {},
+                onRefreshRateChanged: (hz) => requestedHz = hz,
               ),
             ),
           ),
@@ -420,7 +426,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('120Hz'), findsOneWidget);
+      expect(find.text('90 Hz'), findsNothing);
+      expect(find.text('120 Hz'), findsOneWidget);
+      await tester.ensureVisible(find.text('120 Hz'));
+      await tester.tap(find.text('120 Hz'));
+      expect(requestedHz, 120);
       expect(tester.takeException(), isNull);
     });
 

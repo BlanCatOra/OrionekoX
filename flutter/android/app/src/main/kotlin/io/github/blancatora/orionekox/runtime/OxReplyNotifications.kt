@@ -40,15 +40,18 @@ class OxReplyNotifications(
             when (call.method) {
                 "permission" -> result.success(permission())
                 "requestPermission" -> requestPermission(result)
+                "liveUpdateStatus" -> onWorker(result) { liveUpdateStatus() }
+                "liveUpdateSettings" -> result.success(openLiveUpdateSettings())
                 "show" -> {
                     val fields = call.arguments as? Map<*, *>
                     val owner = fields?.let { map -> OWNER_FIELDS.associateWith { map[it] as? String ?: "" } }
                     val status = fields?.get("status") as? String
                     val stage = fields?.get("stage") as? String
+                    val promote = fields?.get("promote") == true
                     if (owner == null || owner.values.any { it.isEmpty() } || status == null || status !in LABELS) {
                         result.error("INVALID_TASK", "缺少回复任务标识", null)
                     } else {
-                        onWorker(result) { show(owner, status, stage) }
+                        onWorker(result) { show(owner, status, stage, promote) }
                     }
                 }
                 "clear" -> onWorker(result) {
@@ -79,6 +82,8 @@ class OxReplyNotifications(
                 result.success(operation())
             } catch (_: RuntimeException) {
                 result.error("NOTIFICATION_UNAVAILABLE", "无法更新系统任务通知。", null)
+            } catch (_: LinkageError) {
+                result.error("NOTIFICATION_UNAVAILABLE", "系统任务通知接口不可用。", null)
             }
         }
     }
@@ -158,8 +163,27 @@ class OxReplyNotifications(
         permissionResult = null
     }
 
+    private fun liveUpdateStatus(): String {
+        if (permission() != "allowed") return "unavailable"
+        if (hasHyperIsland()) return "hyperos"
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return "unavailable"
+        return if (manager.canPostPromotedNotifications()) "enabled" else "settings"
+    }
+
+    private fun openLiveUpdateSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        val actions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            listOf(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS, Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        } else listOf(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        return actions.any { action ->
+            runCatching {
+                activity.startActivity(Intent(action).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName))
+            }.isSuccess
+        }
+    }
+
     @Suppress("DEPRECATION")
-    private fun show(owner: Map<String, String>, status: String, stage: String?): Boolean {
+    private fun show(owner: Map<String, String>, status: String, stage: String?, promote: Boolean): Boolean {
         ensureChannel()
         if (permission() != "allowed") return false
         val old = read("record")
@@ -181,13 +205,27 @@ class OxReplyNotifications(
         if (status == "running") {
             val stop = Notification.Action.Builder(null, "停止本轮", intent(STOP, nonce)).build()
             notice.addAction(stop)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-                notice.setRequestPromotedOngoing(true)
-                    .setCategory(Notification.CATEGORY_PROGRESS)
-                    .setShortCriticalText(progress)
-                    .setStyle(Notification.ProgressStyle().setProgressIndeterminate(true))
+            if (promote && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                // Android 16 通过 extras 请求提升，Builder 的同名方法从 36.1 才提供。
+                notice.setCategory(Notification.CATEGORY_PROGRESS)
+                    .setShowWhen(false)
+                    .addExtras(Bundle().apply { putBoolean(EXTRA_PROMOTE, true) })
+                try {
+                    notice.setShortCriticalText(progress)
+                } catch (_: LinkageError) {
+                    notice.addExtras(Bundle().apply { putString(EXTRA_SHORT_TEXT, progress) })
+                }
+                try {
+                    notice.setStyle(Notification.ProgressStyle().setProgressIndeterminate(true))
+                } catch (_: LinkageError) {
+                    notice.setProgress(0, 0, true)
+                }
             }
-            hyperIslandExtras(progress, stop, old?.optString("nonce") != nonce)?.let(notice::addExtras)
+            if (promote && hasHyperIsland()) {
+                notice.addExtras(hyperIslandExtras(progress, stop, old?.optString("nonce") != nonce))
+            }
+        } else if (old?.optString("status") == "running") {
+            manager.cancel(NOTICE)
         }
         return try {
             // 已进入后台的进程可能随即被冻结或回收。通知发布前先确认归属写入。
@@ -200,12 +238,13 @@ class OxReplyNotifications(
         }
     }
 
-    private fun hyperIslandExtras(stage: String, stop: Notification.Action, newTurn: Boolean): Bundle? {
+    private fun hasHyperIsland(): Boolean {
+        if (activity.getString(R.string.ox_xiaomi_island_app_id).isBlank()) return false
         val version = runCatching {
             Settings.System.getInt(activity.contentResolver, "notification_focus_protocol", 0)
         }.getOrDefault(0)
-        if (version < 3) return null
-        val allowed = runCatching {
+        if (version < 3) return false
+        return runCatching {
             activity.contentResolver.call(
                 Uri.parse("content://miui.statusbar.notification.public"),
                 "canShowFocus",
@@ -213,8 +252,9 @@ class OxReplyNotifications(
                 Bundle().apply { putString("package", activity.packageName) },
             )?.getBoolean("canShowFocus", false) == true
         }.getOrDefault(false)
-        if (!allowed) return null
+    }
 
+    private fun hyperIslandExtras(stage: String, stop: Notification.Action, newTurn: Boolean): Bundle {
         val icon = "miui.focus.pic_ox"
         val stopKey = "miui.focus.action_ox_stop"
         fun image() = JSONObject().put("type", 1).put("pic", icon)
@@ -267,6 +307,8 @@ class OxReplyNotifications(
         // 文件落盘、通知发布和点击确认按序执行。空闲后释放线程。
         private val worker = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>())
         private const val CHANNEL = "ox_chat_replies"
+        private const val EXTRA_PROMOTE = "android.requestPromotedOngoing"
+        private const val EXTRA_SHORT_TEXT = "android.shortCriticalText"
         private const val NOTICE = 0x4f5852
         private const val OPEN = "io.github.blancatora.orionekox.OPEN_REPLY"
         private const val STOP = "io.github.blancatora.orionekox.STOP_REPLY"

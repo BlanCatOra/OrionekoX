@@ -90,6 +90,7 @@ part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_quote_draft.dart';
+part 'chat_feedback.dart';
 part 'chat_plan_handoff.dart';
 part 'chat_user_question.dart';
 part 'chat_mcp_connection.dart';
@@ -843,6 +844,7 @@ class OxChatSessionMeta {
   String _desktopReceipt = '';
   int _desktopThrough = 0;
   ({int length, String digest})? _nativeHistoryPrefix;
+  List<_ChatFeedback> _pendingChatFeedback = [];
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
@@ -854,6 +856,8 @@ class OxChatSessionMeta {
     if (memoryBinding.isNotEmpty) 'memoryBinding': memoryBinding,
     if (desktopPetId.isNotEmpty) 'desktopPetId': desktopPetId,
     if (transcriptDigest.isNotEmpty) 'transcriptDigest': transcriptDigest,
+    if (_pendingChatFeedback.isNotEmpty)
+      'pendingChatFeedback': _pendingChatFeedback.map((event) => event.toJson()).toList(),
     if (_fork != null) 'replyFork': _fork!.toJson(),
     if (usesDesktopSettings && _terminalLink != null) 'terminalSession': _terminalLink!.toJson(),
     if (_parkedTerminalReplay case final replay?)
@@ -878,6 +882,10 @@ class OxChatSessionMeta {
           ? json['memoryBinding'] as String
           : '',
     ).._fork = _ReplyFork.read(json['replyFork']);
+    if (json['pendingChatFeedback'] case final List<dynamic> events) {
+      meta._pendingChatFeedback = events.take(12).map(_ChatFeedback.fromJson)
+          .whereType<_ChatFeedback>().toList();
+    }
     if (meta.usesDesktopSettings) {
       meta._terminalLink = _TerminalLink.read(json['terminalSession']);
       final replay = OxHarnessReplay.fromJson(json['terminalReplay']);
@@ -1018,6 +1026,8 @@ class OxChatMessage {
       deliveryState == 'streaming' ? _memoryRecallProgress : null;
 
   final bool isUser;
+  String _deliveredChatFeedback = '';
+  String get _modelInputText => _withChatFeedback(text, _deliveredChatFeedback);
   final OxChatInputSource inputSource;
   final ({String agentId, String name})? cardGreeting;
   final bool fromTranscript;
@@ -1277,6 +1287,7 @@ class OxChatMessage {
         (isUser && inputSource != OxChatInputSource.chat))
       'inputSource': inputSource.name,
     'text': text,
+    if (_deliveredChatFeedback.isNotEmpty) 'deliveredChatFeedback': _deliveredChatFeedback,
     if (_reaction case final stamp?)
       'localReaction': {'emoji': stamp.emoji, 'digest': stamp.digest},
     'rawMarkdown': rawMarkdown,
@@ -1413,6 +1424,10 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
+    if (json['deliveredChatFeedback'] case final String feedback
+        when message.isUser && feedback.length <= 8192) {
+      message._deliveredChatFeedback = feedback;
+    }
     if (json['localReaction'] case {
       'emoji': final String emoji,
       'digest': final String digest,
@@ -1914,6 +1929,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     return _sessionMessages[task.session]?.where((m) =>
         !m.isUser && m.id == task.message && m.turnId == task.turn).firstOrNull;
+  }
+
+  bool canPromoteNotificationTask(OxChatTaskRef task) {
+    final input = messagesOf(task.session).reversed.where((row) => row.id == task.turn).firstOrNull;
+    return input != null && input.isUser && !input.fromTranscript && !input.inputSource.isBackground;
   }
 
   bool stopNotificationTask(OxChatTaskRef task) {
@@ -3942,6 +3962,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       customHeaders: provider.customHeaders,
     );
     final requestOptions = provider.toRequestOptions(agent: agent, model: model);
+    final feedback = inputSource == OxChatInputSource.chat &&
+            retry == null && voiceBound == null
+        ? _captureChatFeedback(session)
+        : (events: const <_ChatFeedback>[], json: '');
+    final feedbackText = retry?._deliveredChatFeedback ?? feedback.json;
 
     final history = <Map<String, Object?>>[];
 
@@ -3956,7 +3981,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (m.isUser) {
         history.add(<String, Object?>{
           'role': 'user',
-          'content': m.text,
+          'content': m._modelInputText,
           if (m.attachments.isNotEmpty)
             '_attachments': List<OxChatAttachment>.of(m.attachments),
         });
@@ -3974,9 +3999,9 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     history.add(<String, Object?>{
       'role': 'user',
-      'content': petPayload ?? effectivePrompt,
+      'content': _withChatFeedback(petPayload ?? effectivePrompt, feedbackText),
     });
-    return sendLiveSse(
+    final accepted = await sendLiveSse(
       composer: composer,
       planImplementation: planImplementation,
       planClarification: planClarification,
@@ -3997,6 +4022,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       voiceCurrent: voiceCurrent,
       model: model,
       historyMessages: history,
+      chatFeedback: feedbackText,
       turnPrompt: providersState.captureTurnPrompt(
         agent,
         model: model,
@@ -4019,6 +4045,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       timeoutSec: provider.timeoutSec,
       userAttachments: pendingNow,
     );
+    if (accepted) _finishChatFeedback(session, feedback.events);
+    return accepted;
   }
 
   // 附件文本、工具回执及内部提示会在协议阶段加入；只从原会话截取公开正文。
@@ -4189,6 +4217,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     // 用户输入只入库一次，并把当前会话的待发送附件绑到这条消息上。
     _expirePendingApprovalsForSession(originSessionId);
+    final feedback = inputSource == OxChatInputSource.chat &&
+            retry == null && voiceBound == null
+        ? _captureChatFeedback(originSession)
+        : (events: const <_ChatFeedback>[], json: '');
     final userMessage =
         retry ??
         OxChatMessage(
@@ -4202,6 +4234,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           attachments: pending,
         );
     if (retry == null) {
+      userMessage._deliveredChatFeedback = feedback.json;
       if (pending.isNotEmpty) userMessage._suppliedAttachmentCaption = suppliedCaption;
       _enrollDreamingTurn(originSession.agentId, userMessage);
       _appendUserMessage(list, userMessage);
@@ -4279,7 +4312,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           OxHarnessHistoryRow(
             id: message.id,
             role: message.isUser ? 'user' : 'assistant',
-            content: message.text,
+            content: message._modelInputText,
             turn: message.turnId,
             finalRow: !message.isUser && message.deliveryState == 'sent',
             continuationBridge: _desktopHistoryBridge(message, originSessionId, historyBinding),
@@ -4628,6 +4661,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       ),
     );
     _watchHarnessCall(handle);
+    _finishChatFeedback(originSession, feedback.events);
     return true;
   }
 
@@ -5933,6 +5967,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxChatPlanClarificationSubmission? planClarification,
     OxChatInputSource inputSource = OxChatInputSource.chat,
     OxChatSessionMeta? target,
+    String chatFeedback = '',
     OxChatTaskRef? workflow,
     OxPetBinding? pet,
     void Function(OxChatMessage reply, Object operation)? voiceBound,
@@ -6114,6 +6149,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           attachments: verified,
         );
     if (retryUser == null) {
+      userMsg._deliveredChatFeedback = chatFeedback;
       if (userAttachments.isNotEmpty) userMsg._suppliedAttachmentCaption = suppliedCaption ?? trimmed.isNotEmpty;
       _enrollDreamingTurn(originSession.agentId, userMsg);
       _appendUserMessage(list, userMsg);
@@ -6211,6 +6247,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final currentInputText =
         (retryUser?._suppliedAttachmentCaption ?? suppliedCaption) == false
         ? ''
+        : chatFeedback.isNotEmpty ? trimmed
         : rows.last['content']?.toString() ?? '';
     await _runSseLoopWithLifecycle(
       reply: reply,

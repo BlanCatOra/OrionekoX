@@ -434,6 +434,18 @@ class OxPersistenceService {
     publish: publish,
   );
 
+  Future<void> saveCustomVaultConfirmed(
+    Map<String, dynamic> state, {
+    required Set<String> deletedSlots,
+    required List<Map<String, dynamic>> Function() entriesAtCommit,
+    required void Function() publish,
+  }) => _saveConfirmed(
+    state,
+    deletedSlots: deletedSlots,
+    liveField: (key: 'customVaultEntries', value: entriesAtCommit),
+    publish: publish,
+  );
+
   Future<void> saveTerminalHistoryConfirmed(
     Map<String, dynamic> state, {
     required Map<String, dynamic> Function() historyAtCommit,

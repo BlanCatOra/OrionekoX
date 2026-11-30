@@ -7,7 +7,9 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
-typedef _Notice = ({OxChatTaskRef task, String status, String? stage, bool system});
+typedef _Notice = ({
+  OxChatTaskRef task, String status, String? stage, bool system, bool promote,
+});
 
 class OxChatTaskNotifications with WidgetsBindingObserver {
   OxChatTaskNotifications(this.runtime, this.providers, this.open);
@@ -38,7 +40,30 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     }
   }
 
+  static Future<String?> liveUpdateStatus() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      final status = await channel.invokeMethod<String>('liveUpdateStatus');
+      return status == 'unavailable' ? null : status;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  static Future<bool> openLiveUpdateSettings() async {
+    try {
+      return await channel.invokeMethod<bool>('liveUpdateSettings') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   OxChatTaskRef? _tracked;
+  bool _trackedPromotable = false;
   _Notice? _desired;
   bool _background = false;
   final _nativeFocus = ValueNotifier<bool?>(null);
@@ -120,6 +145,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     final active = runtime.runningNotificationTask;
     if (active != null && active != _tracked) {
       _tracked = active;
+      _trackedPromotable = runtime.canPromoteNotificationTask(active);
       _reported = false;
       _sawEndInForeground = false;
       _desktopCompletionSuppressed = false;
@@ -162,6 +188,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
           task: task,
           status: status!,
           stage: status == 'running' ? message?.agentTaskStage?.name : null,
+          promote: status == 'running' && _trackedPromotable,
           system:
               _background &&
               !quiet &&
@@ -206,7 +233,8 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
               await channel.invokeMethod<bool>('show', {
                 ...notice.task.toFields(),
                 'status': notice.status,
-                if (notice.stage case final stage?) 'stage': stage,
+                'stage': ?notice.stage,
+                if (notice.promote) 'promote': true,
               }) ??
               false;
         }

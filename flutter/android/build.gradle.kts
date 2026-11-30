@@ -5,11 +5,15 @@ allprojects {
         exclusiveContent {
             forRepository {
                 maven {
-                    name = "Tesseract4Android"
+                    name = "PinnedJitPackLibraries"
                     url = uri("https://jitpack.io")
                 }
             }
-            filter { includeModule("cz.adaptech.tesseract4android", "tesseract4android") }
+            filter {
+                includeModule("cz.adaptech.tesseract4android", "tesseract4android")
+                includeModule("com.github.MuntashirAkon", "libadb-android")
+                includeModule("com.github.MuntashirAkon.spake2-java", "spake2-android")
+            }
         }
     }
 }

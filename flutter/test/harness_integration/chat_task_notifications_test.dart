@@ -78,7 +78,11 @@ void main() {
     final owner = runtime.runningNotificationTask!;
     notices.didChangeAppLifecycleState(AppLifecycleState.paused);
     await tester.pump();
-    expect(posts.single.arguments, {...owner.toFields(), 'status': 'running'});
+    expect(posts.single.arguments, {
+      ...owner.toFields(),
+      'status': 'running',
+      'promote': true,
+    });
     final inApp = providers.notificationSync.inAppTasks.single;
     expect(inApp.chatTask, owner);
     expect(inApp.summary, '正在生成回复');
@@ -216,10 +220,10 @@ void main() {
     runtime.switchSession(other);
     notices.didChangeAppLifecycleState(AppLifecycleState.paused);
     await drain();
-    final posted = Map<String, String>.from(
+    final posted = Map<String, Object>.from(
       calls.lastWhere((c) => c.method == 'show').arguments,
     );
-    expect(posted, {...owner.toFields(), 'status': 'running'});
+    expect(posted, {...owner.toFields(), 'status': 'running', 'promote': true});
     expect(owner.agent, 'alpha');
     expect(owner.session, origin);
     expect(providers.notificationSync.inAppTasks.single.summary, '正在生成回复');

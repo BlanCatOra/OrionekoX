@@ -54,6 +54,9 @@ License texts ship with the corresponding application assets.
 | ONNX Runtime CPU | MIT | [Sentence embedding runtime and component notices](https://github.com/microsoft/onnxruntime/tree/v1.23.2) |
 | Unicode Character Database 16.0.0 | Unicode License v3 | [Granite tokenizer character classes](https://www.unicode.org/Public/16.0.0/ucd/) |
 | Shizuku API | MIT | [Android secondary display authorization](https://github.com/RikkaApps/Shizuku-API/blob/master/LICENSE) |
+| [LibADB Android 3.1.1](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1) | GPL-3.0-or-later or Apache-2.0 | Android wireless ADB discovery and pairing |
+| [SPAKE2 Java 2.2.1](https://github.com/MuntashirAkon/spake2-java) | LGPL-3.0 | ADB pairing key agreement |
+| [Conscrypt 2.5.3](https://github.com/google/conscrypt/tree/2.5.3) | Apache-2.0 | TLS for ADB pairing |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
 | [Tesseract4Android 4.9.0](https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0), copyright 2019 Adaptech s.r.o. and Robert Pösel | Apache-2.0 | Android OCR |
 | [Tesseract 5.5.1](https://github.com/tesseract-ocr/tesseract/tree/5.5.1) and [tessdata_fast 4.1.0](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0) | Apache-2.0 | OCR engine and bundled Simplified Chinese and English models |

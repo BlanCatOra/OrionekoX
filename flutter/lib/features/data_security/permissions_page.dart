@@ -33,6 +33,7 @@ class _PermissionsPageState extends State<PermissionsPage>
   static const _phoneDisplay = OxPhoneDisplayService();
   StreamSubscription<void>? _shizukuEvents;
   OxPhoneDisplayStatus? _shizuku;
+  OxNativeWirelessPairing? _wireless;
   bool _requestingShizuku = false;
   int _shizukuRead = 0;
   bool _fsWrite = false;
@@ -49,12 +50,16 @@ class _PermissionsPageState extends State<PermissionsPage>
         (_) => unawaited(_refreshShizuku()),
       );
       unawaited(_refreshShizuku());
+      unawaited(_refreshWireless());
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_refreshShizuku());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshShizuku());
+      unawaited(_refreshWireless());
+    }
   }
 
   @override
@@ -132,12 +137,46 @@ class _PermissionsPageState extends State<PermissionsPage>
     await OxSheet.show<void>(
       context,
       title: '无线调试配对',
-      child: _WirelessPairingForm(
-        initialTarget: p?.wirelessPairing.target ?? '',
-        verifier: widget.verifier,
-        onPaired: p?.markWirelessPaired,
-      ),
+      child: widget.verifier == null
+          ? OxWirelessPairingPanel(
+              initial: _wireless,
+              onPaired: (_) => unawaited(_refreshWireless()),
+            )
+          : _WirelessPairingForm(
+              initialTarget: p?.wirelessPairing.target ?? '',
+              verifier: widget.verifier!,
+              onPaired: p?.markWirelessPaired,
+            ),
     );
+    await _refreshWireless();
+  }
+
+  Future<void> _refreshWireless() async {
+    if (widget.verifier != null) return;
+    final state = await OxNativeWirelessPairing.status();
+    if (!mounted || state == null) return;
+    setState(() => _wireless = state);
+  }
+
+  Future<void> _clearWirelessRecord() async {
+    final providers = widget.providers;
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '清除无线调试记录',
+      message: '下次连接需要重新配对。',
+      destructive: true,
+      confirmLabel: '清除',
+    );
+    if (!mounted || !confirmed) return;
+    if (_wireless?.paired == true) {
+      if (!await OxNativeWirelessPairing.clear()) {
+        if (mounted) OxToast.show(context, '暂时无法清除配对记录');
+        return;
+      }
+    } else if (_wireless == null) {
+      providers?.clearWirelessPairing();
+    }
+    await _refreshWireless();
   }
 
   @override
@@ -257,9 +296,9 @@ class _PermissionsPageState extends State<PermissionsPage>
                       : c.contentSecondary,
                 ),
                 title: '无线调试配对',
-                subtitle: pairing?.hasTarget == true
-                    ? '${pairing!.target} · ${pairing.state.label}'
-                    : '查看系统配对方式与本应用的配对记录',
+                subtitle:
+                    _wireless?.label ??
+                    (pairing?.hasTarget == true ? pairing!.state.label : '未配对'),
                 showChevron: true,
                 onTap: _openWirelessAdbSheet,
               ),
@@ -288,7 +327,7 @@ class _PermissionsPageState extends State<PermissionsPage>
             ],
           ),
         ),
-        if (pairing?.hasTarget == true) ...[
+        if (_wireless?.paired ?? (pairing?.hasTarget == true)) ...[
           SizedBox(height: sp.xs),
           Align(
             alignment: Alignment.centerRight,
@@ -296,7 +335,7 @@ class _PermissionsPageState extends State<PermissionsPage>
               label: '清除无线调试记录',
               tone: OxButtonTone.ghost,
               size: OxButtonSize.compact,
-              onPressed: () => p?.clearWirelessPairing(),
+              onPressed: _clearWirelessRecord,
             ),
           ),
         ],
@@ -313,7 +352,7 @@ class _WirelessPairingForm extends StatefulWidget {
   });
 
   final String initialTarget;
-  final OxPairHandshakeVerifier? verifier;
+  final OxPairHandshakeVerifier verifier;
   final void Function(String, int)? onPaired;
 
   @override
@@ -375,13 +414,7 @@ class _WirelessPairingFormState extends State<_WirelessPairingForm> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.verifier == null)
-          const WirelessPairingGuide()
-        else
-          Text(
-            '在系统「开发者选项 → 无线调试 → 使用配对码配对设备」中查看配对地址和六位配对码。',
-            style: t.typography.bodyMuted,
-          ),
+        Text('在系统「无线调试」查看配对地址和六位配对码。', style: t.typography.bodyMuted),
         SizedBox(height: sp.sm),
         OxTextField(
           label: 'IP 地址与端口',
@@ -401,7 +434,10 @@ class _WirelessPairingFormState extends State<_WirelessPairingForm> {
         ),
         if (_error.isNotEmpty) ...[
           SizedBox(height: sp.xs),
-          Text(_error, style: t.typography.bodyMuted.copyWith(color: t.colors.danger)),
+          Text(
+            _error,
+            style: t.typography.bodyMuted.copyWith(color: t.colors.danger),
+          ),
         ],
         SizedBox(height: sp.md),
         OxButton(

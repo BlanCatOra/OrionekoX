@@ -51,6 +51,9 @@ val resolvedKeystoreFile = rootProject.file("orioneko.keystore").takeIf { it.isF
 val resolvedStorePassword = resolveSigningValue("RELEASE_STORE_PASSWORD", "storePassword")
 val resolvedKeyAlias = resolveSigningValue("RELEASE_KEY_ALIAS", "keyAlias")
 val resolvedKeyPassword = resolveSigningValue("RELEASE_KEY_PASSWORD", "keyPassword")
+
+val xiaomiIslandAppId = providers.gradleProperty("oxXiaomiIslandAppId").orElse("")
+val xiaomiIslandDebugAppId = providers.gradleProperty("oxXiaomiIslandDebugAppId").orElse("")
 val hasLocalSigning = resolvedKeystoreFile != null &&
     resolvedStorePassword != null &&
     resolvedKeyAlias != null &&
@@ -150,6 +153,7 @@ android {
 
     buildFeatures {
         aidl = true
+        resValues = true
     }
 
     externalNativeBuild {
@@ -174,6 +178,8 @@ android {
         // 基础版本号由 pubspec.yaml 提供，末位按构建目标 ABI 派生：双架构=9，arm64=8，x86_64=6。
         versionCode = flutter.versionCode * 10 + abiVersionSuffix
         versionName = flutter.versionName
+        resValue("string", "ox_xiaomi_island_app_id", xiaomiIslandAppId.get())
+        manifestPlaceholders["oxXiaomiIslandDebug"] = false
         ndk {
             abiFilters.clear()
             abiFilters.addAll(requestedAbis)
@@ -239,6 +245,8 @@ android {
             // 调试包使用独立包名后缀，可与正式包同时安装。
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            resValue("string", "ox_xiaomi_island_app_id", xiaomiIslandDebugAppId.get())
+            manifestPlaceholders["oxXiaomiIslandDebug"] = true
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
@@ -279,6 +287,8 @@ dependencies {
     implementation(project(":terminalnative"))
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
     implementation("org.hjson:hjson:3.1.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.18")
     implementation("com.google.android.gms:play-services-auth:22.0.0")

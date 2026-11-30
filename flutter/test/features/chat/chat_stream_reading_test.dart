@@ -398,7 +398,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已收到的段落'), findsOneWidget);
     expect(find.text('回复失败'), findsOneWidget);
-    expect(find.text('重生成'), findsOneWidget);
-    expect(find.text('引用'), findsOneWidget);
+    expect(find.bySemanticsLabel('重生成'), findsOneWidget);
+    expect(find.bySemanticsLabel('引用'), findsOneWidget);
   });
 }

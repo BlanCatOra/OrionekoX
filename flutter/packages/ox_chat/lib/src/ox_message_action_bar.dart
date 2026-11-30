@@ -35,6 +35,7 @@ class OxMessageActionBar extends StatelessWidget {
     required this.monoStyle,
     this.copyLabel = '复制回答',
     this.copiedLabel = '已复制',
+    this.showCopyAction = true,
     this.metaLabel,
     this.statusLabel,
     this.actions = const <OxMessageQuickAction>[],
@@ -53,6 +54,7 @@ class OxMessageActionBar extends StatelessWidget {
   final TextStyle monoStyle;
   final String copyLabel;
   final String copiedLabel;
+  final bool showCopyAction;
   final String? metaLabel;
   final String? statusLabel;
   final List<OxMessageQuickAction> actions;
@@ -72,63 +74,64 @@ class OxMessageActionBar extends StatelessWidget {
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
-        OxCopyFeedbackButton(
-          onCopy: () => Clipboard.setData(
-            ClipboardData(text: readTextToCopy?.call() ?? textToCopy),
-          ),
-          semanticLabel: copyLabel,
-          copiedLabel: copiedLabel,
-          badgeBackgroundColor: badgeBackgroundColor,
-          badgeTextColor: badgeTextColor,
-          idleIcon: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 36),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(
-                    Icons.content_copy_rounded,
-                    size: iconSize,
-                    color: foregroundColor,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    copyLabel,
-                    style: labelStyle.copyWith(
-                      fontSize: actionFontSize,
+        if (showCopyAction)
+          OxCopyFeedbackButton(
+            onCopy: () => Clipboard.setData(
+              ClipboardData(text: readTextToCopy?.call() ?? textToCopy),
+            ),
+            semanticLabel: copyLabel,
+            copiedLabel: copiedLabel,
+            badgeBackgroundColor: badgeBackgroundColor,
+            badgeTextColor: badgeTextColor,
+            idleIcon: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.content_copy_rounded,
+                      size: iconSize,
                       color: foregroundColor,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Text(
+                      copyLabel,
+                      style: labelStyle.copyWith(
+                        fontSize: actionFontSize,
+                        color: foregroundColor,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          copiedIcon: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 36),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(
-                    Icons.check_rounded,
-                    size: iconSize,
-                    color: successColor,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    copiedLabel,
-                    style: labelStyle.copyWith(
-                      fontSize: actionFontSize,
+            copiedIcon: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.check_rounded,
+                      size: iconSize,
                       color: successColor,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Text(
+                      copiedLabel,
+                      style: labelStyle.copyWith(
+                        fontSize: actionFontSize,
+                        color: successColor,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
         for (final action in actions)
           OxSpringPress(
             pressedScale: 0.94,

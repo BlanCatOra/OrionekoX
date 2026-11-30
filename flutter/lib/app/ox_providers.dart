@@ -2504,6 +2504,8 @@ class OxAppProviders extends ChangeNotifier {
   String _userNickname = '我';
   String _userAvatar = '';
   bool _showChatAvatars = true;
+  int _chatAvatarSize = 26;
+  bool _chatAvatarsCircular = false;
   bool _showChatTimestamps = true;
   bool _showChatTokenStats = true;
   String _chatBubbleStyle = 'paper';
@@ -3079,9 +3081,69 @@ class OxAppProviders extends ChangeNotifier {
 
   void removeCustomVaultEntry(String id) {
     _customVaultEntries.removeWhere((e) => e.id == id);
-    persistNow();
+    persistNow(deletedSlots: {OxStateSecretCodec.customVaultSlot(id)});
     notifyListeners();
   }
+
+  Future<bool> saveCustomVaultEntry(
+    OxCustomVaultEntry entry, {
+    OxCustomVaultEntry? expected,
+  }) => _commitCustomVaultEntry(entry.id, entry, expected);
+
+  Future<bool> deleteCustomVaultEntry(OxCustomVaultEntry entry) =>
+      _commitCustomVaultEntry(entry.id, null, entry);
+
+  Future<bool> _commitCustomVaultEntry(
+    String id,
+    OxCustomVaultEntry? replacement,
+    OxCustomVaultEntry? expected,
+  ) => _enqueueConfirmedMutation(() async {
+    bool isCurrent() => !_disposed && identical(
+      expected,
+      _customVaultEntries.where((entry) => entry.id == id).firstOrNull,
+    );
+    if (!isCurrent()) return false;
+    if (replacement != null && (replacement.name.trim().isEmpty ||
+        (replacement.secret.trim().isEmpty && expected == null))) return false;
+    List<OxCustomVaultEntry> snapshot() => [
+      if (expected == null && replacement != null) replacement,
+      for (final entry in _customVaultEntries)
+        if (entry.id != id) entry else if (replacement != null) replacement,
+    ];
+    var next = snapshot();
+    void publish() {
+      _customVaultEntries
+        ..clear()
+        ..addAll(next);
+      _lastCredentialError = persistence?.lastVaultError;
+      if (!_disposed) notifyListeners();
+    }
+    final svc = persistence;
+    if (svc == null) {
+      publish();
+      return true;
+    }
+    final changed = StateError('凭据已变更');
+    try {
+      await svc.saveCustomVaultConfirmed(
+        _composeStateMap(vaultEntriesOverride: next),
+        deletedSlots: replacement == null ? {OxStateSecretCodec.customVaultSlot(id)} : {},
+        entriesAtCommit: () {
+          if (!isCurrent()) throw changed;
+          next = snapshot();
+          return next.map((entry) => entry.toJson()).toList();
+        },
+        publish: publish,
+      );
+      return true;
+    } catch (error) {
+      if (!identical(error, changed)) {
+        _lastCredentialError = _describeVaultError(error);
+        if (!_disposed) notifyListeners();
+      }
+      return false;
+    }
+  });
 
   void updateAppLanguage(String lang) {
     if (_appLanguage == lang) return;
@@ -3179,6 +3241,10 @@ class OxAppProviders extends ChangeNotifier {
   /// 对话流中是否显示用户与智能体头像及昵称。
   bool get showChatAvatars => _showChatAvatars;
 
+  int get chatAvatarSize => _chatAvatarSize;
+
+  bool get chatAvatarsCircular => _chatAvatarsCircular;
+
   /// 对话流中是否显示消息时间戳。
   bool get showChatTimestamps => _showChatTimestamps;
 
@@ -3244,6 +3310,20 @@ class OxAppProviders extends ChangeNotifier {
   void updateShowChatAvatars(bool visible) {
     if (_showChatAvatars == visible) return;
     _showChatAvatars = visible;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateChatAvatarSize(int size) {
+    if (!const [20, 26, 34].contains(size) || _chatAvatarSize == size) return;
+    _chatAvatarSize = size;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateChatAvatarsCircular(bool circular) {
+    if (_chatAvatarsCircular == circular) return;
+    _chatAvatarsCircular = circular;
     persistNow();
     notifyListeners();
   }
@@ -3318,9 +3398,7 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void setPreferredRefreshRate(int hz) {
-    final normalized = const <int>{0, 60, 90, 120, 144, 165}.contains(hz)
-        ? hz
-        : 0;
+    final normalized = hz >= 0 ? hz : 0;
     if (_preferredRefreshRate == normalized) return;
     _preferredRefreshRate = normalized;
     persistNow();
@@ -4209,7 +4287,7 @@ class OxAppProviders extends ChangeNotifier {
     }
     if (data['preferredRefreshRate'] is num) {
       final hz = (data['preferredRefreshRate'] as num).toInt();
-      if (const <int>{0, 60, 90, 120, 144, 165}.contains(hz)) {
+      if (hz >= 0) {
         _preferredRefreshRate = hz;
       }
     }
@@ -4236,6 +4314,13 @@ class OxAppProviders extends ChangeNotifier {
     _replyMode = OxReplyMode.fromName(data['chatSplitMode']);
     if (data['showChatAvatars'] is bool) {
       _showChatAvatars = data['showChatAvatars'] as bool;
+    }
+    if (data['chatAvatarSize'] case final int size
+        when const [20, 26, 34].contains(size)) {
+      _chatAvatarSize = size;
+    }
+    if (data['chatAvatarsCircular'] case final bool circular) {
+      _chatAvatarsCircular = circular;
     }
     if (data['showChatTimestamps'] is bool) {
       _showChatTimestamps = data['showChatTimestamps'] as bool;
@@ -4421,6 +4506,7 @@ class OxAppProviders extends ChangeNotifier {
     String? activeProviderOverride,
     List<OxAgentSummary>? agentsOverride,
     List<OxMcpServerConfig>? mcpServersOverride,
+    List<OxCustomVaultEntry>? vaultEntriesOverride,
     List<OxPromptModule>? promptModulesOverride,
     Map<String, int>? coreBudgetsOverride,
     bool? onboardingCompletedOverride,
@@ -4460,6 +4546,8 @@ class OxAppProviders extends ChangeNotifier {
       'userAvatar': _userAvatar,
       'chatSplitMode': _replyMode.name,
       'showChatAvatars': _showChatAvatars,
+      'chatAvatarSize': _chatAvatarSize,
+      'chatAvatarsCircular': _chatAvatarsCircular,
       'showChatTimestamps': _showChatTimestamps,
       'showChatTokenStats': _showChatTokenStats,
       'chatBubbleStyle': _chatBubbleStyle,
@@ -4508,7 +4596,8 @@ class OxAppProviders extends ChangeNotifier {
           .map((m) => m.toJson())
           .toList(),
       'terminalShortcuts': _terminalShortcuts.map((k) => k.toJson()).toList(),
-      'customVaultEntries': _customVaultEntries.map((e) => e.toJson()).toList(),
+      'customVaultEntries': (vaultEntriesOverride ?? _customVaultEntries)
+          .map((entry) => entry.toJson()).toList(),
       'appLanguage': _appLanguage,
       'notificationsEnabled': _notificationsEnabled,
       'notifyTaskComplete': _notifyTaskComplete,

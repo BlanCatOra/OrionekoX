@@ -27,6 +27,7 @@ class NotificationsPage extends StatefulWidget {
 class _NotificationsPageState extends State<NotificationsPage>
     with WidgetsBindingObserver {
   String _permission = 'unavailable';
+  String? _liveUpdate;
   int _permissionQuery = 0;
   String _fallbackLanguage = 'system';
   bool _fallbackEnabled = true;
@@ -46,8 +47,12 @@ class _NotificationsPageState extends State<NotificationsPage>
   Future<void> _checkPermission({bool request = false}) async {
     final query = ++_permissionQuery;
     final value = await OxChatTaskNotifications.permission(request: request);
-    if (mounted && query == _permissionQuery && value != _permission) {
-      setState(() => _permission = value);
+    final live = value == 'allowed' ? await OxChatTaskNotifications.liveUpdateStatus() : null;
+    if (mounted && query == _permissionQuery && (value != _permission || live != _liveUpdate)) {
+      setState(() {
+        _permission = value;
+        _liveUpdate = live;
+      });
     }
   }
 
@@ -228,6 +233,20 @@ class _NotificationsPageState extends State<NotificationsPage>
                       : null,
                 ),
               ),
+              if (_liveUpdate case final String status when _enabled)
+                OxListTile(
+                  title: '任务实时状态',
+                  trailing: Text(switch (status) {
+                    'hyperos' => '超级岛',
+                    'enabled' => '已开启',
+                    _ => '待开启',
+                  }, style: sectionStyle),
+                  showChevron: true,
+                  onTap: () async {
+                    final opened = await OxChatTaskNotifications.openLiveUpdateSettings();
+                    if (!opened && context.mounted) OxToast.show(context, '系统设置无法打开');
+                  },
+                ),
               OxListTile(
                 title: '高危工具审批提醒',
                 trailing: OxSwitch(

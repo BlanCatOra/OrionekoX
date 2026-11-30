@@ -71,6 +71,22 @@ abstract interface class OxVaultClient {
 
 /// AndroidKeyStore 和 Linux Secret Service 共用的原生凭据通道。
 class OxPlatformVaultClient implements OxVaultClient {
+  static Future<bool> copySecret(String value) async {
+    if (value.isEmpty || isOxVaultWrapped(value)) return false;
+    try {
+      if (Platform.isAndroid) {
+        return await const MethodChannel(OxVaultClient.channelName)
+            .invokeMethod<bool>('copySecret', {'text': value}) == true;
+      }
+      await Clipboard.setData(ClipboardData(text: value));
+      return true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   OxPlatformVaultClient({
     MethodChannel? channel,
     bool? isAndroidOverride,
@@ -332,6 +348,7 @@ class OxStateSecretCodec {
   static String mcpHeadersSlot(String id) => 'mcp:$id:headers';
   static String mcpEnvSlot(String id) => 'mcp:$id:env';
   static String mcpOAuthSlot(String id) => 'mcp:$id:oauth';
+  static String customVaultSlot(String id) => 'customVault:$id:secret';
   static const _mcpSecretFields = ['headers', 'env', 'oauth'];
 
   static String _mcpSlot(String id, String field) => 'mcp:$id:$field';
@@ -443,6 +460,14 @@ class OxStateSecretCodec {
           if (item.containsKey(field)) {
             out[_mcpSlot(id, field)] = _encodeMapOrRawSecret(item[field]);
           }
+        }
+      }
+    }
+
+    if (state['customVaultEntries'] case final List<dynamic> entries) {
+      for (final (index, item) in entries.indexed) {
+        if (item is Map) {
+          out[customVaultSlot(_entityId(item, index))] = _str(item['secret']);
         }
       }
     }
@@ -562,6 +587,13 @@ class OxStateSecretCodec {
       }
     }
 
+    if (copy['customVaultEntries'] case final List<dynamic> entries) {
+      for (final (index, item) in entries.indexed) {
+        if (item is! Map<String, dynamic>) continue;
+        final slot = customVaultSlot(_entityId(item, index));
+        item['secret'] = _checkedDiskSecret(slot, resolveDiskValue(slot, _str(item['secret'])));
+      }
+    }
     assertNoPlaintextSecrets(copy);
     return copy;
   }
@@ -674,6 +706,12 @@ class OxStateSecretCodec {
       }
     }
 
+    if (copy['customVaultEntries'] case final List<dynamic> entries) {
+      for (final (index, item) in entries.indexed) {
+        if (item is! Map<String, dynamic>) continue;
+        item['secret'] = resolveMemoryValue(customVaultSlot(_entityId(item, index)), _str(item['secret']));
+      }
+    }
     return copy;
   }
 

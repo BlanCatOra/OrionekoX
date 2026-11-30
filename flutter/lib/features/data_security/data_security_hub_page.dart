@@ -13,6 +13,7 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/data_security/credentials_page.dart';
 
 class DataSecurityHubPage extends StatefulWidget {
   const DataSecurityHubPage({super.key, this.providers, this.runtime});
@@ -41,167 +42,6 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
 
   void _onChanged() {
     if (mounted) setState(() {});
-  }
-
-  Future<void> _openAddCredentialSheet() async {
-    final pv = widget.providers;
-    if (pv == null) return;
-    await OxSheet.show<void>(
-      context,
-      title: '添加凭据',
-      child: OxModalControllers(
-        create: () => <TextEditingController>[
-          TextEditingController(),
-          TextEditingController(text: 'SSH / 终端密码'),
-          TextEditingController(),
-        ],
-        builder: (ctx, ctrls) {
-          final nameCtrl = ctrls[0];
-          final scopeCtrl = ctrls[1];
-          final secretCtrl = ctrls[2];
-          final t = OxThemeScope.of(ctx);
-          final sp = t.spacing;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OxTextField(
-                label: '凭据名称',
-                hint: '例如：服务器 sudo 密码、GitHub Token',
-                controller: nameCtrl,
-              ),
-              SizedBox(height: sp.sm),
-              OxTextField(
-                label: '用途分类',
-                hint: '例如：终端密码 / API 密钥 / 令牌',
-                controller: scopeCtrl,
-              ),
-              SizedBox(height: sp.sm),
-              OxTextField(
-                label: '密钥或密码内容',
-                hint: '仅加密保存在本机安全存储中',
-                controller: secretCtrl,
-                mono: true,
-                obscureText: true,
-              ),
-              SizedBox(height: sp.md),
-              OxButton(
-                label: '保存到凭据保险箱',
-                expanded: true,
-                onPressed: () {
-                  final name = nameCtrl.text.trim();
-                  final secret = secretCtrl.text.trim();
-                  if (name.isEmpty || secret.isEmpty) {
-                    OxToast.show(ctx, '请填写凭据名称和内容');
-                    return;
-                  }
-                  pv.addCustomVaultEntry(
-                    OxCustomVaultEntry(
-                      id: 'vault_${DateTime.now().millisecondsSinceEpoch}',
-                      name: name,
-                      scope: scopeCtrl.text.trim().isEmpty
-                          ? '通用凭据'
-                          : scopeCtrl.text.trim(),
-                      secret: secret,
-                      updatedAt: DateTime.now()
-                          .toIso8601String()
-                          .substring(0, 16)
-                          .replaceFirst('T', ' '),
-                    ),
-                  );
-                  Navigator.of(ctx).pop();
-                  OxToast.show(
-                    context,
-                    '已安全保存「$name」',
-                    tone: OxToastTone.success,
-                  );
-                },
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _openVaultEntryActions(OxCustomVaultEntry entry) async {
-    var revealed = false;
-    await OxSheet.show<void>(
-      context,
-      title: entry.name,
-      child: StatefulBuilder(
-        builder: (ctx, setSheetState) {
-            final t = OxThemeScope.of(ctx);
-            final sp = t.spacing;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '${entry.scope} · 更新于 ${entry.updatedAt}',
-                  style: t.typography.bodyMuted,
-                ),
-                SizedBox(height: sp.sm),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: t.colors.surfaceSubtle,
-                    borderRadius: t.radius.controlBorderRadius,
-                    border: Border.all(color: t.colors.borderDefault),
-                  ),
-                  child: SelectableText(
-                    revealed ? entry.secret : maskSecret(entry.secret),
-                    style: t.typography.mono,
-                  ),
-                ),
-                SizedBox(height: sp.md),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OxButton(
-                        label: revealed ? '隐藏明文' : '查看明文',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        expanded: true,
-                        onPressed: () =>
-                            setSheetState(() => revealed = !revealed),
-                      ),
-                    ),
-                    SizedBox(width: sp.sm),
-                    Expanded(
-                      child: OxButton(
-                        label: '复制内容',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        expanded: true,
-                        onPressed: () {
-                          unawaited(
-                            Clipboard.setData(
-                              ClipboardData(text: entry.secret),
-                            ),
-                          );
-                          OxToast.show(ctx, '已复制到剪贴板');
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: sp.sm),
-                OxButton(
-                  label: '删除此凭据',
-                  tone: OxButtonTone.danger,
-                  expanded: true,
-                  onPressed: () {
-                    widget.providers?.removeCustomVaultEntry(entry.id);
-                    Navigator.of(ctx).pop();
-                    OxToast.show(context, '已删除「${entry.name}」');
-                  },
-                ),
-              ],
-            );
-          },
-        ),
-      );
   }
 
   Future<void> _exportConfigSnapshot() async {
@@ -390,13 +230,6 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
     final pv = widget.providers;
     final rt = widget.runtime;
 
-    final configuredCreds = pv?.providers
-            .where((p) => hasSecret(p.apiKey))
-            .toList() ??
-        const <OxProviderConfig>[];
-    final customCreds = pv?.customVaultEntries ?? const <OxCustomVaultEntry>[];
-    final hasAnyCreds = configuredCreds.isNotEmpty || customCreds.isNotEmpty;
-
     final sectionStyle = t.typography.label.copyWith(
       fontSize: t.typography.sp(12.5, max: 17.2),
       fontWeight: FontWeight.w600,
@@ -406,52 +239,7 @@ class _DataSecurityHubPageState extends State<DataSecurityHubPage> {
     return OxPageScaffold(
       title: '数据与隐私',
       children: [
-        Row(
-          children: [
-            Expanded(child: Text('凭据保险箱', style: sectionStyle)),
-            if (pv != null)
-              OxButton(
-                label: '+ 添加凭据',
-                tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed: _openAddCredentialSheet,
-              ),
-          ],
-        ),
-        SizedBox(height: sp.xs),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: !hasAnyCreds
-              ? const OxListTile(
-                  title: '尚未保存任何密钥或凭据',
-                  subtitle: '点击右上角「+ 添加凭据」或在 Provider 中填写 API Key',
-                  showDivider: false,
-                )
-              : Column(
-                  children: [
-                    for (var i = 0; i < configuredCreds.length; i++)
-                      OxListTile(
-                        title: configuredCreds[i].name,
-                        subtitle: maskSecret(configuredCreds[i].apiKey),
-                        showDivider: i < configuredCreds.length - 1 ||
-                            customCreds.isNotEmpty,
-                        trailing: const OxBadge(
-                          label: 'Provider',
-                          tone: OxBadgeTone.success,
-                        ),
-                      ),
-                    for (var i = 0; i < customCreds.length; i++)
-                      OxListTile(
-                        title: customCreds[i].name,
-                        subtitle:
-                            '${maskSecret(customCreds[i].secret)} · ${customCreds[i].scope}',
-                        showDivider: i < customCreds.length - 1,
-                        showChevron: true,
-                        onTap: () => _openVaultEntryActions(customCreds[i]),
-                      ),
-                  ],
-                ),
-        ),
+        OxCredentialsPanel(providers: pv),
         SizedBox(height: sp.lg),
         Text('隐私与备份', style: sectionStyle),
         SizedBox(height: sp.xs),

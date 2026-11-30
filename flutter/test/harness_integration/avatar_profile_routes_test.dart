@@ -93,7 +93,7 @@ void main() {
     expect(File(cold.userAvatar.substring(6)).readAsBytesSync(), bytes);
   });
 
-  testWidgets('聊天头像分开朗读，更多和回复头像都打开消息会话的 Agent', (tester) async {
+  testWidgets('头像双击记录拍一拍，资料从会话菜单打开', (tester) async {
     final root = Directory.systemTemp.createTempSync('ox-profile-route-');
     final path = '${root.path}/state.json';
     File(path).writeAsStringSync(
@@ -153,44 +153,29 @@ void main() {
     await tester.enterText(input, '保留手里的草稿');
     tester.testTextInput.hide();
     await tester.pumpAndSettle();
-    Future<void> activate(String label) async {
-      tester.semantics.performAction(
-        find.semantics.byLabel(label),
-        ui.SemanticsAction.tap,
-      );
-      await tester.pumpAndSettle();
-    }
-
-    await activate('编辑我的昵称与头像');
-    expect(find.text('个人资料'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(input).controller!.text, '保留手里的草稿');
-
-    final button = find.bySemanticsLabel('编辑我的昵称与头像');
-    final trigger = tester.getCenter(button);
-    await tester.tapAt(trigger);
-    await tester.pump(const Duration(milliseconds: 16));
-    await tester.tapAt(trigger);
-    await tester.pumpAndSettle();
-    expect(find.text('个人资料'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    await tester.tapAt(trigger);
-    await tester.pump(const Duration(milliseconds: 16));
-    await tester.tapAt(const Offset(12, 56));
-    await tester.pumpAndSettle();
+    final user = tester.getCenter(find.bySemanticsLabel('拍一拍 梧桐'));
+    await tester.tapAt(user);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(router.currentDepth, 0);
     expect(find.text('个人资料'), findsNothing);
 
-    await activate('查看鸢尾的资料');
-    expect(router.activeSubEntry?.targetId, 'iris');
-    expect(router.currentDepth, 1);
-    expect(
-      tester.widget<AgentDetailPage>(find.byType(AgentDetailPage)).agentId,
-      'iris',
-    );
-    router.pop();
-    await tester.pumpAndSettle();
+    Future<void> pat(Offset position) async {
+      await tester.tapAt(position);
+      await tester.pump(const Duration(milliseconds: 65));
+      await tester.tapAt(position);
+      await tester.pumpAndSettle();
+    }
+    await pat(user);
+    final agent = tester.getCenter(find.bySemanticsLabel('拍一拍 鸢尾'));
+    await pat(agent);
+    expect(router.currentDepth, 0);
+    final saved = providers.persistence!.loadSync();
+    final session = (saved['chatSessions'] as List).single;
+    final feedback = session['pendingChatFeedback'] as List;
+    expect(feedback.map((event) => event['value']), ['user', 'agent']);
+    expect(feedback.map((event) => event['agent']).toSet(), {'iris'});
+    expect(tester.widget<TextField>(input).controller!.text, '保留手里的草稿');
+
     await tester.tap(find.bySemanticsLabel('更多操作'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Agent 资料'));

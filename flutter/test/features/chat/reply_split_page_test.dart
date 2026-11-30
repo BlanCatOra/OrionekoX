@@ -63,18 +63,26 @@ void main() {
         .widgetList<OxEditorialMarkdown>(find.byType(OxEditorialMarkdown))
         .map((w) => w.text);
     expect(visible(), ['第一句。']);
-    await tester.tap(find.text('复制回答').first);
-    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('选择文本').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制全文'));
+    await tester.pumpAndSettle();
     expect(copied, '第一句。');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     split.replySegments = [
       OxReplySegment('第一句。', now - 10),
       OxReplySegment('第二句。', now - 1),
     ];
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('复制回答').first);
-    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('选择文本').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制全文'));
+    await tester.pumpAndSettle();
     expect(copied, original);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     chat.deleteMessage('reply');
     final pending = OxChatMessage(
       id: 'pending',

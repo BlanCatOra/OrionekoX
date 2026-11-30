@@ -71,7 +71,7 @@ void main() {
     expect(find.text('生产服务器密码'), findsOneWidget);
     expect(find.textContaining('Supe••••9988'), findsOneWidget);
     expect(find.textContaining('SuperSecretPass9988'), findsNothing);
-    expect(find.text('+ 添加凭据'), findsOneWidget);
+    expect(find.text('添加凭据'), findsOneWidget);
   });
 
   testWidgets('移除本地数据冗余统计卡且保留真实脱敏快照导出', (tester) async {
