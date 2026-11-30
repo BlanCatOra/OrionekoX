@@ -97,7 +97,10 @@ void main() {
       await tester.tap(find.text('待删除会话'));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text('删除 1'));
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect(runtime.sessions, hasLength(before));
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
 
       expect(runtime.sessions.length, lessThan(before));
       expect(runtime.sessions.any((s) => s.id == targetId), isFalse);
