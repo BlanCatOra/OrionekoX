@@ -12,17 +12,20 @@ out vec4 fragColor;
 
 void main() {
   vec2 pixel = FlutterFragCoord().xy;
-  fragColor = vec4(0.0);
-  vec2 halfSize = u_bounds.zw * 0.5;
-  vec2 point = pixel - u_bounds.xy - halfSize;
+  vec2 samplePixel = pixel;
+  vec2 viewExpansion = u_textureSize - u_view;
+  bool fullView = min(viewExpansion.x, viewExpansion.y) >= -2.0 &&
+                  max(viewExpansion.x, viewExpansion.y) <= u_blurMargin;
+  // A tightly cropped backdrop uses the pane's local origin.
+  vec2 paneExpansion = abs(u_textureSize - u_bounds.zw);
+  bool localPane = !fullView && max(paneExpansion.x, paneExpansion.y) <= 3.0;
+  vec2 size = localPane ? u_textureSize : u_bounds.zw;
+  vec2 origin = localPane ? vec2(0.0) : u_bounds.xy;
+  vec2 halfSize = size * 0.5;
+  vec2 point = pixel - origin - halfSize;
   vec2 edge = abs(point) - halfSize;
-  // 裁切或缩放后的中间纹理使用自身的坐标系，此时沿用高斯模糊。
-  vec2 expansion = u_textureSize - u_view;
-  bool viewOrigin = min(expansion.x, expansion.y) >= -2.0 &&
-                    max(expansion.x, expansion.y) <= u_blurMargin;
-  if (viewOrigin && max(edge.x, edge.y) <= 1.0) {
+  if ((fullView || localPane) && max(edge.x, edge.y) <= 1.0) {
     vec2 local = point + halfSize;
-    vec2 size = u_bounds.zw;
     vec2 center = local;
     float radius = 0.0;
     if (local.x < u_radii.x && local.y < u_radii.x) {
@@ -47,11 +50,12 @@ void main() {
           ? corner / arc
           : (edge.x > edge.y ? vec2(sign(point.x), 0.0) : vec2(0.0, sign(point.y)));
       float slope = 1.0 - smoothstep(0.0, band, max(depth, 0.0));
-      vec2 uv = (pixel - normal * (0.5 * band * slope * u_strength)) / u_textureSize;
-#if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
-      uv.y = 1.0 - uv.y;
-#endif
-      fragColor = texture(u_backdrop, uv);
+      samplePixel -= normal * (0.5 * band * slope * u_strength);
     }
   }
+  vec2 uv = clamp(samplePixel / u_textureSize, vec2(0.0), vec2(1.0));
+#if defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED)
+  uv.y = 1.0 - uv.y;
+#endif
+  fragColor = texture(u_backdrop, uv);
 }

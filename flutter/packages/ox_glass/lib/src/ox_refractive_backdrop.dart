@@ -50,9 +50,9 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
   bool _requested = false;
   ui.FragmentShader? _shader;
   ui.ImageFilter? _effect;
-  static const _transparent = ui.ColorFilter.mode(
+  static const _unchanged = ui.ColorFilter.mode(
     Color(0x00000000),
-    BlendMode.src,
+    BlendMode.srcOver,
   );
   static const _rimWidth = 11.0;
   late ui.FlutterView _view;
@@ -113,7 +113,10 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
       sigmaY: widget.blurSigma,
       bounded: true,
     );
-    _config = _LocationFilter(_resolve);
+    _config = ImageFilterConfig.compose(
+      inner: _blur,
+      outer: _LocationFilter(_resolve),
+    );
   }
 
   @override
@@ -137,7 +140,7 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
         (y.dx - origin.dx).abs() > 0.01 ||
         x.dx <= origin.dx ||
         y.dy <= origin.dy) {
-      return _transparent;
+      return _unchanged;
     }
     final dpr = _view.devicePixelRatio;
     final bounds = Rect.fromLTRB(
@@ -148,14 +151,14 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
     );
     final scale = bounds.width / box.size.width;
     if ((scale - bounds.height / box.size.height).abs() > 0.01) {
-      return _transparent;
+      return _unchanged;
     }
     final shape = widget._corners.toRRect(Offset.zero & box.size).scaleRadii();
     if (shape.tlRadiusX != shape.tlRadiusY ||
         shape.trRadiusX != shape.trRadiusY ||
         shape.brRadiusX != shape.brRadiusY ||
         shape.blRadiusX != shape.blRadiusY) {
-      return _transparent;
+      return _unchanged;
     }
     final key = (bounds, shape, scale, _view.physicalSize);
     if (_geometry == key) return _effect!;
@@ -188,60 +191,19 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
     final corners = widget._corners;
     final mode = OxGlassScope.of(context);
     if (mode == OxBackdropMode.opaque) return widget.child;
-    if (mode == OxBackdropMode.blur ||
-        _program == null ||
-        corners == BorderRadius.zero ||
-        widget.strength == 0) {
-      return ClipRRect(
-        borderRadius: corners,
-        child: BackdropFilter(filterConfig: _blur, child: widget.child),
-      );
-    }
+    final useRefraction =
+        mode == OxBackdropMode.refractive &&
+        _program != null &&
+        corners != BorderRadius.zero &&
+        widget.strength > 0;
     return ClipRRect(
       borderRadius: corners,
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          Positioned.fill(
-            child: BackdropFilter(
-              filterConfig: _blur,
-              child: const SizedBox.expand(),
-            ),
-          ),
-          Positioned.fill(
-            child: ClipPath(
-              clipper: _RimClipper(corners, _rimWidth),
-              child: BackdropFilter(
-                filterConfig: _config,
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ),
-          widget.child,
-        ],
+      child: BackdropFilter(
+        filterConfig: useRefraction ? _config : _blur,
+        child: widget.child,
       ),
     );
   }
-}
-
-class _RimClipper extends CustomClipper<Path> {
-  const _RimClipper(this.corners, this.width);
-  final BorderRadius corners;
-  final double width;
-  @override
-  Path getClip(Size size) {
-    final shape = corners.toRRect(Offset.zero & size).scaleRadii();
-    final path = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRRect(shape);
-    final inside = shape.deflate(width);
-    if (!inside.isEmpty) path.addRRect(inside);
-    return path;
-  }
-
-  @override
-  bool shouldReclip(_RimClipper old) =>
-      corners != old.corners || width != old.width;
 }
 
 class _LocationFilter implements ImageFilterConfig {
