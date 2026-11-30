@@ -54,6 +54,8 @@ docker run --rm -v "$PWD:/home/source" orionekox-android
 
 在仓库根目录运行 `tools/run-ci-locally.sh`。脚本执行终端 C++ 测试、评测场景结构检查、Dart 分析、Flutter 应用和组件测试、Android JVM 测试、Android lint 与调试 APK 构建。加 `--quick` 可跳过最后的 APK 构建。终端 C++ 测试需要 Clang。
 
+单独检查评测场景可运行 `python3 eval/tools/run.py`，重新生成场景可运行 `python3 eval/tools/generate.py`。
+
 Linux 工具包测试可使用同一份源码生成的 `libexec/ox-operit-worker`。在 `flutter/` 运行 `flutter build linux --release` 后，可将 `OX_TEST_OPERIT_WORKER` 设为对应可执行文件的绝对路径。
 
 单独执行 Android JVM 测试和 lint 时，先用 Flutter 生成 Android Gradle Wrapper 和本地构建配置。
@@ -75,5 +77,7 @@ cd android
 | `flutter/android/` | Android 应用壳、平台服务、容器运行资源及 JVM 测试 |
 | `flutter/packages/` | 动效、玻璃材质和聊天组件 |
 | `TMessagesProj_Terminal/` | PTY、libvterm 与原生终端桥接 |
+
+早期 Java Android 版本的源码、构建入口及对应许可随发布 tag 保存。 [v2.8.0 源码](https://github.com/BlanCatOra/OrionekoX/tree/v2.8.0)
 
 [Flutter 架构](../flutter/docs/FRONTEND.md) · [原生组件许可](LICENSING.md)

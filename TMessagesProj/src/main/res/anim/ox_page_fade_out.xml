@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- J-06 同级切换（tab）：纯淡出，200ms。 -->
-<alpha xmlns:android="http://schemas.android.com/apk/res/android"
-    android:fromAlpha="1.0"
-    android:toAlpha="0.0"
-    android:duration="200"
-    android:interpolator="@android:interpolator/accelerate_cubic" />

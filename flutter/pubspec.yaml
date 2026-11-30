@@ -51,6 +51,7 @@ flutter:
   assets:
     - LICENSE
     - assets/orionekox.png
+    - assets/fonts/IBM-Plex-LICENSE.txt
     - assets/fonts/Noto-Serif-SC-OFL.txt
     - assets/tutorial/
   fonts:

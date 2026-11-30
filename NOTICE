@@ -1,7 +1,7 @@
 OrionekoX
 =========
 
-An independent, local-first AI agent client for Android.
+An independent, local-first AI agent client for Android and Linux.
 
 License
 -------
@@ -15,6 +15,10 @@ Early versions used code from Telegram for Android
 (https://github.com/DrKLO/Telegram), copyright Nikolai Kudashov and
 contributors. Refer to the applicable upstream notices and license texts
 when distributing a historical version. OrionekoX is maintained separately.
+
+Historical Android releases included modified AndroidX RecyclerView sources
+(Apache-2.0) and used Google Play Services Vision for on-device OCR. The
+original attribution and build configuration accompany those source releases.
 
 Authorship
 ----------
@@ -38,6 +42,7 @@ License texts ship with the corresponding application assets.
 | Component | License | Used for |
 |---|---|---|
 | [Noto Serif SC](https://github.com/notofonts/noto-cjk/blob/985fa52c81c1d6692ccdd82bc3656e8fb932fd89/google-fonts/NotoSerifSC%5Bwght%5D.ttf), copyright 2017–2024 Adobe | SIL Open Font License 1.1 | Paper Ink typography |
+| [IBM Plex Sans](flutter/assets/fonts/IBM-Plex-LICENSE.txt), copyright 2017 IBM Corp. | SIL Open Font License 1.1 | Interface typography |
 | PRoot | GPL-2.0-or-later | userspace chroot for the built-in terminal |
 | talloc | LGPL-3.0-or-later | PRoot's allocator |
 | libandroid-shmem | BSD-3-Clause | System V shared memory on Android |
@@ -50,12 +55,7 @@ License texts ship with the corresponding application assets.
 | Unicode Character Database 16.0.0 | Unicode License v3 | [Granite tokenizer character classes](https://www.unicode.org/Public/16.0.0/ucd/) |
 | Shizuku API | MIT | [Android secondary display authorization](https://github.com/RikkaApps/Shizuku-API/blob/master/LICENSE) |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
-| Google Play Services Vision | proprietary (Google) | on-device OCR for the ui_ocr tool |
 | org.json | JSON License | JSON parsing in unit tests |
-
-The bundled `androidx/recyclerview` sources are a modified fork of AndroidX
-RecyclerView (Apache-2.0), retained because OxUI's message list depends on
-modifications made to it upstream.
 
 The component licenses and copyright notices apply to the corresponding
 components. See LICENSE for the terms of OrionekoX.
