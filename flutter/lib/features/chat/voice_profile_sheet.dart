@@ -230,6 +230,7 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
                           selectedId: _providerId,
                           searchHint: '搜索 Provider',
                           emptyLabel: '没有匹配的 Provider',
+                          showIdentifiers: false,
                         );
                         if (!mounted || id == null || _busy) return;
                         setState(() {

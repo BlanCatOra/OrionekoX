@@ -133,7 +133,7 @@ void main() {
     );
     final first = find.ancestor(
       of: find.text('跟随默认'),
-      matching: find.byType(ListTile),
+      matching: find.byType(OxListTile),
     );
     expect(tester.getTopLeft(first).dy, closeTo(tester.getTopLeft(list).dy, 1));
   });
@@ -141,7 +141,9 @@ void main() {
   testWidgets('大字模式按模型 ID 搜索、返回与保存，支持跟随默认', (tester) async {
     await open(tester, scale: 2, catalog: true);
     await tap(tester, getModelField());
-    final checked = tester.getSemantics(find.text(selected).last);
+    final checked = tester.getSemantics(
+      find.widgetWithText(OxListTile, selected).last,
+    );
     expect(checked.flagsCollection.isSelected, Tristate.isTrue);
     expect(find.text(alternative), findsNothing);
     final choices = find.descendant(

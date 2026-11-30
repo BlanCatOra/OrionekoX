@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 
 import 'ox_dialog.dart';
+import 'ox_list_tile.dart';
 import 'ox_text_field.dart';
 
 Future<String?> showOxModelPicker(
@@ -25,6 +26,7 @@ Future<String?> showOxSearchPicker(
   required String selectedId,
   required String searchHint,
   required String emptyLabel,
+  bool showIdentifiers = true,
 }) {
   return OxSheet.show<String>(
     context,
@@ -53,7 +55,8 @@ Future<String?> showOxSearchPicker(
                 final matches = choices.entries
                     .where(
                       (entry) =>
-                          entry.key.toLowerCase().contains(query) ||
+                          (showIdentifiers &&
+                              entry.key.toLowerCase().contains(query)) ||
                           entry.value.toLowerCase().contains(query),
                     )
                     .toList();
@@ -73,35 +76,36 @@ Future<String?> showOxSearchPicker(
                       360.0,
                     ),
                   ),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: ListView.builder(
-                      key: ValueKey(query),
-                      padding: EdgeInsets.zero,
-                      shrinkWrap: true,
-                      primary: false,
-                      itemCount: matches.length,
-                      itemBuilder: (context, index) {
-                        final item = matches[index];
-                        final selected = item.key == selectedId;
-                        return ListTile(
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: t.spacing.sm,
-                          ),
-                          selected: selected,
-                          selectedColor: t.colors.accentInk,
-                          selectedTileColor: t.colors.surfaceTinted,
-                          title: Text(item.value),
-                          subtitle: item.key.isEmpty || item.key == item.value
-                              ? null
-                              : Text(item.key),
-                          trailing: selected
-                              ? const Icon(Icons.check_rounded)
-                              : null,
-                          onTap: () => Navigator.of(context).pop(item.key),
-                        );
-                      },
-                    ),
+                  child: ListView.builder(
+                    key: ValueKey(query),
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    primary: false,
+                    itemCount: matches.length,
+                    itemBuilder: (context, index) {
+                      final item = matches[index];
+                      final selected = item.key == selectedId;
+                      return OxListTile(
+                        title: item.value,
+                        wrapTitle: true,
+                        subtitle:
+                            showIdentifiers &&
+                                item.key.isNotEmpty &&
+                                item.key != item.value
+                            ? item.key
+                            : null,
+                        horizontalPadding: t.spacing.sm,
+                        showDivider: index < matches.length - 1,
+                        selected: selected,
+                        trailing: selected
+                            ? Icon(
+                                Icons.check_rounded,
+                                color: t.colors.accentInk,
+                              )
+                            : null,
+                        onTap: () => Navigator.of(context).pop(item.key),
+                      );
+                    },
                   ),
                 );
               },

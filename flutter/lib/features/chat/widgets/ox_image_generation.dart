@@ -62,6 +62,7 @@ class _OxImageGenerationComposerState extends State<OxImageGenerationComposer> {
       selectedId: _provider.id,
       searchHint: '搜索 Provider',
       emptyLabel: '没有匹配的 Provider',
+      showIdentifiers: false,
     );
     if (!mounted || id == null || id == _provider.id) return;
     setState(() {

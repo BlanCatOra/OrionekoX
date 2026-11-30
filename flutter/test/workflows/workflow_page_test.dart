@@ -168,9 +168,7 @@ void main() {
     )..createSession('图书笔记', agentId: agent.id);
     final readingSession = chat.activeSessionId;
     chat.createSession('纯文本记录', agentId: agent.id, modelOverride: 'text-only');
-    final textSession = chat.activeSessionId;
     chat.createSession('桥接会话', agentId: bridge.id);
-    final bridgeSession = chat.activeSessionId;
     chat.createSession('借阅事务', agentId: 'ox');
     final currentSession = chat.activeSessionId;
     final store = OxWorkflowStore.open(null);
@@ -216,16 +214,11 @@ void main() {
     await tapText('保存规则');
     expect(find.text('请选择执行会话并填写指令。'), findsOneWidget);
     expect(store.rules(), isEmpty);
-    final dropdownFinder = find.byType(DropdownButton<String>);
-    final dropdown = tester.widget<DropdownButton<String>>(dropdownFinder);
-    final eligible = dropdown.items!.map((item) => item.value);
-    expect(eligible, contains(readingSession));
-    expect(eligible, isNot(contains(textSession)));
-    expect(eligible, isNot(contains(bridgeSession)));
-    await tester.ensureVisible(dropdownFinder);
-    await tester.pumpAndSettle();
-    await tester.tap(dropdownFinder);
-    await tester.pumpAndSettle();
+    await tapText('执行会话');
+    expect(find.text('选择执行会话'), findsOneWidget);
+    expect(find.text('读者 · 图书笔记'), findsOneWidget);
+    expect(find.textContaining('纯文本记录'), findsNothing);
+    expect(find.textContaining('桥接会话'), findsNothing);
     await tapText('读者 · 图书笔记');
 
     await tester.ensureVisible(name);
@@ -313,8 +306,8 @@ void main() {
     app.upsertAgent(agent);
     await tester.tap(find.text('安排阅读'));
     await tester.pumpAndSettle();
-    final sessions = find.byType(DropdownButton<String>);
-    expect(tester.widget<DropdownButton<String>>(sessions).value, isNull);
+    expect(find.text('选择所属会话'), findsOneWidget);
+    final sessions = find.widgetWithText(OxListTile, '执行会话');
     await tester.tap(sessions);
     await tester.pumpAndSettle();
     expect(find.textContaining('其他会话'), findsNothing);
@@ -587,7 +580,7 @@ void main() {
     expect(find.text('读者 · 待绑定会话'), findsOneWidget);
     await tester.tap(find.text('绑定会话'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.tap(find.widgetWithText(OxListTile, '执行会话'));
     await tester.pumpAndSettle();
     expect(find.textContaining('另一位 Agent 的书目'), findsNothing);
     await tester.tap(find.text('读者 · 新书目').last);

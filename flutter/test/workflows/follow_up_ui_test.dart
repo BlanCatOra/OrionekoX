@@ -205,7 +205,7 @@ void main() {
 
     await _tap(tester, find.byTooltip('跟进计划操作'));
     await _tap(tester, _text('编辑跟进'));
-    expect(find.byType(DropdownButton<String>), findsNothing);
+    expect(_text('执行会话'), findsNothing);
     expect(_text('执行指令'), findsNothing);
     expect(_text('手动'), findsNothing);
     expect(_text('启动时'), findsNothing);

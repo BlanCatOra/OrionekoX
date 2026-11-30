@@ -268,6 +268,8 @@ class AutomationRulesPage extends StatelessWidget {
           builder: (ctx, update) {
             final sp = OxThemeScope.of(ctx).spacing;
             final isReminder = trigger == OxWorkflowTrigger.once;
+            final sessionLabel = isReminder ? '提醒会话' : '执行会话';
+            final sessionAgent = choices[session];
             final nameLabel = followUp != null
                 ? '跟进名称'
                 : (isReminder ? '提醒名称' : '规则名称');
@@ -288,7 +290,6 @@ class AutomationRulesPage extends StatelessWidget {
               children: [
                 OxTextField(
                   label: nameLabel,
-                  hint: '输入$nameLabel',
                   controller: ctrls[0],
                 ),
                 SizedBox(height: sp.md),
@@ -297,28 +298,35 @@ class AutomationRulesPage extends StatelessWidget {
                   SizedBox(height: sp.sm),
                   _followUpSourceDetails(ctx, followUp),
                 ] else ...[
-                  Text(
-                    isReminder ? '提醒会话' : '执行会话',
-                    style: OxThemeScope.of(ctx).typography.label,
-                  ),
-                  DropdownButton<String>(
-                    isExpanded: true,
-                    value: session,
-                    hint: const Text('选择所属会话'),
-                    items: [
-                      for (final choice in choices.entries)
-                        DropdownMenuItem(
-                          value: choice.key,
-                          child: Text(
-                            _owner(choice.value, choice.key),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (v) => update(() {
-                      session = v;
-                      error = null;
-                    }),
+                  OxCard(
+                    padding: EdgeInsets.zero,
+                    child: OxListTile(
+                      title: sessionLabel,
+                      subtitle: sessionAgent == null
+                          ? '选择所属会话'
+                          : _owner(sessionAgent, session),
+                      showDivider: false,
+                      showChevron: true,
+                      onTap: () async {
+                        final selected = await showOxSearchPicker(
+                          ctx,
+                          title: '选择$sessionLabel',
+                          choices: {
+                            for (final choice in choices.entries)
+                              choice.key: _owner(choice.value, choice.key),
+                          },
+                          selectedId: session ?? '',
+                          searchHint: '搜索会话',
+                          emptyLabel: '没有匹配的会话',
+                          showIdentifiers: false,
+                        );
+                        if (!ctx.mounted || selected == null) return;
+                        update(() {
+                          session = selected;
+                          error = null;
+                        });
+                      },
+                    ),
                   ),
                 ],
                 SizedBox(height: sp.md),
@@ -326,6 +334,7 @@ class AutomationRulesPage extends StatelessWidget {
                   followUp == null ? '触发时机' : '检查频率',
                   style: OxThemeScope.of(ctx).typography.label,
                 ),
+                SizedBox(height: sp.xs),
                 OxChoiceChipGroup<OxWorkflowTrigger>(
                   compact: true,
                   scrollable: false,
@@ -498,23 +507,25 @@ class AutomationRulesPage extends StatelessWidget {
                   SizedBox(height: sp.md),
                   OxTextField(
                     label: isReminder ? '提醒内容' : '执行指令',
-                    hint: isReminder ? '写下要提醒的事项' : '写下要交给这个会话的任务',
                     controller: ctrls[1],
                     maxLines: 3,
                   ),
                 ],
-                if (error != null)
+                if (error != null) ...[
+                  SizedBox(height: sp.sm),
                   Text(
                     error!,
                     style: TextStyle(
                       color: OxThemeScope.of(ctx).colors.statusError,
                     ),
                   ),
+                ],
                 SizedBox(height: sp.md),
                 OxButton(
                   label: followUp != null
                       ? '保存跟进'
                       : (isReminder ? '安排提醒' : '保存规则'),
+                  tone: OxButtonTone.tintedCapsule,
                   expanded: true,
                   onPressed: () {
                     if (isReminder && reminderSaved) return;
@@ -1270,12 +1281,13 @@ class AutomationRulesPage extends StatelessWidget {
         return Text(focus.originSessionId == null ? '规则不可用。' : '跟进计划不可用。');
       }
       final rules = runtime.store.rules();
+      final sp = OxThemeScope.of(ctx).spacing;
       return OxPageScaffold(
         title: '自动化规则',
         trailing: OxButton(
           label: '新建',
           icon: Icons.add_rounded,
-          tone: OxButtonTone.ghost,
+          tone: OxButtonTone.tintedCapsule,
           size: OxButtonSize.compact,
           onPressed: () => _createRule(ctx),
         ),
@@ -1283,44 +1295,51 @@ class AutomationRulesPage extends StatelessWidget {
           if (runtime.storageError case final String error) Text(error),
           OxCard(
             padding: EdgeInsets.zero,
-            child: OxListTile(
-              title: '自动运行设置',
-              subtitle:
-                  runtime.automation.policy.enabled &&
-                      runtime.automation.policy.allowChat
-                  ? (Platform.isAndroid
-                        ? '已启用 · 系统调度'
-                        : '已启用 · 应用运行时')
-                  : '已关闭',
-              showDivider: false,
-              showChevron: true,
-              onTap: () => showWorkflowPolicy(ctx, runtime),
+            child: Column(
+              children: [
+                OxListTile(
+                  title: '自动运行设置',
+                  subtitle:
+                      runtime.automation.policy.enabled &&
+                          runtime.automation.policy.allowChat
+                      ? (Platform.isAndroid
+                            ? '已启用 · 系统调度'
+                            : '已启用 · 应用运行时')
+                      : '已关闭',
+                  showDivider: runtime.store.hasHistory,
+                  showChevron: true,
+                  onTap: () => showWorkflowPolicy(ctx, runtime),
+                ),
+                if (runtime.store.hasHistory)
+                  OxListTile(
+                    title: '全部运行记录',
+                    showChevron: true,
+                    showDivider: false,
+                    onTap: () => _history(ctx),
+                  ),
+              ],
             ),
           ),
-          SizedBox(height: OxThemeScope.of(ctx).spacing.md),
-          if (runtime.automation.scheduleError case final String error)
+          SizedBox(height: sp.md),
+          if (runtime.automation.scheduleError case final String error) ...[
             OxListTile(
               title: error,
+              wrapTitle: true,
+              showDivider: false,
               trailing: OxButton(
                 label: '重试调度',
                 onPressed: () => runtime.automation.rearm(force: true),
               ),
             ),
-
-          if (runtime.store.hasHistory)
-            OxListTile(
-              title: '全部运行记录',
-              showChevron: true,
-              onTap: () => _history(ctx),
-            ),
+            SizedBox(height: sp.md),
+          ],
           if (rules.isEmpty) const OxCard(child: Text('暂无自动化规则')),
           for (final rule in rules) ...[
             if (rule.followUp != null)
               _followUpListEntry(ctx, rule, open[rule.id])
             else
               _ruleCard(ctx, rule, open[rule.id], latest[rule.id]),
-            if (rule != rules.last)
-              SizedBox(height: OxThemeScope.of(ctx).spacing.sm),
+            if (rule != rules.last) SizedBox(height: sp.sm),
           ],
         ],
       );
