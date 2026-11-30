@@ -47,4 +47,8 @@ Use the session ID from the chat menu for `--resume`. If you used the desktop in
 
 [Connect a CLI agent](docs/HARNESS.md) · [Review memories](docs/memory.md) · [Build from source](docs/DEVELOPMENT.md) · [Debug packages](docs/debug-build.md) · [Releasing](docs/RELEASING.md) (Chinese)
 
+## Third-party skills
+
+The catalog in Skills Management lists upstream projects and their requirements. Get skill files from their projects and preview them before importing into Ox. Authors can contact the maintainers through [GitHub Issues](https://github.com/BlanCatOra/OrionekoX/issues/new) to request a correction or removal from the catalog.
+
 OrionekoX is licensed under [AGPL-3.0-or-later](LICENSE). See [NOTICE](NOTICE) and [Licensing](docs/LICENSING.md) for third-party components.

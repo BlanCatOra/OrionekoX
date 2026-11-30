@@ -38,4 +38,8 @@ OrionekoX 是一款本地优先的 AI Agent 客户端，提供 Android 安装包
 
 [连接 CLI 助手](docs/HARNESS.md) · [语音对话](docs/VOICE.md) · [会话工作流](docs/workflows.md) · [整理与核对记忆](docs/memory.md) · [从源码构建](docs/DEVELOPMENT.md) · [调试包](docs/debug-build.md) · [发布流程](docs/RELEASING.md)
 
+## 第三方技能
+
+「设置 → Skills 管理 → 技能目录」可查看第三方项目的来源和使用要求。技能文件由各项目提供，可在 Ox 预览并导入。原作者可通过 [GitHub Issues](https://github.com/BlanCatOra/OrionekoX/issues/new) 联系维护者，请求更正来源或撤下目录条目。
+
 OrionekoX 采用 [AGPL-3.0-or-later](LICENSE)。第三方组件见 [NOTICE](NOTICE) 和[许可说明](docs/LICENSING.md)。

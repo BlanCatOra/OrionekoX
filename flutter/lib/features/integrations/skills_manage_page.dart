@@ -10,7 +10,9 @@ import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+part 'skill_catalog.dart';
 part 'skill_update_preview.dart';
 
 enum _SkillAction { install, export, remove }
@@ -83,6 +85,21 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     await app.replaceSkill(previous, skill.copyWith(enabled: enabled));
     if (mounted && _here(app)) {
       OxToast.show(context, previous == null ? '已添加技能' : '已更新技能');
+    }
+  }
+
+  Future<void> _showCatalog() async {
+    final app = widget.providers;
+    final wantsImport = await OxSheet.show<bool>(
+      context,
+      title: '技能目录',
+      bodyHandlesScroll: true,
+      child: _SkillCatalogSheet(
+        canImport: app != null && OxWorkspaceDocuments.supported,
+      ),
+    );
+    if (wantsImport == true && mounted && app != null && _here(app)) {
+      await _perform(_import);
     }
   }
 
@@ -178,6 +195,20 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     return OxPageScaffold(
       title: 'Skills 管理',
       children: [
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: OxListTile(
+            title: '技能目录',
+            leading: Icon(
+              Icons.menu_book_outlined,
+              size: 20,
+              color: t.colors.accent,
+            ),
+            showDivider: false,
+            showChevron: true,
+            onTap: _busy ? null : _showCatalog,
+          ),
+        ),
         if (documents.isEmpty)
           OxCard(
             child: Column(
