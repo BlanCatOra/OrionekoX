@@ -34,6 +34,10 @@ bash tools/release.sh "$OX_VERSION" --publish
 
 发布脚本可从同一提交、发布说明和附件的现有草稿继续上传。校验远端四个 APK 和 `SHA256SUMS.txt` 的 SHA-256 后发布，并回读正式版本的附件与 tag。可加 `--install-serial "$ADB_SERIAL"` 向指定设备安装正式双 ABI 包，并回读已安装版本和 APK 的 SHA-256。
 
+## 小米超级岛
+
+在小米澎湃 OS 开发者平台登记对应包名后，构建正式包时通过 Gradle 属性 `oxXiaomiIslandAppId` 提供已登记的 APP_ID。独立登记的调试包使用 `oxXiaomiIslandDebugAppId`。接入及真机联调见[小米焦点通知接入流程](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2132)。
+
 ## 检查 APK 内容
 
 检查正式包与调试包的 ZIP 条目、资源和编译产物。路径、构建参数、凭据与测试数据有可能由工具链写入二进制。仅检查 Git 文件不足以确认 APK 的内容。清理构建环境后重新构建并检查，再生成校验文件。
