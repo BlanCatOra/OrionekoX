@@ -17,7 +17,7 @@ class OxWorkflowAutomation {
   final _batches = <String, Set<String>>{};
   final _noticeStatus = <String, String>{};
   final _pendingNotices = <Future<void>>{};
-  final _reminderNotices = <String>{};
+  final _scheduledNotices = <String>{};
   final _done = <String, Completer<void>>{};
   OxWorkflowStore get store => runtime.store;
   bool get _android => Platform.isAndroid;
@@ -101,7 +101,7 @@ class OxWorkflowAutomation {
       } on MissingPluginException {
         scheduleError = '当前 Android 宿主未提供后台调度。';
       }
-      _drainReminderNotices();
+      _drainScheduledNotices();
     }
   }
 
@@ -190,7 +190,7 @@ class OxWorkflowAutomation {
       _batches.values.any((batch) => batch.contains(run));
 
   void _onRunChanged() {
-    _drainReminderNotices();
+    _drainScheduledNotices();
     for (final batch in _batches.entries) {
       for (final id in batch.value.toList()) {
         final run = store.run(id);
@@ -199,6 +199,7 @@ class OxWorkflowAutomation {
         }
         if (run != null &&
             !_hasUi &&
+            run.followUp == null &&
             (run.trigger != OxWorkflowTrigger.once.name ||
                 (run.status == OxWorkflowStatus.approval && runtime.chatTarget(run) != null)) &&
             (run.status == OxWorkflowStatus.approval || !run.status.active) &&
@@ -248,43 +249,53 @@ class OxWorkflowAutomation {
     }
   }
 
-  void _drainReminderNotices() {
+  void _drainScheduledNotices() {
     if (!_android || !_attached || _closed) return;
-    for (final run in store.pendingReminderNotices()) {
-      if (!_reminderNotices.add(run.id)) continue;
-      final posting = _sendReminderNotice(run).catchError((Object _) {
-        if (!_closed) noticeState = '无法保存提醒通知回执。';
+    for (final run in [
+      ...store.pendingReminderNotices(),
+      ...store.pendingFollowUpNotices(),
+    ]) {
+      if (!_scheduledNotices.add(run.id)) continue;
+      final posting = _sendScheduledNotice(run).catchError((Object _) {
+        if (!_closed) noticeState = '无法保存通知回执。';
       });
       _pendingNotices.add(posting);
       unawaited(posting.whenComplete(() {
-        _reminderNotices.remove(run.id);
+        _scheduledNotices.remove(run.id);
         _pendingNotices.remove(posting);
       }));
     }
   }
 
-  Future<void> _sendReminderNotice(OxWorkflowRun run) async {
+  Future<void> _sendScheduledNotice(OxWorkflowRun run) async {
     final app = runtime.chat.appProviders;
     final rule = store.rule(run.rule);
     final now = DateTime.now();
     final task = runtime.chatTarget(run);
     final reply = task == null ? null : runtime.chat.notificationMessage(task);
+    final followUp = run.followUp != null;
+    final label = followUp ? '更新' : '提醒';
+    final saved = followUp
+        ? runtime._hasSavedFollowUp(run)
+        : reply != null && runtime._publications.hasSentReceipt(run, reply);
     String info;
-    if (rule == null || reply == null || !runtime._publications.hasSentReceipt(run, reply)) {
-      info = '所属提醒或会话回执已不可用';
-    } else if (now.millisecondsSinceEpoch >= (rule.onceExpiresMs ?? 0)) {
+    if (rule == null || !saved) {
+      info = '所属规则或会话回执已不可用';
+    } else if (followUp && (!rule.enabled || run.trigger == 'manual')) {
+      info = rule.enabled ? '手动检查的更新已保存到会话' : '跟进已暂停';
+    } else if (!followUp && now.millisecondsSinceEpoch >= (rule.onceExpiresMs ?? 0)) {
       info = '通知时段已结束';
     } else if (!policy.enabled || !policy.allowChat ||
         app == null || !app.notificationsEnabled || !app.notifyTaskComplete) {
-      info = '提醒已保存到会话，通知已关闭';
+      info = '$label已保存到会话，通知已关闭';
     } else if (app.notifyQuietHours && (now.hour >= 23 || now.hour < 7)) {
-      info = '提醒已保存到会话，当前为通知免打扰时段';
+      info = '$label已保存到会话，当前为通知免打扰时段';
     } else {
       try {
         info = await _channel.invokeMethod<String>('notice', {
           'run': run.id,
           'status': run.status.label,
-          'reminder': true,
+          if (followUp) 'followUp': true else 'reminder': true,
         }) ?? '系统未返回通知回执';
       } on MissingPluginException {
         info = '系统通知通道暂不可用';

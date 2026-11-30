@@ -8,10 +8,13 @@ import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart'
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/harness/harness_digest.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
+import 'package:orionekox/core/services/workflows/ox_follow_up_source.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 part 'workflow_automation.dart';
+part 'workflow_follow_up.dart';
 part 'workflow_publication.dart';
 
 class OxWorkflowTodayOverview {
@@ -30,10 +33,12 @@ class OxWorkflowTodayRun {
     required this.status,
     required this.sessionId,
     this.startedAt,
+    this.isFollowUp = false,
   });
 
   final String id, name, sessionId;
   final OxWorkflowStatus status;
+  final bool isFollowUp;
 
   /// 已开始的运行取开始时间，排队中的运行取登记时间。
   final DateTime? startedAt;
@@ -44,10 +49,12 @@ class OxWorkflowTodaySchedule {
     required this.id,
     required this.name,
     required this.scheduledAt,
+    this.isFollowUp = false,
   });
 
   final String id, name;
   final DateTime scheduledAt;
+  final bool isFollowUp;
 }
 
 class OxWorkflowRuntime extends ChangeNotifier {
@@ -61,6 +68,10 @@ class OxWorkflowRuntime extends ChangeNotifier {
   final Duration timeout;
   late final automation = OxWorkflowAutomation(this);
   late final _reminderWriter = scheduleOnce;
+  late final _followUpWriter = scheduleFollowUp;
+  late final _followUpReader = OxFollowUpReader(readWorkspace: (agent, path) async {
+    return _followUpWorkspace(agent, path)?.content;
+  });
   late final _publications = _WorkflowPublications(this);
   bool _headless = false, _jobAuthorized = false;
   String? _storageError, _targetError;
@@ -68,6 +79,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       _targetError ?? _publications.error ?? _storageError;
   bool _closed = false, _scheduled = false, _started = false, _waiting = false;
   OxWorkflowRun? _current;
+  String? _observingFollowUp;
   Timer? _deadline, _ownershipTimer;
   bool _ownsRunner = false;
   Map<String, String> _sessionOwners = {};
@@ -101,6 +113,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
           id: run.id,
           name: run.name,
           status: run.status,
+          isFollowUp: run.followUp != null,
           sessionId: run.session!,
           startedAt: started == null
               ? null
@@ -121,6 +134,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
               id: next.id,
               name: next.name,
               scheduledAt: DateTime.fromMillisecondsSinceEpoch(next.nextMs!),
+              isFollowUp: next.followUp != null,
             ),
     );
   }
@@ -149,6 +163,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     _started = true;
     chat.appProviders?.onWorkflowBackupRestored = _backupRestored;
     chat.appProviders?.onScheduleReminder = _reminderWriter;
+    chat.appProviders?.onScheduleFollowUp = _followUpWriter;
     chat.appProviders?.addListener(_onAgentsChanged);
     chat.addListener(_onChatChanged);
     try {
@@ -188,6 +203,23 @@ class OxWorkflowRuntime extends ChangeNotifier {
   void _recover() {
     for (final run in store.openRuns()) {
       if (run.status == OxWorkflowStatus.queued) continue;
+      if (run.followUp != null) {
+        if (_completeSavedFollowUp(run)) continue;
+        if (_headless && run.trigger == 'manual') continue;
+        if (run.followUpDigest != null && _current == null &&
+            (run.startedMs ?? 0) + timeout.inMilliseconds >
+                DateTime.now().millisecondsSinceEpoch) {
+          _current = run;
+          _armDeadline(run);
+        } else {
+          store.finish(
+            run.id,
+            OxWorkflowStatus.interrupted,
+            detail: '上次检查中断，未保存更新。',
+          );
+        }
+        continue;
+      }
       final task = _task(run);
       final reply = chat.notificationMessage(task);
       if (chat.runningNotificationTask == task) {
@@ -310,7 +342,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     final run = store.run(id);
     if (run == null || !run.status.active) return;
     final task = _task(run);
-    if (store.finish(
+    if (_completeSavedFollowUp(run) || store.finish(
       id,
       status,
       text: _body(chat.notificationMessage(task)),
@@ -480,6 +512,14 @@ class OxWorkflowRuntime extends ChangeNotifier {
         return;
       }
 
+      if (current.followUp != null) {
+        if (_observingFollowUp != current.id && !chat.followUpWriteBusy &&
+            (!_headless || automation._includedInJob(current.id))) {
+          unawaited(_sendFollowUp(current));
+        }
+        return;
+      }
+
       final reply = chat.notificationMessage(_task(current));
       if (reply == null) {
         if (!chat.sessions.any(
@@ -531,11 +571,15 @@ class OxWorkflowRuntime extends ChangeNotifier {
       _ownsRunner = false;
       return;
     }
-    if (chat.activeOperationToken != null || chat.isCompacting) return;
     // 工作流不能使同一会话里仍待用户答复的工具审批过期。
     Map<String, dynamic>? committed;
     for (final next in queued) {
-      if (chat.hasPendingApproval(next.session!)) continue;
+      if (next.followUp != null) {
+        if (_headless && !automation._includedInJob(next.id)) continue;
+      } else if (chat.activeOperationToken != null || chat.isCompacting ||
+          chat.hasPendingApproval(next.session!)) {
+        continue;
+      }
       if (next.trigger == OxWorkflowTrigger.once.name &&
           (store.onceWait(next, DateTime.now()) != null ||
               (_headless && !automation._includedInJob(next.id)))) {
@@ -570,7 +614,8 @@ class OxWorkflowRuntime extends ChangeNotifier {
       _current = store.run(next.id)!;
       _armDeadline(_current!);
       notifyListeners();
-      unawaited(_send(_current!));
+      final started = _current!;
+      unawaited(started.followUp == null ? _send(started) : _sendFollowUp(started));
       return;
     }
     if (store.openRuns().isEmpty) _wake();
@@ -671,6 +716,9 @@ class OxWorkflowRuntime extends ChangeNotifier {
     _closed = true;
     if (identical(chat.appProviders?.onScheduleReminder, _reminderWriter)) {
       chat.appProviders?.onScheduleReminder = null;
+    }
+    if (identical(chat.appProviders?.onScheduleFollowUp, _followUpWriter)) {
+      chat.appProviders?.onScheduleFollowUp = null;
     }
     if (chat.appProviders?.onWorkflowBackupRestored == _backupRestored) {
       chat.appProviders?.onWorkflowBackupRestored = null;

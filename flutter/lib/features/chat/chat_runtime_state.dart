@@ -50,6 +50,7 @@ import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
@@ -498,6 +499,7 @@ class OxToolCallTrace {
     this.mcpConnection,
     this.mcpElicitation,
     this.credentialRequest,
+    this.followUpRuleId,
     this.operitHooks = const [],
     this.isError = false,
     this.outcome,
@@ -512,6 +514,7 @@ class OxToolCallTrace {
   final OxChatMcpConnection? mcpConnection;
   final OxChatMcpElicitationReceipt? mcpElicitation;
   final OxChatCredentialRequest? credentialRequest;
+  final String? followUpRuleId;
   final List<OxOperitToolHookReceipt> operitHooks;
   final String _arguments;
   final bool _nameResolved;
@@ -520,6 +523,7 @@ class OxToolCallTrace {
       toolName == oxDeviceUsageToolName ||
       (mcpLabel.isEmpty &&
           (toolName == OxScheduleReminderTool.name ||
+              toolName == OxScheduleFollowUpTool.name ||
               toolName == OxAgentDiaryTool.readName ||
               toolName == OxAgentReadingTool.name ||
               _interactiveChatTools.contains(toolName) ||
@@ -528,6 +532,12 @@ class OxToolCallTrace {
   /// 待确认提醒的正文仅交给该审批卡。
   String get reminderApprovalArguments =>
       _nameResolved && toolName == OxScheduleReminderTool.name &&
+          mcpLabel.isEmpty && resolvedOutcome == OxToolCallOutcome.pending
+      ? _arguments
+      : '';
+
+  String get followUpApprovalArguments =>
+      _nameResolved && toolName == OxScheduleFollowUpTool.name &&
           mcpLabel.isEmpty && resolvedOutcome == OxToolCallOutcome.pending
       ? _arguments
       : '';
@@ -575,6 +585,7 @@ class OxToolCallTrace {
     OxChatMcpConnection? mcpConnection,
     OxChatMcpElicitationReceipt? mcpElicitation,
     OxChatCredentialRequest? credentialRequest,
+    String? followUpRuleId,
     List<OxOperitToolHookReceipt>? operitHooks,
     String? argsSummary,
     String? outputSummary,
@@ -592,6 +603,7 @@ class OxToolCallTrace {
       mcpConnection: mcpConnection ?? this.mcpConnection,
       mcpElicitation: mcpElicitation ?? this.mcpElicitation,
       credentialRequest: credentialRequest ?? this.credentialRequest,
+      followUpRuleId: followUpRuleId ?? this.followUpRuleId,
       operitHooks: operitHooks ?? this.operitHooks,
       argsSummary: argsSummary ?? _arguments,
       outputSummary: outputSummary ?? this.outputSummary,
@@ -615,6 +627,7 @@ class OxToolCallTrace {
       'localMcpElicitation': mcpElicitation!.toJson(),
     if (credentialRequest != null)
       'localCredentialRequest': credentialRequest!.toJson(),
+    if (followUpRuleId != null) 'localFollowUpRule': followUpRuleId,
     if (operitHooks.isNotEmpty)
       'localOperitToolHooks': [for (final hook in operitHooks) hook.toJson()],
     'argsSummary': argsSummary,
@@ -631,6 +644,7 @@ class OxToolCallTrace {
     final mcpLabel = json['mcpLabel'] is String ? json['mcpLabel'] as String : '';
     final output = json['outputSummary'] as String? ?? '';
     final rawOutcome = json['outcome'] as String?;
+    final followUpId = json['localFollowUpRule'];
     // 旧版的 rejected 同时保存人工拒绝和权限拦截，只识别宿主当时写入的明确原因。
     final outcome = rawOutcome == null ? null : OxToolCallOutcome.fromKey(rawOutcome);
     final legacyDenial = outcome == OxToolCallOutcome.rejected &&
@@ -671,6 +685,15 @@ class OxToolCallTrace {
       credentialRequest: allowLocalSources && name == OxCredentialRequestTool.name &&
               (json['mcpLabel'] == null || json['mcpLabel'] == '')
           ? OxChatCredentialRequest.read(json['localCredentialRequest'])
+          : null,
+      followUpRuleId: allowLocalSources &&
+              name == OxScheduleFollowUpTool.name &&
+              mcpLabel.isEmpty &&
+              (outcome == OxToolCallOutcome.success ||
+                  (outcome == null && json['success'] == true && json['isError'] != true)) &&
+              followUpId is String &&
+              RegExp(r'^[0-9a-f]{32}$').hasMatch(followUpId)
+          ? followUpId
           : null,
       operitHooks: allowLocalSources
           ? OxOperitToolHookReceipt.read(json['localOperitToolHooks'])
@@ -847,9 +870,9 @@ class OxChatSessionMeta {
 }
 
 enum OxChatInputSource {
-  chat, voice, workflow, desktopPet, planImplementation, planClarification;
+  chat, voice, workflow, desktopPet, planImplementation, planClarification, followUp;
 
-  bool get isBackground => this == workflow || this == desktopPet;
+  bool get isBackground => this == workflow || this == desktopPet || this == followUp;
 }
 
 enum _TerminalStopState {
@@ -969,6 +992,7 @@ class OxChatMessage {
       !isCardGreeting &&
       !isTranscriptSummary &&
       !isHistoricalOnly &&
+      inputSource != OxChatInputSource.followUp &&
       imageGenerationRequest == null;
   OxLocalCompaction? _localCompaction;
   bool get isLocalSummary => _localCompaction != null ||
@@ -1208,7 +1232,9 @@ class OxChatMessage {
         'name': source.name,
         if (_greetingLocked) 'locked': true,
       },
-    if (isUser && inputSource != OxChatInputSource.chat) 'inputSource': inputSource.name,
+    if (inputSource == OxChatInputSource.followUp ||
+        (isUser && inputSource != OxChatInputSource.chat))
+      'inputSource': inputSource.name,
     'text': text,
     if (_reaction case final stamp?)
       'localReaction': {'emoji': stamp.emoji, 'digest': stamp.digest},
@@ -3439,6 +3465,44 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     return _sendConfiguredMessage(prompt, source: OxChatInputSource.workflow, target: session, backgroundTask: task);
   }
+
+  /// 保存跟进回执。调用者确认后再提交工作流的观察结果。
+  bool saveFollowUpUpdate(OxChatTaskRef task, String text, String markdown) {
+    if (_disposed || _appProviders?.activeAgentById(task.agent) == null ||
+        !sessions.any((s) => s.id == task.session && s.agentId == task.agent)) {
+      return false;
+    }
+    final rows = _sessionMessages.putIfAbsent(task.session, () => []);
+    if (rows.any((row) => row.id == task.message || row.id == task.turn)) {
+      final saved = notificationMessage(task);
+      return saved?.inputSource == OxChatInputSource.followUp &&
+          saved?.text == text && saved?.rawMarkdown == markdown;
+    }
+    final message = OxChatMessage(
+      id: task.message,
+      turnId: task.turn,
+      isUser: false,
+      inputSource: OxChatInputSource.followUp,
+      text: text,
+      rawMarkdown: markdown,
+    );
+    try {
+      if (_persistence?.appendFollowUpReplySync(
+        agent: task.agent,
+        session: task.session,
+        reply: message.toJson(),
+      ) == false) {
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
+    rows.add(message);
+    scheduleMicrotask(_notifySafely);
+    return true;
+  }
+
+  bool get followUpWriteBusy => isCompacting || _desktopSaving;
 
   String? errorForSession(String session) => _sessionErrors[session]?.message;
 
@@ -7055,6 +7119,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final output = result.toolName == OxAgentAccountsTool.name ||
                 result.toolName == oxDeviceUsageToolName ||
                 result.toolName == OxScheduleReminderTool.name ||
+                result.toolName == OxScheduleFollowUpTool.name ||
                 result.toolName == OxAgentDiaryTool.readName ||
                 result.toolName == OxAgentReadingTool.name ||
                 _agentActivityTools.contains(result.toolName)
@@ -7110,6 +7175,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           else if ((r.toolName == OxAgentAccountsTool.name ||
                   r.toolName == oxDeviceUsageToolName ||
                   r.toolName == OxScheduleReminderTool.name ||
+                  r.toolName == OxScheduleFollowUpTool.name ||
                   r.toolName == OxAgentDiaryTool.readName ||
                   r.toolName == OxAgentReadingTool.name ||
                   _agentActivityTools.contains(r.toolName)) &&
@@ -7773,10 +7839,24 @@ class OxChatRuntimeController extends ChangeNotifier {
     var arguments = parsed.args!;
     final schedulesReminder = spec.source == OxToolSource.builtin &&
         spec.name == OxScheduleReminderTool.name;
+    final schedulesFollowUp = spec.source == OxToolSource.builtin &&
+        spec.name == OxScheduleFollowUpTool.name;
     if (schedulesReminder) {
       try {
         final request = OxScheduleReminderTool.parse(arguments);
         if (!confirmed) request.scheduledAt(DateTime.now());
+      } on FormatException catch (error) {
+        return OxToolExecutionResult(
+          callId: trace.callId,
+          toolName: trace.toolName,
+          ok: false,
+          error: error.message,
+        );
+      }
+    }
+    if (schedulesFollowUp) {
+      try {
+        OxScheduleFollowUpTool.parse(arguments);
       } on FormatException catch (error) {
         return OxToolExecutionResult(
           callId: trace.callId,
@@ -7899,7 +7979,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         context: context,
         chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
                 readsDiary || usesReading || usesAccount || readsDeviceUsage ||
-                schedulesReminder || usesAgentActivity || usesMcpConnection || needsCredential
+                schedulesReminder || schedulesFollowUp || usesAgentActivity ||
+                usesMcpConnection || needsCredential
             ? OxChatToolInvocation(
                 turnId: reply.turnId,
                 messageId: reply.id,
@@ -7963,8 +8044,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     reply.toolChain[traceIndex] = old.copyWith(
       memorySources: r.memorySources,
       workspaceArtifact: r.workspaceArtifact,
+      followUpRuleId: r.followUpRuleId,
       argsSummary: old._hasPrivateArguments
-          ? (r.needsConfirmation && old.toolName == OxScheduleReminderTool.name ? null : '')
+          ? (r.needsConfirmation &&
+                    (old.toolName == OxScheduleReminderTool.name ||
+                        old.toolName == OxScheduleFollowUpTool.name) ? null : '')
           : r.workspaceArtifact == null
           ? null
           : jsonEncode({'name': r.workspaceArtifact!.path}),

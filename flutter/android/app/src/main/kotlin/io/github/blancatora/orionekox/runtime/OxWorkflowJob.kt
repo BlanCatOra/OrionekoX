@@ -143,6 +143,7 @@ class OxWorkflowJob : JobService() {
                                     call.argument<String>("run").orEmpty(),
                                     call.argument<String>("status").orEmpty(),
                                     call.argument<Boolean>("reminder") == true,
+                                    call.argument<Boolean>("followUp") == true,
                                 )
                             )
                             else -> result.notImplemented()
@@ -170,10 +171,12 @@ class OxWorkflowJob : JobService() {
                 })
             }
 
-            private fun notifyRun(run: String, status: String, reminder: Boolean): String {
+            private fun notifyRun(run: String, status: String, reminder: Boolean, followUp: Boolean): String {
                 if (!run.matches(Regex("[0-9a-f]{32}"))) return "无有效运行记录"
-                val receiptKey = "reminder_posted.$run"
-                if (reminder && prefs.contains(receiptKey)) return "已发送系统通知"
+                val receiptPrefix = if (followUp) "follow_up_posted." else "reminder_posted."
+                val receiptKey = "$receiptPrefix$run"
+                val scheduledNotice = reminder || followUp
+                if (scheduledNotice && prefs.contains(receiptKey)) return "已发送系统通知"
                 val manager = context.getSystemService(NotificationManager::class.java)
                 if (Build.VERSION.SDK_INT >= 33 &&
                     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -187,7 +190,7 @@ class OxWorkflowJob : JobService() {
                     @Suppress("DEPRECATION")
                     Notification.Builder(context)
                 }
-                val nonce = if (reminder) {
+                val nonce = if (scheduledNotice) {
                     prefs.getString("notice.$run", null) ?: UUID.randomUUID().toString()
                 } else {
                     UUID.randomUUID().toString()
@@ -199,16 +202,20 @@ class OxWorkflowJob : JobService() {
                 val target = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 prefs.edit().putString("notice.$run", nonce).apply()
                 builder.setSmallIcon(R.drawable.ic_notification).setAutoCancel(true)
-                    .setContentTitle(if (reminder) "提醒时间到了" else "工作流 · $status")
+                    .setContentTitle(when {
+                        followUp -> "跟进有新进展"
+                        reminder -> "提醒时间到了"
+                        else -> "工作流 · $status"
+                    })
                     .setContentText("查看所属会话").setContentIntent(target)
-                if (reminder) builder.setOnlyAlertOnce(true)
+                if (scheduledNotice) builder.setOnlyAlertOnce(true)
                 manager.notify(run, 1, builder.build())
-                if (reminder) {
+                if (scheduledNotice) {
                     val now = System.currentTimeMillis()
                     val expiry = now - 7 * 24 * 60 * 60 * 1000L
                     val receipts = prefs.edit().putLong(receiptKey, now)
                     for ((key, value) in prefs.all) {
-                        if (key.startsWith("reminder_posted.") && value is Long && value < expiry) {
+                        if (key.startsWith(receiptPrefix) && value is Long && value < expiry) {
                             receipts.remove(key)
                         }
                     }

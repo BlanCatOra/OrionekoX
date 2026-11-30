@@ -19,6 +19,7 @@ import 'ox_mcp_connect_tool.dart';
 import 'ox_credential_request_tool.dart';
 import 'ox_device_usage_tool.dart';
 import 'ox_schedule_reminder_tool.dart';
+import 'ox_schedule_follow_up_tool.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
@@ -138,6 +139,7 @@ class OxToolExecutionResult {
     required this.ok,
     this.output = '',
     this.traceOutput,
+    this.followUpRuleId,
     this.memorySources,
     this.image,
     this.workspaceArtifact,
@@ -160,6 +162,7 @@ class OxToolExecutionResult {
 
   /// 本地记录摘要。模型消费完整的结果或错误。
   final String? traceOutput;
+  final String? followUpRuleId;
   final OxMemoryToolSources? memorySources;
   final OxToolImage? image;
   final OxWorkspaceArtifactLink? workspaceArtifact;
@@ -474,6 +477,11 @@ class OxToolExecutor {
                 toolName == OxScheduleReminderTool.name
             ? (jsonDecode(out.text) as Map)['status']
             : null;
+        final followUp = spec.source == OxToolSource.builtin &&
+                toolName == OxScheduleFollowUpTool.name
+            ? jsonDecode(out.text) as Map
+            : null;
+        final followUpStatus = followUp?['status'];
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
@@ -483,12 +491,15 @@ class OxToolExecutor {
           image: spec.source == OxToolSource.builtin ? out.image : null,
           workspaceArtifact: artifact,
           userQuestionOutcome: userQuestionOutcome,
+          followUpRuleId: followUp?['id'] as String?,
           traceOutput: usageRead ? OxDeviceUsageTool.traceSummary
               : activityRead ? OxAgentActivityTool.traceSummary
               : diaryRead == 'read' || diaryRead == 'listed' ? OxAgentDiaryTool.readSummary
               : diaryRead == 'empty' ? '暂无可以读取的共享日记'
               : reminderStatus == 'scheduled' ? '已预约提醒'
               : reminderStatus == 'recorded' ? '提醒已有记录'
+              : followUpStatus == 'scheduled' ? '已安排跟进'
+              : followUpStatus == 'recorded' ? '跟进已有记录'
               : readingSummary ?? accountSummary ?? switch (diaryStatus) {
             'saved' => '已写入日记本',
             'removed' => '日记已移除',

@@ -302,6 +302,36 @@ class OxPersistenceService {
     _commitChatFields(raw, chat);
   }
 
+  /// 在原会话追加已完成的跟进，保留其他会话、草稿及当前选中的会话。
+  bool appendFollowUpReplySync({
+    required String agent,
+    required String session,
+    required Map<String, dynamic> reply,
+  }) {
+    final raw = _readRawDiskMapSync(strict: true);
+    final sessions = raw['chatSessions'];
+    if (sessions is! List || !sessions.whereType<Map>().any(
+      (row) => row['id'] == session && (row['agentId'] ?? 'ox') == agent,
+    )) {
+      return false;
+    }
+    final allMessages = raw['chatMessages'];
+    if (allMessages != null && allMessages is! Map) return false;
+    final messages = Map<String, dynamic>.from(allMessages as Map? ?? const {});
+    final existing = messages[session];
+    if (existing != null && existing is! List) return false;
+    final rows = existing as List? ?? const [];
+    if (rows.whereType<Map>().any(
+      (row) => row['id'] == reply['id'] || row['id'] == reply['turnId'],
+    )) {
+      return false;
+    }
+    _ensureDiskStateInitializedSync(raw);
+    messages[session] = [...rows, reply];
+    _commitChatFields(raw, {'chatMessages': messages});
+    return true;
+  }
+
   void saveChatQuoteSync(String session, {String? previous, Map<String, dynamic>? next,
       Map<String, dynamic> chat = const {}}) {
     final lockFile = File('$_filePath.quote.lock');

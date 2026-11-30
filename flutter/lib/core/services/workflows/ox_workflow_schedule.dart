@@ -91,6 +91,11 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       }
     } else {
       _clearPublicationAuthorization();
+      _invalidateFollowUps(
+        "trigger<>'manual'",
+        const [],
+        _followUpAuthorizationOff,
+      );
     }
   }
 
@@ -195,7 +200,8 @@ extension OxWorkflowScheduling on OxWorkflowStore {
         continue;
       }
       final due = DateTime.fromMillisecondsSinceEpoch(rule.nextMs!);
-      if (!p.quiet(due.hour) && _frequencyLimit(agent, due, p) == null) {
+      if (!p.quiet(due.hour) &&
+          (rule.followUp != null || _frequencyLimit(agent, due, p) == null)) {
         return rule;
       }
     }
@@ -204,9 +210,14 @@ extension OxWorkflowScheduling on OxWorkflowStore {
 
   String? _denied(OxWorkflowRun run, DateTime now) =>
       _authorizationDenied(run, now) ??
-      _frequencyPause(run.agent, now, policy)?.reason;
+      (run.followUp != null
+          ? null
+          : _frequencyPause(run.agent, now, policy)?.reason);
 
   String? _authorizationDenied(OxWorkflowRun run, DateTime now) {
+    if (run.followUp != null) {
+      return _followUpAuthorizationDenied(run, rule(run.rule), now);
+    }
     final p = policy;
     if (!p.enabled || !p.allowChat) return '自动写入会话的授权已关闭。';
     final r = rule(run.rule);

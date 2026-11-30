@@ -42,6 +42,7 @@ import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
@@ -994,6 +995,14 @@ typedef OxScheduleReminderWriter =
       String? sourceKey,
     });
 
+typedef OxScheduleFollowUpWriter =
+    OxWorkflowRule Function(
+      OxFollowUpRequest request, {
+      required String agent,
+      required String session,
+      required String sourceKey,
+    });
+
 class OxAppProviders extends ChangeNotifier {
   static const maxNicknameLength = 24;
 
@@ -1091,6 +1100,7 @@ class OxAppProviders extends ChangeNotifier {
   String? workflowRestoreError;
   void Function(Map<String, dynamic>?)? onWorkflowBackupRestored;
   OxScheduleReminderWriter? onScheduleReminder;
+  OxScheduleFollowUpWriter? onScheduleFollowUp;
 
   void _restoreWorkflowBackup(Map<String, dynamic>? state) {
     final path = persistence?.filePath;
@@ -1461,6 +1471,51 @@ class OxAppProviders extends ChangeNotifier {
       },
     );
     toolExecutor.registerCancellableLocalHandler(
+      OxScheduleFollowUpTool.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        final schedule = onScheduleFollowUp;
+        if (owner == null || invocation == null || invocation.workflow ||
+            schedule == null) {
+          throw const OxToolExecutionError('请在所属 Agent 的聊天中确认跟进。');
+        }
+        try {
+          final request = OxScheduleFollowUpTool.parse(arguments);
+          final sourceKey = OxHarnessDigest.sha256Hex(jsonEncode([
+            OxScheduleFollowUpTool.name,
+            owner.agentId,
+            owner.sessionId,
+            invocation.turnId,
+            invocation.replayId ?? invocation.callId,
+            invocation.sourceMessageDigest,
+          ]));
+          checkCurrent();
+          final rule = schedule(
+            request,
+            agent: owner.agentId,
+            session: owner.sessionId,
+            sourceKey: sourceKey,
+          );
+          return (
+            text: jsonEncode({
+              'id': rule.id,
+              'status': rule.enabled ? 'scheduled' : 'recorded',
+              if (rule.nextMs case final next?)
+                'next_at': DateTime.fromMillisecondsSinceEpoch(
+                  next,
+                  isUtc: true,
+                ).toIso8601String(),
+            }),
+            memorySources: null,
+            image: null,
+          );
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on StateError catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
+    );
+    toolExecutor.registerCancellableLocalHandler(
       oxDeviceUsageToolName,
       (arguments, owner, _, checkCurrent, invocation) async {
         final accept = invocation?.onDeviceUsageRead;
@@ -1699,9 +1754,9 @@ class OxAppProviders extends ChangeNotifier {
           !deviceUsage.hasSelection(id)) {
         return '此 Agent 暂无设备使用分享。';
       }
-      if (name == OxScheduleReminderTool.name &&
-          toolRegistry.byName(name)?.source == OxToolSource.builtin &&
-          onScheduleReminder == null) {
+      if (toolRegistry.byName(name)?.source == OxToolSource.builtin &&
+          ((name == OxScheduleReminderTool.name && onScheduleReminder == null) ||
+              (name == OxScheduleFollowUpTool.name && onScheduleFollowUp == null))) {
         return '工作流调度暂不可用。';
       }
       return toolRegistry.byName(name)?.disabledFor(agent.disabledTools) == true
@@ -1733,6 +1788,8 @@ class OxAppProviders extends ChangeNotifier {
             deviceUsage.hasSelection(agent.id)) &&
         (t.name != OxScheduleReminderTool.name ||
             t.source != OxToolSource.builtin || onScheduleReminder != null) &&
+        (t.name != OxScheduleFollowUpTool.name ||
+            t.source != OxToolSource.builtin || onScheduleFollowUp != null) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid));
     return operitChatTools?.configured(tools) ?? tools;
   }

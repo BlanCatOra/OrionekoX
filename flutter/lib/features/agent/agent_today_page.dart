@@ -389,13 +389,20 @@ class _AgentTodayPageState extends State<AgentTodayPage>
           : null;
       final task = stored == null ? null : runtime!.chatTarget(stored);
       final conversation = conversations.remove(task);
-      final subtitle = conversation == null
-          ? [
-              '工作流',
-              run.status.label,
-              if (run.startedAt case final since?) _time(context, since),
-            ].join(' · ')
-          : _conversationSubtitle(context, conversation, prefix: '工作流 · ');
+      final since = run.startedAt;
+      final time = since == null ? null : _time(context, since);
+      final subtitle = switch ((run.isFollowUp, conversation)) {
+        (true, _) => [
+          oxFollowUpCheckStatusLabel(run.status),
+          ?time,
+        ].join(' · '),
+        (false, final conversation?) => _conversationSubtitle(
+          context,
+          conversation,
+          prefix: '工作流 · ',
+        ),
+        _ => ['工作流', run.status.label, ?time].join(' · '),
+      };
       workflowTasks.add(
         OxListTile(
           key: ValueKey(run.id),
@@ -403,7 +410,10 @@ class _AgentTodayPageState extends State<AgentTodayPage>
           wrapTitle: true,
           subtitle: subtitle,
           subtitleMaxLines: null,
-          leading: const Icon(Icons.play_circle_outline, size: 19),
+          leading: Icon(
+            run.isFollowUp ? Icons.update_rounded : Icons.play_circle_outline,
+            size: 19,
+          ),
           showChevron: true,
           onTap: () => AutomationRulesPage.showRunDetails(
             context,
@@ -428,7 +438,9 @@ class _AgentTodayPageState extends State<AgentTodayPage>
       if (overview?.next case final next?)
         OxListTile(
           title: next.name,
+          wrapTitle: next.isFollowUp,
           subtitle:
+              '${next.isFollowUp ? '下次检查 ' : ''}'
               '${_date(next.scheduledAt.toLocal())} '
               '${_time(context, next.scheduledAt)}',
           leading: const Icon(Icons.schedule_rounded, size: 19),

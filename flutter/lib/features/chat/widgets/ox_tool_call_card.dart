@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
+import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
@@ -214,6 +215,12 @@ class OxToolPresentation {
           icon: Icons.notifications_active_outlined,
           category: '提醒',
         );
+      case OxScheduleFollowUpTool.name:
+        return const OxToolPresentation(
+          title: '安排定时跟进',
+          icon: Icons.update_rounded,
+          category: '自动化',
+        );
       case 'desk_pet_set_svg':
         return const OxToolPresentation(
           title: '绘制桌宠形象',
@@ -416,6 +423,7 @@ class OxToolCallCard extends StatelessWidget {
     required this.onToggle,
     this.onOpenTerminal,
     this.onOpenToolChain,
+    this.followUpDetailsAction,
   });
 
   final OxChatMessage message;
@@ -426,6 +434,24 @@ class OxToolCallCard extends StatelessWidget {
   final VoidCallback onToggle;
   final VoidCallback? onOpenTerminal;
   final VoidCallback? onOpenToolChain;
+  final VoidCallback? Function(String ruleId)? followUpDetailsAction;
+
+  VoidCallback? _followUpAction(OxToolCallTrace step) {
+    final id = step.followUpRuleId;
+    if (!_isFollowUp(step) ||
+        step.resolvedOutcome != OxToolCallOutcome.success ||
+        id == null) {
+      return null;
+    }
+    return followUpDetailsAction?.call(id);
+  }
+
+  Widget _followUpButton(VoidCallback action) => OxButton(
+    label: '查看跟进计划',
+    tone: OxButtonTone.ghost,
+    size: OxButtonSize.compact,
+    onPressed: action,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -530,6 +556,11 @@ class OxToolCallCard extends StatelessWidget {
         ? steps.indexWhere((step) => step.id == pendingTool.id)
         : -1;
     final reminder = _pendingReminder(pendingTool);
+    final isFollowUp = pendingTool != null && _isFollowUp(pendingTool);
+    final followUp = isFollowUp ? _pendingFollowUp(pendingTool) : null;
+    final singleFollowUp = steps.length == 1
+        ? _followUpAction(steps.single)
+        : null;
     final approvalPanel = pendingTool != null && localApproval != null
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -545,9 +576,27 @@ class OxToolCallCard extends StatelessWidget {
                 SizedBox(height: sp.xs),
               ],
               if (reminder != null) ...[
-                _ReminderApprovalPreview(reminder: reminder),
+                _ScheduleApprovalPreview(
+                  title: reminder.title,
+                  timeLabel: reminder.timeLabel,
+                  details: [reminder.reminder],
+                ),
                 SizedBox(height: sp.xs),
-              ] else if (pendingTool.argsSummary.trim().isNotEmpty &&
+              ] else if (followUp != null) ...[
+                _ScheduleApprovalPreview(
+                  title: followUp.title,
+                  timeLabel: followUp.timeLabel,
+                  details: [
+                    '${followUp.source.url == null ? '共享工作区' : '网页'} ${followUp.source.display}',
+                    if (followUp.source.contains case final keyword?)
+                      '检查含「$keyword」的行（区分大小写）'
+                    else
+                      '检查正文变化',
+                  ],
+                ),
+                SizedBox(height: sp.xs),
+              ] else if (!isFollowUp &&
+                  pendingTool.argsSummary.trim().isNotEmpty &&
                   pendingTool.argsSummary.trim() != '{}') ...[
                 _PayloadWell(
                   key: ValueKey(('approval', pendingTool.id)),
@@ -560,10 +609,16 @@ class OxToolCallCard extends StatelessWidget {
                 key: ValueKey(pendingTool.id),
                 state: OxApprovalPanelState.waiting,
                 embedded: true,
-                approveLabel: reminder == null ? '批准执行' : '确认提醒',
+                approveLabel: isFollowUp
+                    ? '确认跟进'
+                    : (reminder == null ? '批准执行' : '确认提醒'),
+                statusMessage: isFollowUp && followUp == null
+                    ? '无法读取跟进计划参数。'
+                    : null,
                 rejectTone: OxButtonTone.ghost,
-                onApprove: () =>
-                    localApproval.decide(OxApprovalStatus.approved),
+                onApprove: isFollowUp && followUp == null
+                    ? null
+                    : () => localApproval.decide(OxApprovalStatus.approved),
                 onReject: () => localApproval.decide(OxApprovalStatus.rejected),
               ),
             ],
@@ -721,6 +776,14 @@ class OxToolCallCard extends StatelessWidget {
                 animated: animate,
               ),
             ),
+          if (singleFollowUp != null)
+            Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(sp.md, 0, sp.md, sp.xs),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: _followUpButton(singleFollowUp),
+              ),
+            ),
           OxCollapsible(
             expanded: expanded,
             child: IgnorePointer(
@@ -852,6 +915,7 @@ class OxToolCallCard extends StatelessWidget {
     final output = awaitingApproval ? '' : step.outputSummary;
     final status = awaitingApproval ? '等待审批' : outcome.label;
     final showName = presentation.showIdentifier(step.toolName);
+    final followUp = index == null ? null : _followUpAction(step);
 
     return Stack(
       children: [
@@ -958,6 +1022,11 @@ class OxToolCallCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (followUp != null)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: _followUpButton(followUp),
+                      ),
                   ],
                 ),
               ),
@@ -983,10 +1052,30 @@ OxReminderRequest? _pendingReminder(OxToolCallTrace? trace) {
   return null;
 }
 
-class _ReminderApprovalPreview extends StatelessWidget {
-  const _ReminderApprovalPreview({required this.reminder});
+bool _isFollowUp(OxToolCallTrace trace) =>
+    trace.toolName == OxScheduleFollowUpTool.name && trace.mcpLabel.isEmpty;
 
-  final OxReminderRequest reminder;
+OxFollowUpRequest? _pendingFollowUp(OxToolCallTrace trace) {
+  try {
+    final arguments = jsonDecode(trace.followUpApprovalArguments);
+    if (arguments is Map<String, dynamic>) {
+      return OxScheduleFollowUpTool.parse(arguments);
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
+class _ScheduleApprovalPreview extends StatelessWidget {
+  const _ScheduleApprovalPreview({
+    required this.title,
+    required this.timeLabel,
+    required this.details,
+  });
+
+  final String title, timeLabel;
+  final List<String> details;
 
   @override
   Widget build(BuildContext context) {
@@ -1007,17 +1096,13 @@ class _ReminderApprovalPreview extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              reminder.title,
-              style: body.copyWith(fontWeight: FontWeight.w600),
-            ),
+            Text(title, style: body.copyWith(fontWeight: FontWeight.w600)),
             SizedBox(height: sp.xxs),
-            Text(
-              reminder.timeLabel,
-              style: t.typography.label.copyWith(color: timeInk),
-            ),
-            SizedBox(height: sp.xs),
-            Text(reminder.reminder, style: body),
+            Text(timeLabel, style: t.typography.label.copyWith(color: timeInk)),
+            for (final detail in details) ...[
+              SizedBox(height: sp.xs),
+              Text(detail, style: body),
+            ],
           ],
         ),
       ),

@@ -20,6 +20,7 @@ import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/attachments/ox_clipboard_image.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
@@ -77,6 +78,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenSessionSettings,
     this.onOpenAgentProfile,
     this.onOpenTerminalFromToolCard,
+    this.followUpDetailsAction,
     this.toolCardOriginMessageId,
     this.onOpenDevices,
     this.onPairDevice,
@@ -101,6 +103,8 @@ class ChatWorkbenchPage extends StatefulWidget {
   final ValueChanged<String>? onOpenAgentProfile;
   final void Function(String messageId, String sessionId)?
       onOpenTerminalFromToolCard;
+  final VoidCallback? Function(String ruleId, OxChatTaskRef origin)?
+  followUpDetailsAction;
   final String? toolCardOriginMessageId;
   final VoidCallback? onOpenDevices;
   final ValueChanged<String>? onPairDevice;
@@ -2942,6 +2946,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     required bool highlighted,
     required VoidCallback onToggle,
   }) {
+    final session = _runtime.activeSession;
+    final origin = (
+      agent: session.agentId,
+      session: session.id,
+      turn: m.turnId,
+      message: m.id,
+    );
+    final followUpDetailsAction = widget.followUpDetailsAction;
     return Builder(
       key: const ValueKey('tool-card'),
       builder: (cardContext) => _OriginPulseWrapper(
@@ -2954,6 +2966,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           expanded: expanded,
           highlighted: highlighted,
           onToggle: onToggle,
+          followUpDetailsAction: followUpDetailsAction == null
+              ? null
+              : (ruleId) => followUpDetailsAction(ruleId, origin),
           onOpenTerminal: widget.onOpenTerminalFromToolCard == null
               ? null
               : () => _openFromToolCard(m.id, widget.onOpenTerminalFromToolCard, card: cardContext),

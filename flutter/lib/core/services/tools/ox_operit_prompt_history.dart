@@ -5,6 +5,7 @@ import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_agent_reading_tool.dart';
 import 'ox_schedule_reminder_tool.dart';
+import 'ox_schedule_follow_up_tool.dart';
 import 'ox_operit_prompt_family.dart';
 
 typedef OxPromptTextReplacement = void Function(
@@ -161,6 +162,7 @@ class OxOperitPromptHistory {
          function['name'] == OxAgentActivityTool.name ||
          function['name'] == OxAgentActivityTool.shareName ||
          function['name'] == OxScheduleReminderTool.name ||
+         function['name'] == OxScheduleFollowUpTool.name ||
          function['name'] == oxDeviceUsageToolName)) {
       return {...call, 'function': {...function, 'arguments': '{}'}};
     }

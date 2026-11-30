@@ -1468,6 +1468,47 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
+  VoidCallback? _followUpDetailsAction(String ruleId, OxChatTaskRef origin) {
+    final workflows = _workflows;
+    if (workflows == null) return null;
+
+    bool canOpen() {
+      if (_chatRuntime.activeSessionId != origin.session) return false;
+      final message = _chatRuntime.notificationMessage(origin);
+      if (message == null ||
+          !message.toolChain.any(
+            (trace) =>
+                trace.followUpRuleId == ruleId &&
+                trace.resolvedOutcome == OxToolCallOutcome.success,
+          )) {
+        return false;
+      }
+      final rule = workflows.store.rule(ruleId, includeDeleted: true);
+      return rule?.followUp != null &&
+          rule!.agent == origin.agent &&
+          rule.session == origin.session;
+    }
+
+    if (!canOpen()) return null;
+    return () {
+      if (!mounted) return;
+      if (!canOpen()) {
+        OxToast.show(context, '跟进计划不可用。');
+        return;
+      }
+      unawaited(
+        AutomationRulesPage.showRuleDetails(
+          context,
+          runtime: workflows,
+          agentId: origin.agent,
+          originSessionId: origin.session,
+          ruleId: ruleId,
+          openChat: _openReplyTask,
+        ),
+      );
+    };
+  }
+
   void _openTerminalFromToolCard(String messageId, String sessionId) {
     final sourceSession = _chatRuntime.sessions
         .where((session) => session.id == sessionId)
@@ -1980,6 +2021,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                           onOpenAgentProfile: _openChatAgentProfile,
                                                           onOpenTerminalFromToolCard:
                                                               _openTerminalFromToolCard,
+                                                          followUpDetailsAction:
+                                                              _followUpDetailsAction,
                                                           toolCardOriginMessageId: _isTerminalFromToolCard
                                                               ? activeSub?.params['messageId']
                                                               : activeSub?.subRoute == OxSubRouteId.chatToolLogs &&
@@ -2218,11 +2261,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   ) {
     final at = schedule.scheduledAt.toLocal();
     final labels = MaterialLocalizations.of(context);
+    final time = labels.formatTimeOfDay(
+      TimeOfDay.fromDateTime(at),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    if (schedule.isFollowUp) {
+      final date = DateUtils.isSameDay(at, now)
+          ? ''
+          : '${labels.formatShortMonthDay(at)} ';
+      return '下次检查 $date$time · ${schedule.name}';
+    }
     final when = DateUtils.isSameDay(at, now)
-        ? labels.formatTimeOfDay(
-            TimeOfDay.fromDateTime(at),
-            alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-          )
+        ? time
         : labels.formatShortMonthDay(at);
     return '$when ${schedule.name}';
   }
@@ -2339,9 +2389,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         final now = DateTime.now();
         final workflows = _workflows?.todayOverview(agentId, now: now);
         if (workflows?.current case final run?) {
+          final label = run.isFollowUp
+              ? oxFollowUpCheckStatusLabel(run.status)
+              : run.status.label;
           return status(
-            '${run.name} · ${run.status.label}',
-            Icons.play_circle_outline,
+            '${run.name} · $label',
+            run.isFollowUp ? Icons.update_rounded : Icons.play_circle_outline,
             fitTitle: false,
           );
         }

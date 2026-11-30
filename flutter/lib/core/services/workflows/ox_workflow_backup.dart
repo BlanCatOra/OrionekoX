@@ -14,6 +14,9 @@ class OxWorkflowBackup {
   final String? owner;
 
   static const _onceFields = ['once_at_ms', 'once_source_key'];
+  static const _followUpRuleFields = ['follow_up', 'follow_up_source_key'];
+  static const _followUpRunFields = ['follow_up', 'follow_up_digest'];
+  static const _followUpIdentity = ['session', ..._followUpRuleFields];
   static const _onceSourceFields = [
     'name',
     'agent',
@@ -36,6 +39,7 @@ class OxWorkflowBackup {
     'legacy_preview',
     'legacy_last_ms',
     ..._onceFields,
+    ..._followUpRuleFields,
   ];
   static const _runFields = [
     'id',
@@ -52,6 +56,7 @@ class OxWorkflowBackup {
     'result',
     'detail',
     'publication',
+    ..._followUpRunFields,
   ];
   static const _unfinished = '备份时尚未结束，已保留为中断记录。';
 
@@ -81,11 +86,15 @@ class OxWorkflowBackup {
     final version = db.userVersion;
     final where =
         "WHERE ${owner == null ? '' : 'r.agent=? AND '}"
-        "(r.deleted=0 OR EXISTS(SELECT 1 FROM workflow_run h WHERE h.rule=r.id "
+        "(r.deleted=0 "
+        "${version >= 6 ? 'OR r.follow_up_source_key IS NOT NULL ' : ''}"
+        "OR EXISTS(SELECT 1 FROM workflow_run h WHERE h.rule=r.id "
         "${owner == null ? '' : 'AND h.agent=r.agent'}))";
     final args = <Object?>[?owner];
     final ruleFields = _ruleFields.where(
-      (field) => version >= 5 || !_onceFields.contains(field),
+      (field) =>
+          (version >= 5 || !_onceFields.contains(field)) &&
+          (version >= 6 || !_followUpRuleFields.contains(field)),
     );
     final rules = [
       for (final row in db.select(
@@ -94,11 +103,15 @@ class OxWorkflowBackup {
       ))
         {
           for (final field in ruleFields)
-            if (!_onceFields.contains(field) || row[field] != null)
+            if ((!_onceFields.contains(field) &&
+                    !_followUpRuleFields.contains(field)) ||
+                row[field] != null)
               field: row[field],
           'enabled': row['enabled'] == 1,
           'deleted': row['deleted'] == 1,
-          if (row['deleted'] == 1 && row['trigger'] != 'once') ...{
+          if (row['deleted'] == 1 &&
+              row['trigger'] != 'once' &&
+              row['follow_up'] == null) ...{
             'prompt': '',
             'session': null,
             'trigger': 'manual',
@@ -118,8 +131,11 @@ class OxWorkflowBackup {
       }
     }
     final runFields = _runFields.where(
-      (field) => version >= 4 || field != 'publication',
+      (field) =>
+          (version >= 4 || field != 'publication') &&
+          (version >= 6 || !_followUpRunFields.contains(field)),
     );
+    // 跟进预览保留在本机运行记录和原会话中。
     final runs = [
       for (final row in db.select(
         'SELECT ${runFields.map((key) => 'h.$key').join(',')} '
@@ -131,7 +147,13 @@ class OxWorkflowBackup {
       ))
         {
           for (final field in runFields)
-            if (field != 'publication' || row[field] != null) field: row[field],
+            if ((field != 'publication' &&
+                    !_followUpRunFields.contains(field)) ||
+                (row[field] != null &&
+                    (field != 'follow_up_digest' ||
+                        row['status'] == 'succeeded')))
+              field: row[field],
+          if (row['follow_up'] != null) 'result': null,
         },
     ];
     final policy = owner == null && version >= 2
@@ -190,6 +212,7 @@ class OxWorkflowBackup {
     final rules = rows('rules', _ruleFields), runs = rows('runs', _runFields);
     final sources = {for (final rule in rules) rule['id']: rule};
     final sourceKeys = <String>{};
+    final followUpKeys = <String>{};
     final sourceKeyPattern = RegExp(r'^[0-9a-f]{64}$');
     for (final rule in rules) {
       final minutes = rule['minutes'], trigger = rule['trigger'];
@@ -226,6 +249,28 @@ class OxWorkflowBackup {
           throw invalid;
         }
       } else if (rule['once_at_ms'] != null || key != null) {
+        throw invalid;
+      }
+      final followUp = rule['follow_up'];
+      final followUpKey = rule['follow_up_source_key'];
+      if (followUp != null) {
+        if (followUp is! String ||
+            followUpKey is! String ||
+            !_followUpDigestPattern.hasMatch(followUpKey) ||
+            !followUpKeys.add(followUpKey) ||
+            (trigger != 'daily' && trigger != 'interval') ||
+            rule['prompt'] != '' ||
+            (rule['name'] as String).trim().isEmpty ||
+            (rule['agent'] as String).trim().isEmpty ||
+            (rule['session'] as String?)?.trim().isNotEmpty != true ||
+            (rule['enabled'] == true && rule['deleted'] == true)) {
+          throw invalid;
+        }
+        final source = _readFollowUpSource(followUp);
+        if (source == null || jsonEncode(source.toJson()) != followUp) {
+          throw invalid;
+        }
+      } else if (followUpKey != null) {
         throw invalid;
       }
     }
@@ -266,6 +311,25 @@ class OxWorkflowBackup {
                   (run['status'] == 'queued' &&
                       (source['deleted'] == true ||
                           run['started_ms'] != null))))) {
+        throw invalid;
+      }
+      final digest = run['follow_up_digest'];
+      if (run['follow_up'] != source['follow_up'] ||
+          (source['follow_up'] != null &&
+              (run['agent'] != source['agent'] ||
+                  run['session'] != source['session'] ||
+                  run['prompt'] != '' ||
+                  run['result'] != null ||
+                  !const [
+                    'manual',
+                    'daily',
+                    'interval',
+                  ].contains(run['trigger']))) ||
+          (digest != null &&
+              (run['follow_up'] == null ||
+                  digest is! String ||
+                  !_followUpDigestPattern.hasMatch(digest) ||
+                  run['status'] != 'succeeded'))) {
         throw invalid;
       }
     }
@@ -464,6 +528,39 @@ class OxWorkflowBackup {
         }
         continue;
       }
+      if (rule['follow_up'] != null || old?['follow_up'] != null) {
+        if (rule['follow_up'] == null ||
+            (old != null &&
+                _followUpIdentity.any((field) => old[field] != rule[field])) ||
+            (db != null &&
+                db.userVersion >= 6 &&
+                db.select(
+                  'SELECT 1 FROM workflow_rule WHERE follow_up_source_key=? AND id<>?',
+                  [rule['follow_up_source_key'], id],
+                ).isNotEmpty)) {
+          rejected.add(id);
+          counts.kept++;
+          continue;
+        }
+        if (old != null) {
+          counts.kept++;
+          continue;
+        }
+        if (!deleted) {
+          counts.rules++;
+          if (session == null) counts.unbound++;
+          if (rule['enabled'] == true) counts.paused++;
+        }
+        if (write) {
+          _insert(db!, 'workflow_rule', _ruleFields, {
+            ...rule,
+            'enabled': 0,
+            'deleted': deleted ? 1 : 0,
+            'legacy_preview': '',
+          });
+        }
+        continue;
+      }
       final timed = rule['trigger'] != 'manual';
       final sameInstructions =
           old != null &&
@@ -581,6 +678,7 @@ class OxWorkflowBackup {
           'prompt',
           'trigger',
           'publication',
+          'follow_up',
         ].every((field) => old[field] == run[field]);
         final sameSource =
             sameBinding && old['created_ms'] == run['created_ms'];
@@ -606,14 +704,16 @@ class OxWorkflowBackup {
         if (old != null) {
           db!.execute('DELETE FROM workflow_run WHERE id=?', [run['id']]);
         }
-        final restoredReminder = once && run['status'] == 'succeeded';
+        final restoredNotice =
+            run['status'] == 'succeeded' &&
+            (once || run['follow_up_digest'] != null);
         _insert(
           db!,
           'workflow_run',
-          [..._runFields, if (restoredReminder) 'notice'],
+          [..._runFields, if (restoredNotice) 'notice'],
           {
             ...run,
-            if (restoredReminder) 'notice': '回执来自备份。',
+            if (restoredNotice) 'notice': '回执来自备份。',
             if (active) ...{
               'status': 'interrupted',
               'ended_ms': null,
