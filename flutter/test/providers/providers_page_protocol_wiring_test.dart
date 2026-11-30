@@ -154,6 +154,22 @@ void main() {
         .singleWhere((p) => p['id'] == 'custom_gw');
     expect(savedCustom['protocol'], 'anthropic');
     expect(savedCustom['nativeToolSearch'], isTrue);
+    expect(savedCustom.containsKey('responsesToolSearch'), isFalse);
+
+    final responsesChip = find.text('OpenAI Responses').first;
+    await tester.ensureVisible(responsesChip);
+    await tester.tap(responsesChip);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxSwitch>(toolSearch).value, isFalse);
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(store.activeProvider!.protocol, 'openai-responses');
+    await tester.ensureVisible(toolSearch);
+    await tester.tap(toolSearch);
+    await tester.pumpAndSettle();
+    expect(store.activeProvider!.responsesToolSearch, isTrue);
+    expect(store.activeProvider!.nativeToolSearch, isTrue);
 
     final restoredStore = OxAppProviders(persistence: persistence);
     addTearDown(restoredStore.dispose);
@@ -161,8 +177,9 @@ void main() {
     final restoredCustom = restoredStore.providers.singleWhere(
       (p) => p.id == 'custom_gw',
     );
-    expect(restoredCustom.protocol, 'anthropic');
+    expect(restoredCustom.protocol, 'openai-responses');
     expect(restoredCustom.nativeToolSearch, isTrue);
+    expect(restoredCustom.responsesToolSearch, isTrue);
     expect(
       restoredStore.providers.singleWhere((p) => p.id == 'anthropic').protocol,
       'anthropic',

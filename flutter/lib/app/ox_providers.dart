@@ -175,6 +175,7 @@ class OxProviderConfig {
     this.toolChoice = 'auto',
     this.parallelToolCalls = true,
     this.nativeToolSearch = false,
+    this.responsesToolSearch = false,
     this.extraBody = '',
     this.timeoutSec = 30,
     this.maxRetries = 2,
@@ -240,6 +241,7 @@ class OxProviderConfig {
   final String toolChoice;
   final bool parallelToolCalls;
   final bool nativeToolSearch;
+  final bool responsesToolSearch;
   final String extraBody;
   final int timeoutSec;
   final int maxRetries;
@@ -351,6 +353,7 @@ class OxProviderConfig {
       toolChoice: resolvedToolChoice,
       parallelToolCalls: parallelToolCalls,
       nativeToolSearch: nativeToolSearch,
+      responsesToolSearch: responsesToolSearch,
       extraBody: extraBody,
     );
   }
@@ -418,6 +421,7 @@ class OxProviderConfig {
     String? toolChoice,
     bool? parallelToolCalls,
     bool? nativeToolSearch,
+    bool? responsesToolSearch,
     String? extraBody,
     int? timeoutSec,
     int? maxRetries,
@@ -454,6 +458,7 @@ class OxProviderConfig {
       toolChoice: toolChoice ?? this.toolChoice,
       parallelToolCalls: parallelToolCalls ?? this.parallelToolCalls,
       nativeToolSearch: nativeToolSearch ?? this.nativeToolSearch,
+      responsesToolSearch: responsesToolSearch ?? this.responsesToolSearch,
       extraBody: extraBody ?? this.extraBody,
       timeoutSec: timeoutSec ?? this.timeoutSec,
       maxRetries: maxRetries ?? this.maxRetries,
@@ -496,6 +501,7 @@ class OxProviderConfig {
     'toolChoice': toolChoice,
     'parallelToolCalls': parallelToolCalls,
     if (nativeToolSearch) 'nativeToolSearch': true,
+    if (responsesToolSearch) 'responsesToolSearch': true,
     if (extraBody.isNotEmpty) 'extraBody': extraBody,
     'timeoutSec': timeoutSec,
     'maxRetries': maxRetries,
@@ -601,6 +607,7 @@ class OxProviderConfig {
       toolChoice: rawToolChoice is String ? rawToolChoice : 'auto',
       parallelToolCalls: rawParallel is bool ? rawParallel : true,
       nativeToolSearch: json['nativeToolSearch'] == true,
+      responsesToolSearch: json['responsesToolSearch'] == true,
       extraBody: parsedExtraBody,
       timeoutSec: (json['timeoutSec'] as num?)?.toInt() ?? 30,
       maxRetries: (json['maxRetries'] as num?)?.toInt() ?? 2,

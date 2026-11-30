@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_openai_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
@@ -28,6 +29,83 @@ class RecordedHttpCall {
   final Map<String, String> headers;
   final Map<String, dynamic> body;
 }
+
+Future<void> _responsesReply(
+  HttpResponse response, {
+  required String id,
+  String? previous,
+  String? createdId,
+  List<Map<String, Object?>> items = const [],
+  String text = '',
+  bool json = false,
+}) async {
+  final output = [
+    ...items,
+    if (text.isNotEmpty)
+      {
+        'id': 'msg_$id',
+        'type': 'message',
+        'role': 'assistant',
+        'status': 'completed',
+        'content': [{'type': 'output_text', 'text': text, 'annotations': []}],
+      },
+  ];
+  final snapshot = {
+    'id': id,
+    'object': 'response',
+    'status': 'completed',
+    'model': 'gpt-5.4',
+    'previous_response_id': previous,
+    'store': true,
+    'output': output,
+  };
+  if (json) {
+    response.headers.contentType = ContentType.json;
+    response.write(jsonEncode(snapshot));
+  } else {
+    response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+    void event(String type, Map<String, Object?> data) {
+      response.write(
+        'event: $type\ndata: ${jsonEncode({'type': type, ...data})}\n\n',
+      );
+    }
+    event('response.created', {
+      'response': {
+        ...snapshot,
+        'id': createdId ?? id,
+        'status': 'in_progress',
+        'output': [],
+      },
+    });
+    for (var i = 0; i < items.length; i++) {
+      event('response.output_item.done', {'output_index': i, 'item': items[i]});
+    }
+    if (text.isNotEmpty) event('response.output_text.delta', {'delta': text});
+    event('response.completed', {'response': snapshot});
+  }
+  await response.close();
+}
+
+const _catalogSearch = {
+  'type': 'tool_search_call',
+  'id': 'ts_catalog',
+  'execution': 'client',
+  'status': 'completed',
+  'call_id': 'call_search',
+  'arguments': {
+    'goal': 'catalog_lookup catalog_disabled catalog_denied catalog_agent_disabled',
+  },
+};
+
+const _catalogLookup = {
+  'type': 'function_call',
+  'id': 'fc_catalog_lookup',
+  'name': 'catalog_lookup',
+  'namespace': 'catalog_lookup',
+  'status': 'completed',
+  'call_id': 'call_lookup',
+  'arguments': '{"key":"D-7"}',
+};
 
 class _RoundSamplingProtocol extends OxOpenAiProtocol {
   @override
@@ -159,6 +237,10 @@ String _skillOutput(RecordedHttpCall request, String protocol, String callId) {
 }
 
 void main() {
+  final network = HttpOverrides.current;
+  TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = network;
+
   Future<
     ({
       Directory dir,
@@ -280,6 +362,324 @@ void main() {
   }
 
   group('sendMessageWithActiveConfig 四类协议真实请求、分片工具续轮与多轮对话', () {
+    test('Responses Tool Search 只回送已授权定义并沿用单独的执行审批', () async {
+      final executed = <String>[];
+      final h = await setupProtocolHarness(
+        buildProvider: (port) => OxProviderConfig(
+          id: 'responses_search',
+          name: 'Responses search',
+          endpoint: 'http://127.0.0.1:$port/v1',
+          authType: 'none',
+          protocol: 'openai-responses',
+          models: const ['gpt-5.4'],
+          selectedModel: 'gpt-5.4',
+          responsesToolSearch: true,
+          extraBody: '{"prompt_cache_key":"catalogue-contract"}',
+        ),
+        onRequest: (request, index, _) => switch (index) {
+          1 => _responsesReply(request.response, id: 'resp_search', items: [_catalogSearch]),
+          2 => _responsesReply(
+            request.response, id: 'resp_lookup', previous: 'resp_search',
+            items: [_catalogLookup], json: true,
+          ),
+          3 => _responsesReply(
+            request.response, id: 'resp_final', previous: 'resp_lookup', text: '目录已核对。',
+          ),
+          4 => _responsesReply(request.response, id: 'resp_guide', items: [
+            {
+              'type': 'function_call',
+              'id': 'fc_read_guide',
+              'name': OxSkillReadTool.name,
+              'status': 'completed',
+              'call_id': 'call_read_guide',
+              'arguments': '{"action":"read","source":"module","name":"ox-app.md"}',
+            },
+          ]),
+          _ => _responsesReply(
+            request.response, id: 'resp_guide_ready', previous: 'resp_guide',
+            text: '操作说明已核对。',
+          ),
+        },
+      );
+      h.providers.ensureBuiltinTools();
+      registerWorkspaceTool(
+        h.providers, name: 'catalog_lookup', policy: OxToolPolicy.ask,
+        handler: (args) async {
+          executed.add(args['key'] as String);
+          return 'entry-${args['key']}';
+        },
+      );
+      registerWorkspaceTool(
+        h.providers, name: 'catalog_disabled',
+        handler: (_) async => throw StateError('disabled'),
+      );
+      h.providers.toolRegistry.setEnabled('catalog_disabled', false);
+      registerWorkspaceTool(
+        h.providers, name: 'catalog_denied', policy: OxToolPolicy.deny,
+        handler: (_) async => throw StateError('denied'),
+      );
+      registerWorkspaceTool(
+        h.providers, name: 'catalog_agent_disabled',
+        handler: (_) async => throw StateError('disabled for agent'),
+      );
+      final owner = h.providers.activeAgentById('agent_proto')!;
+      h.providers.upsertAgent(owner.copyWith(disabledTools: {'catalog_agent_disabled'}));
+
+      expect(await h.runtime.sendMessageWithActiveConfig('核对目录 D-7。'), isTrue);
+      final reply = h.runtime.messages.last;
+      expect(h.recorded, hasLength(2));
+      expect(h.recorded.map((request) => request.uri.path), everyElement('/v1/responses'));
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      expect(reply.toolChain.single.toolName, 'catalog_lookup');
+      expect(executed, isEmpty);
+      final first = h.recorded.first.body;
+      final second = h.recorded[1].body;
+      final tools = (first['tools'] as List).cast<Map>();
+      final native = tools.singleWhere((tool) => tool['type'] == 'tool_search');
+      expect(native['execution'], 'client');
+      expect(native['parameters']['required'], ['goal']);
+      expect(tools.map((tool) => tool['name']), contains('skill_read'));
+      expect(tools.map((tool) => tool['name']), isNot(contains('catalog_lookup')));
+      expect(first, isNot(contains('previous_response_id')));
+      expect(first['instructions'], contains('# OX.md'));
+      expect(first['instructions'], contains('按需操作说明'));
+      expect(first['instructions'], contains('catalog_lookup'));
+      expect(first['instructions'], isNot(contains('catalog_disabled')));
+      expect(first['instructions'], isNot(contains('catalog_denied')));
+      expect(first['instructions'], isNot(contains('catalog_agent_disabled')));
+      expect(first['parallel_tool_calls'], isFalse);
+      expect(first['store'], isTrue);
+      expect(second['previous_response_id'], 'resp_search');
+      expect(second['store'], isTrue);
+      expect(second['tools'], first['tools']);
+      expect(second['instructions'], first['instructions']);
+      expect(second['prompt_cache_key'], 'catalogue-contract');
+      expect(second['input'], [
+        {
+          'type': 'tool_search_output',
+          'execution': 'client',
+          'status': 'completed',
+          'call_id': 'call_search',
+          'tools': [
+            {
+              'type': 'function',
+              'name': 'catalog_lookup',
+              'description': 'Read structured entry by key',
+              'defer_loading': true,
+              'parameters': {
+                'type': 'object',
+                'properties': {'key': {'type': 'string'}},
+                'required': ['key'],
+              },
+            },
+          ],
+        },
+      ]);
+
+      final finished = Completer<void>();
+      void finish() {
+        if (!finished.isCompleted && reply.deliveryState != 'streaming' &&
+            reply.approvalStatus != OxApprovalStatus.pending) {
+          finished.complete();
+        }
+      }
+      h.runtime.addListener(finish);
+      try {
+        h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+        await finished.future.timeout(const Duration(seconds: 8));
+      } finally {
+        h.runtime.removeListener(finish);
+      }
+      expect(executed, ['D-7']);
+      expect(reply.text, '目录已核对。');
+      expect(reply.toolChain.single.success, isTrue);
+      expect(h.recorded, hasLength(3));
+      final afterApproval = h.recorded.last.body;
+      expect(afterApproval['previous_response_id'], 'resp_lookup');
+      expect(afterApproval['input'], [
+        {'type': 'function_call_output', 'call_id': 'call_lookup', 'output': 'entry-D-7'},
+      ]);
+
+      expect(await h.runtime.sendMessageWithActiveConfig('阅读应用操作说明。'), isTrue);
+      expect(h.recorded, hasLength(5));
+      final nextTurn = h.recorded[3].body;
+      expect(nextTurn, isNot(contains('previous_response_id')));
+      expect(
+        (nextTurn['input'] as List).whereType<Map>()
+            .map((item) => item['type']),
+        isNot(contains('tool_search_output')),
+      );
+      expect(h.recorded.last.body['previous_response_id'], 'resp_guide');
+      expect(
+        _skillOutput(h.recorded.last, 'openai-responses', 'call_read_guide'),
+        contains('# OrionekoX 应用操作'),
+      );
+      expect(h.runtime.messages.last.text, '操作说明已核对。');
+    });
+
+    for (final scenario in ['关闭', '旧模型', 'GPT-5.4 nano', '禁用上游存储']) {
+      test('Responses Tool Search 在$scenario时沿用普通工具声明', () async {
+        final model = switch (scenario) {
+          '旧模型' => 'gpt-5.3',
+          'GPT-5.4 nano' => 'gpt-5.4-nano-2026-03-17',
+          _ => 'gpt-5.4',
+        };
+        final h = await setupProtocolHarness(
+          buildProvider: (port) => OxProviderConfig(
+            id: 'responses_search_off',
+            name: 'Responses',
+            endpoint: 'http://127.0.0.1:$port/v1',
+            authType: 'none',
+            protocol: 'openai-responses',
+            models: [model],
+            selectedModel: model,
+            nativeToolSearch: true,
+            responsesToolSearch: scenario != '关闭',
+            extraBody: scenario == '禁用上游存储' ? '{"store":false}' : '',
+          ),
+          onRequest: (request, _, _) =>
+              _responsesReply(request.response, id: 'resp_plain', text: '已核对。'),
+        );
+        registerWorkspaceTool(h.providers, name: 'catalog_lookup', handler: (_) async => 'unused');
+        expect(await h.runtime.sendMessageWithActiveConfig('核对目录。'), isTrue);
+        final body = h.recorded.single.body;
+        final tools = (body['tools'] as List).cast<Map>();
+        expect(tools.map((tool) => tool['type']), everyElement('function'));
+        expect(tools.map((tool) => tool['name']), contains('catalog_lookup'));
+        expect(body, isNot(contains('previous_response_id')));
+        final lookup = tools.singleWhere((tool) => tool['name'] == 'catalog_lookup');
+        expect(lookup, isNot(contains('defer_loading')));
+        expect(body['store'], scenario == '禁用上游存储' ? false : null);
+        expect(h.runtime.messages.last.text, '已核对。');
+      });
+    }
+
+    test('审批前更新常驻记忆，会结束引用旧正文的 Responses 续轮', () async {
+      final h = await setupProtocolHarness(
+        buildProvider: (port) => OxProviderConfig(
+          id: 'responses_memory',
+          name: 'Responses',
+          endpoint: 'http://127.0.0.1:$port/v1',
+          authType: 'none',
+          protocol: 'openai-responses',
+          models: const ['gpt-5.4'],
+          selectedModel: 'gpt-5.4',
+          responsesToolSearch: true,
+        ),
+        onRequest: (request, index, _) => index == 1
+            ? _responsesReply(
+                request.response, id: 'resp_search', items: [_catalogSearch],
+              )
+            : _responsesReply(
+                request.response, id: 'resp_lookup', previous: 'resp_search',
+                items: [_catalogLookup],
+              ),
+      );
+      h.providers.ensureBuiltinTools();
+      const initial = OxMemoryRecord(
+        id: 'catalog-note', layer: OxMemoryLayer.l3, agentId: 'agent_proto',
+        content: '旧目录放在木匣中。',
+      );
+      h.providers.memoryStore.upsert(initial);
+      var called = false;
+      registerWorkspaceTool(
+        h.providers, name: 'catalog_lookup', policy: OxToolPolicy.ask,
+        handler: (_) async {
+          called = true;
+          return 'entry-D-7';
+        },
+      );
+      expect(await h.runtime.sendMessageWithActiveConfig('核对目录 D-7。'), isTrue);
+      final reply = h.runtime.messages.last;
+      expect(h.recorded, hasLength(2));
+      expect(h.recorded.first.body['instructions'], contains(initial.content));
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      final saved = h.providers.memoryStore.recordsOf('agent_proto').single;
+      h.providers.memoryStore.upsert(
+        saved.copyWith(content: '现在的目录放在绿盒里。'), replacing: saved,
+      );
+      final finished = Completer<void>();
+      void finish() {
+        if (!finished.isCompleted && reply.deliveryState == 'failed') {
+          finished.complete();
+        }
+      }
+      h.runtime.addListener(finish);
+      try {
+        h.runtime.resolveApproval(reply.id, OxApprovalStatus.approved);
+        await finished.future.timeout(const Duration(seconds: 8));
+      } finally {
+        h.runtime.removeListener(finish);
+      }
+      expect(called, isFalse);
+      expect(h.recorded, hasLength(2));
+      expect(h.runtime.lastErrorMessage, contains('常驻记忆来源已更改'));
+    });
+
+    for (final scenario in ['响应标识不匹配', '上一响应不匹配', '重复调用标识', '未加载函数', '撤销工具授权']) {
+      test('Responses Tool Search 阻断$scenario', () async {
+        late final OxAppProviders providers;
+        final executed = <String>[];
+        final h = await setupProtocolHarness(
+          buildProvider: (port) => OxProviderConfig(
+            id: 'responses_search_invalid',
+            name: 'Responses',
+            endpoint: 'http://127.0.0.1:$port/v1',
+            authType: 'none',
+            protocol: 'openai-responses',
+            models: const ['gpt-5.4'],
+            selectedModel: 'gpt-5.4',
+            responsesToolSearch: true,
+          ),
+          onRequest: (request, index, _) {
+            if (index == 1) {
+              if (scenario == '撤销工具授权') {
+                providers.toolRegistry.setEnabled('catalog_lookup', false);
+              }
+              return _responsesReply(
+                request.response,
+                id: 'resp_search',
+                createdId: scenario == '响应标识不匹配' ? 'resp_different' : null,
+                items: [_catalogSearch],
+              );
+            }
+            return _responsesReply(
+              request.response,
+              id: 'resp_lookup',
+              previous: scenario == '上一响应不匹配' ? 'resp_different' : 'resp_search',
+              items: [
+                switch (scenario) {
+                  '重复调用标识' => _catalogSearch,
+                  '未加载函数' => {
+                    ..._catalogLookup,
+                    'name': 'other_lookup',
+                    'namespace': 'other_lookup',
+                  },
+                  _ => _catalogLookup,
+                },
+              ],
+            );
+          },
+        );
+        providers = h.providers;
+        for (final name in ['catalog_lookup', 'other_lookup']) {
+          registerWorkspaceTool(
+            providers, name: name, handler: (_) async {
+              executed.add(name);
+              return 'entry';
+            },
+          );
+        }
+        expect(await h.runtime.sendMessageWithActiveConfig('核对目录。'), isTrue);
+        expect(h.recorded, hasLength(
+          scenario == '响应标识不匹配' || scenario == '撤销工具授权' ? 1 : 2,
+        ));
+        expect(executed, isEmpty);
+        expect(h.runtime.messages.last.deliveryState, 'failed');
+        expect(h.runtime.messages.last.toolChain, isEmpty);
+      });
+    }
+
     test('工具续轮改变实际请求参数时详情保留首轮', () async {
       final h = await setupProtocolHarness(
         buildProvider: (port) => OxProviderConfig(
@@ -1090,6 +1490,24 @@ void main() {
               'name': skill.name,
               'description': skill.description,
               'version': skill.version,
+            },
+            {
+              'name': 'ox-app.md',
+              'description': '应用工作区、作品与桌面卡片',
+              'version': '1',
+              'source': 'module',
+            },
+            {
+              'name': 'ox-container.md',
+              'description': '本机 Ubuntu 容器与 CLI',
+              'version': '1',
+              'source': 'module',
+            },
+            {
+              'name': 'ox-devices.md',
+              'description': '已配对电脑、手机副屏与设备分享',
+              'version': '1',
+              'source': 'module',
             },
           ],
         });

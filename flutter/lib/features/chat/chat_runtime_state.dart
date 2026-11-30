@@ -39,6 +39,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/providers/ox_anthropic_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_anthropic_tool_search.dart';
 import 'package:orionekox/core/services/providers/ox_image_generation.dart';
+import 'package:orionekox/core/services/providers/ox_openai_responses_tool_search.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
@@ -442,6 +443,8 @@ class _SseConversation {
   final memoryToolResults = <_MemoryToolResult>[];
   final toolSearchReferences = <String, OxToolRegistration>{};
   bool hasToolSearchHistory = false;
+  OxResponsesToolSearchTurn? responsesToolSearch;
+  final responsesMemoryChecks = <void Function()>[];
   final skillReads = <OxToolExecutionResult, _SkillToolRead>{};
   final userQuestionResults = <_UserQuestionAuthorization>[];
   final mcpElicitationCatalogs = <OxToolRegistration, OxMcpCatalog>{};
@@ -6340,6 +6343,32 @@ class OxChatRuntimeController extends ChangeNotifier {
     var skipRequest = skipInitialRequest;
     var firstConfirmed = resumedFirstConfirmed;
 
+    void checkResponsesSearchProvider() {
+      final providers = _appProviders;
+      final recipient = conversation.imageRecipient;
+      final owner = providers?.activeAgentById(toolContext.agentId);
+      final current = owner == null ? null : providers?.resolveProviderForAgent(owner);
+      if (recipient == null || owner == null || !owner.allowsAppToolCalls ||
+          !recipient.hasSameChatDestination(current) ||
+          current?.capabilitiesForModel(model).supportsTools != true ||
+          !OxResponsesToolSearchPlan.enabledFor(
+            model ?? '', current?.toRequestOptions(agent: owner, model: model),
+          )) {
+        throw OxResponsesToolSearchTurn.authorizationChanged;
+      }
+    }
+
+    void checkRetainedResponsesContext() {
+      for (final check in conversation.responsesMemoryChecks) {
+        check();
+      }
+      if (_revokedSkillReads(_appProviders, toolContext, conversation).isNotEmpty) {
+        throw const FormatException(_SkillToolRead.unavailable);
+      }
+      conversation.checkInputAuthorization?.call();
+      checkResponsesSearchProvider();
+    }
+
     while (true) {
       if (!_ownsSseOperation(
         operation: operation,
@@ -6357,6 +6386,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       late final List<Map<String, dynamic>> roundContentBlocks;
 
       if (skipRequest) {
+        if (conversation.responsesToolSearch != null) {
+          checkRetainedResponsesContext();
+        }
         skipRequest = false;
         roundCalls = resumedRoundCalls ?? const <_RoundToolCall>[];
         roundResults = List<OxToolExecutionResult>.of(
@@ -6490,11 +6522,15 @@ class OxChatRuntimeController extends ChangeNotifier {
             onRecallAuthorization: (check) => recallAuthorized = check,
           );
         }
-        for (final read in _revokedSkillReads(
+        final revokedSkills = _revokedSkillReads(
           providers,
           toolContext,
           conversation,
-        )) {
+        ).toList(growable: false);
+        if (revokedSkills.isNotEmpty && conversation.responsesToolSearch != null) {
+          throw OxResponsesToolSearchTurn.authorizationChanged;
+        }
+        for (final read in revokedSkills) {
           read.message['is_error'] = true;
           read.message['content'] = _SkillToolRead.unavailable;
           read.message[OxOperitPromptHistory.privateToolResultSummaryKey] =
@@ -6620,6 +6656,17 @@ class OxChatRuntimeController extends ChangeNotifier {
           ...?corePlacement?.selection.records,
           ...?recallPlacement?.records,
         ];
+        void checkPromptMemories() {
+          if (memoryRecords.isEmpty || providers == null) return;
+          _verifyTurnMemories(
+            providers: providers,
+            owner: toolContext.agentId,
+            recipient: memoryRecipient,
+            selected: memoryRecords,
+            hasRecall: recallPlacement != null,
+            recallAuthorized: requestRecallAuthorized,
+          );
+        }
         if (adjusted != null) {
           if (!ownsTurn()) return;
           adjusted.checkCurrent();
@@ -6673,6 +6720,32 @@ class OxChatRuntimeController extends ChangeNotifier {
           stream: true,
           options: requestOptions,
         );
+        // 副屏只发送当前获准的画面，后续请求使用应用当前组装的历史。
+        if (frame != null) {
+          conversation.responsesToolSearch = null;
+          conversation.responsesMemoryChecks.clear();
+        }
+        final responsesPlan = protocol.id == 'openai-responses' &&
+                frame == null &&
+                (depth == 0 || conversation.responsesToolSearch != null) &&
+                conversation.imageRecipient?.capabilitiesForModel(model).supportsTools == true &&
+                OxResponsesToolSearchPlan.enabledFor(model ?? '', requestOptions)
+            ? OxResponsesToolSearchPlan.fromRequest(requestBody, offeredTools)
+            : null;
+        if (responsesPlan != null && conversation.responsesToolSearch == null) {
+          conversation.responsesToolSearch = OxResponsesToolSearchTurn(responsesPlan);
+        }
+        final responsesTurn = conversation.responsesToolSearch;
+        if (responsesTurn != null && responsesPlan == null) {
+          throw OxResponsesToolSearchTurn.authorizationChanged;
+        }
+        final responsesRound = responsesTurn?.prepare(requestBody, responsesPlan!);
+        void checkResponsesSearchAuthorization() {
+          if (!ownsTurn()) throw OxResponsesToolSearchTurn.authorizationChanged;
+          checkRetainedResponsesContext();
+          adjusted?.checkCurrent();
+          checkOfferedTools();
+        }
         final priorInput = reply.inputTokens;
         final priorOutput = reply.outputTokens;
         var roundUsage = const OxProviderUsage();
@@ -6720,6 +6793,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 },
           beforeRequestWrite: frame == null && adjusted == null &&
                   toolSearch == null &&
+                  responsesRound == null &&
                   checkInputAuthorization == null &&
                   clarification == null &&
                   conversation.memoryToolResults.isEmpty &&
@@ -6783,16 +6857,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                     }
                     checkInputAuthorization();
                   }
-                  if (memoryRecords.isNotEmpty && providers != null) {
-                    _verifyTurnMemories(
-                      providers: providers,
-                      owner: toolContext.agentId,
-                      recipient: memoryRecipient,
-                      selected: memoryRecords,
-                      hasRecall: recallPlacement != null,
-                      recallAuthorized: requestRecallAuthorized,
-                    );
-                  }
+                  checkPromptMemories();
                   if (conversation.memoryToolResults.isNotEmpty) {
                     if (providers == null || !ownsTurn()) {
                       throw const FormatException(
@@ -6922,6 +6987,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                     throw const FormatException(_SkillToolRead.unavailable);
                   }
                   if (toolSearch != null) checkToolSearchAuthorization(toolSearch);
+                  if (responsesRound != null) checkResponsesSearchAuthorization();
                 },
           onRequestSent: depth != 0
               ? null
@@ -6951,6 +7017,11 @@ class OxChatRuntimeController extends ChangeNotifier {
           onProtocolEnd: (result) {
             if (accepts(sessionId)) protocolEnd = result;
           },
+          onResponseBoundary: responsesRound == null
+              ? null
+              : (owner, boundary) {
+                  if (accepts(owner)) responsesRound.observe(boundary);
+                },
           onUsage: (owner, update) {
             if (!accepts(owner)) return;
             roundUsage = roundUsage.updated(update);
@@ -6989,7 +7060,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             _notifySafely();
           },
           onToolCall: (targetSid, delta) {
-            if (!accepts(targetSid)) {
+            if (!accepts(targetSid) || responsesRound != null) {
               return;
             }
             // Anthropic 用 input_json_delta 同时传输端侧和服务端工具的参数。
@@ -7074,6 +7145,23 @@ class OxChatRuntimeController extends ChangeNotifier {
           );
           return;
         }
+        if (responsesRound != null) {
+          checkResponsesSearchAuthorization();
+          final calls = responsesTurn!.complete(responsesRound, responsesPlan!);
+          if (responsesTurn.hasPendingResults && memoryRecords.isNotEmpty) {
+            checkPromptMemories();
+            conversation.responsesMemoryChecks.add(checkPromptMemories);
+          }
+          for (final call in calls) {
+            _applyToolCallDelta(
+              reply,
+              OxStreamToolCallDelta.fromProtocolDelta(call),
+              roundDepth: depth,
+              offeredTools: offeredTools,
+            );
+          }
+          if (calls.isNotEmpty) _notifySafely();
+        }
         final replayIds = {
           for (final slot in _toolCallSlots.values)
             if (slot.hasProviderCallId) slot.traceIndex: slot.callId,
@@ -7114,6 +7202,10 @@ class OxChatRuntimeController extends ChangeNotifier {
         ];
         roundContentBlocks = _finalizeRoundContentBlocks(roundCalls, searchBlocks);
         if (roundCalls.isEmpty) {
+          if (responsesTurn?.hasPendingResults == true) {
+            depth += 1;
+            continue;
+          }
           if (_hasSignedBlocks(roundContentBlocks)) {
             reply.replayContentBlocks
               ..clear()

@@ -9,6 +9,14 @@ import 'dart:convert';
 import 'ox_provider_usage.dart';
 export 'ox_provider_usage.dart';
 
+const oxEagerToolsForSearch = {
+  'ask_user_question',
+  'memory_search',
+  'skill_read',
+  'workspace_list',
+  'workspace_read',
+};
+
 /// 一次完整工具调用。
 class OxProviderToolCall {
   const OxProviderToolCall({
@@ -125,6 +133,12 @@ class OxProviderContentBlockDelta {
   final Map<String, dynamic>? serverBlock;
 }
 
+typedef OxProviderResponseBoundary = ({
+  Map<String, dynamic> response,
+  bool completed,
+  bool streamed,
+});
+
 /// 单条流式事件或响应解析结果。
 class OxProviderStreamEvent {
   const OxProviderStreamEvent({
@@ -134,6 +148,7 @@ class OxProviderStreamEvent {
     this.contentBlocks = const <OxProviderContentBlockDelta>[],
     this.error = '',
     this.usage,
+    this.responseBoundary,
   });
 
   /// 正文增量。
@@ -151,6 +166,7 @@ class OxProviderStreamEvent {
   /// 流内错误消息；非空表示服务端返回了协议级错误事件。
   final String error;
   final OxProviderUsage? usage;
+  final OxProviderResponseBoundary? responseBoundary;
 
   static OxProviderStreamEvent? withUsage(
     OxProviderStreamEvent? content,
@@ -165,6 +181,7 @@ class OxProviderStreamEvent {
       contentBlocks: content.contentBlocks,
       error: content.error,
       usage: usage,
+      responseBoundary: content.responseBoundary,
     );
   }
 
@@ -173,7 +190,7 @@ class OxProviderStreamEvent {
       thinking.isEmpty &&
       toolCalls.isEmpty &&
       contentBlocks.isEmpty &&
-      error.isEmpty && usage == null;
+      error.isEmpty && usage == null && responseBoundary == null;
 }
 
 /// 一次对话结果。
@@ -258,6 +275,7 @@ class OxProviderRequestOptions {
     this.toolChoice = 'auto',
     this.parallelToolCalls = true,
     this.nativeToolSearch = false,
+    this.responsesToolSearch = false,
     this.extraBody = '',
   });
 
@@ -274,6 +292,7 @@ class OxProviderRequestOptions {
   final String toolChoice;
   final bool parallelToolCalls;
   final bool nativeToolSearch;
+  final bool responsesToolSearch;
   final String extraBody;
 
   bool get requestsStructuredOutput {

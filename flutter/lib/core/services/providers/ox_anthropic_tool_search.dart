@@ -36,14 +36,6 @@ abstract final class OxAnthropicToolSearch {
     'claude-haiku-4-5',
   };
 
-  static const _directTools = {
-    'ask_user_question',
-    'memory_search',
-    'skill_read',
-    'workspace_list',
-    'workspace_read',
-  };
-
   static OxAnthropicToolSearchPlan? plan(
     String model,
     List<Map<String, dynamic>> tools,
@@ -77,7 +69,7 @@ abstract final class OxAnthropicToolSearch {
           !names.add(toolName)) {
         return null;
       }
-      if (!_directTools.contains(toolName)) deferred.add(toolName);
+      if (!oxEagerToolsForSearch.contains(toolName)) deferred.add(toolName);
     }
     return deferred.isEmpty ? null : (names: names, deferred: deferred);
   }

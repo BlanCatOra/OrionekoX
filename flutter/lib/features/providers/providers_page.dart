@@ -61,6 +61,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   ];
   bool _customMaxTokens = false;
   bool _nativeToolSearch = false;
+  bool _responsesToolSearch = false;
   int _maxTokens = 0;
   double? _temperature;
   double? _topP;
@@ -292,6 +293,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _modelCaps.supportsLongContext != capabilities.supportsLongContext ||
         _thinkingLevel != p.thinkingLevel ||
         _nativeToolSearch != p.nativeToolSearch ||
+        _responsesToolSearch != p.responsesToolSearch ||
         _maxTokens != p.maxTokens ||
         _temperature != p.temperature ||
         _topP != p.topP ||
@@ -313,6 +315,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _draftModel = p.selectedModel;
     _thinkingLevel = p.thinkingLevel;
     _nativeToolSearch = p.nativeToolSearch;
+    _responsesToolSearch = p.responsesToolSearch;
     _maxTokens = p.maxTokens;
     _customMaxTokens = p.maxTokens > 0;
     _temperature = p.temperature;
@@ -366,6 +369,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       userAdded: true,
       thinkingLevel: _thinkingLevel,
       nativeToolSearch: _nativeToolSearch,
+      responsesToolSearch: _responsesToolSearch,
       maxTokens: _customMaxTokens ? _maxTokens : 0,
       temperature: _temperature,
       clearTemperature: _temperature == null,
@@ -1425,6 +1429,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final c = t.colors;
     final sp = t.spacing;
     final protoLabel = OxProviderRegistry.shortDisplayNameOf(_draftProtocol);
+    final responses = _draftProtocol == 'openai-responses';
     final thinkingLevels = _supportedThinkingLevels;
     final thinkingIndex = thinkingLevels.indexOf(_thinkingLevel);
     final maxTokensLabel = !_customMaxTokens
@@ -1455,19 +1460,27 @@ class _ProvidersPageState extends State<ProvidersPage> {
             Text('协议', style: t.typography.label),
             SizedBox(height: sp.xs + 2),
             _buildProtocolGrid(t),
-            if (_draftProtocol == 'anthropic') ...[
+            if (_draftProtocol == 'anthropic' || responses) ...[
               SizedBox(height: sp.sm),
               OxListTile(
                 title: '工具搜索',
-                subtitle: '在支持的 Claude 模型上按需加载工具定义',
+                subtitle: responses
+                    ? '按需加载工具定义，续轮使用服务商保存的响应'
+                    : '在支持的 Claude 模型上按需加载工具定义',
                 showDivider: false,
                 trailing: OxSwitch(
-                  value: _nativeToolSearch,
+                  value: responses ? _responsesToolSearch : _nativeToolSearch,
                   semanticLabel: '工具搜索',
                   onChanged: _saving
                       ? null
                       : (enabled) {
-                          setState(() => _nativeToolSearch = enabled);
+                          setState(() {
+                            if (responses) {
+                              _responsesToolSearch = enabled;
+                            } else {
+                              _nativeToolSearch = enabled;
+                            }
+                          });
                           _saveCurrentProvider();
                         },
                 ),

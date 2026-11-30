@@ -7,8 +7,10 @@ import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 
 /// 单次流式请求的独立取消句柄，避免跨请求共享布尔状态产生竞态。
 class OxStreamRequestHandle {
-  OxStreamRequestHandle({this.onUsage});
+  OxStreamRequestHandle({this.onUsage, this.onResponseBoundary});
   final void Function(String sessionId, OxProviderUsage usage)? onUsage;
+  final void Function(String sessionId, OxProviderResponseBoundary boundary)?
+  onResponseBoundary;
   HttpClient? client;
   bool cancelled = false;
 
@@ -87,6 +89,7 @@ class OxStreamEvent {
     this.contentBlocks = const <OxProviderContentBlockDelta>[],
     this.error = '',
     this.usage,
+    this.responseBoundary,
   });
 
   /// 正文增量。
@@ -104,13 +107,14 @@ class OxStreamEvent {
   /// 流内错误消息。
   final String error;
   final OxProviderUsage? usage;
+  final OxProviderResponseBoundary? responseBoundary;
 
   bool get isEmpty =>
       text.isEmpty &&
       thinking.isEmpty &&
       toolCalls.isEmpty &&
       contentBlocks.isEmpty &&
-      error.isEmpty && usage == null;
+      error.isEmpty && usage == null && responseBoundary == null;
 
   factory OxStreamEvent.fromProtocolEvent(OxProviderStreamEvent e) {
     return OxStreamEvent(
@@ -123,6 +127,7 @@ class OxStreamEvent {
       contentBlocks: e.contentBlocks,
       error: e.error,
       usage: e.usage,
+      responseBoundary: e.responseBoundary,
     );
   }
 }
@@ -228,6 +233,8 @@ class OxChatStreamService {
   _CompletionReceipt? _nextReceipt;
   int? _nextTimeoutSec;
   void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
+  void Function(String sessionId, OxProviderResponseBoundary boundary)?
+  _nextOnResponseBoundary;
   void Function(OxRequestParameters?)? _nextOnSent;
   void Function(int sentBytes, int totalBytes)? _nextOnRequestBodyProgress;
   FutureOr<void> Function()? _nextBeforeRequestWrite;
@@ -365,6 +372,8 @@ class OxChatStreamService {
     void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
     onContentBlock,
     void Function(String sessionId, OxProviderUsage usage)? onUsage,
+    void Function(String sessionId, OxProviderResponseBoundary boundary)?
+    onResponseBoundary,
   }) {
     _nextOnSent = onRequestSent;
     _nextOnRequestBodyProgress = onRequestBodyProgress;
@@ -372,6 +381,7 @@ class OxChatStreamService {
     _nextProtocol = protocol;
     _nextReceipt = onProtocolEnd == null ? null : _CompletionReceipt(protocol.id, onProtocolEnd);
     _nextOnUsage = onUsage;
+    _nextOnResponseBoundary = onResponseBoundary;
     _nextTimeoutSec = timeoutSec;
     _nextOnContentBlock = onContentBlock;
     try {
@@ -393,6 +403,7 @@ class OxChatStreamService {
       _nextProtocol = null;
       _nextReceipt = null;
       _nextOnUsage = null;
+      _nextOnResponseBoundary = null;
       _nextTimeoutSec = null;
       _nextOnContentBlock = null;
     }
@@ -423,11 +434,16 @@ class OxChatStreamService {
     final onContentBlock = _nextOnContentBlock;
     final onUsage = _nextOnUsage;
     _nextOnUsage = null;
+    final onResponseBoundary = _nextOnResponseBoundary;
+    _nextOnResponseBoundary = null;
     _nextProtocol = null;
     _nextTimeoutSec = null;
     _nextOnContentBlock = null;
 
-    final handle = OxStreamRequestHandle(onUsage:onUsage);
+    final handle = OxStreamRequestHandle(
+      onUsage: onUsage,
+      onResponseBoundary: onResponseBoundary,
+    );
     final client = HttpClient();
     if (timeoutSec != null && timeoutSec > 0) {
       client.connectionTimeout = Duration(seconds: timeoutSec);
@@ -598,6 +614,9 @@ class OxChatStreamService {
     if (event.error.isNotEmpty) {
       onError(sessionId, event.error);
       return true;
+    }
+    if (event.responseBoundary case final boundary?) {
+      handle.onResponseBoundary?.call(sessionId, boundary);
     }
     for (final cb in event.contentBlocks) {
       onContentBlock?.call(sessionId, cb);

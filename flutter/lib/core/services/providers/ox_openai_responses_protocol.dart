@@ -311,10 +311,14 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
     final map = Map<String, dynamic>.from(decoded);
     final type = map['type']?.toString() ?? '';
 
-    if (type == 'response.completed') {
+    if (type == 'response.created' || type == 'response.completed') {
       final response = map['response'];
-      if (response is Map) {
-        return OxProviderStreamEvent.withUsage(null, _usage(response));
+      if (response is Map<String, dynamic>) {
+        final completed = type == 'response.completed';
+        return OxProviderStreamEvent(
+          responseBoundary: (response: response, completed: completed, streamed: true),
+          usage: completed ? _usage(response) : null,
+        );
       }
     }
     if (type == 'error') {
@@ -440,7 +444,7 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
 
     // 非流式完整响应（含顶层 output 数组，但不重放 response.completed 以免翻倍）。
     if (type.isEmpty && map['output'] is List) {
-      return OxProviderStreamEvent.withUsage(_parseOutputArray(map['output'] as List<Object?>), _usage(map));
+      return _parseFullResponse(map, map['output'] as List<Object?>);
     }
 
     if (type.isEmpty && map['error'] != null) {
@@ -469,7 +473,7 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
     }
     final output = map['output'];
     if (output is List) {
-      return OxProviderStreamEvent.withUsage(_parseOutputArray(output), _usage(map));
+      return _parseFullResponse(map, output);
     }
     return parseStreamEvent(trimmed);
   }
@@ -478,7 +482,10 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
     response['usage'], input: 'input_tokens', output: 'output_tokens',
   );
 
-  OxProviderStreamEvent? _parseOutputArray(List<Object?> output) {
+  OxProviderStreamEvent _parseFullResponse(
+    Map<String, dynamic> response,
+    List<Object?> output,
+  ) {
     final textBuf = StringBuffer();
     final thinkingBuf = StringBuffer();
     final toolCalls = <OxProviderToolCallDelta>[];
@@ -527,12 +534,13 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
       }
     }
 
-    final event = OxProviderStreamEvent(
+    return OxProviderStreamEvent(
       text: textBuf.toString(),
       thinking: thinkingBuf.toString(),
       toolCalls: toolCalls,
+      usage: _usage(response),
+      responseBoundary: (response: response, completed: true, streamed: false),
     );
-    return event.isEmpty ? null : event;
   }
 
   @override

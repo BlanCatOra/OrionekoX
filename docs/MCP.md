@@ -31,6 +31,8 @@
 
 使用 Anthropic Messages 协议时，可在服务商的「协议与高级参数」打开「工具搜索」。支持 Tool Search 的 Claude 模型会按需查找当前 Agent 已获准使用的工具。技能读取、记忆搜索和常用工作区工具仍可随时调用。找到工具后，按对话中的工具卡确认执行。[Anthropic Tool Search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 
+使用 OpenAI Responses 协议时，同一位置可单独开启「工具搜索」。支持该功能的模型（如 GPT-5.4 mini）会向本机请求所需的工具定义。Ox 在当前 Agent 本轮可用的工具中查找，并按原有工具权限执行后续调用。续轮使用服务商保存的响应。自定义请求设置 `store: false` 时，Ox 使用常规工具声明。OX.md 的按需操作说明仍可通过 `skill_read` 查看。[OpenAI Tool Search](https://developers.openai.com/api/docs/guides/tools-tool-search)
+
 ## 回答工具补问
 
 工具需要补充信息时，原对话会显示「等你回答」，Agent 的「今天」也可以打开这条消息。点「答复」，按服务要求填写文字、数字或选择选项，再提交。可以拒绝或取消。Ox 把答复交给发起请求的服务，并在对话中保留处理状态。
