@@ -40,6 +40,11 @@ internal object OxLegacyUserData {
                     } catch (_: Exception) {
                         result.error("LEGACY_PREFERENCES_READ_FAILED", "无法读取旧版配置。", null)
                     }
+                    "readDisplayPreferences" -> try {
+                        result.success(readDisplayPreferences(file))
+                    } catch (_: Exception) {
+                        result.error("LEGACY_DISPLAY_PREFERENCES_READ_FAILED", "无法读取旧版显示设置。", null)
+                    }
                     "readGroupPreferences" -> try {
                         result.success(readGroupPreferences(groupFile))
                     } catch (_: Exception) {
@@ -64,6 +69,15 @@ internal object OxLegacyUserData {
 
     fun readPreferences(file: File): Map<String, String> = readSnapshot(file) { name, tag ->
         (tag == "string" && name in migratedStrings) || (tag == "float" && name == "chat_temperature")
+    }.mapValues { (_, value) -> value.toString() }
+
+    fun readDisplayPreferences(file: File): Map<String, String> = readSnapshot(file) { name, tag ->
+        when (name) {
+            "body_scale" -> tag == "float"
+            "material_reduce_motion" -> tag == "boolean"
+            "wallpaper_id" -> tag == "string"
+            else -> false
+        }
     }.mapValues { (_, value) -> value.toString() }
 
     fun readGroupPreferences(file: File): Map<String, Any> = readSnapshot(file) { name, tag ->

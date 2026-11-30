@@ -265,6 +265,7 @@ void main() {
 
   test('restored API history uses the canonical reply and excludes display records', () async {
     const sent = '原始用户消息';
+    const quoted = '> 对话者: 旧开场白\n> 白纸上的记录\n\n$sent';
     const queued = '旧队列消息';
     const interrupted = '中断的历史';
     const splitFirst = '第一段';
@@ -276,7 +277,16 @@ void main() {
         .substring(0, 16);
     await chat('legacy', [
       _row('assistant', '旧开场白', ts: 900),
-      _row('user', sent, ts: 1000, extra: {'delivery': 'complete'}),
+      _row(
+        'user',
+        sent,
+        ts: 1000,
+        extra: {
+          'delivery': 'complete',
+          'reply_to_sender': '对话者',
+          'reply_to_text': '旧开场白\r\n白纸上的记录',
+        },
+      ),
       _row(
         'user',
         queued,
@@ -411,7 +421,7 @@ void main() {
     final messages = _rows(result, _legacySession(result, 'live'));
     expect(messages.map((row) => row.text), [
       '旧开场白',
-      sent,
+      quoted,
       '工具调用记录',
       '工具回执',
       canonical,
@@ -461,7 +471,7 @@ void main() {
     expect(OxChatMessage.fromJson(queuedRow.toJson()).isModelHistory, isFalse);
     expect(messages.where((row) => row.isModelHistory).map((row) => row.text), [
       '旧开场白',
-      sent,
+      quoted,
       canonical,
     ]);
     expect(jsonEncode(result.state), isNot(contains('不展示的原文')));
@@ -495,7 +505,7 @@ void main() {
       (outgoing['messages'] as List)
           .where((row) => row['role'] == 'user' || row['role'] == 'assistant')
           .map((row) => row['content']),
-      ['旧开场白', sent, canonical, '继续当前对话'],
+      ['旧开场白', quoted, canonical, '继续当前对话'],
     );
   });
 

@@ -1,9 +1,13 @@
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/services.dart';
 
+import '../attachments/ox_attachment_bytes.dart';
 import '../credentials/ox_credential_vault.dart';
 import '../ox_persistence_service.dart';
+import '../ox_wallpaper_photo.dart';
+import '../settings/ox_theme_skin_service.dart' show OxFileSkinStore;
 import 'ox_legacy_conversations.dart';
 import 'ox_legacy_groups.dart';
 import 'ox_legacy_profiles.dart';
@@ -13,6 +17,7 @@ class OxLegacyAndroidMigration {
   const OxLegacyAndroidMigration(
     this.persistence, {
     this.readPreferences = _readPreferences,
+    this.readDisplayPreferences = _readDisplayPreferences,
     this.readGroupPreferences = _readGroupPreferences,
     this.unwrapCredentials = _unwrapCredentials,
   });
@@ -22,12 +27,19 @@ class OxLegacyAndroidMigration {
 
   final OxPersistenceService persistence;
   final Future<Map<String, Object?>> Function() readPreferences;
+  final Future<Map<String, Object?>> Function() readDisplayPreferences;
   final Future<Map<String, Object?>> Function() readGroupPreferences;
   final Future<Map<String, String?>> Function(Map<String, String>)
   unwrapCredentials;
 
   static Future<Map<String, Object?>> _readPreferences() async =>
       await _channel.invokeMapMethod<String, Object?>('readPreferences') ??
+      const {};
+
+  static Future<Map<String, Object?>> _readDisplayPreferences() async =>
+      await _channel.invokeMapMethod<String, Object?>(
+        'readDisplayPreferences',
+      ) ??
       const {};
 
   static Future<Map<String, Object?>> _readGroupPreferences() async =>
@@ -52,7 +64,8 @@ class OxLegacyAndroidMigration {
       final prior = saved as Map?;
       if (prior?['completed'] == true &&
           prior?['workspacesCompleted'] == true &&
-          prior?['groupsCompleted'] == true) {
+          prior?['groupsCompleted'] == true &&
+          prior?['displayPreferencesCompleted'] == true) {
         return null;
       }
       final profilesState = prior?['completed'] == true
@@ -84,7 +97,7 @@ class OxLegacyAndroidMigration {
         }
       }
       if (receipt['groupsCompleted'] != true) {
-        final preferences = await _groupPreferencesOrRetry();
+        final preferences = await _preferencesOrRetry(readGroupPreferences);
         if (preferences != null && preferences.isNotEmpty) {
           final savedGroups = receipt['groups'];
           final groups = await oxPlanLegacyGroups(
@@ -103,6 +116,15 @@ class OxLegacyAndroidMigration {
           receipt['groupsCompleted'] = true;
         }
       }
+      if (receipt['displayPreferencesCompleted'] != true) {
+        final preferences = await _preferencesOrRetry(readDisplayPreferences);
+        if (preferences != null &&
+            (preferences.isNotEmpty || receipt.isNotEmpty)) {
+          final display = await _planDisplay(files, state, preferences);
+          state = display.state;
+          receipt['displayPreferencesCompleted'] = display.complete;
+        }
+      }
       if (receipt.isEmpty) return null;
       final next = <String, dynamic>{
         ...state,
@@ -112,12 +134,100 @@ class OxLegacyAndroidMigration {
     });
   }
 
-  Future<Map<String, Object?>?> _groupPreferencesOrRetry() async {
+  Future<Map<String, Object?>?> _preferencesOrRetry(
+    Future<Map<String, Object?>> Function() read,
+  ) async {
     try {
-      return await readGroupPreferences();
+      return await read();
     } on MissingPluginException {
       return null;
     } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<({Map<String, dynamic> state, bool complete})> _planDisplay(
+    Directory files,
+    Map<String, dynamic> current,
+    Map<String, Object?> preferences,
+  ) async {
+    if (preferences.isEmpty) return (state: current, complete: true);
+    final skinRoot = Directory(
+      '${File(persistence.filePath).parent.path}${Platform.pathSeparator}oxskin',
+    );
+    // 已保存的 Flutter 皮肤配置也可能提供显示偏好。
+    final savedSkin = OxFileSkinStore(skinRoot).loadCurrent().data?['config'];
+    final skin = savedSkin is Map ? savedSkin : const {};
+    final next = {...current};
+    final scale = switch (preferences['body_scale']) {
+      final num value => value.toDouble(),
+      final String value => double.tryParse(value),
+      _ => null,
+    };
+    if (scale != null &&
+        scale >= 0.85 &&
+        scale <= 1.35 &&
+        !current.containsKey('fontScale') &&
+        !skin.containsKey('fontScale')) {
+      next['fontScale'] = scale;
+    }
+
+    final reduced = switch (preferences['material_reduce_motion']) {
+      true || 'true' => true,
+      false || 'false' => false,
+      _ => null,
+    };
+    final motion = current['motion'];
+    if (reduced != null &&
+        (motion == null ||
+            motion is Map<String, dynamic> &&
+                !motion.containsKey('reduceMotion')) &&
+        !skin.containsKey('reduceMotion')) {
+      next['motion'] = {
+        if (motion is Map<String, dynamic>) ...motion,
+        'reduceMotion': reduced,
+      };
+    }
+    if (preferences['wallpaper_id'] == 'custom' &&
+        !current.containsKey('wallpaperPreset') &&
+        !current.containsKey('customWallpaperPath') &&
+        !skin.containsKey('wallpaperPreset') &&
+        !skin.containsKey('customWallpaperPath')) {
+      final path = await _copyWallpaper(files);
+      if (path == null) return (state: next, complete: false);
+      next['wallpaperPreset'] = '相册自选';
+      next['customWallpaperPath'] = path;
+    }
+    return (state: next, complete: true);
+  }
+
+  Future<String?> _copyWallpaper(Directory files) async {
+    try {
+      final root = await files.resolveSymbolicLinks();
+      final path = '$root${Platform.pathSeparator}ox-wallpaper.jpg';
+      final stat = await oxLegacyRegularFile(path);
+      if (stat == null || await File(path).resolveSymbolicLinks() != path) {
+        return null;
+      }
+      final data = BytesBuilder(copy: false);
+      await readAttachmentDigest(
+        path: path,
+        expectedBytes: stat.size,
+        checkSize: (bytes) {
+          if (bytes <= 0 || bytes > OxWallpaperPhoto.maxBytes) {
+            throw const FormatException('旧版壁纸大小无效。');
+          }
+        },
+        onChunk: data.add,
+      );
+      if (await File(path).resolveSymbolicLinks() != path) return null;
+      return await OxWallpaperPhoto.persist(
+        persistence.filePath,
+        data.takeBytes(),
+      );
+    } on FileSystemException {
+      return null;
+    } on FormatException {
       return null;
     }
   }

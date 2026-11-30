@@ -586,6 +586,14 @@ Future<Map<String, dynamic>?> _convertMessage(
   }
 
   if (text.trim().isEmpty && attachments.isEmpty && tool == null) return null;
+  final excerpt = _string(row.raw['reply_to_text']).trim();
+  if (row.isUser && excerpt.isNotEmpty) {
+    final from = _string(row.raw['reply_to_sender'])
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final quoted = excerpt.replaceAll('\r\n', '\n').replaceAll('\n', '\n> ');
+    text = '> ${from.isEmpty ? '对方' : from}: $quoted\n\n$text';
+  }
   final plain =
       !row.isWorking &&
       (row.isUser || (row.role == 'assistant' && !row.isTool));

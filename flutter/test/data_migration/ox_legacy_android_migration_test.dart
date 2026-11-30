@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
@@ -9,11 +10,25 @@ import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_android_migration.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_groups.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 import 'synthetic_keyed_vault.dart';
 
 const receiptKey = OxPersistenceService.legacyAndroidImportKey;
+const _wallpaperJpeg =
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh'
+    '0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIy'
+    'MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAEAA'
+    'QDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA'
+    '/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAx'
+    'EAPwC7AQh1/9k=';
+const _earlierReceipt = {
+  'version': 1,
+  'completed': true,
+  'workspacesCompleted': true,
+  'groupsCompleted': true,
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -21,6 +36,14 @@ void main() {
   late File state;
   late SyntheticKeyedVault vault;
   late OxPersistenceService persistence;
+
+  OxLegacyAndroidMigration displayMigration(Map<String, Object?> prefs) =>
+      OxLegacyAndroidMigration(
+        persistence,
+        readPreferences: () async => const {},
+        readGroupPreferences: () async => const {},
+        readDisplayPreferences: () async => prefs,
+      );
 
   setUp(() {
     files = Directory.systemTemp.createTempSync('ox-legacy-state-');
@@ -31,6 +54,164 @@ void main() {
       filePath: state.path,
       vaultClient: vault,
     );
+  });
+
+  test('启动从旧版显示设置恢复字号、减弱动效和受管壁纸', () async {
+    final bytes = base64Decode(_wallpaperJpeg);
+    final source = File('${files.path}/ox-wallpaper.jpg')
+      ..writeAsBytesSync(bytes);
+    const channel = MethodChannel('orionekox/legacy_user_data');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      return switch (call.method) {
+        'readPreferences' || 'readGroupPreferences' => <String, Object?>{},
+        'readDisplayPreferences' => {
+          'body_scale': '1.15',
+          'material_reduce_motion': 'true',
+          'wallpaper_id': 'custom',
+        },
+        _ => throw StateError('Unexpected method ${call.method}'),
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await OxLegacyAndroidMigration(persistence).run(files);
+
+    final saved = persistence.loadSync();
+    expect(saved[receiptKey]['displayPreferencesCompleted'], isTrue);
+    final app = OxAppProviders(persistence: persistence)..restoreFromDisk();
+    addTearDown(app.dispose);
+    expect(app.fontScale, 1.15);
+    expect(app.motion.reduceMotion, isTrue);
+    expect(app.wallpaperPreset, '相册自选');
+    expect(app.customWallpaperPath, startsWith('${state.path}.wallpapers/'));
+    expect(
+      await OxWallpaperPhoto.readManaged(state.path, app.customWallpaperPath),
+      bytes,
+    );
+    expect(source.readAsBytesSync(), bytes);
+  });
+
+  test('旧回执补迁动效字段，随后保留 Flutter 的更改', () async {
+    final motion = {
+      'enabled': false,
+      'durationScale': 0.75,
+      'hapticsEnabled': false,
+    };
+    await persistence.saveConfirmed({
+      'fontScale': 1.0,
+      'motion': motion,
+      'wallpaperPreset': 'warmPaper',
+      'customWallpaperPath': '',
+      receiptKey: _earlierReceipt,
+    });
+    var reads = 0;
+    final migration = OxLegacyAndroidMigration(
+      persistence,
+      readPreferences: () async => throw StateError('已有配置回执'),
+      readGroupPreferences: () async => throw StateError('已有群组回执'),
+      readDisplayPreferences: () async {
+        reads++;
+        return {
+          'body_scale': '1.3',
+          'material_reduce_motion': 'true',
+          'wallpaper_id': 'custom',
+        };
+      },
+    );
+    await migration.run(files);
+    final saved = persistence.loadSync();
+    expect(saved['fontScale'], 1.0);
+    expect(saved['motion'], {...motion, 'reduceMotion': true});
+    expect(saved['wallpaperPreset'], 'warmPaper');
+    expect(saved['customWallpaperPath'], '');
+    expect(saved[receiptKey], {
+      ..._earlierReceipt,
+      'displayPreferencesCompleted': true,
+    });
+    expect(Directory('${state.path}.wallpapers').existsSync(), isFalse);
+    await persistence.saveConfirmed({
+      ...saved,
+      'motion': {...motion, 'reduceMotion': false},
+    });
+    await migration.run(files);
+    expect(reads, 1);
+    expect(persistence.loadSync()['motion'], {
+      ...motion,
+      'reduceMotion': false,
+    });
+  });
+
+  test('已有 Flutter 显式减弱动效和已保存皮肤时保留设置', () async {
+    final skinDir = Directory('${files.path}/oxskin')..createSync();
+    final skin = File('${skinDir.path}/oxui.json');
+    final config = jsonEncode({
+      'format': 'oxskin.envelope/1',
+      'config': {'fontScale': 0.9, 'wallpaperPreset': 'warmPaper'},
+    });
+    skin.writeAsStringSync(config);
+    await persistence.saveConfirmed({
+      'motion': {'reduceMotion': false},
+      receiptKey: _earlierReceipt,
+    });
+    await displayMigration({
+      'body_scale': '1.3',
+      'material_reduce_motion': 'true',
+      'wallpaper_id': 'custom',
+    }).run(files);
+
+    final saved = persistence.loadSync();
+    expect(saved.containsKey('fontScale'), isFalse);
+    expect(saved['motion']['reduceMotion'], isFalse);
+    expect(saved.containsKey('wallpaperPreset'), isFalse);
+    expect(saved.containsKey('customWallpaperPath'), isFalse);
+    expect(saved[receiptKey]['displayPreferencesCompleted'], isTrue);
+    expect(skin.readAsStringSync(), config);
+  });
+
+  test('旧壁纸校验失败后保留其他设置，修复原件后可重试', () async {
+    final source = File('${files.path}/ox-wallpaper.jpg')
+      ..writeAsStringSync('invalid image');
+    final migration = displayMigration({
+      'body_scale': '0.85',
+      'material_reduce_motion': 'false',
+      'wallpaper_id': 'custom',
+    });
+    await migration.run(files);
+    final pending = persistence.loadSync();
+    expect(pending['fontScale'], 0.85);
+    expect(pending['motion']['reduceMotion'], isFalse);
+    expect(pending.containsKey('wallpaperPreset'), isFalse);
+    expect(pending.containsKey('customWallpaperPath'), isFalse);
+    expect(pending[receiptKey]['displayPreferencesCompleted'], isFalse);
+    expect(source.readAsStringSync(), 'invalid image');
+
+    final bytes = base64Decode(_wallpaperJpeg);
+    source.writeAsBytesSync(bytes);
+    await migration.run(files);
+    final saved = persistence.loadSync();
+    expect(saved[receiptKey]['displayPreferencesCompleted'], isTrue);
+    final path = saved['customWallpaperPath'] as String;
+    expect(await OxWallpaperPhoto.readManaged(state.path, path), bytes);
+    expect(File(path).parent.listSync(), hasLength(1));
+    expect(source.readAsBytesSync(), bytes);
+  });
+
+  test('新装无旧值时保持默认，超出共同范围的字号不换算', () async {
+    await displayMigration({}).run(files);
+    expect(state.existsSync(), isFalse);
+    await displayMigration({
+      'body_scale': '1.4',
+      'material_reduce_motion': 'invalid',
+      'wallpaper_id': 'builtin',
+    }).run(files);
+    final app = OxAppProviders(persistence: persistence)..restoreFromDisk();
+    addTearDown(app.dispose);
+    expect(app.fontScale, 1.0);
+    expect(app.motion.reduceMotion, isFalse);
+    expect(app.wallpaperPreset, 'warmPaper');
+    expect(app.customWallpaperPath, isEmpty);
   });
 
   test('已有配置和专属文件的回执时补迁群聊，部分失败可重试', () async {

@@ -76,6 +76,33 @@ class OxLegacyUserDataTest {
         assertEquals(emptyMap<String, String>(), OxLegacyUserData.readPreferences(file))
     }
 
+    @Test fun readsDisplayPreferencesWithTheirStoredTypes() {
+        val file = preferences().apply {
+            writeText(
+                """<map>
+                      <float name="body_scale" value="0.85" />
+                      <boolean name="material_reduce_motion" value="false" />
+                      <string name="wallpaper_id">custom</string>
+                      <string name="term_secret">must-not-return</string>
+                      <string name="ox.provider.api_key">must-not-return</string>
+                      <map name="nested"><float name="body_scale" value="1.3" /></map>
+                    </map>""".trimIndent(),
+            )
+        }
+        assertEquals(
+            mapOf("body_scale" to "0.85", "material_reduce_motion" to "false", "wallpaper_id" to "custom"),
+            OxLegacyUserData.readDisplayPreferences(file),
+        )
+
+        file.writeText(
+            """<map><float name="body_scale" value="NaN" />
+                    <string name="body_scale">0.85</string>
+                    <string name="material_reduce_motion">true</string>
+                    <int name="wallpaper_id" value="1" /></map>""",
+        )
+        assertEquals(emptyMap<String, String>(), OxLegacyUserData.readDisplayPreferences(file))
+    }
+
     @Test fun backupTakesPriorityAndBothFilesKeepTheirBytes() {
         val file = preferences().apply { writeText("<map><string name='nickname'>current</string></map>") }
         val backup = File("${file.path}.bak").apply {
@@ -162,9 +189,14 @@ class OxLegacyUserDataTest {
         assertArrayEquals(beforeBackup, backup.readBytes())
     }
 
-    @Test fun groupChannelReadsItsOwnFileAndReportsReadFailures() {
+    @Test fun legacyChannelReadsEachPreferenceSetAndReportsReadFailures() {
         val prefsDir = dir.newFolder("shared_prefs")
-        File(prefsDir, "orioneko_config.xml").writeText("<map><string name='nickname'>sample</string></map>")
+        val preferences = File(prefsDir, "orioneko_config.xml").apply {
+            writeText(
+                """<map><string name="nickname">sample</string>
+                        <boolean name="material_reduce_motion" value="true" /></map>""",
+            )
+        }
         val groupFile = File(prefsDir, "ox_groups.xml")
         val context = mock(Context::class.java)
         val appInfo = mock(ApplicationInfo::class.java).apply { dataDir = dir.root.absolutePath }
@@ -194,6 +226,12 @@ class OxLegacyUserDataTest {
         assertEquals("LEGACY_GROUP_PREFERENCES_READ_FAILED", xmlError.code)
         assertNull(xmlError.details)
         assertEquals(mapOf("nickname" to "sample"), invoke("readPreferences"))
+        assertEquals(mapOf("material_reduce_motion" to "true"), invoke("readDisplayPreferences"))
+
+        preferences.writeText("<!DOCTYPE map><map />")
+        val displayError = assertThrows(FlutterException::class.java) { invoke("readDisplayPreferences") }
+        assertEquals("LEGACY_DISPLAY_PREFERENCES_READ_FAILED", displayError.code)
+        assertNull(displayError.details)
 
         assertTrue(groupFile.delete())
         assertTrue(groupFile.mkdir())
