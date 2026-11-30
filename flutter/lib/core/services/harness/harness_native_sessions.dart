@@ -120,13 +120,14 @@ OxNativeSessionPreview oxParseNativePreview(
       throw const FormatException();
     }
   }
-  final canAdopt = config.harness == 'claude'
+  final hasReadOnlyFallback = const {'claude', 'pi'}.contains(config.harness);
+  final canAdopt = hasReadOnlyFallback
       ? data['adopt'] == true
       : !oxReadOnlyNativeClis.contains(config.harness) && data['adopt'] != false;
   return OxNativeSessionPreview(
     entry: entry,
     canAdopt: canAdopt,
-    canCopy: !canAdopt || config.harness == 'claude',
+    canCopy: !canAdopt || hasReadOnlyFallback,
     cwd: cwd,
     title: title,
     model: model,

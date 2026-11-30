@@ -473,12 +473,180 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     );
     expect(preview.messages.map((row) => row.text), ['下一次观测什么时候开始？', '周日傍晚。']);
     expect(preview.canAdopt, isFalse);
+    expect(preview.canCopy, isTrue);
     final other = await service.listNativeSessions(
       config.copyWith(cwd: project.path), cwd: workspace, call: OxHarnessCall(),
     );
     expect(other.cwd, project.path);
     expect(other.entries, isEmpty);
     expect(await file.readAsString(), '$original\n');
+  }, skip: !Platform.isLinux);
+
+  test('本机 Pi 预览接入原文件，Host 重启后沿用绑定发送', () async {
+    final cli = File('${bin.path}/pi');
+    await cli.writeAsString(r'''#!/usr/bin/python3
+import json, sys
+from pathlib import Path
+
+if sys.argv[1:] == ['--version']:
+    print('1.6.1')
+    sys.exit()
+file = Path(sys.argv[4])
+assert sys.argv[1:] == ['--mode', 'rpc', '--session', str(file)]
+header, *saved = map(json.loads, file.read_text().splitlines())
+assert file.name == 'ordinary.jsonl' and header['cwd'] == str(Path.cwd())
+assert [row['message']['content'] for row in saved if row['type'] == 'message'] == ['What is planted?', 'An oak.']
+
+def emit(kind, **data):
+    print(json.dumps({'type': kind, **data}), flush=True)
+
+for line in sys.stdin:
+    request = json.loads(line)
+    command = request['type']
+    if command == 'get_state':
+        data = {'sessionId': header['id'], 'sessionFile': str(file), 'isStreaming': False,
+                'isCompacting': False, 'pendingMessageCount': 0, 'model': {'provider': 'garden', 'id': 'oak'}}
+    else:
+        assert command == 'prompt' and request['message'] == 'Which plot?'
+        data = {'disposition': 'started'}
+        user = {'role': 'user', 'content': request['message']}
+        reply = {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Plot four.'}], 'stopReason': 'stop'}
+        with file.open('a') as output:
+            for key, parent, message in [('q2', 'a1', user), ('a2', 'q2', reply)]:
+                output.write(json.dumps({'type': 'message', 'id': key, 'parentId': parent, 'message': message}) + '\n')
+        emit('message_end', message=user)
+        emit('turn_start')
+        emit('message_update', assistantMessageEvent={'type': 'text_delta', 'delta': 'Plot '})
+        emit('message_update', assistantMessageEvent={'type': 'text_delta', 'delta': 'four.'})
+        emit('turn_end', message=reply, toolResults=[])
+        emit('agent_settled', aborted=False)
+    emit('response', id=request['id'], command=command, success=True, data=data)
+''');
+    expect((await Process.run('chmod', ['700', cli.path])).exitCode, 0);
+    final workspace = await project.resolveSymbolicLinks();
+    final bucket = workspace.substring(1).replaceAll('/', '-');
+    final directory = await Directory(
+      '${root.path}/.pi/agent/sessions/--$bucket--',
+    ).create(recursive: true);
+    final transcript = File('${directory.path}/ordinary.jsonl');
+    final original = [
+      {'type': 'session', 'version': 3, 'cwd': workspace, 'id': 'oak-notebook'},
+      {
+        'type': 'model_change',
+        'id': 'model',
+        'parentId': null,
+        'provider': 'garden',
+        'modelId': 'oak',
+      },
+      {
+        'type': 'message',
+        'id': 'q1',
+        'parentId': 'model',
+        'message': {'role': 'user', 'content': 'What is planted?'},
+      },
+      {
+        'type': 'message',
+        'id': 'a1',
+        'parentId': 'q1',
+        'message': {'role': 'assistant', 'content': 'An oak.'},
+      },
+    ].map((row) => '${jsonEncode(row)}\n').join();
+    await transcript.writeAsString(original);
+    final config = OxHarnessConnectionConfig(
+      harness: 'pi',
+      endpoint: oxDesktopHarnessEndpoint,
+      cwd: workspace,
+    );
+    OxHarnessService service() => OxHarnessService.withRoot(
+      root,
+      transport: OxHarnessTransport(resolveDesktop: host.resolve),
+    );
+    final first = service();
+    final capabilities = await first.nativeSessionCapabilities(
+      config,
+      call: OxHarnessCall(),
+    );
+    expect(capabilities, (canBrowse: true, state: 'available'));
+    final page = await first.listNativeSessions(config, call: OxHarnessCall());
+    final entry = page.entries.single;
+    final preview = await first.previewNativeSession(
+      config,
+      entry,
+      cwd: page.cwd,
+      agentId: 'garden',
+      call: OxHarnessCall(),
+    );
+    expect(preview.canAdopt, isTrue);
+    expect(preview.canCopy, isTrue);
+    expect(preview.model, 'garden/oak');
+    final settings = await first.adoptNativeSession(
+      config,
+      preview,
+      agentId: 'garden',
+      call: OxHarnessCall(),
+    );
+    expect(settings.info.nativeSession, entry.id);
+    expect(settings.info.nativeAdopted, isTrue);
+    expect(settings.transport, 'pi-rpc');
+    expect(settings.interactivePermissions, isFalse);
+    expect(await transcript.readAsString(), original);
+    final sourceRows = [
+      OxHarnessHistoryRow(id: 'q1', role: 'user', content: 'What is planted?'),
+      OxHarnessHistoryRow(id: 'a1', role: 'assistant', content: 'An oak.'),
+    ];
+    final owner = OxHarnessTerminalPreview.ownerFor(
+      config,
+      settings.info.sessionId,
+    );
+    await first.sessions.bindDesktopSource(
+      config,
+      agentId: 'garden',
+      settings: settings,
+      rows: {for (final row in sourceRows) row.id: row.digest},
+      stillEmpty: () => true,
+    );
+
+    await host.close();
+    host = createHost();
+    final resumed = service();
+    final chunks = <String>[], done = <(String, String)>[], errors = <String>[];
+    await resumed
+        .turn(
+          config: config,
+          owner: owner,
+          userId: 'q2',
+          rows: [
+            ...sourceRows,
+            OxHarnessHistoryRow(id: 'q2', role: 'user', content: 'Which plot?'),
+          ],
+          callbacks: OxHarnessTurnCallbacks(
+            onText: chunks.add,
+            onDone: (text, native) => done.add((text, native)),
+            onError: errors.add,
+            terminalAgentId: () => 'garden',
+          ),
+        )
+        .done;
+    expect(errors, isEmpty);
+    expect(chunks, ['Plot ', 'four.']);
+    expect(done, [('Plot four.', 'oak-notebook')]);
+    expect(await resumed.bridgeOf(owner, config), settings.info.sessionId);
+    expect(await transcript.readAsString(), startsWith(original));
+    final saved = await resumed.readBoundNativeHistory(
+      config,
+      owner: owner,
+      agentId: 'garden',
+      bridge: settings.info.sessionId,
+      native: settings.info.nativeSession,
+      cwd: workspace,
+      call: OxHarnessCall(),
+    );
+    expect(saved.preview.messages.map((row) => row.text), [
+      'What is planted?', 'An oak.', 'Which plot?', 'Plot four.',
+    ]);
+    expect(await directory.list().map((file) => file.path).toList(), [
+      transcript.path,
+    ]);
   }, skip: !Platform.isLinux);
 
   test('拒绝不存在的目录，修正后可继续启动', () async {

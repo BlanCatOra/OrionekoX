@@ -232,7 +232,7 @@ const Map<String, String> oxHarnessLabels = <String, String>{
 const String oxContainerHarnessEndpoint = 'ox-container://local';
 const String oxDesktopHarnessEndpoint = 'ox-desktop://local';
 
-const oxReadOnlyNativeClis = {'pi', 'grok'};
+const oxReadOnlyNativeClis = {'grok'};
 
 /// 可按工作目录浏览已有会话的原生 CLI。
 const oxBrowsableNativeClis = <String, String>{

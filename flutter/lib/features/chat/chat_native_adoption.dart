@@ -171,8 +171,8 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
   ({OxImportedTranscript document, Future<void> Function(OxHarnessCall) verify})
   prepareNativeTranscriptCopy(String agentId, OxNativeSessionPreview preview) {
     final config = _nativeConfig(agentId);
-    if (preview.canAdopt || !preview.belongsTo(agentId, config)) {
-      throw OxHarnessException('请选择当前连接的只读会话。');
+    if (!preview.canCopy || !preview.belongsTo(agentId, config)) {
+      throw OxHarnessException('请选择当前连接中可导入副本的会话。');
     }
     OxImportedTranscript document(OxNativeSessionPreview value) =>
         _nativeCopyDocument(config, value, revision: value.receipt);
@@ -197,21 +197,19 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       document: chosen,
       verify: (call) async {
         requireSource(call);
-        if (preview.canCopy) {
-          final fresh = await previewNativeConversation(
-            agentId,
-            preview.entry,
-            cwd: preview.cwd,
-            call: call,
+        final fresh = await previewNativeConversation(
+          agentId,
+          preview.entry,
+          cwd: preview.cwd,
+          call: call,
+        );
+        requireSource(call);
+        if (document(fresh).digest != chosen.digest) {
+          throw OxHarnessException(
+            config.usesContainer
+                ? 'Ubuntu 终端中的会话已更新，请重新预览。'
+                : '电脑上的会话已更新，请重新预览。',
           );
-          requireSource(call);
-          if (document(fresh).digest != chosen.digest) {
-            throw OxHarnessException(
-              config.usesContainer
-                  ? 'Ubuntu 终端中的会话已更新，请重新预览。'
-                  : '电脑上的会话已更新，请重新预览。',
-            );
-          }
         }
       },
     );

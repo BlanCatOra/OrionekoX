@@ -40,10 +40,14 @@ class OxHarnessTerminalSettings {
         (info.transport != 'print-session' || info.interactivePermissions != false)) {
       throw OxHarnessException('主机未确认 Claude Code 原生会话的续接方式，请检查 Ox Host。');
     }
+    if (info.harness == 'pi' &&
+        (info.transport != 'pi-rpc' || info.interactivePermissions != false)) {
+      throw OxHarnessException('主机未确认 Pi 原生会话的续接方式，请检查 Ox Host。');
+    }
     final stamp = OxHarnessDigest.sha256Hex(jsonEncode([
       info.sessionId, info.harness, info.cwd, info.nativeSession,
     ]));
-    if (info.harness == 'claude') {
+    if (info.harness == 'claude' || info.harness == 'pi') {
       return OxHarnessTerminalSettings._(info, info.transport, false, stamp);
     }
     return OxHarnessTerminalSettings._(info, info.harness == 'codex' ? 'app-server' : 'acp', true, stamp);

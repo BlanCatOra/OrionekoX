@@ -5404,6 +5404,156 @@ else:
             tree.append({"type": "session_info", "id": "clear", "parentId": "reply", "name": " "})
             check({"version": 2}, tree, "Orchard", ["Orchard", "Cedar"])
 
+    def test_pi_native_adoption_verifies_rpc_session_and_saved_turn(self):
+        program = r'''
+import json, os, sys
+from pathlib import Path
+
+if sys.argv[1:] == ["--version"]:
+    print("1.6.1")
+    sys.exit()
+cwd = Path.cwd()
+mode = (cwd / "rpc-mode").read_text()
+source = Path(sys.argv[4])
+assert sys.argv[1:] == ["--mode", "rpc", "--session", str(source)]
+assert source.parent.parent.parent == Path(os.environ["PI_CODING_AGENT_DIR"])
+header, *entries = map(json.loads, source.read_text().splitlines())
+assert header["cwd"] == str(cwd) and source.name == "ordinary.jsonl"
+
+def send(kind, **fields):
+    print(json.dumps({"type": kind, **fields}), flush=True)
+
+def respond(command, **data):
+    send("response", id=command["id"], command=command["type"], success=True, data=data)
+
+def persist(message, key, parent):
+    entry = {"type": "message", "id": key, "parentId": parent, "message": message}
+    with source.open("a") as output:
+        output.write(json.dumps(entry) + "\n")
+
+for line in sys.stdin:
+    command = json.loads(line)
+    kind = command["type"]
+    with (cwd / "rpc-log").open("a") as trace:
+        trace.write(kind + "\n")
+    if kind == "get_state":
+        respond(command, sessionId=header["id"],
+                sessionFile=str(source if mode != "wrong-file" else source.with_name("other.jsonl")),
+                isStreaming=False, isCompacting=False, pendingMessageCount=0,
+                model={"provider": "garden", "id": "elm" if mode != "wrong-model" else "spruce"})
+    elif kind == "prompt":
+        user = {"role": "user", "content": command["message"], "timestamp": 2}
+        answer = {"role": "assistant", "content": [{"type": "text", "text": "Tall enough."}],
+                  "stopReason": "stop", "timestamp": 3, "usage": {"input": 4, "output": 2}}
+        respond(command, disposition="started")
+        send("message_end", message=user)
+        send("turn_start")
+        if mode == "dialog":
+            send("extension_ui_request", id="confirm-1", method="confirm")
+            assert json.loads(sys.stdin.readline()) == {"type": "extension_ui_response", "id": "confirm-1", "cancelled": True}
+        send("message_update", assistantMessageEvent={"type": "text_delta", "delta": "Tall "})
+        if mode == "stop":
+            continue
+        send("message_update", assistantMessageEvent={"type": "text_delta", "delta": "enough."})
+        if mode in ("dialog", "abandoned"):
+            user_id = "user-" + mode
+            persist(user, user_id, entries[-1]["id"])
+            persist(answer, "answer-" + mode, user_id)
+        if mode == "abandoned":
+            persist({"role": "user", "content": "Another saved branch."}, "another-branch", entries[-1]["id"])
+        send("turn_end", message=answer, toolResults=[])
+        send("agent_settled", aborted=False)
+    elif kind == "abort":
+        send("agent_settled", aborted=True)
+        respond(command)
+    else:
+        raise AssertionError(kind)
+'''
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as temp, \
+                mock.patch.dict(os.environ, {"PI_CODING_AGENT_DIR": temp}), \
+                self.executable_fixture("pi-native-fixture", program):
+            cwd = Path(temp) / "garden"
+            cwd.mkdir()
+            directory = bridge.pi_workspace_directory(str(cwd))
+            directory.mkdir(parents=True)
+            source = directory / "ordinary.jsonl"
+            header = {"type": "session", "version": 3, "id": "pine", "cwd": str(cwd)}
+            model = {"type": "model_change", "id": "model", "parentId": None, "provider": "garden", "modelId": "elm"}
+            user = {"type": "message", "id": "user", "parentId": "model",
+                    "message": {"role": "user", "content": "Measure the tree."}}
+            answer = {"type": "message", "id": "answer", "parentId": "user",
+                      "message": {"role": "assistant", "content": [{"type": "text", "text": "Eight metres."}]}}
+            source.write_text("".join(json.dumps(row) + "\n" for row in (header, model, user, answer)))
+
+            def request(action, **kwargs):
+                return self.native_request(cwd, action, backend="pi", **kwargs)
+
+            self.assertIs(request("capabilities")["adopt"], True)
+            selection = request("list")["sessions"][0]["selection"]
+            preview = request("preview", selection=selection)
+            self.assertIs(preview["adopt"], True)
+            with source.open("a") as transcript:
+                transcript.write(json.dumps({"type": "custom", "id": "custom", "parentId": "answer", "data": "Note"}) + "\n")
+            self.assertEqual(request("adopt", selection=selection, receipt=preview["receipt"], status=409)["code"],
+                             "native_preview_changed")
+            current = request("preview", selection=selection)
+            self.assertEqual(current["messages"], preview["messages"])
+            original = source.read_bytes()
+            session = request("adopt", selection=selection, receipt=current["receipt"])["session"]
+            sid = session["session_id"]
+            self.assertEqual(request("adopt", selection=selection, receipt=current["receipt"])["session"], session)
+            self.assertEqual((session["harness"], session["native_session"], session["transport"]), ("pi", "pine", "pi-rpc"))
+            self.assertIs(session["native_adopted"], True)
+            self.assertIs(session["interactivePermissions"], False)
+            self.assertEqual(source.read_bytes(), original)
+            trace, mode = cwd / "rpc-log", cwd / "rpc-mode"
+            self.assertFalse(trace.exists())
+            restored = bridge.Registry(self.bridge.registry.path).get(sid)
+            self.assertEqual(restored.native_source, str(source))
+            self.assertEqual(restored.native_source_identity, bridge.pi_source_identity(source.stat()))
+            for setting, code in (("wrong-file", "native_selection_changed"), ("wrong-model", "native_settings_changed")):
+                mode.write_text(setting)
+                self.assertEqual(self.turn(sid, "Measure again.")[-1]["code"], code)
+            self.assertNotIn("prompt", trace.read_text().splitlines())
+
+            for setting in ("unsaved", "abandoned"):
+                mode.write_text(setting)
+                self.assertEqual(self.turn(sid, "Measure again.")[-1]["code"], "native_result_unverified")
+            mode.write_text("dialog")
+            events = self.turn(sid, "Measure again.")
+            self.assertEqual([event["text"] for event in events if event["type"] == "text"], ["Tall ", "enough."])
+            self.assertEqual((events[-1]["type"], events[-1]["native_session"], events[-1]["text"]),
+                             ("done", "pine", "Tall enough."))
+            self.assertTrue(source.read_bytes().startswith(original))
+            self.assertEqual(request("preview", selection=selection)["messages"][-2:], [
+                {"role": "user", "text": "Measure again."}, {"role": "assistant", "text": "Tall enough."},
+            ])
+
+            mode.write_text("stop")
+            request_id = bridge.uuid.uuid4().hex
+            route = f"/v1/sessions/{sid}"
+            with concurrent.futures.ThreadPoolExecutor(1) as executor:
+                running = executor.submit(self.request, "POST", route + "/turns", {"text": "Stop this turn."},
+                                          raw=True, headers={"X-Ox-Turn-Request-Id": request_id})
+                deadline = time.monotonic() + 5
+                while trace.read_text().splitlines().count("prompt") < 4 and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(trace.read_text().splitlines().count("prompt"), 4)
+                self.assertEqual(self.request("DELETE", route + "/turn-requests/" + request_id)[0], 200)
+                status, records = running.result(timeout=5)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(records.splitlines()[-1])["message"], "turn stopped")
+            self.assertIn("abort", trace.read_text().splitlines())
+
+            duplicate = source.with_suffix(".tmp")
+            duplicate.write_bytes(source.read_bytes())
+            duplicate.replace(source)
+            with self.assertRaises(urllib.error.HTTPError) as replaced:
+                self.turn(sid, "Measure again.")
+            with replaced.exception as response:
+                self.assertEqual((response.code, json.load(response)["code"]), (409, "native_selection_changed"))
+            self.assertEqual(trace.read_text().splitlines().count("prompt"), 4)
+
     def test_pi_catalog_excludes_ambiguous_ids_and_bounds_reads(self):
         with tempfile.TemporaryDirectory(dir=self.tmp.name) as temp, mock.patch.dict(
                 os.environ, {"PI_CODING_AGENT_DIR": temp}), mock.patch.object(bridge.shutil, "which", return_value="pi"):

@@ -87,7 +87,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.50"
+BRIDGE_VERSION = "0.61.51"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -188,6 +188,7 @@ class Session:
         self.terminal_sync = terminal_sync
         self.native_adopted = False
         self.native_source = ""
+        self.native_source_identity = ""
         self.gui_share_only = False
         self.native = ""
         self.native_ready = False
@@ -211,6 +212,7 @@ class Session:
             "native_ready": self.native_ready, "terminal_sync": self.terminal_sync,
             "native_adopted": self.native_adopted,
             **({"native_source": self.native_source} if self.native_source else {}),
+            **({"native_source_identity": self.native_source_identity} if self.native_source_identity else {}),
             "gui_share_only": self.gui_share_only,
             "openclaw_key": self.openclaw_key,
             "binary_override": self.binary_override,
@@ -230,7 +232,8 @@ class Session:
         if type(s.native_adopted) is not bool:
             raise ValueError("invalid native adoption flag")
         s.native_source = obj.get("native_source", "")
-        if not isinstance(s.native_source, str):
+        s.native_source_identity = obj.get("native_source_identity", "")
+        if not isinstance(s.native_source, str) or not isinstance(s.native_source_identity, str):
             raise ValueError("invalid native transcript path")
         if type(obj.get("terminal_sync")) is bool:
             s.terminal_sync = obj["terminal_sync"]
@@ -397,14 +400,14 @@ class Registry:
             return {sess.native for sess in self.sessions.values()
                     if sess.gui_share_only and sess.harness == harness and sess.cwd == cwd}
 
-    def adopt_native(self, harness, cwd, native, model, *, source=""):
+    def adopt_native(self, harness, cwd, native, model, *, source="", source_identity=""):
         with self.lock:
             existing = self.native_binding(harness, cwd, native)
             if existing is not None:
-                if existing.native_source != source:
+                if (existing.native_source, existing.native_source_identity) != (source, source_identity):
                     raise SessionOperationError(409, "native_selection_changed",
                                                 "the native transcript location changed")
-                if harness == "opencode" and existing.model != model:
+                if harness in ("opencode", "pi") and existing.model != model:
                     previous = existing.model
                     existing.model = model
                     try:
@@ -419,6 +422,7 @@ class Registry:
             session.native_ready = True
             session.native_adopted = True
             session.native_source = source
+            session.native_source_identity = source_identity
             try:
                 return self._insert_locked(session)
             except OSError:
@@ -2096,6 +2100,7 @@ class PiTurnEvents:
             self.stop_reason = message.get("stopReason")
             self.error = message.get("errorMessage") or ""
             state["final"] = pi_content_text(message)
+            state["pi_assistant"] = message
             for receipt in receipts:
                 self.add_usage(receipt)
         elif kind == "agent_settled":
@@ -2116,6 +2121,9 @@ def pi_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, o
     command = find_cli_command(sess.binary_override or "pi")
     if not command:
         yield {"type": "error", "message": "Pi CLI not found on bridge host"}
+        return
+    if sess.native_adopted:
+        yield from pi_adopted_turn(sess, command, prompt, timeout, on_idle)
         return
     native = sess.native or sess.id
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,256}", native):
@@ -2386,6 +2394,54 @@ class StdioRpcConnection:
             pass
         finally:
             close_cli_process(self.proc)
+
+
+class PiConnection(StdioRpcConnection):
+    def __init__(self, command, cwd, path, timeout, on_idle):
+        super().__init__([*command, "--mode", "rpc", "--session", str(path)], cwd, timeout,
+                         jsonrpc=False, on_idle=on_idle)
+
+    def request(self, command, **fields):
+        self.request_id += 1
+        request_id = str(self.request_id)
+        self.send({"type": command, "id": request_id, **fields})
+        return request_id
+
+    def read(self, deadline=None):
+        while True:
+            message = super().read(deadline)
+            if message.get("type") != "extension_ui_request":
+                return message
+            if message.get("method") in ("select", "confirm", "input", "editor"):
+                request_id = message.get("id")
+                if not isinstance(request_id, str) or not request_id:
+                    raise ValueError("invalid Pi dialog request")
+                self.send({"type": "extension_ui_response", "id": request_id, "cancelled": True})
+
+    def result(self, response, command):
+        if response.get("command") != command:
+            raise ValueError("invalid Pi command response")
+        if response.get("success") is not True:
+            raise ValueError(clip(response.get("error"), 1000) or "Pi command failed")
+        data = response.get("data", {})
+        if not isinstance(data, dict):
+            raise ValueError("invalid Pi response data")
+        return data
+
+    def call(self, command):
+        request_id = self.request(command)
+        while True:
+            message = self.read()
+            if message.get("type") == "response" and message.get("id") == request_id:
+                return self.result(message, command)
+
+    def abort(self):
+        self.on_idle = None
+        self.deadline = time.monotonic() + 2
+        try:
+            self.call("abort")
+        except (OSError, EOFError, ValueError):
+            pass  # Process ownership also covers an unresponsive Pi child.
 
 
 ACP_COMMANDS = {
@@ -3693,6 +3749,10 @@ def pi_workspace_directory(cwd):
     return agent_dir.resolve() / "sessions" / bucket
 
 
+def native_file_stamp(info):
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns
+
+
 @contextmanager
 def native_transcript_file(path):
     # Use only regular files in the CLI's own session store, including when a file is replaced mid-read.
@@ -3717,6 +3777,149 @@ def pi_header(source, cwd):
             not isinstance(header.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,255}", header["id"])):
         return None
     return header
+
+
+def pi_source_identity(info):
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+@functools.lru_cache(maxsize=8)
+def pi_rpc_version(command, cwd, binary_stamp):
+    version = native_cli_read([*command, "--version"], cwd, 5, 4096, None).decode().strip()
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
+    # The supported RPC lifecycle includes prompt disposition and agent_settled.
+    return match is not None and tuple(map(int, match.groups())) >= (1, 6, 1)
+
+
+def pi_can_adopt(command, cwd):
+    try:
+        identity = tuple(native_file_stamp(os.stat(part)) for part in command)
+        return pi_rpc_version(tuple(command), cwd, identity)
+    except (OSError, ValueError, TimeoutError, RpcFrameLimit):
+        return False
+
+
+@contextmanager
+def pi_adopted_file(sess):
+    path = Path(sess.native_source)
+    changed = SessionOperationError(409, "native_selection_changed", "the Pi transcript could not be verified")
+    try:
+        if path.parent != pi_workspace_directory(sess.cwd) or path.suffix != ".jsonl":
+            raise changed
+        with native_transcript_file(path) as (source, info):
+            header = pi_header(source, sess.cwd)
+            if not header or header["id"] != sess.native or pi_source_identity(info) != sess.native_source_identity:
+                raise changed
+            yield path, source, header.get("version", 1), info
+    except (OSError, ValueError, RuntimeError):
+        raise changed from None
+
+
+def pi_bound_stamp(sess):
+    with pi_adopted_file(sess) as (path, source, version, info):
+        if version == 3:
+            source.seek(-1, os.SEEK_END)
+            if source.read(1) != b"\n":
+                raise SessionOperationError(409, "native_selection_changed", "the Pi transcript has an incomplete last entry")
+        stamp = native_file_stamp(info)
+        if native_file_stamp(path.lstat()) != stamp or path.resolve() != path:
+            raise SessionOperationError(409, "native_preview_changed", "the Pi transcript changed while reading it")
+        return path, version, info
+
+
+def pi_verify_opened_session(connection, sess, path):
+    opened = connection.call("get_state")
+    reported = opened.get("sessionFile")
+    if (opened.get("sessionId") != sess.native or not isinstance(reported, str) or Path(reported) != path):
+        raise SessionOperationError(409, "native_selection_changed", "Pi opened a different native session")
+    if (opened.get("isStreaming") is not False or opened.get("isCompacting") is not False
+            or opened.get("pendingMessageCount") != 0):
+        raise SessionOperationError(409, "native_busy", "the Pi session is running")
+    model = opened.get("model")
+    if sess.model and (not isinstance(model, dict) or sess.model != f"{model.get('provider')}/{model.get('id')}"):
+        raise SessionOperationError(409, "native_settings_changed", "Pi could not restore the selected model")
+
+
+def pi_verify_saved_turn(sess, offset, user, assistant, on_idle):
+    unverified = SessionOperationError(409, "native_result_unverified", "Pi did not save the turn to the original session")
+    if user is None or assistant is None:
+        raise unverified
+    with pi_adopted_file(sess) as (path, source, _, info):
+        source.seek(offset)
+        remaining, saved = info.st_size - offset, False
+        branches = {}
+        next_check = time.monotonic() + 0.5
+        while remaining > 0:
+            if on_idle and time.monotonic() >= next_check:
+                on_idle()
+                next_check = time.monotonic() + 0.5
+            line = source.readline(min(remaining, MAX_BODY + 1))
+            if not line.endswith(b"\n"):
+                raise unverified
+            remaining -= len(line)
+            entry = json.loads(line)
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+                raise unverified
+            parent = entry.get("parentId")
+            if parent is not None and not isinstance(parent, str):
+                raise unverified
+            saw_user, saved = branches.get(parent, (False, False))
+            message = entry.get("message") if entry.get("type") == "message" else None
+            saw_user = saw_user or message == user
+            saved = saved or (saw_user and message == assistant)
+            branches[entry["id"]] = saw_user, saved
+        if not saved or native_file_stamp(path.lstat()) != native_file_stamp(info) or path.resolve() != path:
+            raise unverified
+
+
+def pi_adopted_turn(sess, command, prompt, timeout, on_idle):
+    yield {"type": "status", "state": "starting", "harness": "pi"}
+    try:
+        if not pi_can_adopt(command, sess.cwd):
+            raise SessionOperationError(409, "native_read_only", "Pi session continuation requires Pi 1.6.1 or newer")
+        path, version, initial = pi_bound_stamp(sess)
+        parser = PiTurnEvents(sess.native)
+        state = {"native": sess.native, "final": "", "result_seen": False, "is_error": False}
+        with closing(PiConnection(command, sess.cwd, path, timeout, on_idle)) as connection:
+            pi_verify_opened_session(connection, sess, path)
+            yield from parser({"type": "session", "id": sess.native}, state)
+            if on_idle:
+                on_idle()
+            _, opened_version, opened = pi_bound_stamp(sess)
+            # Pi migrates v1/v2 files in place when opening them.
+            if opened_version != 3 or (version == 3 and native_file_stamp(opened) != native_file_stamp(initial)):
+                raise SessionOperationError(409, "native_preview_changed", "the Pi transcript changed while opening it")
+            accepted, user = False, None
+            try:
+                request_id = connection.request("prompt", message=prompt)
+                while not accepted or not state["result_seen"]:
+                    event = connection.read()
+                    if event.get("type") == "response":
+                        if event.get("id") != request_id:
+                            continue
+                        if connection.result(event, "prompt").get("disposition") != "started":
+                            raise ValueError("Pi did not start a model turn for the message")
+                        accepted = True
+                        continue
+                    if event.get("type") == "message_end" and user is None:
+                        message = event.get("message")
+                        if isinstance(message, dict) and message.get("role") == "user":
+                            user = message
+                    yield from parser(event, state)
+            finally:
+                if not state["result_seen"]:
+                    connection.abort()
+            if state["is_error"]:
+                yield {"type": "error", "message": state["error_text"]}
+                return
+            pi_verify_opened_session(connection, sess, path)
+            pi_verify_saved_turn(sess, opened.st_size, user, state.get("pi_assistant"), on_idle)
+        yield {"type": "done", "text": state["final"], "native_session": sess.native,
+               "turn_metrics": state["turn_metrics"], "usage": {}, "transport": "pi-rpc"}
+    except SessionOperationError as exc:
+        yield {"type": "error", "code": exc.code, "message": str(exc)}
+    except (OSError, EOFError, ValueError) as exc:
+        yield {"type": "error", "message": clip(exc, 1000)}
 
 
 def pi_message_text(message):
@@ -3767,32 +3970,32 @@ class PiWorkspaceHistory:
             rows[native] = {"native_session": native, "title": "", "updated_at": updated}
         return rows
 
-    def preview(self, row):
+    def preview(self, row, *, binding=False):
         path, info = self.files[row["native_session"]]
-        return pi_file_preview(self.cwd, row, path, info)
+        return pi_file_preview(self.cwd, row, path, info, binding=binding)
 
     def title(self, row):
         path, info = self.files[row["native_session"]]
         return pi_catalog_label(self.cwd, row["native_session"], path, info, info.st_mtime_ns)
 
 
-def pi_file_preview(cwd, row, path, original):
+def pi_file_preview(cwd, row, path, original, *, binding=False):
     native = row["native_session"]
     changed = SessionOperationError(409, "native_selection_changed", "the Pi session changed, refresh it")
     try:
         with native_transcript_file(path) as (source, info):
             header = pi_header(source, cwd)
-            if not header or header["id"] != native or not os.path.samestat(info, original):
+            if not header or header["id"] != native or native_file_stamp(info) != native_file_stamp(original):
                 raise changed
             if info.st_size < source.tell():
                 raise changed
             if info.st_size > 16 * 1024 * 1024:
                 raise SessionOperationError(422, "native_history_limit", "the Pi session exceeds the read limit")
             # Bound this snapshot to the opened size even if another process keeps appending.
-            raw = source.read(info.st_size - source.tell())
-            end = os.fstat(source.fileno())
-            current = path.lstat()
-            if (not os.path.samestat(info, current) or end.st_mtime_ns != info.st_mtime_ns or end.st_size != info.st_size):
+            size = info.st_size - source.tell()
+            raw = source.read(size)
+            if (len(raw) != size or native_file_stamp(path.lstat()) != native_file_stamp(info)
+                    or path.resolve() != path):
                 raise changed
     except FileNotFoundError:
         raise changed
@@ -3839,7 +4042,11 @@ def pi_file_preview(cwd, row, path, original):
     messages.reverse()
     first = next((m["text"] for m in messages if m["role"] == "user"), "")
     row = {**row, "title": title or native_catalog_title(first)}
-    return native_preview("pi", cwd, row, model or "", messages)
+    settings = [str(path), native_file_stamp(info), header, hashlib.sha256(raw).hexdigest()] if binding else None
+    preview = native_preview("pi", cwd, row, model or "", messages, settings=settings)
+    if binding:
+        preview["adopt"] = version < 3 or raw.endswith(b"\n")
+    return preview
 
 
 @functools.lru_cache(maxsize=512)
@@ -3854,7 +4061,7 @@ def pi_catalog_label(cwd, native, path, info, mtime_ns):
 
 
 NATIVE_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-NATIVE_READ_ONLY = {"pi", "grok"}
+NATIVE_READ_ONLY = {"grok"}
 
 
 def claude_history_sdk():
@@ -3878,7 +4085,7 @@ def claude_can_adopt(binary, cwd):
             "", "0", "false", "off", "no"):
         return False
     try:
-        return claude_resume_version(binary, cwd, claude_file_stamp(os.stat(binary)))
+        return claude_resume_version(binary, cwd, native_file_stamp(os.stat(binary)))
     except (OSError, ValueError, TimeoutError, RpcFrameLimit):
         return False
 
@@ -3904,10 +4111,6 @@ def claude_project_directory(project):
     if not key or key in (".", "..") or Path(key).name != key:
         raise ValueError("invalid Claude project directory")
     return Path(config or Path.home() / ".claude").expanduser().resolve() / "projects" / key
-
-
-def claude_file_stamp(info):
-    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns
 
 
 def claude_adopted_source(sess, binary, on_idle=None):
@@ -3974,13 +4177,13 @@ def claude_scoped_snapshot(cwd, native, path, stamp=None):
     title = ""
     try:
         with native_transcript_file(path) as (source, info):
-            current = claude_file_stamp(info)
+            current = native_file_stamp(info)
             if stamp is not None and current != stamp:
                 raise changed
             if info.st_size > 16 * 1024 * 1024:
                 raise SessionOperationError(422, "native_history_limit", "the Claude transcript exceeds the read limit")
             raw = source.read(info.st_size)
-            if len(raw) != info.st_size or claude_file_stamp(path.lstat()) != current or path.resolve() != path:
+            if len(raw) != info.st_size or native_file_stamp(path.lstat()) != current or path.resolve() != path:
                 raise changed
     except FileNotFoundError:
         raise changed
@@ -4044,7 +4247,7 @@ class ClaudeWorkspaceHistory:
                         st = item.stat(follow_symlinks=False)
                     except FileNotFoundError:
                         continue
-                    self.files[native] = (Path(item.path), claude_file_stamp(st))
+                    self.files[native] = (Path(item.path), native_file_stamp(st))
         self.ordered = sorted(self.files, key=lambda k: (-self.files[k][1][2], k))
 
     def page(self, cursor):
@@ -6362,7 +6565,9 @@ class Bridge:
                 }
             return
         if backend == "pi":
-            yield PiWorkspaceHistory(cwd), {"state": "available", "list": True, "load": True, "adopt": False}
+            yield PiWorkspaceHistory(cwd), {
+                "state": "available", "list": True, "load": True, "adopt": pi_can_adopt(command, cwd),
+            }
             return
         binary = command[0]
         if backend == "codex":
@@ -6392,7 +6597,7 @@ class Bridge:
         public = {"ok": True, "backend": backend, "cwd": cwd}
         state = "unsupported"
         command = None
-        if backend in ACP_COMMANDS or backend in ("codex", "claude") or backend in NATIVE_READ_ONLY:
+        if backend in ACP_COMMANDS or backend in ("codex", "claude", "pi") or backend in NATIVE_READ_ONLY:
             command = find_cli_command(backend)
             state = "not_installed"
         if not command:
@@ -6437,11 +6642,12 @@ class Bridge:
                 try:
                     existing = self.registry.native_binding(backend, cwd, native)
                 except SessionOperationError as exc:
-                    if backend == "claude" and action == "preview" and exc.code == "native_already_bound":
+                    if backend in ("claude", "pi") and action == "preview" and exc.code == "native_already_bound":
                         return {"ok": True, **connection.preview(row), "adopt": False}
                     raise
                 with self.native_preview_operation(existing):
                     source = ""
+                    source_identity = ""
                     if backend == "codex":
                         preview = codex_history(connection, cwd, row, adopting=action == "adopt")
                     elif backend == "claude":
@@ -6450,17 +6656,30 @@ class Bridge:
                         if existing is not None and existing.native_source != source:
                             raise SessionOperationError(409, "native_selection_changed", "the Claude transcript location changed")
                         preview = {**connection.preview(row), "adopt": True}
+                    elif backend == "pi":
+                        path, info = connection.files[native]
+                        source = str(path)
+                        source_identity = pi_source_identity(info)
+                        if existing is not None and (existing.native_source, existing.native_source_identity) != (source, source_identity):
+                            raise SessionOperationError(409, "native_selection_changed", "the Pi transcript location changed")
+                        preview = connection.preview(row, binding=True)
                     else:
                         preview = native_history(connection, backend, cwd, row)
                     if action == "preview":
                         return {"ok": True, **preview}
+                    if preview.get("adopt") is False:
+                        raise SessionOperationError(409, "native_read_only", "this workspace history is read-only")
                     if preview["receipt"] != receipt:
                         raise SessionOperationError(409, "native_preview_changed", "the conversation changed, preview it again")
                     if backend == "claude":
                         claude_require_idle(command[0], cwd, native)
-                        if not path.exists() or claude_file_stamp(path.lstat()) != stamp:
+                        if not path.exists() or native_file_stamp(path.lstat()) != stamp:
                             raise SessionOperationError(409, "native_preview_changed", "the conversation changed, preview it again")
-                    session = self.registry.adopt_native(backend, cwd, native, preview["model"], source=source)
+                    if backend == "pi" and (not path.exists() or path.resolve() != path
+                                            or native_file_stamp(path.lstat()) != native_file_stamp(info)):
+                        raise SessionOperationError(409, "native_preview_changed", "the conversation changed, preview it again")
+                    session = self.registry.adopt_native(backend, cwd, native, preview["model"],
+                                                         source=source, source_identity=source_identity)
                     return {"ok": True, "session": self.session_info(session)}
         except SessionOperationError as exc:
             if action == "capabilities" and exc.code == "native_unverified_scope":
@@ -6522,6 +6741,8 @@ class Bridge:
                 info["interactivePermissions"] = True
         elif sess.harness == "claude" and sess.native_adopted:
             info.update(transport="print-session", interactivePermissions=False)
+        elif sess.harness == "pi" and sess.native_adopted:
+            info.update(transport="pi-rpc", interactivePermissions=False)
         if sess.terminal_sync is not None:
             info["terminal_sync"] = sess.terminal_sync
         if sess.terminal_sync is True:
@@ -6561,6 +6782,8 @@ class Bridge:
             self.verify_native_turn(sess, body)
             if sess.harness == "claude":
                 claude_adopted_source(sess, find_cli("claude"))
+            elif sess.harness == "pi":
+                pi_bound_stamp(sess)
         if "terminal_receipt" not in body:
             return
         settings = self.check_terminal_receipt(sess, body["terminal_receipt"])
@@ -6569,7 +6792,7 @@ class Bridge:
             raise SessionOperationError(409, "terminal_session_changed", "terminal session or settings changed")
 
     def verify_native_turn(self, sess, body):
-        if (sess.harness not in ("agy", "claude", "codex", "opencode") or not sess.native_ready or not isinstance(sess.native, str)
+        if (sess.harness not in ("agy", "claude", "codex", "opencode", "pi") or not sess.native_ready or not isinstance(sess.native, str)
                 or not NATIVE_ID_RE.fullmatch(sess.native)):
             raise SessionOperationError(409, "native_selection_changed", "the Host binding has lost its native session")
         if self.native_workspace(sess.cwd) != sess.cwd:
@@ -6581,6 +6804,11 @@ class Bridge:
                 raise SessionOperationError(409, "native_settings_changed", "Claude Code print mode uses the Host permission settings")
             if re.match(r"\s*/(?:clear|reset|new|resume|branch|fork|rewind)(?:\s|$)", str(body.get("text", ""))):
                 raise SessionOperationError(409, "native_terminal_command", "run this Claude Code command in the terminal")
+        if sess.harness == "pi":
+            if body.get("interactive_permissions") is True:
+                raise SessionOperationError(409, "native_settings_changed", "Pi uses the Host tool settings")
+            if re.match(r"\s*/(?:new|resume|fork|clone|tree|reload|exit|quit)(?:\s|$)", str(body.get("text", ""))):
+                raise SessionOperationError(409, "native_terminal_command", "run this Pi command in the terminal")
 
     def create_session(self, body: dict) -> Session:
         harness = str(body.get("harness") or "").strip()
