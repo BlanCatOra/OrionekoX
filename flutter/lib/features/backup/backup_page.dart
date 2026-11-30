@@ -500,8 +500,11 @@ class _BackupPageState extends State<BackupPage> {
       context,
       title: '确认执行导入',
       message: [
-        ?_externalSummary,
-        if (preflight.settingsOnly)
+        if (_externalSummary case final summary?) ...[
+          summary,
+          if (preflight.conflicts > 0) '将覆盖 ${preflight.conflicts} 项已有资料。',
+          if (preflight.missingSources > 0) '缺少 ${preflight.missingSources} 份原件。',
+        ] else if (preflight.settingsOnly)
           '将更新 ${preflight.conflicts} 项设置。'
         else
           '将覆盖 ${preflight.conflicts} 项，保留本地 ${preflight.preservedLocal} 项，跳过 ${preflight.missingSources} 项缺失。',
@@ -850,18 +853,20 @@ class _BackupPageState extends State<BackupPage> {
                                     label: '${_preflight!.missingPhotos} 张头像缺图，保留本机头像',
                                     tone: OxBadgeTone.warning,
                                   ),
-                                OxBadge(
-                                  label: '可导入 ${_preflight!.entries} 项',
-                                  tone: OxBadgeTone.success,
-                                ),
-                                OxBadge(
-                                  label: _preflight!.settingsOnly
-                                      ? '更新 ${_preflight!.conflicts} 项设置'
-                                      : '冲突 ${_preflight!.conflicts} 项',
-                                  tone: _preflight!.conflicts > 0
-                                      ? OxBadgeTone.warning
-                                      : OxBadgeTone.neutral,
-                                ),
+                                if (_externalSummary == null)
+                                  OxBadge(
+                                    label: '可导入 ${_preflight!.entries} 项',
+                                    tone: OxBadgeTone.success,
+                                  ),
+                                if (_externalSummary == null || _preflight!.conflicts > 0)
+                                  OxBadge(
+                                    label: _preflight!.settingsOnly
+                                        ? '更新 ${_preflight!.conflicts} 项设置'
+                                        : '冲突 ${_preflight!.conflicts} 项',
+                                    tone: _preflight!.conflicts > 0
+                                        ? OxBadgeTone.warning
+                                        : OxBadgeTone.neutral,
+                                  ),
                                 if (!_preflight!.settingsOnly)
                                   OxBadge(
                                     label: '保留本地 ${_preflight!.preservedLocal} 项',
