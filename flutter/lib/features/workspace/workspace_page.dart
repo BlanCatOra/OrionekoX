@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:math' as math;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
@@ -9,24 +11,30 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
-import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_audio_media.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_audio_transcription.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_document_index.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_ocr.dart';
-import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart' show formatBytes;
+import 'package:orionekox/core/services/voice/ox_local_speech.dart';
+import 'package:orionekox/core/services/voice/ox_voice_http.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_match_navigation.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
+import 'package:orionekox/features/chat/voice_profile_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 import 'phone_display_captures_sheet.dart';
 
 part 'workspace_artifact_preview.dart';
+part 'workspace_audio_preview.dart';
 part 'workspace_csv_table.dart';
 part 'workspace_document_preview.dart';
 
@@ -56,7 +64,7 @@ class WorkspacePage extends StatefulWidget {
 
 class _WorkspacePageState extends State<WorkspacePage> {
   static const _previewLimit = 32768;
-  static const _importHint = '支持 UTF-8 文本、Office 文档、PDF、图片和 ZIP、TAR。';
+  static const _importHint = '支持 UTF-8 文本、Office 文档、PDF、图片、音频和 ZIP、TAR。';
   static const _sharedHint = '获准的 Agent 工具可在共享工作区读写文件。$_importHint';
   final _editor = TextEditingController();
   String? _selectedPath;
@@ -410,6 +418,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
             : Icons.insert_drive_file_outlined,
       OxWorkspaceFileKind.html => Icons.language_rounded,
       OxWorkspaceFileKind.image => Icons.image_outlined,
+      OxWorkspaceFileKind.audio => Icons.graphic_eq_rounded,
       OxWorkspaceFileKind.pdf => Icons.picture_as_pdf_outlined,
       OxWorkspaceFileKind.document => Icons.description_outlined,
       OxWorkspaceFileKind.archive => Icons.folder_zip_outlined,
@@ -666,14 +675,26 @@ class _WorkspacePageState extends State<WorkspacePage> {
             ),
             if (original.imported && file.status.usable && widget.providers != null) ...[
               SizedBox(height: t.spacing.md),
-              _WorkspaceDocumentPreview(
-                key: ObjectKey(file),
-                file: file,
-                providers: widget.providers!,
-                initialSection: identical(_focus?.file, file) ? _focus?.documentSection : null,
-                initialPage: identical(_focus?.file, file) ? _focus?.documentPage : null,
-                query: identical(_focus?.file, file) ? _focus!.query : '',
-              ),
+              if (file.displayKind == OxWorkspaceFileKind.audio)
+                _WorkspaceAudioPreview(
+                  key: ObjectKey(file),
+                  file: file,
+                  providers: widget.providers!,
+                  initialMs:
+                      identical(_focus?.file, file) ? _focus?.audioStartMs : null,
+                  query: identical(_focus?.file, file) ? _focus!.query : '',
+                )
+              else
+                _WorkspaceDocumentPreview(
+                  key: ObjectKey(file),
+                  file: file,
+                  providers: widget.providers!,
+                  initialSection:
+                      identical(_focus?.file, file) ? _focus?.documentSection : null,
+                  initialPage:
+                      identical(_focus?.file, file) ? _focus?.documentPage : null,
+                  query: identical(_focus?.file, file) ? _focus!.query : '',
+                ),
             ],
           ],
         ),

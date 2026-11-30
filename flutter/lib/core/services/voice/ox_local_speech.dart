@@ -3,6 +3,12 @@ import 'package:flutter/services.dart';
 
 import 'ox_voice_pcm.dart';
 
+typedef OxLocalSpeechTiming = ({
+  String text,
+  List<String> tokens,
+  List<double> timestamps,
+});
+
 class OxLocalSpeechStatus {
   const OxLocalSpeechStatus({
     this.supported = false,
@@ -63,6 +69,41 @@ abstract final class OxLocalSpeech {
         throw const FormatException('没有识别出可发送的文字，请再说一次。');
       }
       return text.trim();
+    } on MissingPluginException {
+      throw const FormatException(unsupportedMessage);
+    }
+  }
+
+  static Future<OxLocalSpeechTiming> recognizeTimed(
+    String ticket,
+    OxPcmAudio audio,
+  ) async {
+    try {
+      final result = await _channel.invokeMapMethod<String, Object?>(
+        'recognizeTimed',
+        {'ticket': ticket, 'pcm': audio.samples},
+      );
+      final text = result?['text'];
+      if (text is! String) {
+        throw const FormatException('本机转写返回了无效结果。');
+      }
+      final tokens = result?['tokens'];
+      final timestamps = result?['timestamps'];
+      if (tokens is List &&
+          timestamps is List &&
+          tokens.every((token) => token is String) &&
+          timestamps.every((stamp) => stamp is num)) {
+        return (
+          text: text.trim(),
+          tokens: tokens.cast<String>(),
+          timestamps: [for (final stamp in timestamps) (stamp as num).toDouble()],
+        );
+      }
+      return (
+        text: text.trim(),
+        tokens: const <String>[],
+        timestamps: const <double>[],
+      );
     } on MissingPluginException {
       throw const FormatException(unsupportedMessage);
     }

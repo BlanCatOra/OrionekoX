@@ -242,6 +242,7 @@ class MainActivity : FlutterActivity() {
         //
         // Dart 侧一直在调 orionekox/file_picker，但这里从未注册——
         // 真机上点「选择文件」只会拿到 MissingPluginException。
+        releaseFilePicker()
         val picker = OxFilePickerRuntime(this)
         filePicker = picker
         MethodChannel(
@@ -418,6 +419,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OxFilePickerRuntime.CHANNEL)
+            .setMethodCallHandler(null)
+        releaseFilePicker()
         releaseGoogleWorkspaceAuthorization()
         diaryHost?.close()
         diaryHost = null
@@ -449,6 +453,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onStart() {
         super.onStart()
+        filePicker?.workspaceAudioVisible(true)
         systemAssistant.onStart()
         localSpeech?.start()
     }
@@ -472,6 +477,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        filePicker?.workspaceAudioVisible(false)
         systemAssistant.onStop()
         voiceAudio?.stop()
         localSpeech?.stop()
@@ -479,6 +485,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        releaseFilePicker()
         releaseGoogleWorkspaceAuthorization()
         secondaryDisplay?.close()
         secondaryDisplay = null
@@ -494,6 +501,11 @@ class MainActivity : FlutterActivity() {
         terminalConnection = null
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    private fun releaseFilePicker() {
+        filePicker?.closeWorkspaceAudio()
+        filePicker = null
     }
 
     private fun releaseVoiceAudio() {

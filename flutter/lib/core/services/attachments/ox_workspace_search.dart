@@ -37,13 +37,14 @@ class OxWorkspaceSearchHit {
     this.query = '',
     this.documentSection,
     this.documentPage,
+    this.audioStartMs,
   });
   final OxWorkspaceFile file;
   final String title, location, snippet;
   final bool readable;
   final int? start, end;
   final String query;
-  final int? documentSection, documentPage;
+  final int? documentSection, documentPage, audioStartMs;
 }
 
 List<OxWorkspaceSearchRow> _find(_Input input) {
@@ -215,6 +216,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
                 query: query,
                 documentSection: hit.section,
                 documentPage: hit.page,
+                audioStartMs: hit.audioStartMs,
               ),
         ];
       }

@@ -153,6 +153,29 @@ class OxVoiceHttp implements OxSpeechTransport {
     OxSpeechSettings config,
     OxPcmAudio microphone,
   ) async {
+    final text = await _transcriptionText(config, microphone);
+    if (text == null || text.isEmpty) {
+      throw const FormatException('转写服务没有返回可发送的文字。');
+    }
+    return text;
+  }
+
+  /// 空白正文表示没有识别结果，供逐段音频转写跳过。
+  Future<String> transcribeSegment(
+    OxSpeechSettings config,
+    OxPcmAudio audio,
+  ) async {
+    final text = await _transcriptionText(config, audio);
+    if (text == null) {
+      throw const FormatException('转写服务没有返回有效的文字。');
+    }
+    return text;
+  }
+
+  Future<String?> _transcriptionText(
+    OxSpeechSettings config,
+    OxPcmAudio audio,
+  ) async {
     final boundary =
         'ox-${Random.secure().nextInt(1 << 32).toRadixString(16)}-${DateTime.now().microsecondsSinceEpoch}';
     final out = BytesBuilder(copy: false);
@@ -170,7 +193,7 @@ class OxVoiceHttp implements OxSpeechTransport {
     line('Content-Disposition: form-data; name="file"; filename="speech.wav"');
     line('Content-Type: audio/wav');
     line('');
-    out.add(microphone.toWav());
+    out.add(audio.toWav());
     line('');
     line('--$boundary--');
     final response = await _post(
@@ -182,10 +205,7 @@ class OxVoiceHttp implements OxSpeechTransport {
     );
     final value = jsonDecode(utf8.decode(response));
     final text = value is Map ? value['text'] : null;
-    if (text is! String || text.trim().isEmpty) {
-      throw const FormatException('转写服务没有返回可发送的文字。');
-    }
-    return text.trim();
+    return text is String ? text.trim() : null;
   }
 
   @override

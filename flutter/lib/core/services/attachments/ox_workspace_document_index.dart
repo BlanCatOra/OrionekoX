@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier, compute;
 import 'package:flutter/services.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -10,9 +11,15 @@ import 'package:sqlite3/sqlite3.dart';
 import '../chat_features/ox_search_text.dart';
 import 'ox_attachment_bytes.dart';
 import 'ox_document_extract.dart';
+import 'ox_workspace_audio_media.dart';
+import 'ox_workspace_audio_transcription.dart';
 import 'ox_workspace_ocr.dart';
 import 'ox_workspace_original_files.dart';
 import 'ox_workspace_store.dart';
+
+part 'ox_workspace_audio_index.dart';
+
+typedef OxWorkspaceAudioRange = ({int startMs, int endMs});
 
 typedef OxWorkspaceDocumentSection = ({
   String location,
@@ -20,6 +27,7 @@ typedef OxWorkspaceDocumentSection = ({
   String? memberPath,
   int? page,
   OxWorkspaceOcrPage? ocr,
+  OxWorkspaceAudioRange? audio,
 });
 
 final class OxWorkspaceDocumentPreview {
@@ -29,18 +37,21 @@ final class OxWorkspaceDocumentPreview {
     this.error,
     this.ocrPageCount,
     this.sourceTextPartial = false,
+    this.audio,
   });
 
   final List<OxWorkspaceDocumentSection> sections;
   final bool partial, sourceTextPartial;
   final String? error;
   final int? ocrPageCount;
+  final OxWorkspaceAudioIndexProgress? audio;
 }
 
 typedef OxWorkspaceDocumentHit = ({
   OxWorkspaceFile file,
   int section,
   int? page,
+  int? audioStartMs,
   String location,
   String snippet,
 });
@@ -55,12 +66,14 @@ typedef _Source = ({
   int changed,
   bool pdf,
   bool image,
+  bool audio,
 });
 
 typedef _Match = ({
   String key,
   int section,
   int? page,
+  int? audioStartMs,
   String location,
   String snippet,
 });
@@ -72,6 +85,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   final OxWorkspaceOriginalFiles _originals;
   Future<void> _tail = Future.value();
   bool _disposed = false;
+  _AudioJob? _audioJob;
   static const _ocrBatch = 4;
   String get _dbPath => '${_originals.statePath}.workspace-search-v1.sqlite3';
 
@@ -79,10 +93,13 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       file.original?.imported == true &&
       (file.displayKind == OxWorkspaceFileKind.pdf ||
           file.displayKind == OxWorkspaceFileKind.image ||
+          file.displayKind == OxWorkspaceFileKind.audio ||
           OxDocumentExtract.supportsName(file.name));
 
   Future<void> prepare(OxWorkspaceFile file) async {
-    if (supports(file)) await preview(file);
+    if (file.displayKind != OxWorkspaceFileKind.audio && supports(file)) {
+      await preview(file);
+    }
   }
 
   Future<OxWorkspaceDocumentPreview> preview(OxWorkspaceFile file) =>
@@ -93,7 +110,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         final cached = await compute(_read, (path: path, source: source));
         if (cached != null) return cached;
         final extract = await _extract(source);
-        if (extract.error == null) {
+        if (extract.error == null && !source.audio) {
           await compute(_write, (path: path, source: source, preview: extract));
         }
         return extract;
@@ -137,7 +154,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         if (result.pages.isEmpty) throw const FormatException('未能识别这批页面，请重试。');
         final preview = _mergePdfOcr(previous, result);
         await compute(_write, (path: path, source: source, preview: preview));
-        if (!_disposed) notifyListeners();
+        _notifyIndexed();
         return preview;
       });
 
@@ -158,7 +175,12 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _audioJob?.cancel();
     super.dispose();
+  }
+
+  void _notifyIndexed() {
+    if (!_disposed) notifyListeners();
   }
 
   Future<List<OxWorkspaceDocumentHit>> search(
@@ -181,7 +203,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       sources: sources.values.toList(),
     ));
     for (final source in sources.values) {
-      if (ready.contains(source.key)) continue;
+      if (ready.contains(source.key) || source.audio) continue;
       final preview = await _extract(source);
       if (preview.error != null) continue;
       await compute(_write, (path: path, source: source, preview: preview));
@@ -205,6 +227,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             page: file.displayKind == OxWorkspaceFileKind.pdf
                 ? match.page
                 : null,
+            audioStartMs: match.audioStartMs,
             location: match.location,
             snippet: match.snippet,
           ),
@@ -234,8 +257,9 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       final suffix = name.toLowerCase().endsWith('.tar.gz')
           ? 'tar.gz'
           : name.split('.').last.toLowerCase();
+      final audio = file.displayKind == OxWorkspaceFileKind.audio;
       return (
-        key: '${original.sha256}.$suffix',
+        key: audio ? _audioKey(file) : '${original.sha256}.$suffix',
         digest: original.sha256!,
         path: managed.path,
         name: name,
@@ -244,6 +268,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         changed: stat.changed.microsecondsSinceEpoch,
         pdf: file.displayKind == OxWorkspaceFileKind.pdf,
         image: file.displayKind == OxWorkspaceFileKind.image,
+        audio: audio,
       );
     } on FileSystemException {
       return null;
@@ -254,6 +279,13 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
 
   Future<OxWorkspaceDocumentPreview> _extract(_Source source) async {
     try {
+      if (source.audio) {
+        await _verifySource(source);
+        final durationMs = await _audioMedia(source).durationMs();
+        return OxWorkspaceDocumentPreview(
+          audio: OxWorkspaceAudioIndexProgress(durationMs: durationMs),
+        );
+      }
       if (source.pdf || source.image) {
         await _verifySource(source);
         return source.pdf ? await _readPdf(source) : await _readImage(source);
@@ -268,6 +300,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
               memberPath: item.memberPath,
               page: item.page,
               ocr: null,
+              audio: null,
             ),
         ],
         partial: document.partial,
@@ -320,17 +353,17 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
           location, member, text, tokenize='trigram'
         )
       ''');
-      _prepareOcrSchema(db);
+      _prepareSchema(db);
       return operation(db);
     } finally {
       db.close();
     }
   }
 
-  static void _prepareOcrSchema(Database db) {
+  static void _prepareSchema(Database db) {
     int version() =>
         db.select('PRAGMA user_version').single['user_version'] as int;
-    if (version() >= 2) return;
+    if (version() >= 3) return;
     db.execute('BEGIN IMMEDIATE');
     try {
       if (version() < 2) {
@@ -346,7 +379,10 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         ''');
         db.execute("DELETE FROM sections WHERE document_key LIKE '%.pdf'");
         db.execute("DELETE FROM documents WHERE key LIKE '%.pdf'");
-        db.execute('PRAGMA user_version = 2');
+      }
+      if (version() < 3) {
+        _createAudioTables(db);
+        db.execute('PRAGMA user_version = 3');
       }
       db.execute('COMMIT');
     } catch (_) {
@@ -377,9 +413,12 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     final version = _version(db, source);
     if (version == null) return null;
     final rows = db.select(
-      'SELECT s.location, s.member, s.page, s.text, ocr_pages.content AS ocr '
+      'SELECT s.location, s.member, s.page, s.text, ocr_pages.content AS ocr, '
+      'audio_sections.start_ms, audio_sections.end_ms '
       'FROM sections AS s LEFT JOIN ocr_pages ON ocr_pages.document_key = s.document_key '
-      'AND ocr_pages.ordinal = s.ordinal WHERE s.document_key = ? ORDER BY s.ordinal',
+      'AND ocr_pages.ordinal = s.ordinal LEFT JOIN audio_sections '
+      'ON audio_sections.document_key = s.document_key AND audio_sections.ordinal = s.ordinal '
+      'WHERE s.document_key = ? ORDER BY s.ordinal',
       [source.key],
     );
     return OxWorkspaceDocumentPreview(
@@ -390,23 +429,30 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             row['ocr'] is String
                 ? OxWorkspaceOcrPage.read(jsonDecode(row['ocr'] as String))
                 : null,
+            switch ((row['start_ms'], row['end_ms'])) {
+              (final int start, final int end) => (startMs: start, endMs: end),
+              _ => null,
+            },
           ),
       ],
       partial: version['partial'] == 1,
       ocrPageCount: version['ocr_page_count'] as int?,
       sourceTextPartial: version['text_partial'] == 1,
+      audio: source.audio ? _readAudioProgress(db, source.key) : null,
     );
   });
 
   static OxWorkspaceDocumentSection _section(
     Row row, [
     OxWorkspaceOcrPage? ocr,
+    OxWorkspaceAudioRange? audio,
   ]) => (
     location: row['location'] as String,
     memberPath: row['member'] as String?,
     page: row['page'] as int?,
     text: row['text'] as String,
     ocr: ocr,
+    audio: audio,
   );
 
   static void _write(
@@ -474,6 +520,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             'DELETE FROM ocr_pages WHERE document_key IN (SELECT key FROM documents WHERE digest = ?)',
             [input.digest],
           );
+          _removeAudioByDigest(db, input.digest);
           db.execute('DELETE FROM documents WHERE digest = ?', [input.digest]);
           db.execute('COMMIT');
         } catch (_) {
@@ -506,8 +553,11 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             ? '(instr(lower(text), lower(?)) > 0 OR instr(lower(member), lower(?)) > 0 OR instr(lower(location), lower(?)) > 0)'
             : 'sections MATCH ?';
         final rows = db.select(
-          'SELECT document_key, ordinal, page, location, member, text FROM sections '
-          'WHERE $predicate AND document_key IN ($slots) ORDER BY document_key, ordinal LIMIT ?',
+          'SELECT sections.document_key, sections.ordinal, page, location, member, text, '
+          'audio_sections.start_ms FROM sections LEFT JOIN audio_sections '
+          'ON audio_sections.document_key = sections.document_key AND audio_sections.ordinal = sections.ordinal '
+          'WHERE $predicate AND sections.document_key IN ($slots) '
+          'ORDER BY sections.document_key, sections.ordinal LIMIT ?',
           [
             if (short) ...[query, query, query] else phrase,
             ...batch,
@@ -521,6 +571,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             key: row['document_key'] as String,
             section: row['ordinal'] as int,
             page: section.page,
+            audioStartMs: row['start_ms'] as int?,
             location: sectionLocation(section),
             snippet: match != null
                 ? OxSearchText.snippet(section.text, match)
@@ -573,6 +624,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     memberPath: null,
     page: pdf ? page.number : null,
     ocr: page,
+    audio: null,
   );
 
   static Future<OxWorkspaceDocumentPreview> _readImage(_Source source) async {
@@ -689,6 +741,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
             memberPath: null,
             page: index + 1,
             ocr: null,
+            audio: null,
           ),
       ],
       partial: result.$2,

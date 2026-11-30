@@ -43,6 +43,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var exchangeName: String? = null
     private var originalSnapshot: ((File, File) -> File)? = null
     private val exchange = OxContainerExchange(activity.applicationContext)
+    private val workspaceAudio = OxWorkspaceAudioRuntime(activity.applicationContext)
 
     /** 请求码，避开 MainActivity 已用的。 */
     private val requestCode = 0x0F11
@@ -105,12 +106,18 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "readWorkspacePdf" -> OxWorkspacePdfText.read(activity, call.arguments, result)
             "readWorkspaceOcr" -> OxWorkspaceOcr.read(activity, call.arguments, result)
             "renderWorkspacePdfPage" -> OxWorkspaceOcr.render(activity, call.arguments, result)
+            "workspaceAudioInfo", "workspaceAudioPcm", "playWorkspaceAudio",
+            "workspaceAudioPlayback", "stopWorkspaceAudio" -> workspaceAudio.handle(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
             else -> result.notImplemented()
         }
     }
+
+    internal fun workspaceAudioVisible(visible: Boolean) = workspaceAudio.setVisible(visible)
+
+    internal fun closeWorkspaceAudio() = workspaceAudio.close()
 
     private fun decodeOperitHjson(call: MethodCall, result: MethodChannel.Result) {
         Thread {

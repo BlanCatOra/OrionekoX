@@ -2198,6 +2198,9 @@ class OxAppProviders extends ChangeNotifier {
       );
     }
     if (expected.original case final original? when original.imported) {
+      if (expected.displayKind == OxWorkspaceFileKind.audio) {
+        await workspaceDocumentIndex?.forgetAudio(expected);
+      }
       await _discardUnreferencedWorkspaceOriginal(original);
     }
     if (!_disposed) notifyListeners();

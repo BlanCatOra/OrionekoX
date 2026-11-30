@@ -11,6 +11,7 @@ internal object OxWorkspaceFileDocument {
     private val originalExtensions = setOf(
         "pdf", "docx", "pptx", "xlsx", "odt", "odp", "ods", "zip", "tar", "tgz",
         "png", "jpg", "jpeg", "webp", "gif",
+        "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus",
     )
 
     fun read(context: Context, uri: Uri, name: String?): Map<String, Any> {

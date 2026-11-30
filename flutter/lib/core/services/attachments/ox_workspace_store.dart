@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ChangeNotifier;
 enum OxWorkspaceFileKind {
   code('代码'),
   image('图片'),
+  audio('音频'),
   pdf('PDF'),
   html('HTML'),
   document('文档'),
@@ -34,6 +35,9 @@ enum OxWorkspaceFileKind {
     }
     if (lower.endsWith('.pdf')) return OxWorkspaceFileKind.pdf;
     final extension = lower.contains('.') ? lower.split('.').last : '';
+    if (const {'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus'}.contains(extension)) {
+      return OxWorkspaceFileKind.audio;
+    }
     if (const {'docx', 'pptx', 'xlsx', 'odt', 'odp', 'ods'}.contains(extension)) {
       return OxWorkspaceFileKind.document;
     }

@@ -4,6 +4,7 @@ import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizerResult
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import java.io.File
 import java.nio.ByteBuffer
@@ -29,14 +30,21 @@ internal class OxSherpaLocalSpeechEngine(model: File, tokens: File) : OxLocalSpe
         ),
     )
 
-    override fun recognize(pcm: ByteArray): String {
+    override fun recognize(pcm: ByteArray): String = decode(pcm).text
+
+    override fun recognizeTimed(pcm: ByteArray): OxLocalSpeechTiming {
+        val result = decode(pcm)
+        return OxLocalSpeechTiming(result.text, result.tokens, result.timestamps)
+    }
+
+    private fun decode(pcm: ByteArray): OfflineRecognizerResult {
         val buffer = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
         val samples = FloatArray(pcm.size / Short.SIZE_BYTES) { buffer.short / 32768f }
         val stream = recognizer.createStream()
         try {
             stream.acceptWaveform(samples, OxLocalSpeechEngine.sampleRate)
             recognizer.decode(stream)
-            return recognizer.getResult(stream).text
+            return recognizer.getResult(stream)
         } finally {
             stream.release()
         }

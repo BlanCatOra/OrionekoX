@@ -4,8 +4,15 @@ import java.io.Closeable
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 
+internal data class OxLocalSpeechTiming(
+    val text: String,
+    val tokens: Array<String>,
+    val timestamps: FloatArray,
+)
+
 internal interface OxLocalSpeechEngine : Closeable {
     fun recognize(pcm: ByteArray): String
+    fun recognizeTimed(pcm: ByteArray): OxLocalSpeechTiming
 
     companion object {
         const val sampleRate = 16_000

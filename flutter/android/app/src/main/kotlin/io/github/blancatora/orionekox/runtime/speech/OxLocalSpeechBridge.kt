@@ -29,7 +29,7 @@ internal class OxLocalSpeechBridge(
     private var importTask: Future<*>? = null
     private var started = false
 
-    private class Recognition(val ticket: String, val result: Result) {
+    private class Recognition(val ticket: String, val result: Result, val timed: Boolean) {
         @Volatile var cancelled = false
         var task: Future<*>? = null
     }
@@ -55,7 +55,8 @@ internal class OxLocalSpeechBridge(
                     }
                 }
             }
-            "recognize" -> recognize(call, result)
+            "recognize" -> recognize(call, result, timed = false)
+            "recognizeTimed" -> recognize(call, result, timed = true)
             "cancel" -> {
                 val ticket = (call.arguments as? Map<*, *>)?.get("ticket") as? String
                 if (ticket.isNullOrBlank()) {
@@ -131,7 +132,7 @@ internal class OxLocalSpeechBridge(
             }
         }
 
-    private fun recognize(call: MethodCall, result: Result) {
+    private fun recognize(call: MethodCall, result: Result, timed: Boolean) {
         val arguments = call.arguments as? Map<*, *>
         val ticket = arguments?.get("ticket") as? String
         val pcm = arguments?.get("pcm") as? ByteArray
@@ -139,19 +140,22 @@ internal class OxLocalSpeechBridge(
             result.error("LOCAL_SPEECH_TICKET", "语音识别请求缺少轮次标识。", null)
             return
         }
-        if (pcm == null || pcm.size !in 2..MAX_PCM_BYTES || pcm.size % 2 != 0) {
-            result.error("LOCAL_SPEECH_FORMAT", "语音识别需要 16 kHz 单声道 PCM 音频，最长 60 秒。", null)
+        val maxSeconds = if (timed) 30 else 60
+        val maxBytes = OxLocalSpeechEngine.sampleRate * maxSeconds * Short.SIZE_BYTES
+        if (pcm == null || pcm.size !in 2..maxBytes || pcm.size % 2 != 0) {
+            result.error("LOCAL_SPEECH_FORMAT", "语音识别需要 16 kHz 单声道 PCM 音频，最长 $maxSeconds 秒。", null)
             return
         }
         if (!started) {
             result.error("LOCAL_SPEECH_CANCELLED", "应用已离开前台，语音识别已停止。", null)
             return
         }
+        if (!timed) recognition?.takeIf { it.timed }?.let(::cancelRecognition)
         if (recognition != null || modelChange != null) {
             result.error("LOCAL_SPEECH_BUSY", "本机语音识别正忙，请稍后再试。", null)
             return
         }
-        val job = Recognition(ticket, result)
+        val job = Recognition(ticket, result, timed)
         recognition = job
         job.task = submit(result, "LOCAL_SPEECH_RECOGNITION", "本机语音识别失败，请重试。") {
             if (job.cancelled) return@submit null
@@ -163,14 +167,27 @@ internal class OxLocalSpeechBridge(
             if (job.cancelled) return@submit null
             val engine = openEngine(files)
             if (job.cancelled) return@submit null
-            val transcript = try {
-                engine.recognize(pcm).trim()
+            try {
+                if (timed) {
+                    val transcript = engine.recognizeTimed(pcm)
+                    mapOf(
+                        "text" to transcript.text.trim(),
+                        "tokens" to transcript.tokens.toList(),
+                        "timestamps" to transcript.timestamps.map { it.toDouble() },
+                    )
+                } else {
+                    val transcript = engine.recognize(pcm).trim()
+                    if (transcript.isEmpty()) {
+                        throw Failure("LOCAL_SPEECH_EMPTY", "没有识别到文字，请再说一次。")
+                    }
+                    transcript
+                }
+            } catch (failure: Failure) {
+                throw failure
             } catch (failure: Throwable) {
                 runCatching(::releaseEngine)
                 throw failure
             }
-            if (transcript.isEmpty()) throw Failure("LOCAL_SPEECH_EMPTY", "没有识别到文字，请再说一次。")
-            transcript
         }
     }
 
@@ -231,7 +248,6 @@ internal class OxLocalSpeechBridge(
 
     companion object {
         const val MODEL_PICKER_REQUEST = 0x0F33
-        private const val MAX_PCM_BYTES = OxLocalSpeechEngine.sampleRate * 60 * 2
         private const val UNAVAILABLE_MESSAGE = "此应用版本不支持本机语音识别。"
 
         // 引擎在进程内复用。初始化、解码、模型更换和释放均在同一线程执行。

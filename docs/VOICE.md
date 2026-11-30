@@ -46,3 +46,13 @@
 默认参数为 `whisper-1`、`gpt-4o-mini-tts` 和 `alloy`。服务商自身的模型供给、语言和响应时间决定可用效果。接口和音色说明见 [OpenAI 语音转文字](https://developers.openai.com/api/docs/guides/speech-to-text) 和 [OpenAI 文字转语音](https://developers.openai.com/api/docs/guides/text-to-speech)。
 
 Android 通过系统录音和播放设备处理 PCM。语音页显示系统回声消除在当前录音中是否启用。Linux 使用 PulseAudio 或 PipeWire 的 PulseAudio 兼容服务，需有 `parec` 和 `paplay`。
+
+## 搜索录音
+
+在「文件工作区」或 Agent 的「专属文件」导入 MP3、M4A、AAC、WAV、FLAC、OGG 或 Opus 音频。可直接播放，拖动进度条定位。
+
+点「转写录音」建立索引。已安装的 Android 本机 SenseVoice 可在离线时转写。选用语音档案中的服务时，确认服务器地址后发送检测到讲话的片段。本机转写可使用模型返回的时间，语音服务的结果按发送片段的起点定位。
+
+点「停止转写」可保留当前已完成的片段。重开原件，选择「继续转写」沿用同一引擎。在「全局搜索 → 便签与文件」输入词语，打开正文命中后从相应位置播放。音频原件和转写索引按工作区显示，导出可取回原格式。
+
+Android 使用系统媒体组件。Linux 需有 FFmpeg 的 `ffmpeg`、`ffprobe` 和 PulseAudio 兼容的 `pacat`。
