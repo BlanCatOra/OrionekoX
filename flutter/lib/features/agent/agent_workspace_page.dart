@@ -108,7 +108,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     final pv = widget.providers;
     if (pv != null && pv.resolveProviderForAgent(agent)?.isConfigured == true) {
       final resolved = pv.resolveEffectiveModel(agentId: agent.id);
-      if (resolved.isNotEmpty) return '跟随默认 ($resolved)';
+      if (resolved.isNotEmpty) return resolved;
     }
     return '跟随默认';
   }

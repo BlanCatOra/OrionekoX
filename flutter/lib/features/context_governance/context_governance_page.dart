@@ -263,7 +263,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                           ? '当前会话占用'
                           : _estimateResult != null
                           ? '上下文估算（Operit）'
-                          : '聊天正文估算',
+                          : '正文用量',
                       style: t.typography.sectionTitle,
                     ),
                   ),

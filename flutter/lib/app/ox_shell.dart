@@ -163,7 +163,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   final GlobalKey<OxV4DevicesPageState> _devicesPageKey =
       GlobalKey<OxV4DevicesPageState>();
-  final GlobalKey _sheetBackdropStageKey = GlobalKey();
   final _chatPageKey = GlobalKey<ChatWorkbenchPageState>();
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   final _drawerTitleFocus = FocusNode(debugLabel: 'OrionekoX');
@@ -1693,7 +1692,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                 : Brightness.dark,
                       ),
                       child: Builder(
-                        builder: (backdropCtx) {
+                        builder: (_) {
                           final committedCfg =
                               widget.providers.themeController.committedConfig;
                           final prefs = widget.providers;
@@ -1709,44 +1708,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           final wpDim = wpAllowed
                               ? (committedCfg?.wallpaperDim ?? 0.0)
                               : 0.0;
-                          return ValueListenableBuilder<double>(
-                            valueListenable: OxSheet.backdropOf(backdropCtx),
-                            builder: (ctx, sp, shellStage) {
-                              final motion = OxMotionScope.of(ctx);
-                              final stage = KeyedSubtree(
-                                key: _sheetBackdropStageKey,
-                                child: shellStage!,
-                              );
-                              if (!motion.physicsEnabled || sp <= 0.001) {
-                                return stage;
-                              }
-                              final scale = 1.0 - 0.08 * sp;
-                              final cornerR = 18.0 * sp;
-                              return ColoredBox(
-                                color: const Color(0xFF000000),
-                                child: Transform.scale(
-                                  scale: scale,
-                                  alignment: Alignment.center,
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(cornerR),
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        stage,
-                                        IgnorePointer(
-                                          child: ColoredBox(
-                                            color: Colors.black.withValues(
-                                              alpha: 0.14 * sp,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                            child: OxPaperBackdrop(
+                          return OxPaperBackdrop(
                             intensity: wpIntensity,
                             preset: wpPreset,
                             customImagePath: wpPath,
@@ -2168,7 +2130,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             ],
                           ),
                         ),
-                      ),
                       );
                         },
                       ),

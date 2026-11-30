@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -44,10 +45,21 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('外观页含五个面板入口', (tester) async {
+    testWidgets('360dp 大字号完整显示外观操作与色板标题', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.65;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await pumpRoute(tester, OxSubRouteId.appearanceCenter);
-      // 页面标题与副标题说明它覆盖预设、编辑器、壁纸、字体、玻璃、动效
-      expect(find.textContaining('外观'), findsWidgets);
+      final scrollable = find.descendant(
+        of: find.byType(AppearanceCenterPage),
+        matching: find.byType(Scrollable),
+      ).first;
+      for (final text in ['存为新预设', '导入主题', '导出 JSON', '卡片底色', '页面底色']) {
+        final label = find.text(text);
+        await tester.scrollUntilVisible(label, 140, scrollable: scrollable);
+        await tester.pumpAndSettle();
+        expect(tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+            isFalse, reason: text);
+      }
       expect(tester.takeException(), isNull);
     });
   });

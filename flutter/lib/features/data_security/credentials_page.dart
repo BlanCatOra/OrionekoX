@@ -104,6 +104,7 @@ class OxCredentialsPanel extends StatelessWidget {
                         OxListTile(
                           title: provider.name,
                           subtitle: maskSecret(provider.apiKey),
+                          subtitleMaxLines: 1,
                           trailing: const OxBadge(label: 'Provider'),
                           showDivider:
                               index + 1 < models.length || agents.isNotEmpty,
@@ -111,6 +112,7 @@ class OxCredentialsPanel extends StatelessWidget {
                       for (final (index, agent) in agents.indexed)
                         OxListTile(
                           title: agent.name,
+                          subtitleMaxLines: 1,
                           subtitle: [
                             if (hasSecret(agent.harnessToken))
                               maskSecret(agent.harnessToken),

@@ -115,8 +115,9 @@ void main() {
       await tester.tap(find.text('English'));
       await tester.pump(const Duration(milliseconds: 150));
       expect(providers.appLanguage, 'en');
-      await tester.tap(find.text('安静时段（23:00–07:00）'));
+      await tester.tap(find.text('安静时段'));
       await tester.pump(const Duration(milliseconds: 150));
+      expect(providers.notifyQuietHours, isTrue);
       expect(tester.takeException(), isNull);
     });
 

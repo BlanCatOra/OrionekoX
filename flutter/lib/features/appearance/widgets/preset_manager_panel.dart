@@ -427,36 +427,27 @@ class PresetManagerPanel extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: sp.sm,
+                runSpacing: sp.xs,
                 children: [
-                  Expanded(
-                    child: OxButton(
-                      label: '存为新预设',
-                      tone: OxButtonTone.secondary,
-                      size: OxButtonSize.compact,
-                      expanded: true,
-                      onPressed: () => _openSavePresetSheet(context),
-                    ),
+                  OxButton(
+                    label: '存为新预设',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
+                    onPressed: () => _openSavePresetSheet(context),
                   ),
-                  SizedBox(width: sp.sm),
-                  Expanded(
-                    child: OxButton(
-                      label: '导入主题',
-                      tone: OxButtonTone.secondary,
-                      size: OxButtonSize.compact,
-                      expanded: true,
-                      onPressed: () => _openImportSheet(context),
-                    ),
+                  OxButton(
+                    label: '导入主题',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
+                    onPressed: () => _openImportSheet(context),
                   ),
-                  SizedBox(width: sp.sm),
-                  Expanded(
-                    child: OxButton(
-                      label: '导出 JSON',
-                      tone: OxButtonTone.secondary,
-                      size: OxButtonSize.compact,
-                      expanded: true,
-                      onPressed: () => _openExportSheet(context),
-                    ),
+                  OxButton(
+                    label: '导出 JSON',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
+                    onPressed: () => _openExportSheet(context),
                   ),
                 ],
               ),

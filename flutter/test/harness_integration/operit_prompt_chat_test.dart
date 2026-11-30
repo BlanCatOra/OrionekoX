@@ -584,7 +584,7 @@ exports.registerToolPkg = () => {
       }, _Loopback()),
     ))!;
     await pumpEstimatePage(tester, f);
-    expect(find.text('聊天正文估算'), findsOneWidget);
+    expect(find.text('正文用量'), findsOneWidget);
     expect(find.text('最近回复累计输入 73 tok'), findsOneWidget);
     await tester.tap(find.text('更新估算'));
     final adjusted = find.text('上下文估算（Operit）');
@@ -605,7 +605,7 @@ exports.registerToolPkg = () => {
     );
     await tester.pump();
     expect(adjusted, findsNothing);
-    expect(find.text('聊天正文估算'), findsOneWidget);
+    expect(find.text('正文用量'), findsOneWidget);
     expect(find.text('更新估算'), findsOneWidget);
     expect(await tester.runAsync(
       () => HttpOverrides.runWithHttpOverrides(() => f.send('录入复核'), _Loopback()),
@@ -656,7 +656,7 @@ exports.registerToolPkg = () => {
       expect(cancelled.last, calls.last);
       gate.complete();
       await tester.pumpAndSettle();
-      expect(find.text('聊天正文估算'), findsOneWidget);
+      expect(find.text('正文用量'), findsOneWidget);
       expect(find.text('上下文估算（Operit）'), findsNothing);
       expect(find.text('取消估算'), findsNothing);
       if (attempt == 1) {

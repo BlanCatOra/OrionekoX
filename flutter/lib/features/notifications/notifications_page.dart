@@ -160,6 +160,7 @@ class _NotificationsPageState extends State<NotificationsPage>
                 for (var i = 0; i < tasks.length; i++)
                   OxListTile(
                     title: _taskTitle(tasks[i]),
+                    wrapTitle: true,
                     subtitle: tasks[i].displayStatus != tasks[i].lastKnownStatus
                         ? tasks[i].displayStatus
                         : null,
@@ -258,8 +259,12 @@ class _NotificationsPageState extends State<NotificationsPage>
                 ),
               ),
               OxListTile(
-                title: '安静时段（23:00–07:00）',
+                title: '安静时段',
+                subtitle: '23:00–07:00',
                 showDivider: false,
+                onTap: _enabled
+                    ? () => _updatePrefs(quietHours: !_quietHours)
+                    : null,
                 trailing: OxSwitch(
                   value: _enabled && _quietHours,
                   semanticLabel: '安静时段',

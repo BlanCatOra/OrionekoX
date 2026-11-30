@@ -309,90 +309,88 @@ class ThemeEditorPanel extends StatelessWidget {
     final sp = tokens.spacing;
     final isDark = tokens.brightness == Brightness.dark;
     final hexLabel = _hexLabel(color.toARGB32());
-    return Expanded(
-      child: GestureDetector(
-        key: tileKey,
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          padding: EdgeInsets.symmetric(horizontal: sp.sm + 2, vertical: 6.5),
-          decoration: BoxDecoration(
-            color: tokens.colors.surfaceSubtle,
-            borderRadius: tokens.radius.controlBorderRadius,
-            border: Border.all(color: tokens.colors.borderDefault),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                padding: const EdgeInsets.all(2.0),
-                decoration: BoxDecoration(
+    return GestureDetector(
+      key: tileKey,
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: sp.sm + 2, vertical: 6.5),
+        decoration: BoxDecoration(
+          color: tokens.colors.surfaceSubtle,
+          borderRadius: tokens.radius.controlBorderRadius,
+          border: Border.all(color: tokens.colors.borderDefault),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              padding: const EdgeInsets.all(2.0),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF070A12)
+                    : const Color(0xFFE5DED0),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
                   color: isDark
-                      ? const Color(0xFF070A12)
-                      : const Color(0xFFE5DED0),
-                  borderRadius: BorderRadius.circular(8),
+                      ? const Color(0x66FFFFFF)
+                      : const Color(0x48000000),
+                  width: 1.0,
+                ),
+              ),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(5.5),
                   border: Border.all(
                     color: isDark
-                        ? const Color(0x66FFFFFF)
-                        : const Color(0x48000000),
+                        ? const Color(0x99FFFFFF)
+                        : const Color(0x66000000),
                     width: 1.0,
                   ),
                 ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: BorderRadius.circular(5.5),
-                    border: Border.all(
-                      color: isDark
-                          ? const Color(0x99FFFFFF)
-                          : const Color(0x66000000),
-                      width: 1.0,
+              ),
+            ),
+            SizedBox(width: sp.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: tokens.typography.label.copyWith(
+                      fontSize: tokens.typography.sp(12.5, max: 17.2),
+                      fontWeight: FontWeight.w500,
+                      color: tokens.colors.contentPrimary,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                ),
-              ),
-              SizedBox(width: sp.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      label,
-                      style: tokens.typography.label.copyWith(
-                        fontSize: tokens.typography.sp(12.5, max: 17.2),
-                        fontWeight: FontWeight.w500,
-                        color: tokens.colors.contentPrimary,
+                  Text(
+                    hexLabel,
+                    style: tokens.typography.mono.copyWith(
+                      fontSize: tokens.typography.sp(12.0, max: 16.6),
+                      letterSpacing: 0.25,
+                      color: tokens.colors.contentPrimary.withValues(
+                        alpha: isDark ? 0.72 : 0.68,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
                     ),
-                    Text(
-                      hexLabel,
-                      style: tokens.typography.mono.copyWith(
-                        fontSize: tokens.typography.sp(12.0, max: 16.6),
-                        letterSpacing: 0.25,
-                        color: tokens.colors.contentPrimary.withValues(
-                          alpha: isDark ? 0.72 : 0.68,
-                        ),
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 14,
-                color: tokens.colors.inkMuted,
-              ),
-            ],
-          ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 14,
+              color: tokens.colors.inkMuted,
+            ),
+          ],
         ),
       ),
     );
@@ -414,72 +412,82 @@ class ThemeEditorPanel extends StatelessWidget {
         children: [
           Text('色彩与版式', style: t.typography.sectionTitle),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              _buildSwatchTile(
-                context,
-                tileKey: const ValueKey<String>('ox_swatch_accent'),
-                tokens: t,
-                label: '强调色',
-                color: accentColor,
-                onTap: () => _openColorPickerSheet(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const gap = 10.0;
+              final textSize = MediaQuery.textScalerOf(context)
+                  .scale(t.typography.sp(12, max: 16.6));
+              final width = constraints.maxWidth >= 270 && textSize <= 16
+                  ? (constraints.maxWidth - gap) / 2
+                  : constraints.maxWidth;
+              final swatches = [
+                _buildSwatchTile(
                   context,
-                  title: '选择强调色',
-                  choices: _accentChoices,
-                  currentHex: config.accentHex,
-                  onPick: (hex) => onChanged(config.copyWith(accentHex: hex)),
+                  tileKey: const ValueKey<String>('ox_swatch_accent'),
+                  tokens: t,
+                  label: '强调色',
+                  color: accentColor,
+                  onTap: () => _openColorPickerSheet(
+                    context,
+                    title: '选择强调色',
+                    choices: _accentChoices,
+                    currentHex: config.accentHex,
+                    onPick: (hex) => onChanged(config.copyWith(accentHex: hex)),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              _buildSwatchTile(
-                context,
-                tileKey: const ValueKey<String>('ox_swatch_surface'),
-                tokens: t,
-                label: '卡片底色',
-                color: Color(config.surfaceHex),
-                onTap: () => _openColorPickerSheet(
+                _buildSwatchTile(
                   context,
-                  title: '选择卡片底色',
-                  choices: _surfaceChoices,
-                  currentHex: config.surfaceHex,
-                  onPick: (hex) => onChanged(config.copyWith(surfaceHex: hex)),
+                  tileKey: const ValueKey<String>('ox_swatch_surface'),
+                  tokens: t,
+                  label: '卡片底色',
+                  color: Color(config.surfaceHex),
+                  onTap: () => _openColorPickerSheet(
+                    context,
+                    title: '选择卡片底色',
+                    choices: _surfaceChoices,
+                    currentHex: config.surfaceHex,
+                    onPick: (hex) =>
+                        onChanged(config.copyWith(surfaceHex: hex)),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              _buildSwatchTile(
-                context,
-                tileKey: const ValueKey<String>('ox_swatch_canvas'),
-                tokens: t,
-                label: '页面底色',
-                color: Color(canvasHex),
-                onTap: () => _openColorPickerSheet(
+                _buildSwatchTile(
                   context,
-                  title: '选择页面底色',
-                  choices: _canvasChoices,
-                  currentHex: canvasHex,
-                  onPick: (hex) => onChanged(config.copyWith(canvasHex: hex)),
+                  tileKey: const ValueKey<String>('ox_swatch_canvas'),
+                  tokens: t,
+                  label: '页面底色',
+                  color: Color(canvasHex),
+                  onTap: () => _openColorPickerSheet(
+                    context,
+                    title: '选择页面底色',
+                    choices: _canvasChoices,
+                    currentHex: canvasHex,
+                    onPick: (hex) => onChanged(config.copyWith(canvasHex: hex)),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              _buildSwatchTile(
-                context,
-                tileKey: const ValueKey<String>('ox_swatch_ink'),
-                tokens: t,
-                label: '正文色',
-                color: Color(inkHex),
-                onTap: () => _openColorPickerSheet(
+                _buildSwatchTile(
                   context,
-                  title: '选择正文色',
-                  choices: _inkChoices,
-                  currentHex: inkHex,
-                  onPick: (hex) => onChanged(config.copyWith(inkHex: hex)),
+                  tileKey: const ValueKey<String>('ox_swatch_ink'),
+                  tokens: t,
+                  label: '正文色',
+                  color: Color(inkHex),
+                  onTap: () => _openColorPickerSheet(
+                    context,
+                    title: '选择正文色',
+                    choices: _inkChoices,
+                    currentHex: inkHex,
+                    onPick: (hex) => onChanged(config.copyWith(inkHex: hex)),
+                  ),
                 ),
-              ),
-            ],
+              ];
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final swatch in swatches)
+                    SizedBox(width: width, child: swatch),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 10),
           Divider(height: 1, color: t.colors.borderSubtle),
