@@ -7,6 +7,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_openai_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
+import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -75,6 +77,85 @@ void writeSuccessfulStreamEnd(
     default:
       throw ArgumentError.value(protocol);
   }
+}
+
+void _writeSkillCall(
+  HttpResponse response,
+  String protocol,
+  String callId,
+  Map<String, String> arguments,
+) {
+  void write(Map<String, Object> event) {
+    response.write('data: ${jsonEncode(event)}\n\n');
+  }
+
+  switch (protocol) {
+    case 'openai':
+      write({
+        'choices': [
+          {
+            'delta': {
+              'tool_calls': [
+                {
+                  'index': 0,
+                  'id': callId,
+                  'type': 'function',
+                  'function': {
+                    'name': OxSkillReadTool.name,
+                    'arguments': jsonEncode(arguments),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    case 'openai-responses':
+      write({
+        'type': 'response.output_item.done',
+        'output_index': 0,
+        'item': {
+          'id': 'fc_$callId',
+          'type': 'function_call',
+          'call_id': callId,
+          'name': OxSkillReadTool.name,
+          'arguments': jsonEncode(arguments),
+        },
+      });
+    case 'anthropic':
+      write({
+        'type': 'content_block_start',
+        'index': 0,
+        'content_block': {
+          'type': 'tool_use',
+          'id': callId,
+          'name': OxSkillReadTool.name,
+          'input': arguments,
+        },
+      });
+      write({'type': 'content_block_stop', 'index': 0});
+  }
+}
+
+String _skillOutput(RecordedHttpCall request, String protocol, String callId) {
+  final body = request.body;
+  if (protocol == 'openai-responses') {
+    return (body['input'] as List).whereType<Map>().singleWhere(
+      (row) => row['type'] == 'function_call_output' && row['call_id'] == callId,
+    )['output'] as String;
+  }
+  final messages = (body['messages'] as List).whereType<Map>();
+  if (protocol == 'anthropic') {
+    return messages
+        .where((row) => row['role'] == 'user' && row['content'] is List)
+        .expand((row) => (row['content'] as List).whereType<Map>())
+        .singleWhere(
+          (row) => row['type'] == 'tool_result' && row['tool_use_id'] == callId,
+        )['content'] as String;
+  }
+  return messages.singleWhere(
+    (row) => row['role'] == 'tool' && row['tool_call_id'] == callId,
+  )['content'] as String;
 }
 
 void main() {
@@ -722,6 +803,136 @@ void main() {
       expect(await h.runtime.sendMessageWithActiveConfig('continue'), isTrue);
       expect(h.runtime.messages.last.text, 'claude-followup');
     });
+
+    for (final protocol in ['openai', 'openai-responses', 'anthropic']) {
+      test('$protocol 按需列出、读取技能并停止重发已撤回的正文', () async {
+        const skill = OxSkillEntry(
+          name: 'map-index',
+          source: OxSkillSource.user,
+          description: '按架号整理地图。',
+          version: '1.4.2',
+          body: '地图补订记录使用手写朱印。',
+        );
+        const disabled = OxSkillEntry(
+          name: 'retired-index',
+          source: OxSkillSource.local,
+          body: '封存的馆藏编目指令。',
+          enabled: false,
+        );
+        const prefix = '依据目录核对图册。';
+        const finalText = '技能已核对。';
+        const timeout = Duration(seconds: 8);
+        final bodyReceived = Completer<void>();
+        final released = Completer<void>();
+        addTearDown(() {
+          if (!released.isCompleted) released.complete();
+        });
+        final h = await setupProtocolHarness(
+          buildProvider: (port) => OxProviderConfig(
+            id: 'skill-api',
+            name: '目录接口',
+            endpoint: 'http://127.0.0.1:$port/v1',
+            protocol: protocol,
+            authType: 'none',
+            models: const ['catalogue-model'],
+            selectedModel: 'catalogue-model',
+          ),
+          systemPrompt: prefix,
+          onRequest: (request, index, _) async {
+            request.response.headers.contentType = ContentType(
+              'text',
+              'event-stream',
+              charset: 'utf-8',
+            );
+            if (index == 3) {
+              bodyReceived.complete();
+              await released.future;
+            }
+            final call = switch (index) {
+              1 => (id: 'list-skills', args: const {'action': 'list'}),
+              2 || 3 => (
+                id: 'read-skill-$index',
+                args: {'action': 'read', 'name': skill.name},
+              ),
+              _ => null,
+            };
+            if (call != null) {
+              _writeSkillCall(request.response, protocol, call.id, call.args);
+            } else {
+              final event = switch (protocol) {
+                'openai-responses' => {
+                  'type': 'response.output_text.delta',
+                  'delta': finalText,
+                },
+                'anthropic' => {
+                  'type': 'content_block_delta',
+                  'index': 0,
+                  'delta': {'type': 'text_delta', 'text': finalText},
+                },
+                _ => {
+                  'choices': [
+                    {'delta': {'content': finalText}},
+                  ],
+                },
+              };
+              request.response.write('data: ${jsonEncode(event)}\n\n');
+            }
+            writeSuccessfulStreamEnd(
+              request.response,
+              protocol,
+              usedTool: call != null,
+            );
+            await request.response.close();
+          },
+        );
+        h.providers.ensureBuiltinTools();
+        await h.providers.replaceSkill(null, skill);
+        await h.providers.replaceSkill(null, disabled);
+
+        final send = h.runtime.sendMessageWithActiveConfig('先查看技能目录。');
+        await bodyReceived.future.timeout(timeout);
+        await h.providers.replaceSkill(
+          skill,
+          protocol == 'anthropic' ? null : skill.copyWith(enabled: false),
+        );
+        released.complete();
+        expect(await send.timeout(timeout), isTrue);
+        expect(h.recorded, hasLength(4));
+        final [first, listed, read, revoked] = h.recorded;
+        expect(jsonEncode(first.body['tools']), contains(OxSkillReadTool.name));
+        expect(jsonEncode(first.body), contains(prefix));
+        expect(jsonEncode(first.body), isNot(contains(skill.name)));
+        expect(jsonEncode(first.body), isNot(contains(skill.body)));
+        expect(jsonEncode(listed.body), isNot(contains(skill.body)));
+        expect(jsonDecode(_skillOutput(listed, protocol, 'list-skills')), {
+          'skills': [
+            {
+              'name': skill.name,
+              'description': skill.description,
+              'version': skill.version,
+            },
+          ],
+        });
+        expect(jsonDecode(_skillOutput(read, protocol, 'read-skill-2')), {
+          'name': skill.name,
+          'version': skill.version,
+          'body': skill.body,
+        });
+        expect(
+          _skillOutput(revoked, protocol, 'read-skill-3'),
+          contains('不存在、未启用或没有正文'),
+        );
+        expect(
+          _skillOutput(revoked, protocol, 'read-skill-2'),
+          contains('读取授权已变更'),
+        );
+        expect(jsonEncode(revoked.body), isNot(contains(skill.body)));
+        final reply = h.runtime.messages.last;
+        expect(reply.text, finalText);
+        expect(reply.toolChain.map((trace) => trace.success), [true, true, false]);
+        expect(jsonEncode(reply.toJson()), isNot(contains(skill.body)));
+      });
+    }
 
     test('Gemini GenerateContent 断言路径模型、header/query 鉴权、thought 分离与 functionResponse 续轮', () async {
       final executed = <String>[];

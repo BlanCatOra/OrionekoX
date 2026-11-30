@@ -51,6 +51,8 @@ import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
+import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
+import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
@@ -394,6 +396,16 @@ typedef _AgentActivityResult = ({
   List<OxWorkspaceArtifactLink> artifacts,
 });
 
+class _SkillToolRead {
+  _SkillToolRead(this.skill, this.registration, {required this.confirmed});
+
+  static const unavailable = '该技能或读取授权已变更，请重新列出可用技能。';
+  final OxSkillEntry skill;
+  final OxToolRegistration registration;
+  final bool confirmed;
+  late final Map<String, dynamic> message;
+}
+
 const _agentActivityTools = {
   OxAgentActivityTool.name,
   OxAgentActivityTool.shareName,
@@ -420,6 +432,7 @@ class _SseConversation {
   final List<Map<String, dynamic>> messages;
   // 工具结果会随同轮历史重发，每次写入前都核对来源。
   final memoryToolResults = <_MemoryToolResult>[];
+  final skillReads = <OxToolExecutionResult, _SkillToolRead>{};
   final userQuestionResults = <_UserQuestionAuthorization>[];
   final mcpElicitationCatalogs = <OxToolRegistration, OxMcpCatalog>{};
   final mcpConnectionResults = <_McpConnectionResult>[];
@@ -2759,6 +2772,39 @@ class OxChatRuntimeController extends ChangeNotifier {
         throw FormatException('$label来源已更改，请重新发送。');
       }
     }
+  }
+
+  Iterable<_SkillToolRead> _revokedSkillReads(
+    OxAppProviders? providers,
+    OxToolContext owner,
+    _SseConversation conversation,
+  ) {
+    if (conversation.skillReads.isEmpty) return const [];
+    final reads = conversation.skillReads.values.where(
+      (read) => read.message['is_error'] != true,
+    );
+    final agent = providers?.activeAgentById(owner.agentId);
+    final recipient = conversation.imageRecipient;
+    const name = OxSkillReadTool.name;
+    if (providers == null ||
+        agent == null ||
+        providers.agentUsesHarness(agent) ||
+        providers.toolExecutor.agentDenyReason?.call(name, owner) != null ||
+        providers.toolRegistry.denyReason(name) != null ||
+        (recipient != null &&
+            !recipient.hasSameChatDestination(
+              providers.resolveProviderForAgent(agent),
+            ))) {
+      return reads;
+    }
+    final registration = providers.toolRegistry.byName(name)?.registration;
+    final needsConfirmation = providers.toolRegistry.needsConfirmation(name);
+    return reads.where(
+      (read) =>
+          read.registration != registration ||
+          (needsConfirmation && !read.confirmed) ||
+          !identical(providers.skillStore.byName(read.skill.name), read.skill),
+    );
   }
 
   void _verifyMemoryToolResults({
@@ -6365,6 +6411,16 @@ class OxChatRuntimeController extends ChangeNotifier {
             onRecallAuthorization: (check) => recallAuthorized = check,
           );
         }
+        for (final read in _revokedSkillReads(
+          providers,
+          toolContext,
+          conversation,
+        )) {
+          read.message['is_error'] = true;
+          read.message['content'] = _SkillToolRead.unavailable;
+          read.message[OxOperitPromptHistory.privateToolResultSummaryKey] =
+              _SkillToolRead.unavailable;
+        }
         var prepared = prepareTurnPrompt(messages);
         final prompt = agent == null || prepared != null
             ? null
@@ -6550,6 +6606,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   checkInputAuthorization == null &&
                   clarification == null &&
                   conversation.memoryToolResults.isEmpty &&
+                  conversation.skillReads.isEmpty &&
                   conversation.userQuestionResults.isEmpty &&
                   conversation.mcpConnectionResults.isEmpty &&
                   conversation.mcpListedConnections.isEmpty &&
@@ -6737,6 +6794,15 @@ class OxChatRuntimeController extends ChangeNotifier {
                       message: reply.id,
                       turn: reply.turnId,
                     ));
+                  }
+                  if (conversation.skillReads.isNotEmpty &&
+                      (!ownsTurn() ||
+                          _revokedSkillReads(
+                            providers,
+                            toolContext,
+                            conversation,
+                          ).isNotEmpty)) {
+                    throw const FormatException(_SkillToolRead.unavailable);
                   }
                 },
           onRequestSent: depth != 0
@@ -6953,6 +7019,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           reply: reply,
         ) && sessions.any((s) => s.id == sessionId && s.agentId == toolContext.agentId);
         final diaryShare = conversation.diaryShareScope;
+        OxSkillEntry? skillRead;
         final result = await _executeSingleToolCall(
           providers,
           entry,
@@ -7079,6 +7146,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           onReadingPage: conversation.imageRecipient == null
               ? null
               : (page) => conversation.readingPages.add((page: page, confirmed: confirmed)),
+          onSkillRead: (skill) => skillRead = skill,
           pet: conversation.pet,
         );
 
@@ -7153,6 +7221,13 @@ class OxChatRuntimeController extends ChangeNotifier {
             ));
           }
         }
+        if (skillRead case final read? when result.ok) {
+          conversation.skillReads[result] = _SkillToolRead(
+            read,
+            entry.registration!,
+            confirmed: confirmed,
+          );
+        }
         if (result.workspaceArtifact != null) _persistSafely();
         if (entry.registration case final registration?
             when result.ok && registration.source == OxToolSource.builtin.name &&
@@ -7172,6 +7247,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 result.toolName == OxScheduleFollowUpTool.name ||
                 result.toolName == OxAgentDiaryTool.readName ||
                 result.toolName == OxAgentReadingTool.name ||
+                result.toolName == OxSkillReadTool.name ||
                 _agentActivityTools.contains(result.toolName)
             ? result.traceOutput
             : result.output;
@@ -7212,7 +7288,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           final image = r.image;
           conversation.toolFrame = image == null ? null : (callId: r.callId, image: image);
         }
-        messages.add(<String, dynamic>{
+        final message = <String, dynamic>{
           'role': 'tool',
           'tool_call_id': r.callId,
           'name': r.toolName,
@@ -7228,10 +7304,14 @@ class OxChatRuntimeController extends ChangeNotifier {
                   r.toolName == OxScheduleFollowUpTool.name ||
                   r.toolName == OxAgentDiaryTool.readName ||
                   r.toolName == OxAgentReadingTool.name ||
+                  r.toolName == OxSkillReadTool.name ||
                   _agentActivityTools.contains(r.toolName)) &&
               r.traceOutput != null)
             OxOperitPromptHistory.privateToolResultSummaryKey: r.traceOutput,
-        });
+        };
+        messages.add(message);
+        final skillRead = conversation.skillReads[r];
+        if (skillRead != null) skillRead.message = message;
       }
       depth += 1;
     }
@@ -7896,6 +7976,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     void Function(OxDeviceUsageRead)? onDeviceUsageRead,
     OxSharedDiaryToolAccess? sharedDiary,
     void Function(OxAgentReadingPage)? onReadingPage,
+    required void Function(OxSkillEntry) onSkillRead,
     required OxPetBinding? pet,
   }) async {
     final trace = entry.trace;
@@ -8054,6 +8135,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         spec.source == OxToolSource.builtin && spec.name == OxAgentDiaryTool.readName;
     final usesReading =
         spec.source == OxToolSource.builtin && spec.name == OxAgentReadingTool.name;
+    final readsSkill =
+        spec.source == OxToolSource.builtin && spec.name == OxSkillReadTool.name;
     final usesAccount =
         spec.source == OxToolSource.builtin && spec.name == OxAgentAccountsTool.name;
     final readsDeviceUsage =
@@ -8084,7 +8167,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         confirmed: confirmed,
         context: context,
         chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
-                readsDiary || usesReading || usesAccount || readsDeviceUsage ||
+                readsDiary || usesReading || readsSkill || usesAccount || readsDeviceUsage ||
                 schedulesReminder || schedulesFollowUp || usesAgentActivity ||
                 usesMcpConnection || needsCredential
             ? OxChatToolInvocation(
@@ -8098,6 +8181,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 onDeviceUsageRead: readsDeviceUsage ? onDeviceUsageRead : null,
                 sharedDiary: readsDiary ? sharedDiary : null,
                 onReadingPage: usesReading ? onReadingPage : null,
+                onSkillRead: readsSkill ? onSkillRead : null,
                 requestMcpConnection: usesMcpConnection ? requestMcpConnection : null,
                 requestCredential: needsCredential ? requestCredential : null,
               )

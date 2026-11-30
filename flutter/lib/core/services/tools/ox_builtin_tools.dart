@@ -20,6 +20,7 @@ import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_device_usage_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
+import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
@@ -52,6 +53,7 @@ abstract final class OxBuiltinTools {
     OxDeviceUsageTool.spec,
     OxScheduleReminderTool.spec,
     OxScheduleFollowUpTool.spec,
+    OxSkillReadTool.spec,
     OxToolSpec(
       name: 'memory_search',
       description: '搜索当前 Agent 的记忆。用结果的 id 和 layer 分页核对原文。',
@@ -264,6 +266,7 @@ abstract final class OxBuiltinTools {
             'memory_search',
             'memory_add',
             OxAskUserQuestion.name,
+            OxSkillReadTool.name,
             'workspace_list',
             'workspace_read',
             'workspace_write',

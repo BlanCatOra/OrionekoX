@@ -74,6 +74,7 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
+import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/credentials/ox_mcp_oauth_models.dart';
 import 'package:orionekox/core/services/credentials/ox_mcp_oauth_service.dart';
@@ -1394,6 +1395,7 @@ class OxAppProviders extends ChangeNotifier {
   /// 登记内置本机工具并绑定真实 Store 执行器（不覆盖用户已自定义的策略与开关）。
   void ensureBuiltinTools() {
     OxBuiltinTools.registerMissingSpecs(toolRegistry);
+    OxSkillReadTool.bind(toolExecutor, skillStore);
     OxBuiltinTools.bindHandlers(
       executor: toolExecutor,
       memoryStore: memoryStore,

@@ -20,6 +20,8 @@ import 'ox_credential_request_tool.dart';
 import 'ox_device_usage_tool.dart';
 import 'ox_schedule_reminder_tool.dart';
 import 'ox_schedule_follow_up_tool.dart';
+import 'ox_skill_read_tool.dart';
+import 'ox_skill_store.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
@@ -48,6 +50,7 @@ class OxChatToolInvocation {
     this.onDeviceUsageRead,
     this.sharedDiary,
     this.onReadingPage,
+    this.onSkillRead,
     this.requestMcpConnection,
     this.requestCredential,
   });
@@ -62,6 +65,7 @@ class OxChatToolInvocation {
   final void Function(OxDeviceUsageRead)? onDeviceUsageRead;
   final OxSharedDiaryToolAccess? sharedDiary;
   final void Function(OxAgentReadingPage)? onReadingPage;
+  final void Function(OxSkillEntry)? onSkillRead;
   final OxRequestMcpConnection? requestMcpConnection;
   final OxRequestCredential? requestCredential;
 }
@@ -473,6 +477,10 @@ class OxToolExecutor {
             toolName == OxAgentReadingTool.name
             ? OxAgentReadingTool.traceSummary(out.text)
             : null;
+        final skillSummary = spec.source == OxToolSource.builtin &&
+            toolName == OxSkillReadTool.name
+            ? OxSkillReadTool.traceSummary(arguments['action'])
+            : null;
         final reminderStatus = spec.source == OxToolSource.builtin &&
                 toolName == OxScheduleReminderTool.name
             ? (jsonDecode(out.text) as Map)['status']
@@ -500,7 +508,7 @@ class OxToolExecutor {
               : reminderStatus == 'recorded' ? '提醒已有记录'
               : followUpStatus == 'scheduled' ? '已安排跟进'
               : followUpStatus == 'recorded' ? '跟进已有记录'
-              : readingSummary ?? accountSummary ?? switch (diaryStatus) {
+              : readingSummary ?? skillSummary ?? accountSummary ?? switch (diaryStatus) {
             'saved' => '已写入日记本',
             'removed' => '日记已移除',
             _ => artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??
