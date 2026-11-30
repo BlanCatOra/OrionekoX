@@ -276,9 +276,8 @@ class AutomationRulesPage extends StatelessWidget {
             final day = reminderDay;
             final time = reminderTime;
             String? scheduleIssue;
-            if (leisureReading &&
-                enabled &&
-                trigger == OxWorkflowTrigger.daily) {
+            if (isReminder ||
+                (leisureReading && enabled && trigger == OxWorkflowTrigger.daily)) {
               final policy = runtime.automation.policy;
               scheduleIssue = policy.enabled && policy.allowChat
                   ? runtime.automation.scheduleError
@@ -499,6 +498,7 @@ class AutomationRulesPage extends StatelessWidget {
                     showDivider: false,
                     showChevron: true,
                     onTap: () async {
+                      FocusManager.instance.primaryFocus?.unfocus();
                       await showWorkflowPolicy(ctx, runtime);
                       if (ctx.mounted) update(() {});
                     },

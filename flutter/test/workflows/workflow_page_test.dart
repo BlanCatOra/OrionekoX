@@ -28,7 +28,7 @@ OxAppProviders _readingProviders() => OxAppProviders()
   );
 
 void main() {
-  testWidgets('窄屏大字号可选择日期和时间，并确认取消一次性提醒', (tester) async {
+  testWidgets('窄屏大字号可启用调度、选择提醒时间并确认取消', (tester) async {
     tester.view.physicalSize = const Size(320, 680);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -40,8 +40,7 @@ void main() {
       appProviders: app,
       seedInitialDemo: false,
     );
-    final store = OxWorkflowStore.open(null)
-      ..savePolicy(const OxWorkflowPolicy(enabled: true));
+    final store = OxWorkflowStore.open(null);
     final runtime = OxWorkflowRuntime(store, chat);
     addTearDown(() {
       runtime.dispose();
@@ -94,6 +93,25 @@ void main() {
     await tapText('一次性提醒');
     await tester.enterText(find.byType(EditableText).first, '归还图书');
     await tester.enterText(find.byType(EditableText).last, '带上借阅卡。');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final policyRow = find.widgetWithText(OxListTile, '自动运行设置').last;
+    final policyTitle = find.descendant(
+      of: policyRow,
+      matching: find.text('自动运行设置'),
+    );
+    await tester.ensureVisible(policyTitle);
+    await tester.pumpAndSettle();
+    await tester.tap(policyTitle);
+    await tester.pumpAndSettle();
+    final enabling = find.bySemanticsLabel('启用自动运行').last;
+    await tester.ensureVisible(enabling);
+    await tester.tap(enabling);
+    await tester.pumpAndSettle();
+    await tapText('保存设置');
+    expect(store.policy.enabled, isTrue);
+    expect(find.text('归还图书'), findsOneWidget);
+    expect(find.text('带上借阅卡。'), findsOneWidget);
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
     await tester.pumpAndSettle();
     await tapText('安排提醒');
