@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
+import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_credential_request_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
@@ -25,6 +26,7 @@ import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_tool_guides.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 
@@ -40,6 +42,7 @@ abstract final class OxBuiltinTools {
 
   static const List<OxToolSpec> specs = <OxToolSpec>[
     OxAskUserQuestion.spec,
+    OxChatEffectTool.spec,
     OxMcpConnectTool.spec,
     OxCredentialRequestTool.spec,
     OxAssessmentChat.catalogTool,
@@ -299,6 +302,22 @@ abstract final class OxBuiltinTools {
       void Function()? checkCurrent,
     })? saveWorkspace,
   }) {
+    executor.registerCancellableLocalHandler(OxChatEffectTool.name, (
+      arguments, owner, _, checkCurrent, invocation,
+    ) async {
+      final present = invocation?.presentChatEffect;
+      var status = OxChatEffectStatus.skipped;
+      if (owner != null && present != null && invocation?.workflow == false) {
+        try {
+          final effect = OxChatEffectTool.parse(arguments);
+          checkCurrent();
+          status = present(effect);
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      }
+      return (text: jsonEncode({'status': status.name}), memorySources: null, image: null);
+    });
     executor.registerInteractiveLocalHandler(OxAskUserQuestion.name, (
       arguments, owner, requestUserAnswers, checkCurrent,
     ) async {
@@ -840,12 +859,27 @@ abstract final class OxBuiltinTools {
       ..writeln('# OX.md — OrionekoX 运行环境与可用工具')
       ..writeln('你当前运行在 OrionekoX 本地客户端中。');
     if (counts.isNotEmpty) buf.writeln('当前状态：${counts.join('，')}。');
+    if (enabled.any(
+      (tool) =>
+          tool.name == OxSkillReadTool.name &&
+          tool.source == OxToolSource.builtin,
+    )) {
+      buf
+        ..writeln()
+        ..writeln('## 按需操作说明');
+      for (final module in OxToolGuides.catalog.entries) {
+        buf.writeln('- `${module.key}` · ${module.value.description}');
+      }
+      buf.writeln(
+        '用 `skill_read` 的 `list` 查看目录。用 `read` 传入模块的 `name` 和 `source: "module"`。如有 `next_offset`，将其作为 `offset` 继续。',
+      );
+    }
     buf
       ..writeln('')
       ..writeln('## 已启用工具');
     for (final t in enabled) {
-      final tag = t.policy == OxToolPolicy.ask ? ' [需确认]' : '';
-      buf.writeln('- `${t.name}`$tag：${t.description}');
+      final tag = t.displayPolicy == OxToolPolicy.ask ? ' [需确认]' : '';
+      buf.writeln('- `${t.name}`$tag');
     }
     return buf.toString().trim();
   }

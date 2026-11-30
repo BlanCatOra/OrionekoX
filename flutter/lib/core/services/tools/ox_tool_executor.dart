@@ -15,6 +15,7 @@ import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_agent_reading_tool.dart';
 import 'ox_ask_user_question.dart';
+import 'ox_chat_effect_tool.dart';
 import 'ox_mcp_connect_tool.dart';
 import 'ox_credential_request_tool.dart';
 import 'ox_device_usage_tool.dart';
@@ -51,8 +52,10 @@ class OxChatToolInvocation {
     this.sharedDiary,
     this.onReadingPage,
     this.onSkillRead,
+    this.canDescribeChatEffect,
     this.requestMcpConnection,
     this.requestCredential,
+    this.presentChatEffect,
   });
 
   final String turnId;
@@ -66,8 +69,10 @@ class OxChatToolInvocation {
   final OxSharedDiaryToolAccess? sharedDiary;
   final void Function(OxAgentReadingPage)? onReadingPage;
   final void Function(OxSkillEntry)? onSkillRead;
+  final bool Function()? canDescribeChatEffect;
   final OxRequestMcpConnection? requestMcpConnection;
   final OxRequestCredential? requestCredential;
+  final OxChatEffectPresenter? presentChatEffect;
 }
 
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
@@ -226,6 +231,9 @@ class OxToolExecutor {
   /// 内置工具处理器：工具名 → 执行函数。
   final _handlers = <String, OxCancellableLocalToolHandler>{};
   final _interactiveHandlers = <String, OxInteractiveLocalToolHandler>{};
+
+  bool hasBuiltinHandler(String name) =>
+      _handlers.containsKey(name) || _interactiveHandlers.containsKey(name);
 
   bool requiresUserAnswers(OxToolSpec spec) =>
       spec.source == OxToolSource.builtin && _interactiveHandlers.containsKey(spec.name);

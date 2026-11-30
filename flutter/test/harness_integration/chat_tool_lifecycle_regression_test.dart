@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
@@ -92,6 +93,70 @@ void main() {
       })}\n\n',
     );
   }
+
+  test('操作说明通过真实工具请求读取，API 固定前缀只有一份导航', () async {
+    final overrides = HttpOverrides.current;
+    TestWidgetsFlutterBinding.ensureInitialized();
+    HttpOverrides.global = overrides;
+    final requests = <Map<String, dynamic>>[];
+    final h = await createHarness((request, index, body) async {
+      requests.add(body);
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      if (index < 3) {
+        final args = index == 1
+            ? {'action': 'list'}
+            : {'action': 'read', 'name': 'ox-app.md', 'source': 'module'};
+        writeSseDelta(request.response, {
+          'tool_calls': [
+            {
+              'index': 0,
+              'id': 'guide-$index',
+              'type': 'function',
+              'function': {'name': 'skill_read', 'arguments': jsonEncode(args)},
+            },
+          ],
+        });
+      } else {
+        writeSseDelta(request.response, {'content': '已核对操作说明。'});
+      }
+      request.response.write('data: [DONE]\n\n');
+      await request.response.close();
+    });
+    h.providers.ensureBuiltinTools();
+    h.providers.setAgent('agent_a');
+    h.runtime.attachChatEffectViewport(() => (_) => OxChatEffectStatus.shown);
+
+    expect(await h.runtime.sendMessageWithActiveConfig('查阅应用操作说明'), isTrue);
+    expect(requests, hasLength(3));
+    final prefixes = <String>{};
+    for (final request in requests) {
+      final system = (request['messages'] as List).singleWhere(
+        (m) => m['role'] == 'system',
+      );
+      final content = system['content'] as String;
+      prefixes.add(content);
+      expect('# OX.md'.allMatches(content), hasLength(1));
+      expect(content, contains('ox-app.md'));
+      expect(content, isNot(contains('# OrionekoX 应用操作')));
+    }
+    expect(prefixes, hasLength(1));
+    Map<String, dynamic> replyAt(int index) => jsonDecode(
+      (requests[index]['messages'] as List).last['content'] as String,
+    ) as Map<String, dynamic>;
+    expect(
+      (replyAt(1)['skills'] as List).map((item) => item['name']),
+      containsAll(['ox-app.md', 'ox-container.md', 'ox-devices.md']),
+    );
+    final content = replyAt(2)['body'] as String;
+    expect(content, contains('# OrionekoX 应用操作'));
+    expect(content, contains('`chat_effect`'));
+    expect(content, contains('600–2200'));
+    expect(h.runtime.messages.last.text, '已核对操作说明。');
+  });
 
   test('日记写入经过真实审批并与聊天记录、Operit 钩子隔离', () async {
     final httpOverrides = HttpOverrides.current;

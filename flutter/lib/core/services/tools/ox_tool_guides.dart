@@ -1,0 +1,54 @@
+import 'package:flutter/services.dart';
+
+import 'ox_skill_store.dart';
+
+/// 随应用提供的操作说明。正文在读取时从资源加载。
+abstract final class OxToolGuides {
+  static const app = 'ox-app.md';
+  static const _effectSection = '<!-- chat_effect -->';
+
+  static const catalog = <String, ({String description, String version})>{
+    app: (description: '应用工作区、作品与桌面卡片', version: '1'),
+    'ox-container.md': (description: '本机 Ubuntu 容器与 CLI', version: '1'),
+    'ox-devices.md': (description: '已配对电脑、手机副屏与设备分享', version: '1'),
+  };
+
+  static final _loaded = <(String, bool), OxSkillEntry>{};
+
+  static Future<OxSkillEntry?> read(
+    String name, {
+    required bool includeChatEffect,
+  }) async {
+    final document = catalog[name];
+    if (document == null) return null;
+    final showEffect = name == app && includeChatEffect;
+    final key = (name, showEffect);
+    if (_loaded[key] case final cached?) return cached;
+
+    final markdown = await rootBundle.loadString('assets/ox-guides/$name');
+    final effectAt = name == app ? markdown.indexOf(_effectSection) : -1;
+    final body = effectAt < 0
+        ? markdown
+        : showEffect
+        ? markdown.replaceFirst(_effectSection, '')
+        : '${markdown.substring(0, effectAt).trimRight()}\n';
+    return _loaded.putIfAbsent(
+      key,
+      () => OxSkillEntry(
+        name: name,
+        source: OxSkillSource.official,
+        version: document.version,
+        description: document.description,
+        body: body,
+      ),
+    );
+  }
+
+  static bool isCurrent(
+    OxSkillEntry document, {
+    required bool includeChatEffect,
+  }) =>
+      identical(_loaded[(document.name, false)], document) ||
+      (includeChatEffect &&
+          identical(_loaded[(document.name, true)], document));
+}

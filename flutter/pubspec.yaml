@@ -55,6 +55,7 @@ flutter:
     - assets/fonts/IBM-Plex-LICENSE.txt
     - assets/fonts/Noto-Serif-SC-OFL.txt
     - assets/tutorial/
+    - assets/ox-guides/
   fonts:
     - family: Noto Serif SC
       fonts:

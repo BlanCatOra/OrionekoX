@@ -264,6 +264,11 @@ class OxPromptModule {
   final OxWritingStyle? writingStyle;
   final OxStyleLevel styleLevel;
 
+  static const _oxMdId = 'mod_ox_md';
+  static const _oxMdContent = '按 OX.md 中列出的工具和权限处理应用操作。';
+  static const _previousOxMdContent =
+      '可通过内置桌面工具读取与更新应用桌面卡片（日历日程、倒数日、待办清单、随手便笺）。操作前核对条目 ID，避免覆盖用户未提及的数据。';
+
   factory OxPromptModule.persona({
     required String title,
     required String content,
@@ -316,14 +321,19 @@ class OxPromptModule {
       };
 
   factory OxPromptModule.fromJson(Map<String, dynamic> json) {
+    final id = json['id']?.toString() ?? 'mod_${DateTime.now().millisecondsSinceEpoch}';
+    final builtIn = json['builtIn'] == true;
+    final content = json['content']?.toString() ?? '';
     return OxPromptModule(
-      id: json['id']?.toString() ?? 'mod_${DateTime.now().millisecondsSinceEpoch}',
+      id: id,
       title: json['title']?.toString() ?? '未命名片段',
       category: json['category']?.toString() ?? '自定义',
-      content: json['content']?.toString() ?? '',
+      content: id == _oxMdId && builtIn && content == _previousOxMdContent
+          ? _oxMdContent
+          : content,
       description: json['description']?.toString() ?? '',
       enabled: json['enabled'] != false,
-      builtIn: json['builtIn'] == true,
+      builtIn: builtIn,
       writingStyle: OxWritingStyle.values
           .where((style) => style.key == json['writingStyle'])
           .firstOrNull,
@@ -408,11 +418,10 @@ class OxPromptModule {
           builtIn: true,
         ),
         OxPromptModule(
-          id: 'mod_ox_md',
+          id: _oxMdId,
           title: '应用操控协议（OX.md）',
           category: '应用',
-          content:
-              '可通过内置桌面工具读取与更新应用桌面卡片（日历日程、倒数日、待办清单、随手便笺）。操作前核对条目 ID，避免覆盖用户未提及的数据。',
+          content: _oxMdContent,
           enabled: true,
           builtIn: true,
         ),

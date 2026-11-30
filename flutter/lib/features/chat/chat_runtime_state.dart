@@ -43,6 +43,7 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
+import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
@@ -376,11 +377,13 @@ class _RoundToolCall {
     required this.trace,
     required this.registration,
     this.replayId,
+    this.chatEffect,
   });
 
   final int traceIndex;
   final OxToolCallTrace trace;
   final OxToolRegistration? registration;
+  final OxToolRegistration? chatEffect;
   final String? replayId;
   bool get declared => registration != null;
   bool lifecycleInitialized = false;
@@ -400,11 +403,12 @@ typedef _AgentActivityResult = ({
 });
 
 class _SkillToolRead {
-  _SkillToolRead(this.skill, this.registration, {required this.confirmed});
+  _SkillToolRead(this.skill, this.registration, {required this.confirmed, this.chatEffect});
 
-  static const unavailable = '该技能或读取授权已变更，请重新列出可用技能。';
+  static const unavailable = '技能、操作说明或读取授权已变更，请重新列出可用条目。';
   final OxSkillEntry skill;
   final OxToolRegistration registration;
+  final OxToolRegistration? chatEffect;
   final bool confirmed;
   late final Map<String, dynamic> message;
 }
@@ -430,6 +434,7 @@ class _SseConversation {
     required this.currentInput,
     required this.sourceMessageDigest,
     this.planClarification,
+    this.presentChatEffect,
   });
 
   final List<Map<String, dynamic>> messages;
@@ -457,6 +462,7 @@ class _SseConversation {
   final OxPetBinding? pet;
   final OxOperitInputText currentInput;
   final String sourceMessageDigest;
+  final OxChatEffectPresenter? presentChatEffect;
   final ({OxChatPlanClarificationSubmission send, void Function() check})?
       planClarification;
   void Function()? checkInputAuthorization;
@@ -543,6 +549,7 @@ class OxToolCallTrace {
       (mcpLabel.isEmpty &&
           (toolName == OxScheduleReminderTool.name ||
               toolName == OxScheduleFollowUpTool.name ||
+              toolName == OxChatEffectTool.name ||
               toolName == OxAgentDiaryTool.readName ||
               toolName == OxAgentReadingTool.name ||
               _interactiveChatTools.contains(toolName) ||
@@ -1800,6 +1807,48 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
   String? streamingSessionId;
 
+  final _chatEffectClock = Stopwatch()..start();
+  Duration? _lastChatEffect;
+  OxChatEffectPresenter? Function()? _captureChatEffect;
+
+  /// 在新对话轮次开始时，向当前聊天视口取得本轮播放入口。
+  VoidCallback attachChatEffectViewport(OxChatEffectPresenter? Function() capture) {
+    _captureChatEffect = capture;
+    return () {
+      if (identical(_captureChatEffect, capture)) _captureChatEffect = null;
+    };
+  }
+
+  OxChatEffectPresenter? _presentChatEffectFor(OxToolContext owner, int revision) {
+    bool sameOwner() => !_disposed &&
+        sessionSelectionRevision == revision &&
+        activeSessionId == owner.sessionId &&
+        activeSession.agentId == owner.agentId &&
+        _appProviders?.currentAgentId == owner.agentId;
+
+    final capture = _captureChatEffect;
+    if (capture == null || !sameOwner()) return null;
+    final present = capture();
+    if (present == null) return null;
+    var shown = false;
+    return (effect) {
+      if (!identical(capture, _captureChatEffect) || !sameOwner()) {
+        return OxChatEffectStatus.skipped;
+      }
+      final now = _chatEffectClock.elapsed;
+      final last = _lastChatEffect;
+      if (shown || last != null && now - last < const Duration(seconds: 4)) {
+        return OxChatEffectStatus.throttled;
+      }
+      final result = present(effect);
+      if (result == OxChatEffectStatus.shown) {
+        shown = true;
+        _lastChatEffect = now;
+      }
+      return result;
+    };
+  }
+
   OxChatMessage? get activeStreamingReply {
     if (streamingSessionId != activeSessionId) return null;
     final reply = _harnessReply ?? _streamingTarget ?? messages.lastOrNull;
@@ -2808,8 +2857,25 @@ class OxChatRuntimeController extends ChangeNotifier {
       (read) =>
           read.registration != registration ||
           (needsConfirmation && !read.confirmed) ||
-          !identical(providers.skillStore.byName(read.skill.name), read.skill),
+          !OxSkillReadTool.isCurrent(
+            providers.skillStore,
+            read.skill,
+            includeChatEffect: _canDescribeChatEffect(providers, owner, read.chatEffect),
+          ),
     );
+  }
+
+  static bool _canDescribeChatEffect(
+    OxAppProviders providers,
+    OxToolContext owner,
+    OxToolRegistration? registered,
+  ) {
+    const name = OxChatEffectTool.name;
+    return registered?.source == OxToolSource.builtin.name &&
+        providers.toolRegistry.byName(name)?.registration == registered &&
+        providers.toolExecutor.hasBuiltinHandler(name) &&
+        providers.toolRegistry.denyReason(name) == null &&
+        providers.toolExecutor.agentDenyReason?.call(name, owner) == null;
   }
 
   void _verifyMemoryToolResults({
@@ -5908,6 +5974,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final selected = List<OxChatAttachment>.of(userAttachments);
     final originAgent = originSession.agentId;
     final revision = sessionSelectionRevision;
+    final presentChatEffect = inputSource == OxChatInputSource.chat && retryUser == null
+        ? _presentChatEffectFor(toolContext, revision)
+        : null;
     bool active() => !_disposed && identical(_activeOperationToken, operation);
     final rows = [
       ...?historyMessages,
@@ -6106,6 +6175,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         inputSource: userMsg.inputSource,
         pet: pet,
         sourceMessageDigest: sourceMessageDigest,
+        presentChatEffect: presentChatEffect,
         planClarification: planClarification == null
             ? null
             : (
@@ -6403,6 +6473,10 @@ class OxChatRuntimeController extends ChangeNotifier {
         final excludedTools = <String>{
           ...?authorization?.plan?.excludedTools,
           if (conversation.diaryShareScope == null) OxAgentDiaryTool.readName,
+          if (conversation.presentChatEffect == null &&
+              providers?.toolRegistry.byName(OxChatEffectTool.name)?.source ==
+                  OxToolSource.builtin)
+            OxChatEffectTool.name,
         };
         bool Function(OxAgentSummary)? recallAuthorized;
         OxProfileDelivery? prepareTurnPrompt(List<Map<String, dynamic>> history) {
@@ -6440,6 +6514,9 @@ class OxChatRuntimeController extends ChangeNotifier {
                   (tool.name != OxAgentDiaryTool.readName ||
                       tool.source != OxToolSource.builtin ||
                       conversation.diaryShareScope != null) &&
+                  (tool.name != OxChatEffectTool.name ||
+                      tool.source != OxToolSource.builtin ||
+                      conversation.presentChatEffect != null) &&
                   (conversation.supportsUserQuestions ||
                       (!providers.toolExecutor.requiresUserAnswers(tool) &&
                           (tool.source != OxToolSource.builtin ||
@@ -7032,6 +7109,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               trace: reply.toolChain[i],
               registration: registrationFor(reply.toolChain[i].toolName),
               replayId: replayIds[i],
+              chatEffect: registrationFor(OxChatEffectTool.name),
             ),
         ];
         roundContentBlocks = _finalizeRoundContentBlocks(roundCalls, searchBlocks);
@@ -7041,7 +7119,9 @@ class OxChatRuntimeController extends ChangeNotifier {
               ..clear()
               ..addAll(
                 roundContentBlocks.where(
-                  (block) => !OxAnthropicToolSearch.isSearchBlock(block),
+                  (block) => !OxAnthropicToolSearch.isSearchBlock(block) &&
+                      (block['type'] != 'tool_use' ||
+                          block['name'] != OxChatEffectTool.name),
                 ),
               );
           }
@@ -7127,6 +7207,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             }
           },
           supportsToolImages: conversation.imageRecipient?.capabilitiesForModel(model).supportsVision == true,
+          presentChatEffect: conversation.presentChatEffect,
           requestUserAnswers: conversation.supportsUserQuestions
               ? (questions, checkCurrent) {
                   providers.agentPresence.end(operation);
@@ -7300,6 +7381,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             read,
             entry.registration!,
             confirmed: confirmed,
+            chatEffect: entry.chatEffect,
           );
         }
         if (result.workspaceArtifact != null) _persistSafely();
@@ -8053,6 +8135,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     void Function(OxDeviceUsageRead)? onDeviceUsageRead,
     OxSharedDiaryToolAccess? sharedDiary,
     void Function(OxAgentReadingPage)? onReadingPage,
+    OxChatEffectPresenter? presentChatEffect,
     required void Function(OxSkillEntry) onSkillRead,
     required OxPetBinding? pet,
   }) async {
@@ -8224,6 +8307,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         spec.source == OxToolSource.builtin && spec.name == OxMcpConnectTool.name;
     final needsCredential =
         spec.source == OxToolSource.builtin && spec.name == OxCredentialRequestTool.name;
+    final usesChatEffect =
+        spec.source == OxToolSource.builtin && spec.name == OxChatEffectTool.name;
     final previousWrites = <OxMemoryToolSources>[
       if (memoryWrite && replayId != null)
         for (final message in messagesOf(context.sessionId))
@@ -8246,7 +8331,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
                 readsDiary || usesReading || readsSkill || usesAccount || readsDeviceUsage ||
                 schedulesReminder || schedulesFollowUp || usesAgentActivity ||
-                usesMcpConnection || needsCredential
+                usesMcpConnection || needsCredential || usesChatEffect
             ? OxChatToolInvocation(
                 turnId: reply.turnId,
                 messageId: reply.id,
@@ -8259,8 +8344,12 @@ class OxChatRuntimeController extends ChangeNotifier {
                 sharedDiary: readsDiary ? sharedDiary : null,
                 onReadingPage: usesReading ? onReadingPage : null,
                 onSkillRead: readsSkill ? onSkillRead : null,
+                canDescribeChatEffect: readsSkill
+                    ? () => _canDescribeChatEffect(providers, context, entry.chatEffect)
+                    : null,
                 requestMcpConnection: usesMcpConnection ? requestMcpConnection : null,
                 requestCredential: needsCredential ? requestCredential : null,
+                presentChatEffect: usesChatEffect ? presentChatEffect : null,
               )
             : null,
         linuxOperitRun: linuxRun,

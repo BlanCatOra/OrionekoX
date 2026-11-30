@@ -27,6 +27,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart'
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/harness/harness_digest.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
+import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
@@ -41,6 +42,7 @@ import 'package:orionekox/features/chat/chat_find_sheet.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/features/cross_platform/terminal_reconnect_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
+import 'package:orionekox/features/chat/widgets/ox_chat_effect_layer.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
@@ -211,6 +213,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   final FocusNode _inputFocusNode = FocusNode();
   final GlobalKey _composerLayoutKey = GlobalKey();
   late final TextEditingController _inputCtrl;
+  late final VoidCallback _detachChatEffects;
+  late final AppLifecycleListener _chatEffectLifecycle;
+  ModalRoute<dynamic>? _chatEffectRoute;
+  OxMotionConfig _chatEffectMotion = const OxMotionConfig();
+  int _chatEffectViewRevision = 0;
+  ({OxChatEffect effect, Duration duration, int selection, String agent})? _activeChatEffect;
   final Set<String> _expandedThinking = <String>{};
   final Set<String> _expandedToolCards = <String>{};
   final Set<String> _initialMessageIds = <String>{};
@@ -286,6 +294,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _initialMessageIds.addAll(_runtime.messages.map((m) => m.id));
     _inputCtrl = TextEditingController(text: _runtime.currentDraft);
     _runtime.addListener(_onRuntimeTick);
+    _detachChatEffects = _runtime.attachChatEffectViewport(_captureChatEffect);
+    _chatEffectLifecycle = AppLifecycleListener(onStateChange: (state) {
+      if (mounted && state != AppLifecycleState.resumed) {
+        setState(_clearChatEffect);
+      }
+    });
     widget.attachmentTrayOpen?.addListener(_handleTrayChange);
     _inputFocusNode.addListener(_handleFocusChange);
     _scheduleComposerMeasurement();
@@ -362,9 +376,50 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   void _handleTrayChange() => setState(() {});
 
+  bool get _canPresentChatEffect {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return mounted &&
+        widget.chatVisible &&
+        !_runtime.multiSelect &&
+        _scrollMode == _ChatScrollMode.following &&
+        _chatEffectRoute?.isCurrent != false &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
+        !_chatEffectMotion.isReduced &&
+        _chatEffectMotion.durationScale.isFinite &&
+        _chatEffectMotion.durationScale > 0;
+  }
+
+  void _clearChatEffect() {
+    _chatEffectViewRevision++;
+    _activeChatEffect = null;
+  }
+
+  OxChatEffectPresenter? _captureChatEffect() {
+    if (!_canPresentChatEffect) return null;
+    final revision = _chatEffectViewRevision;
+    return (effect) {
+      if (revision != _chatEffectViewRevision || !_canPresentChatEffect) {
+        return OxChatEffectStatus.skipped;
+      }
+      final ms = (effect.duration.inMilliseconds * _chatEffectMotion.durationScale)
+          .clamp(1, OxChatEffectTool.maxDurationMs)
+          .round();
+      setState(() => _activeChatEffect = (
+        effect: effect,
+        duration: Duration(milliseconds: ms),
+        selection: _runtime.sessionSelectionRevision,
+        agent: _runtime.activeSession.agentId,
+      ));
+      return OxChatEffectStatus.shown;
+    };
+  }
+
   void _onRuntimeTick() {
     final sessionId = _runtime.activeSessionId;
-    if (sessionId != _boundSessionId) _pasteEpoch++;
+    if (sessionId != _boundSessionId) {
+      _pasteEpoch++;
+      _clearChatEffect();
+    }
     if ((sessionId != _boundSessionId || _runtime.pendingUserQuestion != null) &&
         (_attachmentTrayOpen || _keyboardHandoff != null)) {
       _cancelKeyboardHandoff();
@@ -431,7 +486,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   @override
   void didUpdateWidget(covariant ChatWorkbenchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.chatVisible && !widget.chatVisible) _pasteEpoch++;
+    if (oldWidget.chatVisible && !widget.chatVisible) {
+      _pasteEpoch++;
+      _clearChatEffect();
+    }
     if (oldWidget.attachmentTrayOpen != widget.attachmentTrayOpen) {
       oldWidget.attachmentTrayOpen?.removeListener(_handleTrayChange);
       _standaloneTrayOpen =
@@ -533,6 +591,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _chatEffectRoute = ModalRoute.of(context);
+    _chatEffectMotion = OxMotionScope.of(context);
+    if (!_canPresentChatEffect) _clearChatEffect();
     final inset = MediaQuery.viewInsetsOf(context).bottom;
     if (_keyboardHandoff != null &&
         inset != _observedKeyboardInset &&
@@ -590,7 +651,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   Future<void> _pickImageAttachment() => _pickAttachment(imagesOnly: true);
 
   void _setScrollMode(_ChatScrollMode mode) {
-    if (_scrollMode != mode) setState(() => _scrollMode = mode);
+    if (_scrollMode != mode) {
+      setState(() {
+        _scrollMode = mode;
+        if (mode != _ChatScrollMode.following) _clearChatEffect();
+      });
+    }
   }
 
   void _handleScroll(ScrollNotification notification) {
@@ -653,6 +719,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   @override
   void dispose() {
     _cancelKeyboardHandoff();
+    _detachChatEffects();
+    _chatEffectLifecycle.dispose();
     _runtime.removeListener(_onRuntimeTick);
     widget.attachmentTrayOpen?.removeListener(_handleTrayChange);
     _inputFocusNode.removeListener(_handleFocusChange);
@@ -1033,6 +1101,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       ]),
       builder: (context, _) {
         _syncDraftInputOnSessionChange();
+        final effect = _activeChatEffect;
+        if (effect != null &&
+            (!_canPresentChatEffect ||
+                effect.selection != _runtime.sessionSelectionRevision ||
+                effect.agent != _runtime.activeSession.agentId ||
+                effect.agent != widget.providers.currentAgentId)) {
+          _clearChatEffect();
+        }
         final msgs = _runtime.messages;
         final body = Column(
           children: [
@@ -1137,6 +1213,23 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       ),
                     ),
                   ),
+                  if (_activeChatEffect case final playback?)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      right: 0,
+                      bottom: composerReserve,
+                      child: OxChatEffectLayer(
+                        key: ObjectKey(playback.effect),
+                        effect: playback.effect,
+                        duration: playback.duration,
+                        onFinished: () {
+                          if (identical(_activeChatEffect?.effect, playback.effect)) {
+                            setState(() => _activeChatEffect = null);
+                          }
+                        },
+                      ),
+                    ),
                   if (msgs.isNotEmpty)
                     Positioned(
                       left: 0,
