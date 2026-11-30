@@ -66,8 +66,6 @@ class WorkspacePage extends StatefulWidget {
 
 class _WorkspacePageState extends State<WorkspacePage> {
   static const _previewLimit = 32768;
-  static const _importHint = '支持 UTF-8 文本、文档、图片、音视频和压缩包。';
-  static const _sharedHint = '获准的 Agent 工具可在共享工作区读写文件。$_importHint';
   final _editor = TextEditingController();
   String? _selectedPath;
   OxWorkspaceSearchHit? _focus;
@@ -280,6 +278,114 @@ class _WorkspacePageState extends State<WorkspacePage> {
         }
       });
 
+  Future<void> _createText() => _action((owner, agentId) async {
+    if (!await _discard() || !mounted || !_active(owner, agentId)) return;
+    String? error;
+    var saving = false;
+    final saved = await OxSheet.show<OxWorkspaceFile>(
+      context,
+      title: '新建文本文件',
+      child: OxModalControllers(
+        create: () => [TextEditingController(), TextEditingController()],
+        builder: (_, controllers) => StatefulBuilder(
+          builder: (sheet, update) {
+            final t = OxThemeScope.of(sheet);
+            Future<void> save() async {
+              if (saving || !_active(owner, agentId)) return;
+              final route = ModalRoute.of(sheet);
+              update(() {
+                saving = true;
+                error = null;
+              });
+              try {
+                final name = OxWorkspaceDocuments.filename(
+                  controllers.first.text.trim(),
+                );
+                final content = controllers.last.text;
+                final kind = OxWorkspaceFileKind.fromPath(name);
+                if (!kind.isText) {
+                  throw const FormatException('请使用文本扩展名，例如 .md 或 .txt。');
+                }
+                OxWorkspaceDocuments.validateVersion(name, content, bom: false);
+                final file = await owner.saveWorkspaceFile(
+                  OxWorkspaceFile(
+                    path: name,
+                    ownerId: agentId ?? '',
+                    kind: kind,
+                    origin: OxWorkspaceOrigin.userModified,
+                    content: content,
+                  ),
+                  checkCurrent: () {
+                    if (!_active(owner, agentId) || route?.isCurrent == false) {
+                      throw const OxWorkspaceConflict();
+                    }
+                  },
+                );
+                if (sheet.mounted && route?.isCurrent != false) {
+                  Navigator.pop(sheet, file);
+                }
+              } on OxWorkspaceConflict {
+                error = '已存在同名文件。';
+              } on FormatException catch (issue) {
+                error = issue.message;
+              } catch (_) {
+                error = '无法保存工作区文件。';
+              } finally {
+                if (sheet.mounted && route?.isCurrent != false) {
+                  update(() => saving = false);
+                }
+              }
+            }
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OxTextField(
+                  label: '文件名',
+                  hint: '笔记.md',
+                  controller: controllers.first,
+                  enabled: !saving,
+                ),
+                SizedBox(height: t.spacing.md),
+                OxTextField(
+                  label: '正文',
+                  controller: controllers.last,
+                  maxLines: 6,
+                  mono: true,
+                  enabled: !saving,
+                ),
+                if (error != null) ...[
+                  SizedBox(height: t.spacing.sm),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      error!,
+                      style: t.typography.body.copyWith(color: t.colors.danger),
+                    ),
+                  ),
+                ],
+                SizedBox(height: t.spacing.md),
+                OxButton(
+                  label: '保存文件',
+                  tone: OxButtonTone.tintedCapsule,
+                  busy: saving,
+                  onPressed: saving ? null : save,
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    if (saved != null && _active(owner, agentId)) {
+      setState(() {
+        _artifactsOnly = false;
+        _display(saved.path);
+      });
+    }
+  });
+
   Future<void> _saveImportedText(
     OxAppProviders owner,
     String? agentId,
@@ -411,6 +517,43 @@ class _WorkspacePageState extends State<WorkspacePage> {
         previous: previous,
       );
 
+  Future<void> _previewMarkdown(
+    OxWorkspaceFile file, {
+    bool previous = false,
+    bool draft = false,
+  }) {
+    final store = widget.providers!.workspaceStore;
+    if (draft) FocusManager.instance.primaryFocus?.unfocus();
+    return showOxLiveMarkdown(
+      context,
+      title: file.name,
+      listenable: draft ? _editor : store,
+      readSnapshot: () {
+        final String content;
+        if (draft) {
+          if (!identical(_editBase, file)) return null;
+          content = _editor.text;
+        } else if (previous) {
+          content = file.previousVersion;
+        } else {
+          final live = store.byPath(file.path, ownerId: file.ownerId);
+          if (live == null || !live.status.usable) return null;
+          content = live.content;
+        }
+        return OxLiveMarkdownSnapshot(
+          text: content,
+          status: OxLiveMarkdownStatus.done,
+        );
+      },
+    );
+  }
+
+  bool _canRemove(OxWorkspaceFile file) =>
+      widget.agentId != null ||
+      file.original?.imported == true ||
+      (file.original == null && !file.isArtifact &&
+          (file.sourceName != null || file.origin == OxWorkspaceOrigin.userModified));
+
   IconData _icon(OxWorkspaceFile file) {
     if (file.isArtifact) return Icons.article_outlined;
     return switch (file.displayKind) {
@@ -462,7 +605,6 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
     final store = owner?.workspaceStore;
     final captures = agentId == null ? owner?.phoneDisplayCaptures : null;
-    final hint = agentId == null ? _sharedHint : _importHint;
     final allFiles =
         store?.filesForOwner(_ownerId) ?? const <OxWorkspaceFile>[];
     final hasArtifacts = allFiles.any((file) => file.isArtifact);
@@ -477,14 +619,30 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final importing = OxButton(
       label: '导入文件',
       icon: Icons.file_open_outlined,
+      tone: OxButtonTone.secondary,
       size: OxButtonSize.compact,
-      onPressed: !_busy && _canPick ? _import : null,
+      onPressed: _busy || !_canPick ? null : _import,
+    );
+    final fileActions = Wrap(
+      spacing: t.spacing.sm,
+      runSpacing: t.spacing.sm,
+      children: [
+        if (owner != null)
+          OxButton(
+            label: '新建文本',
+            icon: Icons.add_rounded,
+            tone: OxButtonTone.tintedCapsule,
+            size: OxButtonSize.compact,
+            onPressed: _busy ? null : _createText,
+          ),
+        if (_canPick) importing,
+      ],
     );
     final page = OxPageScaffold(
       title: agentId == null ? '文件工作区' : '专属文件',
       subtitle: agent?.name,
       showSubtitle: agent != null,
-      trailing: files.isNotEmpty && _canPick ? importing : null,
+      trailing: _hasFocus && files.isNotEmpty && _canPick ? importing : null,
       children: [
         if (captures != null && !_hasFocus) ...[
           OxCard(
@@ -518,16 +676,18 @@ class _WorkspacePageState extends State<WorkspacePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('暂无工作区文件', style: t.typography.cardTitle),
-                SizedBox(height: t.spacing.sm),
-                Text(hint, style: t.typography.bodyMuted),
-                SizedBox(height: t.spacing.md),
-                importing,
+                if (owner != null) ...[
+                  SizedBox(height: t.spacing.md),
+                  fileActions,
+                ],
               ],
             ),
           )
         else if (files.isNotEmpty) ...[
-          Text(hint, style: t.typography.bodyMuted),
-          SizedBox(height: t.spacing.sm),
+          if (!_hasFocus && owner != null) ...[
+            fileActions,
+            SizedBox(height: t.spacing.md),
+          ],
           if (hasArtifacts) ...[
             OxSegmentedControl<bool>(
               items: const [
@@ -562,7 +722,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     title: _fileTitle(item),
                     subtitle: _fileSubtitle(item),
                     selected: file?.path == item.path,
-                    trailing: (agentId != null || item.original?.imported == true) && file?.path == item.path
+                    trailing: _canRemove(item) && file?.path == item.path
                         ? IconButton(
                             tooltip: '移除文件',
                             icon: const Icon(Icons.delete_outline, size: 19),
@@ -634,6 +794,15 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   size: OxButtonSize.compact,
                   onPressed: _busy ? null : () => _saveEdit(asCopy: conflict),
                 ),
+                if (_workspaceLanguage(file.name) == 'markdown')
+                  OxButton(
+                    label: 'Markdown 预览',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
+                    onPressed: _busy
+                        ? null
+                        : () => _previewMarkdown(file, draft: true),
+                  ),
                 OxButton(
                   label: '取消编辑',
                   tone: OxButtonTone.secondary,
@@ -838,6 +1007,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   onPressed: _busy
                       ? null
                       : () => _readArtifact(file, previous: previous),
+                ),
+              if (!diff && !file.isArtifact && lang == 'markdown')
+                OxButton(
+                  label: 'Markdown 预览',
+                  icon: Icons.auto_stories_outlined,
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: _busy
+                      ? null
+                      : () => _previewMarkdown(file, previous: previous),
                 ),
               if (partial)
                 OxButton(

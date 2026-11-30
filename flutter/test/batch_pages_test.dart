@@ -48,6 +48,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$name 不应抛异常');
+      if (name == '工作区') {
+        expect(find.text('文件工作区'), findsOneWidget);
+        expect(find.text('暂无工作区文件'), findsOneWidget);
+        return;
+      }
       if (name == 'Provider') {
         expect(find.text('Provider'), findsOneWidget);
         expect(find.text('添加 Provider'), findsOneWidget);

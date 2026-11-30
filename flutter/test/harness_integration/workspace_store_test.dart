@@ -218,15 +218,18 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('未传 providers 时保持演示数据', (tester) async {
+    testWidgets('无工作区存储时显示空态', (tester) async {
       await pump(tester, const WorkspacePage());
       expect(tester.takeException(), isNull);
-      expect(find.byType(Text).evaluate().length, greaterThan(3));
+      expect(find.text('暂无工作区文件'), findsOneWidget);
+      expect(find.text('新建文本'), findsNothing);
     });
 
-    testWidgets('真实存储为空时不越界', (tester) async {
+    testWidgets('空工作区可新建文本', (tester) async {
       await pump(tester, WorkspacePage(providers: providers));
       expect(tester.takeException(), isNull);
+      expect(find.text('暂无工作区文件'), findsOneWidget);
+      expect(find.text('新建文本'), findsOneWidget);
     });
 
     testWidgets('窄屏与 2 倍字号不溢出', (tester) async {

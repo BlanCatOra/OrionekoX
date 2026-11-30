@@ -303,4 +303,56 @@ void main() {
       expect(app.workspaceStore.byPath(base.path)!.content, 'my draft');
     },
   );
+
+  testWidgets('新建文本保留同名文件，可预览草稿并移除已保存文件', (tester) async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    const existing = OxWorkspaceFile(path: 'existing.md', content: '# Saved');
+    app.workspaceStore.upsert(existing);
+    await tester.pumpWidget(MaterialApp(home: WorkspacePage(providers: app)));
+    await tester.pumpAndSettle();
+
+    Future<void> tap(Finder control) async {
+      await tester.ensureVisible(control);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('新建文本'));
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.first, existing.path);
+    await tester.enterText(fields.last, '# Workspace notes');
+    await tap(find.text('保存文件'));
+    expect(find.text('已存在同名文件。'), findsOneWidget);
+    expect(app.workspaceStore.byPath(existing.path), same(existing));
+
+    const path = 'notes.md';
+    await tester.enterText(fields.first, path);
+    await tap(find.text('保存文件'));
+    expect(app.workspaceStore.byPath(path)?.content, '# Workspace notes');
+    await tap(find.text('Markdown 预览'));
+    expect(find.text('Workspace notes', findRichText: true), findsOneWidget);
+    await tap(find.bySemanticsLabel('关闭面板'));
+
+    await tap(find.text('编辑副本'));
+    await tester.enterText(fields, '# Draft revision');
+    await tap(find.text('Markdown 预览'));
+    expect(find.text('Draft revision', findRichText: true), findsOneWidget);
+    expect(app.workspaceStore.byPath(path)?.content, '# Workspace notes');
+    await tap(find.bySemanticsLabel('关闭面板'));
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isFalse,
+    );
+    await tap(find.text('保存版本'));
+    expect(
+      app.workspaceStore.byPath(path)?.previousVersion,
+      '# Workspace notes',
+    );
+
+    await tap(find.byTooltip('移除文件'));
+    await tap(find.text('移除文件'));
+    expect(app.workspaceStore.byPath(path), isNull);
+    expect(app.workspaceStore.byPath(existing.path), same(existing));
+  });
 }
