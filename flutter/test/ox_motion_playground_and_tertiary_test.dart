@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/about/feedback_logs_page.dart';
 import 'package:orionekox/features/appearance/font_settings_page.dart';
@@ -117,7 +118,7 @@ void main() {
       expect(find.byType(OxChoiceChipGroup<SearchScope>), findsOneWidget);
       await tester.tap(find.text('记忆').first);
       await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('全局搜索'), findsOneWidget);
+      expect(find.byType(OxSearchField), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

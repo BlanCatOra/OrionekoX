@@ -5,6 +5,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_cached_image.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
+import 'package:orionekox/core/widgets/ox_image_tint.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_skeleton.dart';
 
@@ -49,6 +50,10 @@ class OxExpandableImage extends StatelessWidget {
       imagePath!.trim().isNotEmpty &&
       File(imagePath!.trim()).existsSync();
 
+  ImageProvider<Object>? get _previewSource =>
+      imageProvider ??
+      (_hasRealFile ? oxLocalImageProvider(imagePath!.trim()) : null);
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -79,141 +84,150 @@ class OxExpandableImage extends StatelessWidget {
               ),
             );
           },
-      fullscreenBuilder: (ctx, close) {
-        final fullTokens = OxThemeScope.of(ctx);
-        final fc = fullTokens.colors;
-        final topPad = MediaQuery.paddingOf(ctx).top;
-        final bottomPad = MediaQuery.paddingOf(ctx).bottom;
+      fullscreenBuilder: (ctx, close) => OxImageTint(
+        image: _previewSource ?? fullscreenImageProvider,
+        child: Builder(builder: (context) => _buildFullscreen(context, close)),
+      ),
+    );
+  }
 
-        return Material(
-          color: fc.canvas,
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              Padding(
-                padding: insetFullscreenImage
-                    ? EdgeInsets.fromLTRB(14, topPad + 68, 14, bottomPad + 64)
-                    : EdgeInsets.zero,
-                child: InteractiveViewer(
-                  minScale: 0.85,
-                  maxScale: 4.0,
-                  child: Center(
-                    child: _buildPreviewVisual(ctx, fullscreen: true),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: topPad + 10,
-                left: 14,
-                right: 14,
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: fc.surfaceElevated.withValues(alpha: 0.92),
-                          borderRadius: fullTokens.radius.capsuleBorderRadius,
-                          border: Border.all(color: fc.borderSubtle),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: fullTokens.typography.body.copyWith(
-                                fontSize: fullTokens.typography.sp(
-                                  13.5,
-                                  max: 18.6,
-                                ),
-                                fontWeight: FontWeight.w600,
-                                color: fc.contentPrimary,
-                              ),
-                            ),
-                            if (subtitle != null && subtitle!.isNotEmpty)
-                              Text(
-                                subtitle!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: fullTokens.typography.topBarSubtitle,
-                              ),
-                          ],
-                        ),
-                      ),
+  Widget _buildFullscreen(BuildContext ctx, VoidCallback close) {
+    final fullTokens = OxThemeScope.of(ctx);
+    final fc = fullTokens.colors;
+    final topPad = MediaQuery.paddingOf(ctx).top;
+    final bottomPad = MediaQuery.paddingOf(ctx).bottom;
+    final transition = OxMotionScope.of(ctx).microDuration;
+    final chrome = OxImageTint.surface(
+      ctx,
+      fc.surfaceElevated,
+      ink: fc.contentPrimary,
+      strength: 0.18,
+      opacity: 0.84,
+    );
+
+    return Material(
+      color: fc.canvas,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Padding(
+            padding: insetFullscreenImage
+                ? EdgeInsets.fromLTRB(14, topPad + 68, 14, bottomPad + 64)
+                : EdgeInsets.zero,
+            child: InteractiveViewer(
+              minScale: 0.85,
+              maxScale: 4.0,
+              child: Center(child: _buildPreviewVisual(ctx, fullscreen: true)),
+            ),
+          ),
+          Positioned(
+            top: topPad + 10,
+            left: 14,
+            right: 14,
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: AnimatedContainer(
+                    duration: transition,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
                     ),
-                    const SizedBox(width: 10),
-                    Semantics(
-                      container: true,
-                      button: true,
-                      label: '关闭全屏预览',
-                      onTap: close,
-                      excludeSemantics: true,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        excludeFromSemantics: true,
-                        onTap: close,
-                        child: Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: fc.surfaceElevated.withValues(alpha: 0.92),
-                            border: Border.all(color: fc.borderSubtle),
-                          ),
-                          alignment: Alignment.center,
-                          child: OxIcon(
-                            OxIconGlyph.close,
-                            size: 18,
+                    decoration: BoxDecoration(
+                      color: chrome.withValues(alpha: 0.92),
+                      borderRadius: fullTokens.radius.capsuleBorderRadius,
+                      border: Border.all(color: fc.borderSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: fullTokens.typography.body.copyWith(
+                            fontSize: fullTokens.typography.sp(13.5, max: 18.6),
+                            fontWeight: FontWeight.w600,
                             color: fc.contentPrimary,
                           ),
                         ),
-                      ),
+                        if (subtitle != null && subtitle!.isNotEmpty)
+                          Text(
+                            subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: fullTokens.typography.topBarSubtitle,
+                          ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: bottomPad + 14,
-                child: IgnorePointer(
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 5,
-                      ),
+                const SizedBox(width: 10),
+                Semantics(
+                  container: true,
+                  button: true,
+                  label: '关闭全屏预览',
+                  onTap: close,
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    excludeFromSemantics: true,
+                    onTap: close,
+                    child: AnimatedContainer(
+                      duration: transition,
+                      width: 44,
+                      height: 44,
                       decoration: BoxDecoration(
-                        color: fc.surfaceElevated.withValues(alpha: 0.84),
-                        borderRadius: fullTokens.radius.capsuleBorderRadius,
+                        shape: BoxShape.circle,
+                        color: chrome.withValues(alpha: 0.92),
                         border: Border.all(color: fc.borderSubtle),
                       ),
-                      child: Text(
-                        '双指缩放 · 下拉或点关闭缩回原位',
-                        style: fullTokens.typography.topBarSubtitle,
+                      alignment: Alignment.center,
+                      child: OxIcon(
+                        OxIconGlyph.close,
+                        size: 18,
+                        color: fc.contentPrimary,
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        );
-      },
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: bottomPad + 14,
+            child: IgnorePointer(
+              child: Center(
+                child: AnimatedContainer(
+                  duration: transition,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: chrome.withValues(alpha: 0.84),
+                    borderRadius: fullTokens.radius.capsuleBorderRadius,
+                    border: Border.all(color: fc.borderSubtle),
+                  ),
+                  child: Text(
+                    '双指缩放 · 下拉或点关闭缩回原位',
+                    style: fullTokens.typography.topBarSubtitle,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildPreviewVisual(BuildContext context, {required bool fullscreen}) {
     final t = OxThemeScope.of(context);
-    final source =
-        imageProvider ??
-        (_hasRealFile ? oxLocalImageProvider(imagePath!.trim()) : null);
+    final source = _previewSource;
     final preview = source == null
         ? _buildFallbackCanvas(t, fullscreen)
         : Image(

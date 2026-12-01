@@ -1,4 +1,4 @@
-import 'package:orionekox/features/chat/chat_find_sheet.dart';
+import 'package:orionekox/features/chat/chat_find_page.dart';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -287,11 +287,12 @@ void main() {
       for (var attempt = 0; attempt < 2; attempt++) {
         await tester.tap(find.text('搜索'));
         await tester.pumpAndSettle();
-        final sheet = find.byType(ChatFindSheet);
-        await tester.enterText(find.descendant(of: sheet, matching: find.byType(TextField)), phrase);
+        final page = find.byType(ChatFindPage);
+        await tester.enterText(find.descendant(of: page, matching: find.byType(TextField)), phrase);
         await tester.pump(const Duration(milliseconds: 180));
         await tester.pumpAndSettle();
-        await tester.tap(find.descendant(of: find.descendant(of: sheet, matching: find.byType(ListView)), matching: find.text(phrase, findRichText: true)));
+        final results = find.descendant(of: page, matching: find.byType(SliverList));
+        await tester.tap(find.descendant(of: results, matching: find.text(phrase, findRichText: true)));
         await tester.pumpAndSettle();
         expect(find.text(phrase).hitTestable(), findsOneWidget);
         final list = find.byType(Scrollable).first;

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_image_tint.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:ox_glass/ox_glass.dart' show OxGlassScope;
 
@@ -192,7 +193,10 @@ class OxPaperBackdrop extends StatelessWidget {
                   ),
                 ),
               ),
-            child,
+            OxImageTint(
+              image: hasCustomFile ? FileImage(File(customImagePath)) : null,
+              child: child,
+            ),
           ],
         ),
       ),

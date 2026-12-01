@@ -426,7 +426,7 @@ void main() {
       final opened = <SearchResultHit>[];
       await openSearch(tester, opened.add);
       expect(input(tester).focusNode.hasFocus, isFalse);
-      expect(find.text('输入关键词检索本机内容'), findsOneWidget);
+      expect(find.text('搜索本机内容与设置'), findsOneWidget);
       await tester.enterText(find.byType(TextField), '前台');
       await tester.pumpAndSettle();
       expect(selected, findsNothing);
@@ -437,7 +437,7 @@ void main() {
     testWidgets('未传 providers 时显示空态且不出现假演示语料', (tester) async {
       await pump(tester, const SearchPage());
       expect(find.textContaining('material_ui'), findsNothing);
-      expect(find.textContaining('输入关键词'), findsWidgets);
+      expect(find.text('搜索本机内容与设置'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -477,6 +477,16 @@ void main() {
         tester,
         SearchPage(providers: providers, runtime: runtime),
       );
+      final scopeRow = find.byType(OxChoiceChipGroup<SearchScope>);
+      final first = find.descendant(of: scopeRow, matching: find.text('全部'));
+      final last = find.descendant(of: scopeRow, matching: find.text('设置'));
+      expect(tester.getCenter(last).dy, tester.getCenter(first).dy);
+      final filters = find.descendant(
+        of: scopeRow, matching: find.byType(SingleChildScrollView),
+      );
+      await tester.drag(filters, const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(last.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

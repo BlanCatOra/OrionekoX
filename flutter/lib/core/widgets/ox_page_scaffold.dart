@@ -210,6 +210,7 @@ class OxPageScaffold extends StatefulWidget {
     required this.title,
     this.subtitle,
     this.showSubtitle = false,
+    this.toolbarContent,
     this.trailing,
     this.bottom,
     this.showBack = true,
@@ -224,6 +225,7 @@ class OxPageScaffold extends StatefulWidget {
   final String title;
   final String? subtitle;
   final bool showSubtitle;
+  final Widget? toolbarContent;
   final Widget? trailing;
   final Widget? bottom;
   final bool showBack;
@@ -406,33 +408,35 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
             rightSpacing: 2.0,
           ),
         Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                widget.title,
-                style: t.typography.topBarTitle.copyWith(
-                  color: c.contentOnCanvas,
+          child: widget.toolbarContent != null
+              ? Semantics(label: widget.title, child: widget.toolbarContent)
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      widget.title,
+                      style: t.typography.topBarTitle.copyWith(
+                        color: c.contentOnCanvas,
+                      ),
+                      maxLines: largeText ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (widget.showSubtitle &&
+                        widget.subtitle != null &&
+                        widget.subtitle!.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.subtitle!,
+                        style: t.typography.topBarSubtitle.copyWith(
+                          color: c.canvasInk ?? c.contentSecondary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
                 ),
-                maxLines: largeText ? 2 : 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (widget.showSubtitle &&
-                  widget.subtitle != null &&
-                  widget.subtitle!.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 2),
-                Text(
-                  widget.subtitle!,
-                  style: t.typography.topBarSubtitle.copyWith(
-                    color: c.canvasInk ?? c.contentSecondary,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ],
-          ),
         ),
         if (widget.trailing != null) ...<Widget>[
           SizedBox(width: sp.sm),

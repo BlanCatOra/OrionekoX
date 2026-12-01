@@ -35,12 +35,13 @@ import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/core/widgets/ox_toolbar_surface.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
-import 'package:orionekox/features/chat/chat_find_sheet.dart';
+import 'package:orionekox/features/chat/chat_find_page.dart';
 import 'package:orionekox/features/cross_platform/terminal_reconnect_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_effect_layer.dart';
@@ -943,22 +944,25 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     });
   }
 
-  Future<void> findInConversation() async {
+  Future<void> findInConversation({OxSearchOrigin? origin}) async {
     final session = _runtime.activeSessionId;
-    final id = await OxSheet.show<String>(
-      context,
-      title: '查找聊天记录',
-      bodyHandlesScroll: true,
-      child: ChatFindSheet(
-        runtime: _runtime,
-        session: session,
-        initialQuery: _searchQuery,
-        onQuery: (query) {
-          if (mounted && _runtime.activeSessionId == session) _searchQuery = query;
-        },
-        authorOf: (message) => message.isUser
-            ? message.sourceAuthorLabel ?? widget.providers.userNickname
-            : _messageAgent(message).name,
+    final id = await Navigator.of(context).push(
+      ChatFindRoute(
+        motion: OxMotionScope.of(context),
+        builder: (_) => ChatFindPage(
+          runtime: _runtime,
+          session: session,
+          initialQuery: _searchQuery,
+          origin: origin,
+          onQuery: (query) {
+            if (mounted && _runtime.activeSessionId == session) {
+              _searchQuery = query;
+            }
+          },
+          authorOf: (message) => message.isUser
+              ? message.sourceAuthorLabel ?? widget.providers.userNickname
+              : _messageAgent(message).name,
+        ),
       ),
     );
     if (mounted && id != null && _runtime.activeSessionId == session) _runtime.revealMessage(id);
@@ -2034,11 +2038,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             size: OxButtonSize.compact,
             onPressed: widget.onOpenContextGov,
           ),
-          OxButton(
-            label: '搜索',
-            tone: OxButtonTone.ghost,
-            size: OxButtonSize.compact,
-            onPressed: findInConversation,
+          Builder(
+            builder: (anchor) => OxButton(
+              label: '搜索',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () => findInConversation(
+                origin: OxSearchOrigin.capture(anchor),
+              ),
+            ),
           ),
         ],
       ),

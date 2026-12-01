@@ -7,7 +7,7 @@ import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/widgets/ox_toolbar_surface.dart';
-import 'package:orionekox/features/chat/chat_find_sheet.dart';
+import 'package:orionekox/features/chat/chat_find_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/session_settings_page.dart';
@@ -231,16 +231,24 @@ void main() {
       await tester.ensureVisible(action);
       await tester.tap(action);
       await tester.pumpAndSettle();
-      final sheet = find.byType(ChatFindSheet);
-      final input = find.descendant(of: sheet, matching: find.byType(TextField));
+      final page = find.byType(ChatFindPage);
+      final input = find.descendant(of: page, matching: find.byType(TextField));
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await tester.enterText(input, '岸线');
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pumpAndSettle();
       expect(find.text('12 条消息'), findsOneWidget);
-      final result = find.descendant(of: sheet, matching: find.text('正文第 2 段 · 岸线', findRichText: true));
-      await tester.scrollUntilVisible(result, 120,
-          scrollable: find.descendant(of: sheet, matching: find.byType(Scrollable)).last);
+      final result = find.descendant(of: page, matching: find.text('正文第 2 段 · 岸线', findRichText: true));
+      await tester.scrollUntilVisible(
+        result,
+        120,
+        scrollable: find.descendant(
+          of: page,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(result);
       tester.view.resetViewInsets();

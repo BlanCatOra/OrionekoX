@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_horizontal_scroll_fade.dart';
+import 'package:orionekox/core/widgets/ox_image_tint.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -193,6 +194,67 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         controller.dispose();
       }
+    });
+
+    testWidgets('局部取色跟随当前图片，高对比度与移除图片恢复基础色', (tester) async {
+      const sample = ValueKey('image-toolbar-color');
+      const base = Color(0xfff5ede0);
+      const ink = Color(0xff1b1714);
+      Future<MemoryImage> artwork(Color color) async {
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawColor(color, BlendMode.src);
+        final picture = recorder.endRecording();
+        final bitmap = await picture.toImage(48, 48);
+        final data = (await bitmap.toByteData(format: ui.ImageByteFormat.png))!;
+        bitmap.dispose();
+        picture.dispose();
+        return MemoryImage(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      }
+
+      final sources = (await tester.runAsync(() async => (
+        await artwork(const Color(0xffcb512d)),
+        await artwork(const Color(0xff125395)),
+      )))!;
+
+      Future<void> show(ImageProvider<Object>? source, {bool contrast = false}) =>
+          tester.pumpWidget(_wrap(
+            child: Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(highContrast: contrast),
+                child: OxImageTint(
+                  image: source,
+                  child: Builder(
+                    builder: (context) => ColoredBox(
+                      key: sample,
+                      color: OxImageTint.surface(context, base, ink: ink),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ));
+
+      Color current() => tester.widget<ColoredBox>(find.byKey(sample)).color;
+      Future<Color> sampled() async {
+        for (var frame = 0; frame < 40 && current() == base; frame++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+          await tester.pump();
+        }
+        return current();
+      }
+
+      await show(sources.$1);
+      final warm = await sampled();
+      expect(warm, isNot(base));
+      await show(sources.$2);
+      expect(current(), base);
+      final cool = await sampled();
+      expect(cool, isNot(base));
+      expect(cool, isNot(warm));
+      await show(sources.$2, contrast: true);
+      expect(current(), base);
+      await show(null);
+      expect(current(), base);
     });
 
     testWidgets('OxIconButton 始终满足 >=44x44dp 触控热区并响应点击与禁用态', (tester) async {

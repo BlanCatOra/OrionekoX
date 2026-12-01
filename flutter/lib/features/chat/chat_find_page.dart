@@ -1,11 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_page_route.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/core/widgets/ox_search_highlight.dart';
-import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 typedef _Line = ({String id, String text, String author, String time});
@@ -27,14 +31,28 @@ List<_Line> _find(({String query, List<_Line> lines}) request) {
   return hits;
 }
 
-class ChatFindSheet extends StatefulWidget {
-  const ChatFindSheet({
+class ChatFindRoute extends OxPageRoute<String> {
+  ChatFindRoute({required super.builder, required OxMotionConfig motion})
+    : super(motionConfig: motion);
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => FadeTransition(opacity: animation, child: child);
+}
+
+class ChatFindPage extends StatefulWidget {
+  const ChatFindPage({
     super.key,
     required this.runtime,
     required this.session,
     required this.authorOf,
     required this.initialQuery,
     required this.onQuery,
+    this.origin,
   });
 
   final OxChatRuntimeController runtime;
@@ -42,12 +60,13 @@ class ChatFindSheet extends StatefulWidget {
   final String Function(OxChatMessage) authorOf;
   final String initialQuery;
   final ValueChanged<String> onQuery;
+  final OxSearchOrigin? origin;
 
   @override
-  State<ChatFindSheet> createState() => _ChatFindSheetState();
+  State<ChatFindPage> createState() => _ChatFindPageState();
 }
 
-class _ChatFindSheetState extends State<ChatFindSheet> {
+class _ChatFindPageState extends State<ChatFindPage> {
   late final TextEditingController _input;
   List<_Line> _hits = const [];
   String _shownQuery = '';
@@ -181,73 +200,82 @@ class _ChatFindSheetState extends State<ChatFindSheet> {
         query.isNotEmpty &&
         query == _shownQuery &&
         widget.runtime.activeSessionId == widget.session;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        OxTextField(
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent ||
+            event.logicalKey != LogicalKeyboardKey.escape ||
+            (_input.value.isComposingRangeValid &&
+                !_input.value.composing.isCollapsed)) {
+          return KeyEventResult.ignored;
+        }
+        unawaited(Navigator.of(context).maybePop());
+        return KeyEventResult.handled;
+      },
+      child: OxPageScaffold(
+        title: '查找聊天记录',
+        toolbarContent: OxSearchField(
           controller: _input,
           autofocus: true,
-          showClearButton: true,
           hint: '搜索本次对话',
-          semanticLabel: '搜索本次对话',
-          prefixIcon: Icons.search_rounded,
-          textInputAction: TextInputAction.search,
           onChanged: _edit,
+          origin: widget.origin,
+          transition: ModalRoute.of(context)?.animation,
         ),
-        if (query.isNotEmpty) ...[
-          SizedBox(height: t.spacing.sm),
-          Text(
-            !ready
-                ? '正在查找…'
-                : _hits.isEmpty
-                ? '没有匹配的消息'
-                : '${_hits.length} 条消息',
-            style: t.typography.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (ready && _hits.isNotEmpty)
-            Flexible(
-              child: ListView.builder(
-                key: ValueKey(query),
-                shrinkWrap: true,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                itemCount: _hits.length,
-                itemBuilder: (context, index) {
-                  final hit = _hits[index];
-                  return InkWell(
-                    onTap: () => _open(hit),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: t.spacing.sm),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            [
-                              hit.author,
-                              hit.time,
-                            ].where((s) => s.isNotEmpty).join(' · '),
-                            style: t.typography.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          SizedBox(height: t.spacing.xs),
-                          OxSearchHighlight(
-                            hit.text,
-                            query: query,
-                            baseStyle: t.typography.body,
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
+        slivers: [
+          if (query.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: t.spacing.sm),
+                child: Text(
+                  !ready
+                      ? '正在查找…'
+                      : _hits.isEmpty
+                      ? '没有匹配的消息'
+                      : '${_hits.length} 条消息',
+                  style: t.typography.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
+          if (ready && _hits.isNotEmpty)
+            SliverList.builder(
+              key: ValueKey(query),
+              itemCount: _hits.length,
+              itemBuilder: (context, index) {
+                final hit = _hits[index];
+                return InkWell(
+                  onTap: () => _open(hit),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: t.spacing.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          [
+                            hit.author,
+                            hit.time,
+                          ].where((value) => value.isNotEmpty).join(' · '),
+                          style: t.typography.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        SizedBox(height: t.spacing.xs),
+                        OxSearchHighlight(
+                          hit.text,
+                          query: query,
+                          baseStyle: t.typography.body,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
         ],
-      ],
+      ),
     );
   }
 }

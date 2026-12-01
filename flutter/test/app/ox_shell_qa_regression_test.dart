@@ -16,6 +16,7 @@ import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -137,6 +138,42 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    });
+
+    testWidgets('全局放大镜在原位展开为搜索框，返回收回到同一入口', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 780);
+      addTearDown(tester.view.reset);
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      final source = find.bySemanticsLabel('全局搜索');
+      final start = tester.getRect(source);
+      await tester.tap(source);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 55));
+      final search = find.byType(OxSearchField);
+      final surface = find.descendant(of: search, matching: find.byType(Material));
+      final editable = find.descendant(of: search, matching: find.byType(TextField));
+      final mid = tester.getRect(surface);
+      final element = tester.element(editable);
+      await tester.pumpAndSettle();
+      final end = tester.getRect(surface);
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.search);
+      expect(mid.width, greaterThan(start.width));
+      expect(mid.width, lessThan(end.width));
+      expect(mid.center.dx, lessThan(start.center.dx));
+      expect(mid.center.dx, greaterThan(end.center.dx));
+      expect(tester.element(editable), same(element));
+      await tester.tap(find.bySemanticsLabel('返回'));
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry, isNull);
+      expect(tester.getRect(source), start);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('全局搜索设置按术语打开真实页面或选项，返回保留搜索词', (tester) async {

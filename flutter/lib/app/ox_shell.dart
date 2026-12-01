@@ -26,8 +26,10 @@ import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/services/settings/ox_display_service.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
+import 'package:orionekox/core/widgets/ox_image_tint.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/about/about_page.dart';
 import 'package:orionekox/features/about/accessibility_page.dart';
@@ -192,6 +194,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late bool _lastToolTerminal;
   late bool _wasOverlaySecondary;
   Widget? _cachedOverlayWidget;
+  bool _cachedSearchExpansion = false;
+  (OxRouteEntry, OxSearchOrigin)? _searchExpansion;
   final _searchHistory = Expando<PageStorageBucket>();
   final _toolLogFocus = Expando<OxToolLogTarget>();
   final _memoryQuery = Expando<String>();
@@ -1649,6 +1653,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     widget.router.canPop;
 
                 if (overlaySecondary) {
+                  _cachedSearchExpansion =
+                      activeSub != null && identical(activeSub, _searchExpansion?.$1);
                   final nextKey =
                       activeSub?.toUri() ?? 'tab://${widget.router.tab.name}';
                   _cachedOverlayWidget = KeyedSubtree(
@@ -1786,7 +1792,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   // _subRouteCtrl 已由物理弹簧或 1:1 跟手拖动直接驱动，禁止再叠加二次缓动。
                                   final double visualP = p;
                                   final drawerP = _drawerCtrl.value;
-                                  final bool fadeOnly = !motion.physicsEnabled;
+                                  final searchExpansion =
+                                      _cachedOverlayWidget != null && _cachedSearchExpansion;
+                                  final bool fadeOnly =
+                                      !motion.physicsEnabled || searchExpansion;
                                   final overlaySettled =
                                       overlaySecondary && p >= 0.999;
                                   final showOverlay =
@@ -2695,6 +2704,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       ),
     );
     final bool seamlessCanvasBar = !isDarkTerminal;
+    final canvas = OxImageTint.surface(
+      context,
+      c.canvas,
+      ink: fgColor,
+      opacity: isLight ? 0.86 : 0.66,
+    );
     final bar = Container(
       height: ChatWorkbenchPage.navigationHeight + topInset,
       padding: EdgeInsets.fromLTRB(sp.pageHorizontal, topInset, rightPad, 0),
@@ -2706,9 +2721,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: <Color>[
-                  c.canvas.withValues(alpha: isLight ? 0.96 : 0.88),
-                  c.canvas.withValues(alpha: isLight ? 0.86 : 0.66),
-                  c.canvas.withValues(alpha: 0.0),
+                  canvas.withValues(alpha: isLight ? 0.96 : 0.88),
+                  canvas.withValues(alpha: isLight ? 0.86 : 0.66),
+                  canvas.withValues(alpha: 0.0),
                 ],
                 stops: const <double>[0.0, 0.74, 1.0],
               ),
@@ -2836,18 +2851,30 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       null => '全局搜索',
                     },
                     excludeFromSemantics: true,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(22),
-                      onTap: () =>
-                          widget.router.pushSubRoute(OxSubRouteId.search),
-                      child: SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: Center(
-                          child: Icon(
-                            Icons.search_rounded,
-                            size: 21,
-                            color: fgColor.withValues(alpha: 0.78),
+                    child: Builder(
+                      builder: (anchor) => InkWell(
+                        borderRadius: BorderRadius.circular(22),
+                        onTap: () => _openGlobalSearch(anchor),
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: Center(
+                            child: AnimatedBuilder(
+                              animation: _subRouteCtrl,
+                              child: Icon(
+                                Icons.search_rounded,
+                                size: 21,
+                                color: fgColor.withValues(alpha: 0.78),
+                              ),
+                              builder: (context, icon) => Opacity(
+                                opacity: _cachedSearchExpansion &&
+                                        _cachedOverlayWidget != null &&
+                                        _subRouteCtrl.value > 0.04
+                                    ? 0
+                                    : 1,
+                                child: icon,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -2887,6 +2914,17 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
 
     return RepaintBoundary(child: bar);
+  }
+
+  void _openGlobalSearch(BuildContext anchor) {
+    final origin = _effectiveMotion.physicsEnabled
+        ? OxSearchOrigin.capture(anchor)
+        : null;
+    widget.router.pushSubRoute(OxSubRouteId.search);
+    final entry = widget.router.activeSubEntry;
+    if (entry?.subRoute == OxSubRouteId.search && origin != null) {
+      _searchExpansion = (entry!, origin);
+    }
   }
 
   Widget _buildMoreMenuCard(
@@ -3013,9 +3051,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '上下文压缩', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.contextGovernance);
         }, icon: Icons.compress_rounded),
-        _popoverMenuItem(t, '查找聊天记录', '', itemFg, () {
-          _chatPageKey.currentState?.findInConversation();
-        }, icon: Icons.search_rounded),
+        Builder(
+          builder: (anchor) => _popoverMenuItem(
+            t, '查找聊天记录', '', itemFg, () {
+              _chatPageKey.currentState?.findInConversation(
+                origin: OxSearchOrigin.capture(anchor, leadingExtent: 40),
+              );
+            }, icon: Icons.search_rounded,
+          ),
+        ),
         _popoverMenuItem(t, '会话历史', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessions);
         }, icon: Icons.history_rounded),
@@ -4421,11 +4465,16 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.systemAssistant:
         return SystemAssistantPage(providers: widget.providers, chat: _chatRuntime);
       case OxSubRouteId.search:
+        final origin = identical(_searchExpansion?.$1, entry)
+            ? _searchExpansion?.$2
+            : null;
         return SearchPage(
           key: ValueKey((entry, widget.providers.currentAgentId)),
           history: _searchHistory[entry] ??= PageStorageBucket(),
           providers: widget.providers,
           runtime: _chatRuntime,
+          origin: origin,
+          transition: origin == null ? null : _subRouteCtrl,
           onExit: () {
             if (identical(widget.router.activeSubEntry, entry)) {
               unawaited(_popFromShellGuarded());

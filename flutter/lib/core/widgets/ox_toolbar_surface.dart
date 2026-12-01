@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_image_tint.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:ox_glass/ox_glass.dart' show OxGlassScope;
@@ -23,7 +24,8 @@ class OxToolbarSurface extends StatelessWidget {
     final colors = theme.colors;
     final motion = OxMotionScope.of(context);
     final blur = theme.glass.blurSigma.clamp(0.0, 18.0);
-    final opaque = blur == 0 ||
+    final opaque =
+        blur == 0 ||
         !OxGlassScope.allowsBlur(context) ||
         MediaQuery.highContrastOf(context);
     final showSurface =
@@ -33,28 +35,44 @@ class OxToolbarSurface extends StatelessWidget {
         : showSurface
         ? (theme.brightness == Brightness.dark ? 0.82 : 0.85)
         : 0.0;
+    final canvas = OxImageTint.surface(
+      context,
+      colors.canvas,
+      ink: colors.contentOnCanvas,
+      opacity: alpha,
+    );
 
-    return ClipRect(
-      child: BackdropFilter(
-        enabled: scrolledUnder && !opaque,
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: AnimatedContainer(
-          duration: motion.microDuration,
-          curve: OxMotionSpec.standardCurve,
-          decoration: BoxDecoration(
-            color: colors.canvas.withValues(alpha: alpha),
-            border: Border(
-              bottom: BorderSide(
-                width: theme.components.borderThin,
-                color: colors.borderDefault.withValues(
-                  alpha: scrolledUnder ? (opaque ? 0.65 : 0.48) : 0.0,
+    return Stack(
+      fit: StackFit.passthrough,
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ClipRect(
+              child: BackdropFilter(
+                enabled: scrolledUnder && !opaque,
+                filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: AnimatedContainer(
+                  duration: motion.microDuration,
+                  curve: OxMotionSpec.standardCurve,
+                  decoration: BoxDecoration(
+                    color: canvas.withValues(alpha: alpha),
+                    border: Border(
+                      bottom: BorderSide(
+                        width: theme.components.borderThin,
+                        color: colors.borderDefault.withValues(
+                          alpha: scrolledUnder ? (opaque ? 0.65 : 0.48) : 0.0,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-          child: child,
         ),
-      ),
+        child,
+      ],
     );
   }
 }

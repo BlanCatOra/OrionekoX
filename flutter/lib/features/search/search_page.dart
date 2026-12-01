@@ -21,6 +21,7 @@ import 'package:orionekox/core/services/settings/ox_data_usage.dart'
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/core/widgets/ox_search_highlight.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -72,6 +73,8 @@ class SearchPage extends StatefulWidget {
     this.history,
     this.providers,
     this.runtime,
+    this.origin,
+    this.transition,
   });
 
   final void Function(SearchResultHit hit)? onNavigateHit;
@@ -79,6 +82,8 @@ class SearchPage extends StatefulWidget {
   final PageStorageBucket? history;
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
+  final OxSearchOrigin? origin;
+  final Animation<double>? transition;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -788,20 +793,10 @@ class _SearchPageState extends State<SearchPage> {
               ),
             ],
           ),
-        )
-      else
-        OxTextField(
-          controller: _queryController,
-          focusNode: _queryFocus,
-          autofocus: _desktop,
-          hint: '搜索本机内容与设置',
-          prefixIcon: Icons.search_rounded,
-          showClearButton: true,
-          onChanged: _editQuery,
         ),
       SizedBox(height: sp.sm),
       OxChoiceChipGroup<SearchScope>(
-        scrollable: false,
+        scrollable: true,
         compact: true,
         items: SearchScope.values
             .map(
@@ -833,7 +828,7 @@ class _SearchPageState extends State<SearchPage> {
                 )
               : const SizedBox.shrink(),
         ),
-      if (hits.isEmpty) ...[
+      if (hits.isEmpty && hasQuery) ...[
         OxCard(
           child: SizedBox(
             width: double.infinity,
@@ -844,9 +839,7 @@ class _SearchPageState extends State<SearchPage> {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Icon(
-                    hasQuery
-                        ? Icons.search_off_rounded
-                        : Icons.manage_search_rounded,
+                    Icons.search_off_rounded,
                     size: 28,
                     color: c.inkMuted,
                   ),
@@ -857,9 +850,7 @@ class _SearchPageState extends State<SearchPage> {
                             ? '正在查询工作区文件…'
                             : image
                             ? '未找到相似图片'
-                            : hasQuery
-                            ? '未找到“$_query”的相关记录'
-                            : '输入关键词检索本机内容'),
+                            : '未找到“$_query”的相关记录'),
                     textAlign: TextAlign.center,
                     style: t.typography.bodyMuted,
                   ),
@@ -868,7 +859,7 @@ class _SearchPageState extends State<SearchPage> {
             ),
           ),
         ),
-      ] else ...[
+      ] else if (hits.isNotEmpty) ...[
         OxSectionHeader(
           title: '匹配结果',
           trailing: Text(
@@ -897,6 +888,17 @@ class _SearchPageState extends State<SearchPage> {
     ];
     final page = OxPageScaffold(
       title: '全局搜索',
+      toolbarContent: image
+          ? null
+          : OxSearchField(
+              controller: _queryController,
+              focusNode: _queryFocus,
+              autofocus: _desktop,
+              hint: '搜索本机内容与设置',
+              onChanged: _editQuery,
+              origin: widget.origin,
+              transition: widget.transition,
+            ),
       trailing: vision == null
           ? null
           : IconButton(
