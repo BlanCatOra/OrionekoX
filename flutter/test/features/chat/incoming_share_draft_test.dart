@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/core/services/attachments/ox_music_invitation.dart';
 import 'package:orionekox/core/services/harness/harness.dart' show oxContainerHarnessEndpoint;
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
@@ -30,6 +31,10 @@ const _screenApi = OxProviderConfig(
     'gpt-6-text-route': OxModelCapabilities(supportsVision: false),
   },
 );
+
+const _roomLink =
+    'https://st.music.163.com/listen-together/share/index.html?'
+    'roomId=sample_room-1&inviterId=42&songId=12';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -667,6 +672,71 @@ void main() {
     expect(results.last, ('expiring-batch', false));
     expect(files.every((file) => file.existsSync()), isTrue);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('识别网易云房间邀请并保留已经保存的旧卡片', () {
+    final invite = OxMusicInvitation.fromShare('一起听这个歌单。\n$_roomLink');
+    expect(invite?.room, (id: 'sample_room-1', inviter: '42'));
+    final draft = OxMusicInvitation.encodeShare('先听这首。\n$_roomLink (@网易云音乐)')!;
+    final saved = OxMusicInvitation.splitMessage(draft);
+    expect(saved.text, '先听这首。');
+    expect(saved.invitations.single.uri.toString(), _roomLink);
+    for (final invalid in [
+      'https://music.163.com/song?id=12',
+      '$_roomLink&roomId=different',
+      _roomLink.replaceFirst('st.music.163.com', 'st.music.163.com.example'),
+      _roomLink.replaceFirst('inviterId=42', 'inviterId=0'),
+      _roomLink.replaceFirst('st.music.163.com', 'someone@st.music.163.com'),
+    ]) {
+      expect(OxMusicInvitation.fromShare(invalid), isNull, reason: invalid);
+    }
+    final legacy = OxMusicInvitation.splitMessage(
+      '网易云一起听\r\nhttps://y.music.163.com/m/s/example',
+    );
+    expect(legacy.invitations.single.room, isNull);
+  });
+
+  testWidgets('系统分享的一起听卡片可和草稿一起编辑、保存与移除', (tester) async {
+    const channel = MethodChannel('orionekox/incoming_share');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    Map<String, Object?>? pending = {'id': 'music-share', 'text': _roomLink};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'next') return pending;
+      if (call.method == 'finish') {
+        pending = null;
+        return true;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final router = OxRouter();
+    await tester.pumpWidget(
+      OxApp(persistence: storage, providers: providers, router: router),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('一起听歌'), findsOneWidget);
+    expect(find.text(_roomLink), findsNothing);
+    await tester.tap(find.text('追加到草稿'));
+    await tester.pumpAndSettle();
+    final runtime = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    expect(runtime.savedDraftOf('field'), contains(_roomLink));
+    final input = find.byType(EditableText).last;
+    expect(tester.widget<EditableText>(input).controller.text, '山野旧稿');
+    expect(find.bySemanticsLabel('移除附件 一起听歌'), findsOneWidget);
+
+    await tester.enterText(input, '和我听这首');
+    await tester.pumpAndSettle();
+    expect(runtime.currentDraft, startsWith('和我听这首\n\n'));
+    expect(runtime.currentDraft, contains(_roomLink));
+    await tester.tap(find.bySemanticsLabel('移除附件 一起听歌'));
+    await tester.pumpAndSettle();
+    expect(runtime.currentDraft, '和我听这首');
+    expect(runtime.messages.where((message) => message.text.contains(_roomLink)), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    router.dispose();
   });
 
   testWidgets('问屏原位放大并回到已选会话，取消释放副本，确认仅加入草稿', (tester) async {

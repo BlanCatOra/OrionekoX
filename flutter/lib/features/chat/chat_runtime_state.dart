@@ -7181,13 +7181,14 @@ class OxChatRuntimeController extends ChangeNotifier {
           },
           onDelta: (targetSid, delta) {
             if (!accepts(targetSid) || delta.isEmpty) return;
+            final first = reply.text.isEmpty || reply._receivingThought == true;
             reply._providerAttachmentProgress = null;
             reply._receivingThought = false;
             final changed = reply._markAgentTaskStage(OxAgentTaskStage.responding);
             reply.text += delta;
             reply.rawMarkdown = reply.text;
             reply.branches = <String>[reply.text];
-            if (changed) {
+            if (changed || first) {
               _notifySafely();
             } else {
               _queueStreamPaint();
@@ -7198,11 +7199,12 @@ class OxChatRuntimeController extends ChangeNotifier {
               return;
             }
             if (delta.isEmpty) return;
+            final first = reply.thinkingText.isEmpty || reply._receivingThought != true;
             reply._providerAttachmentProgress = null;
             reply._receivingThought = true;
             final changed = reply._markAgentTaskStage(OxAgentTaskStage.thinking);
             reply.thinkingText += delta;
-            if (changed) {
+            if (changed || first) {
               _notifySafely();
             } else {
               _queueStreamPaint();
@@ -7921,10 +7923,21 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   Timer? _streamPaint;
+  final _layoutRevision = ValueNotifier(0);
+  final _replyRevision = ValueNotifier(0);
+
+  /// 会话结构、工具状态和输入区域的刷新信号。
+  Listenable get layoutChanges => _layoutRevision;
+
+  /// 同一条回复中继续到达的正文和思考文本。
+  Listenable get replyDeltas => _replyRevision;
 
   void _queueStreamPaint() {
     if (_disposed) return;
-    _streamPaint ??= Timer(const Duration(milliseconds: 12), _notifySafely);
+    _streamPaint ??= Timer(const Duration(milliseconds: 12), () {
+      _streamPaint = null;
+      if (!_disposed) _publishChanges(replyDelta: true);
+    });
   }
 
   void _notifySafely() {
@@ -7934,9 +7947,13 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   @override
-  void notifyListeners() {
+  void notifyListeners() => _publishChanges();
+
+  void _publishChanges({bool replyDelta = false}) {
     _syncAgentTaskActivity();
     _syncAgentRequests();
+    final revision = replyDelta ? _replyRevision : _layoutRevision;
+    revision.value++;
     super.notifyListeners();
   }
 
@@ -9523,6 +9540,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (cancelled != null) _appProviders?.agentPresence.end(cancelled);
     _activeCompactToken = null;
     _activeCompactOwner = null;
+    _layoutRevision.dispose();
+    _replyRevision.dispose();
     super.dispose();
   }
 }

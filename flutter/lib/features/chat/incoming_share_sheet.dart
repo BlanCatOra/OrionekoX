@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/attachments/ox_desktop_open_files.dart';
+import 'package:orionekox/core/services/attachments/ox_music_invitation.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/widgets/ox_music_invitation_card.dart';
 
 class OxIncomingShare {
   OxIncomingShare(Map<Object?, Object?> data)
@@ -55,6 +57,9 @@ class OxIncomingShare {
   final bool isAssistantScreen;
   final List<OxChatAttachment> attachments;
   final Map<String, int> _changed;
+  late final String? musicDraft = !isAssistantScreen && error == null
+      ? OxMusicInvitation.encodeShare(text)
+      : null;
 
   OxChatAttachment? get _screenshot {
     if (!isAssistantScreen || error != null || attachments.length != 1) {
@@ -377,7 +382,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       id: share.id,
       session: target.session,
       agent: target.agent,
-      text: share.isAssistantScreen ? '' : share.text,
+      text: share.isAssistantScreen ? '' : share.musicDraft ?? share.text,
       visibleDraft: widget.editorDraft(target.session.id),
       attachments: _readable ? share.attachments : const [],
     );
@@ -453,7 +458,9 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!share.isAssistantScreen && share.text.isNotEmpty)
+        if (share.musicDraft != null)
+          const OxMusicInvitationCard()
+        else if (!share.isAssistantScreen && share.text.isNotEmpty)
           Text(
             share.text,
             style: theme.typography.body,

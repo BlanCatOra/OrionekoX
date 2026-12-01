@@ -46,6 +46,7 @@ import 'package:orionekox/features/chat/widgets/ox_chat_effect_layer.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
+import 'package:orionekox/features/chat/widgets/ox_music_invitation_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
@@ -275,8 +276,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   int _scrollReturnEpoch = 0;
   String? _lastLiveSessionId;
   String _boundSessionId = '';
+  List<OxMusicInvitation> _draftInvitations = const [];
   String? _assistantInputSession;
   int _lastRevealEpoch = 0;
+  static final _settledMessageChanges = Listenable.merge(const []);
   ({String session, String message, int index})? _searchAnchor;
   ({
     String messageId,
@@ -329,7 +332,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _boundSessionId = _runtime.activeSessionId;
     _lastRevealEpoch = _runtime.messageRevealEpoch;
     _initialMessageIds.addAll(_runtime.messages.map((m) => m.id));
-    _inputCtrl = TextEditingController(text: _runtime.currentDraft);
+    _inputCtrl = TextEditingController();
+    refreshSharedDraft(_boundSessionId);
     _runtime.addListener(_onRuntimeTick);
     _detachChatEffects = _runtime.attachChatEffectViewport(_captureChatEffect);
     _chatEffectLifecycle = AppLifecycleListener(onStateChange: (state) {
@@ -849,7 +853,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       session: _runtime.activeSession,
       agent: agentId,
       text: text,
-      visibleDraft: _inputCtrl.text,
+      visibleDraft: _draftText,
     );
     if (error != null) return error;
     refreshSharedDraft(sessionId);
@@ -872,8 +876,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     refreshSharedDraft(_boundSessionId);
   }
 
+  String get _draftText =>
+      OxMusicInvitation.composeMessage(_inputCtrl.text, _draftInvitations);
+
   String? visibleDraft(String session) =>
-      _boundSessionId == session ? _inputCtrl.text : null;
+      _boundSessionId == session ? _draftText : null;
 
   String? get _assistantInputBlockReason => _assistantInputSession == _runtime.activeSessionId
       ? _runtime.inputBusyReason(_runtime.activeSessionId)
@@ -887,11 +894,23 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   void refreshSharedDraft(String session) {
     if (_boundSessionId != session || _runtime.activeSessionId != session) return;
-    final nextDraft = _runtime.currentDraft;
+    final draft = OxMusicInvitation.splitMessage(_runtime.currentDraft);
+    _draftInvitations = draft.invitations;
     _inputCtrl.value = TextEditingValue(
-      text: nextDraft,
-      selection: TextSelection.collapsed(offset: nextDraft.length),
+      text: draft.text,
+      selection: TextSelection.collapsed(offset: draft.text.length),
     );
+  }
+
+  void _removeDraftInvitation(OxMusicInvitation invitation) {
+    if (_boundSessionId != _runtime.activeSessionId ||
+        !_draftInvitations.contains(invitation)) {
+      return;
+    }
+    setState(() {
+      _draftInvitations = [..._draftInvitations]..remove(invitation);
+      _runtime.saveDraft(_draftText);
+    });
   }
 
   Future<void> findInConversation() async {
@@ -1063,15 +1082,18 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         _runtime.hasParkedTerminalReply) {
       return;
     }
-    final raw = _inputCtrl.text;
+    final raw = _draftText;
     final session = _runtime.activeSessionId;
     await _runtime.sendComposerDraft(raw, onAccepted: () {
-      if (!mounted || _boundSessionId != session || _inputCtrl.text != raw) {
+      if (!mounted || _boundSessionId != session || _draftText != raw) {
         return;
       }
       _inputFocusNode.unfocus();
       if (raw.isEmpty) return;
-      _inputCtrl.clear();
+      setState(() {
+        _draftInvitations = const [];
+        _inputCtrl.clear();
+      });
       _runtime.saveDraft('');
     });
   }
@@ -1161,7 +1183,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       final error = _runtime.appendLocalAttachments(
         session: owner,
         attachments: files,
-        visibleDraft: _inputCtrl.text,
+        visibleDraft: _draftText,
       );
       if (error != null) throw FormatException(error);
       staged = null;
@@ -1293,7 +1315,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final readingWidth = (scaledSize * 46).clamp(640.0, 920.0).toDouble();
     final content = AnimatedBuilder(
       animation: Listenable.merge([
-        _runtime,
+        _runtime.layoutChanges,
         widget.providers,
         widget.providers.operitPromptPipeline?.grants,
       ]),
@@ -1955,11 +1977,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           previous?.cardGreeting?.agentId == message.cardGreeting?.agentId &&
           previous?.sourceAuthorLabel == message.sourceAuthorLabel &&
           (message.isUser || previous?.modelLabel == message.modelLabel);
-      final item = _buildMessageItem(
-        tokens,
-        message,
-        owner: owner,
-        showSenderHeader: !sameSender,
+      final item = ListenableBuilder(
+        listenable: identical(_runtime.activeStreamingReply, message)
+            ? _runtime.replyDeltas
+            : _settledMessageChanges,
+        builder: (_, _) => _buildMessageItem(
+          tokens,
+          message,
+          owner: owner,
+          showSenderHeader: !sameSender,
+        ),
       );
       final gap = switch (widget.providers.chatDensity) {
         'compact' => 10.0,
@@ -2321,23 +2348,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         ),
                       ),
                     for (final invitation in content.invitations)
-                      OxCard(
-                        padding: EdgeInsets.zero,
+                      OxMusicInvitationCard(
                         highlighted: selected || isHighlighted,
-                        child: OxListTile(
-                          title: '一起听歌',
-                          subtitle: '网易云音乐',
-                          horizontalPadding: sp.md,
-                          leading: Icon(
-                            Icons.headphones_rounded,
-                            color: c.brandPrimary,
-                          ),
-                          showChevron: !_runtime.multiSelect,
-                          showDivider: false,
-                          onTap: _runtime.multiSelect
-                              ? () => _runtime.toggleSelect(m.id)
-                              : () => _openReplyLink(invitation.uri.toString()),
-                        ),
+                        showChevron: !_runtime.multiSelect,
+                        onTap: _runtime.multiSelect
+                            ? () => _runtime.toggleSelect(m.id)
+                            : () => _openReplyLink(invitation.uri.toString()),
                       ),
                   ],
                 ),
@@ -2848,7 +2864,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         return null;
       }
       return () {
-        if (_inputCtrl.text.length > OxChatRuntimeController.maxDraftChars) {
+        if (_draftText.length > OxChatRuntimeController.maxDraftChars) {
           OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
           return;
         }
@@ -3730,8 +3746,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 minLines: 1,
                 maxLines: 5,
                 textInputAction: TextInputAction.newline,
-                onChanged: (v) {
-                  _runtime.saveDraft(v);
+                onChanged: (_) {
+                  _runtime.saveDraft(_draftText);
                   setState(() {});
                 },
                 onSubmitted: (_) {
@@ -3763,6 +3779,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   assistantBlock == null &&
                   !_runtime.hasParkedTerminalReply &&
                   (_inputCtrl.text.trim().isNotEmpty ||
+                      _draftInvitations.isNotEmpty ||
                       _runtime.pendingAttachments.isNotEmpty);
               final VoidCallback? action = stopping
                   ? _runtime.stopStream
@@ -3953,7 +3970,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             alignment: AlignmentDirectional.centerEnd,
             child: _buildFollowUpActionPill(t, followUpAction),
           ),
-        if (_runtime.pendingAttachments.isNotEmpty)
+        if (_runtime.pendingAttachments.isNotEmpty ||
+            _draftInvitations.isNotEmpty)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -3961,6 +3979,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               children: [
                 for (final att in _runtime.pendingAttachments)
                   _buildPendingAttachmentChip(t, att),
+                for (final invitation in _draftInvitations)
+                  _buildDraftItemChip(
+                    t,
+                    title: OxMusicInvitation.title,
+                    detail: OxMusicInvitation.source,
+                    leading: _buildDraftItemIcon(t, Icons.headphones_rounded),
+                    onRemove: () => _removeDraftInvitation(invitation),
+                  ),
               ],
             ),
           ),
@@ -4251,7 +4277,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   List<({String cmd, String label, String desc, IconData icon})>
       _matchingSlashCommands() {
     final raw = _inputCtrl.text;
-    if (!raw.startsWith('/') || raw.contains('\n') || raw.contains(' ')) {
+    if (_draftInvitations.isNotEmpty ||
+        !raw.startsWith('/') ||
+        raw.contains('\n') ||
+        raw.contains(' ')) {
       return const [];
     }
     final q = raw.toLowerCase();
@@ -4498,12 +4527,68 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   Widget _buildPendingAttachmentChip(OxThemeTokens t, OxChatAttachment att) {
-    final c = t.colors;
     final hasImageFile = att.kind == OxAttachmentKind.image &&
         att.path.trim().isNotEmpty &&
         File(att.path.trim()).existsSync();
 
-    final chip = Container(
+    final leading = hasImageFile
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(7),
+            child: Image.file(
+              File(att.path.trim()),
+              width: 34,
+              height: 34,
+              fit: BoxFit.cover,
+            ),
+          )
+        : _buildDraftItemIcon(
+            t,
+            switch (att.kind) {
+              OxAttachmentKind.image => Icons.image_outlined,
+              OxAttachmentKind.audio => Icons.audiotrack_outlined,
+              _ => Icons.description_outlined,
+            },
+          );
+    return Semantics(
+      button: true,
+      label: '预览附件 ${att.name}',
+      child: InkWell(
+        borderRadius: t.radius.controlBorderRadius,
+        onTap: () => showChatAttachmentPreview(
+          context, att, runtime: _runtime,
+          editorDraft: visibleDraft, onDraftChanged: refreshSharedDraft,
+        ),
+        child: _buildDraftItemChip(
+          t,
+          title: att.name,
+          detail: att.sizeLabel,
+          leading: leading,
+          onRemove: () => _runtime.removePendingAttachment(att.id),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDraftItemIcon(OxThemeTokens t, IconData icon) => Container(
+    width: 32,
+    height: 32,
+    decoration: BoxDecoration(
+      color: t.colors.surfaceMuted,
+      borderRadius: BorderRadius.circular(7),
+    ),
+    alignment: Alignment.center,
+    child: Icon(icon, size: 17, color: t.colors.contentSecondary),
+  );
+
+  Widget _buildDraftItemChip(
+    OxThemeTokens t, {
+    required String title,
+    required String detail,
+    required Widget leading,
+    required VoidCallback onRemove,
+  }) {
+    final c = t.colors;
+    return Container(
       constraints: const BoxConstraints(maxWidth: 210),
       padding: const EdgeInsets.fromLTRB(6, 5, 4, 5),
       decoration: BoxDecoration(
@@ -4514,35 +4599,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (hasImageFile)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(7),
-              child: Image.file(
-                File(att.path.trim()),
-                width: 34,
-                height: 34,
-                fit: BoxFit.cover,
-              ),
-            )
-          else
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: c.surfaceMuted,
-                borderRadius: BorderRadius.circular(7),
-              ),
-              alignment: Alignment.center,
-              child: Icon(
-                att.kind == OxAttachmentKind.image
-                    ? Icons.image_outlined
-                    : (att.kind == OxAttachmentKind.audio
-                          ? Icons.audiotrack_outlined
-                          : Icons.description_outlined),
-                size: 17,
-                color: c.contentSecondary,
-              ),
-            ),
+          leading,
           const SizedBox(width: 8),
           Flexible(
             child: Column(
@@ -4550,7 +4607,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  att.name,
+                  title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.label.copyWith(
@@ -4558,9 +4615,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-                if (att.sizeLabel.isNotEmpty)
+                if (detail.isNotEmpty)
                   Text(
-                    att.sizeLabel,
+                    detail,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.typography.mono.copyWith(
@@ -4574,10 +4631,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           const SizedBox(width: 2),
           Semantics(
             button: true,
-            label: '移除附件 ${att.name}',
+            label: '移除附件 $title',
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => _runtime.removePendingAttachment(att.id),
+              onTap: onRemove,
               child: SizedBox(
                 width: 40,
                 height: 44,
@@ -4592,18 +4649,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ),
           ),
         ],
-      ),
-    );
-    return Semantics(
-      button: true,
-      label: '预览附件 ${att.name}',
-      child: InkWell(
-        borderRadius: t.radius.controlBorderRadius,
-        onTap: () => showChatAttachmentPreview(
-          context, att, runtime: _runtime,
-          editorDraft: visibleDraft, onDraftChanged: refreshSharedDraft,
-        ),
-        child: chip,
       ),
     );
   }

@@ -401,4 +401,89 @@ void main() {
     expect(find.bySemanticsLabel('重生成'), findsOneWidget);
     expect(find.bySemanticsLabel('引用'), findsOneWidget);
   });
+
+  testWidgets('同一条流式回复追加内容时复用输入区', (tester) async {
+    final append = Completer<void>();
+    final end = Completer<void>();
+    final server = (await tester.runAsync(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        await request.drain<void>();
+        final response = request.response..bufferOutput = false;
+        response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+
+        Future<void> send(String content) async {
+          final frame = {
+            'choices': [
+              {'delta': {'content': content}},
+            ],
+          };
+          response.write('data: ${jsonEncode(frame)}\n\n');
+          await response.flush();
+        }
+
+        await send('开头段落');
+        await append.future;
+        await send('\n\n继续补充');
+        await end.future;
+        response.write('data: [DONE]\n\n');
+        await response.close();
+      });
+      return server;
+    }))!;
+    addTearDown(() async {
+      if (!append.isCompleted) append.complete();
+      if (!end.isCompleted) end.complete();
+      await server.close(force: true);
+    });
+    providers.upsertProvider(OxProviderConfig(
+      id: 'reading',
+      name: '阅读服务',
+      endpoint: 'http://127.0.0.1:${server.port}/v1',
+      models: const ['reading-model'],
+      selectedModel: 'reading-model',
+    ));
+    providers.upsertAgent(const OxAgentSummary(
+      id: 'reader',
+      name: '阅读',
+      providerId: 'reading',
+    ));
+    runtime.createSession('阅读', agentId: 'reader');
+    await _mountChat(tester, providers, runtime, reduceMotion: true);
+
+    Future<void> waitFor(Finder target) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (target.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(target, findsOneWidget, reason: runtime.messages.lastOrNull?.text);
+    }
+
+    late Future<void> send;
+    await tester.runAsync(() async {
+      send = runtime.sendMessageWithActiveConfig('整理段落');
+    });
+    await waitFor(find.textContaining('开头段落', findRichText: true));
+    await _pumpStream(tester);
+    final composer = find.byKey(const ValueKey('chat_composer'));
+    final widgetBefore = tester.widget(composer);
+
+    append.complete();
+    await waitFor(find.textContaining('继续补充', findRichText: true));
+    expect(tester.widget(composer), same(widgetBefore));
+    expect(_listPosition(tester).extentAfter, closeTo(0, 0.5));
+
+    end.complete();
+    await tester.runAsync(() => send.timeout(const Duration(seconds: 5)));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('发送'), findsOneWidget);
+    expect(find.text('继续补充', findRichText: true), findsOneWidget);
+  });
 }
