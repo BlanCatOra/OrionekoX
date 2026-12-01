@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
@@ -204,7 +205,8 @@ void main() {
       });
       final offered = <Set<String>>[];
       final calls = <Map>[];
-      var round = 0, submitted = '';
+      final submitted = Completer<String>();
+      var round = 0;
       network.listen((request) async {
         if (request.uri.path == '/form') {
           request.response.headers.contentType = ContentType.html;
@@ -213,7 +215,8 @@ void main() {
           <button onclick="fetch('/submit', {method:'POST',body:document.querySelector('input').value})">递交</button>''',
           );
         } else if (request.uri.path == '/submit') {
-          submitted = await utf8.decoder.bind(request).join();
+          final text = await utf8.decoder.bind(request).join();
+          if (!submitted.isCompleted) submitted.complete(text);
         } else if (request.uri.path != '/v1/chat/completions') {
           request.response.statusCode = 404;
         } else {
@@ -294,7 +297,10 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 30));
       }
       expect(await chat.sendMessageWithActiveConfig('在表单中填入短句并递交'), isTrue);
-      expect(submitted, '窗边的风');
+      expect(
+        await submitted.future.timeout(const Duration(seconds: 8)),
+        '窗边的风',
+      );
       expect(offered.first, contains('browser_control'));
       expect(chat.messages.last.text, '已处理');
       await browser.setVisible(false);
