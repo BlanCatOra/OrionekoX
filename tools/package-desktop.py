@@ -11,7 +11,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-from sanitize_scan import scan
+from sanitize_scan import scan_artifact
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,9 +82,9 @@ def release_files(bundle, windows, expected):
             files.append(item)
     for item in files:
         relative = item.relative_to(bundle).as_posix()
-        findings = scan(relative, item.read_bytes(), "desktop")
+        findings = scan_artifact(relative, item.read_bytes())
         if findings:
-            raise ValueError(f"Release content check failed: {relative}")
+            raise ValueError(f"Release content check failed: {relative} ({', '.join(findings)})")
     return files
 
 

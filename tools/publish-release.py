@@ -11,8 +11,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from zipfile import ZipFile
 
-from sanitize_scan import scan
+from sanitize_scan import scan, scan_artifact
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "BlanCatOra/OrionekoX"
@@ -88,6 +89,13 @@ def inspect_apk(
 ) -> dict:
     resolved = apk_path.resolve()
     require(resolved.is_file(), f"Missing APK: {apk_path}")
+    with ZipFile(resolved) as archive:
+        for entry in archive.infolist():
+            if entry.is_dir():
+                continue
+            findings = scan_artifact(entry.filename, archive.read(entry))
+            require(not findings,
+                    f"Release content check failed: {apk_path.name}/{entry.filename} ({', '.join(findings)})")
     badging = run_cmd(build_tools, str(build_tools / "aapt2"), "dump", "badging", str(resolved))
     pkg_match = re.search(
         r"package:\s+name='([^']+)'\s+versionCode='(\d+)'\s+versionName='([^']+)'",

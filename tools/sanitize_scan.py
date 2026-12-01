@@ -24,6 +24,17 @@ FIXTURES = {
 EXAMPLE_ADDRESS_PATH = "TMessagesProj/src/main/java/org/telegram/ox/ui/onboarding/OxOnboardingOxView.java"
 DENIED_SUFFIXES = {".keystore", ".jks", ".p12", ".pfx"}
 DENIED_NAMES = {".env", "local.properties", "signing.local.properties", "google-services.json"}
+ARTIFACT_RULES = {
+    "home-path": re.compile(
+        rb"[/\\](?:home|Users)[/\\]"
+        rb"(?!(?:runner|runneradmin|user|example|gradle|source|fred)[/\\])"
+        rb"[A-Za-z0-9._-]+[/\\]",
+    ),
+    **{
+        kind: re.compile(RULES[kind].pattern.encode())
+        for kind in ("private-mail", "provider-key", "private-key", "personal-id")
+    },
+}
 
 
 def git(*args):
@@ -48,6 +59,13 @@ def scan(path, data, label):
                     continue
             bad.append((label, path, text.count("\n", 0, match.start()) + 1, kind))
     return bad
+
+
+def scan_artifact(path, data):
+    """Read private markers in release files, including compiled binaries."""
+    kinds = {finding[3] for finding in scan(path, data, "artifact")}
+    kinds.update(kind for kind, pattern in ARTIFACT_RULES.items() if pattern.search(data))
+    return sorted(kinds)
 
 
 def main():
