@@ -13,6 +13,7 @@ import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/harness/harness.dart'
     show OxGuiActivityStatus;
@@ -3513,6 +3514,16 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             .pushSubRoute(OxSubRouteId.agentPersona),
                       ),
                       OxListTile(
+                        leading: _settingsIcon(t, Icons.segment_rounded),
+                        title: '默认切句',
+                        trailing: _trailingValueText(
+                          t,
+                          widget.providers.replyMode.label,
+                        ),
+                        showChevron: true,
+                        onTap: () => _pickDefaultReplyMode(context),
+                      ),
+                      OxListTile(
                         leading: _settingsIcon(t, Icons.extension_outlined),
                         title: OxSearchSetting.tools.title,
                         showChevron: true,
@@ -4421,6 +4432,22 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ],
       ),
     );
+  }
+
+  Future<void> _pickDefaultReplyMode(BuildContext context) async {
+    final providers = widget.providers;
+    final next = await showOxSearchPicker(
+      context,
+      title: '默认切句',
+      choices: {for (final mode in OxReplyMode.values) mode.name: mode.label},
+      selectedId: providers.replyMode.name,
+      searchHint: null,
+      emptyLabel: '没有可选方式',
+      showIdentifiers: false,
+    );
+    if (next != null && mounted) {
+      providers.updateReplyMode(OxReplyMode.fromName(next));
+    }
   }
 
   Future<void> _openStartupRootSheet(BuildContext context) async {

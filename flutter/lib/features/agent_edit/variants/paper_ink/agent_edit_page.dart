@@ -10,7 +10,6 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
-import 'package:orionekox/features/agent/personality_quiz_page.dart';
 
 class PaperInkAgentEditPage extends StatefulWidget {
   const PaperInkAgentEditPage({
@@ -48,9 +47,9 @@ class PaperInkAgentEditPage extends StatefulWidget {
 
 class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   late final TextEditingController _nameController;
-  late final TextEditingController _promptController;
   late OxAvatarChoice _avatar;
   late String _selectedModel;
+  late String _providerId;
   late final List<OxPromptModule> _plugins;
   late final Set<String> _disabledTools;
   bool _saving = false;
@@ -71,48 +70,55 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     );
     _avatar = OxAvatarChoice(agent?.avatar ?? widget.initialAvatar);
     _selectedModel = agent?.model ?? widget.initialModel;
-    _promptController = TextEditingController(
-      text: agent?.systemPrompt ?? widget.initialPrompt,
-    );
-    _plugins = List<OxPromptModule>.of(agent?.promptModules ?? const []);
+    _providerId = agent?.providerId ?? '';
+    final legacy = agent?.systemPrompt ?? widget.initialPrompt;
+    _plugins = [
+      if (legacy.trim().isNotEmpty)
+        OxPromptModule(
+          id: 'persona_text_${agent?.id ?? 'draft'}',
+          title: '人物设定',
+          category: '人设',
+          content: legacy,
+        ),
+      ...?agent?.promptModules,
+    ];
     _disabledTools = Set<String>.of(agent?.disabledTools ?? const {});
   }
 
   @override
   void dispose() {
     _nameController.dispose();
-    _promptController.dispose();
     super.dispose();
   }
 
-  List<String> get _resolvedModels {
-    final out = <String>{'', if (_selectedModel.isNotEmpty) _selectedModel};
-    for (final m in widget.availableModels) {
-      if (m.trim().isNotEmpty) out.add(m.trim());
-    }
-    final pv = widget.providers;
-    if (pv != null) {
-      for (final p in pv.providers.where(
-        (p) =>
-            p.isConfigured &&
-            (p.id != 'ollama_local' || pv.activeProviderId == 'ollama_local'),
-      )) {
-        for (final m in p.models) {
-          if (m.trim().isNotEmpty) out.add(m.trim());
-        }
-      }
-    }
-    return out.toList();
+  List<OxProviderConfig> get _connectedProviders =>
+      widget.providers?.visibleProviders
+          .where((item) => item.isConfigured)
+          .toList() ??
+      const <OxProviderConfig>[];
+
+  OxProviderConfig? get _boundProvider {
+    final providers = widget.providers;
+    if (providers == null) return null;
+    if (_providerId.isEmpty) return providers.activeProvider;
+    return providers.providers
+        .where((item) => item.id == _providerId)
+        .firstOrNull;
   }
 
-  Future<void> _openModelPicker() async {
-    final model = await showOxModelPicker(
-      context,
-      title: '选择默认模型',
-      models: {for (final id in _resolvedModels) id: id.isEmpty ? '跟随默认' : id},
-      selectedId: _selectedModel,
-    );
-    if (mounted && model != null) setState(() => _selectedModel = model);
+  Map<String, String> get _modelChoices {
+    final provider = _boundProvider;
+    final id = provider?.isConfigured == true ? provider!.selectedModel : '';
+    return {
+      '': id.isEmpty ? '跟随默认' : '跟随默认 · $id',
+      if (_selectedModel.isNotEmpty) _selectedModel: _selectedModel,
+      if (widget.providers == null)
+        for (final model in widget.availableModels)
+          if (model.isNotEmpty) model: model,
+      if (provider?.isConfigured == true)
+        for (final model in provider!.models)
+          model: provider.modelCatalog[model]?.name ?? model,
+    };
   }
 
   Future<void> _openPluginEditor({OxPromptModule? existing}) async {
@@ -253,7 +259,11 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       agentModules: _plugins,
       save: (changes, texts) async {
         if (!mounted) return false;
-        final next = OxPromptModule.withWritingLevels(_plugins, changes, texts: texts);
+        final next = OxPromptModule.withWritingLevels(
+          _plugins,
+          changes,
+          texts: texts,
+        );
         setState(() {
           _plugins
             ..clear()
@@ -272,8 +282,9 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       name: _nameController.text.trim().isEmpty
           ? agent.name
           : _nameController.text.trim(),
-      systemPrompt: _promptController.text,
+      systemPrompt: '',
       model: _selectedModel,
+      providerId: _providerId,
       promptModules: _plugins,
       disabledTools: _disabledTools,
     );
@@ -284,29 +295,6 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
         sourceAvailable: widget.sourceAvailable,
       ),
       name: draft.name,
-    );
-  }
-
-  void _openQuizForThisAgent() {
-    Navigator.of(context).push(
-      OxPageRoute<void>(
-        builder: (_) => PersonalityQuizPage(
-          providers: widget.providers,
-          agentId: widget.agent?.id ?? widget.agentId,
-          onResultGenerated: (res) {
-            if (!mounted) return;
-            setState(() {
-              _plugins.add(
-                OxPromptModule.persona(
-                  title: res.title,
-                  content: res.body,
-                ),
-              );
-            });
-            OxToast.show(context, '已添加偏好模块 · ${res.title}');
-          },
-        ),
-      ),
     );
   }
 
@@ -332,7 +320,8 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
               name: name.isEmpty ? null : name,
               avatar: spec,
               model: _selectedModel,
-              systemPrompt: _promptController.text,
+              providerId: _providerId,
+              systemPrompt: '',
               promptModules: modules,
               disabledTools: disabledTools,
             ),
@@ -342,7 +331,8 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
           'name': name,
           'avatar': spec,
           'role': widget.initialRole,
-          'prompt': _promptController.text,
+          'prompt': '',
+          'providerId': _providerId,
           'promptModules': modules,
           'disabledTools': disabledTools,
           'model': _selectedModel,
@@ -389,8 +379,8 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       (_, OxToolPolicy.ask) when harnessMemory => '全局要求逐次确认，无法自动共享记忆',
       _ => null,
     };
-    final status = lockReason ??
-        (tool.policy == OxToolPolicy.ask ? '调用前需确认' : null);
+    final status =
+        lockReason ?? (tool.policy == OxToolPolicy.ask ? '调用前需确认' : null);
     final subtitle = [
       if (tool.packageName.isNotEmpty) tool.packageName,
       ?status,
@@ -401,14 +391,19 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       subtitle: subtitle,
       showDivider: showDivider,
       showChevron: hasDetails,
-      onTap: hasDetails ? () {
-        final theme = OxThemeScope.of(context);
-        OxSheet.show<void>(
-          context,
-          title: tool.displayName,
-          child: SelectableText(tool.description, style: theme.typography.body),
-        );
-      } : null,
+      onTap: hasDetails
+          ? () {
+              final theme = OxThemeScope.of(context);
+              OxSheet.show<void>(
+                context,
+                title: tool.displayName,
+                child: SelectableText(
+                  tool.description,
+                  style: theme.typography.body,
+                ),
+              );
+            }
+          : null,
       trailing: OxSwitch(
         value: lockReason == null && !tool.disabledFor(_disabledTools),
         semanticLabel: tool.packageName.isEmpty
@@ -433,11 +428,12 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final modelLabel = _selectedModel.isEmpty ? '跟随默认' : _selectedModel;
     final providers = widget.providers;
     final agent = widget.agent;
     final harness = agent != null && providers?.agentUsesHarness(agent) == true;
-    final registered = providers?.registeredForAgent(agent?.id ?? '').toList() ?? const <OxToolSpec>[];
+    final registered =
+        providers?.registeredForAgent(agent?.id ?? '').toList() ??
+        const <OxToolSpec>[];
     final tools = harness
         ? registered.where((tool) => tool.name == 'memory_search').toList()
         : registered;
@@ -462,6 +458,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                   SizedBox.square(
                     dimension: 56,
                     child: Semantics(
+                      container: true,
                       label: '更换头像',
                       button: true,
                       onTap: _pickAvatar,
@@ -511,8 +508,9 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                   SizedBox(width: sp.md),
                   Expanded(
                     child: OxTextField(
-                      label: '名称',
-                      hint: '输入智能体名称',
+                      semanticLabel: '名称',
+                      hint: 'Agent 名称',
+                      textInputAction: TextInputAction.done,
                       controller: _nameController,
                       onChanged: (_) => setState(() {}),
                     ),
@@ -520,55 +518,33 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                 ],
               ),
               SizedBox(height: sp.sm),
-              Semantics(
-                label: '默认模型',
-                value: modelLabel,
-                button: true,
-                onTap: _openModelPicker,
-                excludeSemantics: true,
-                child: OxListTile(
-                  title: '默认模型',
-                  subtitle: modelLabel,
-                  horizontalPadding: 0,
-                  showDivider: false,
-                  showChevron: true,
-                  onTap: _openModelPicker,
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: sp.md),
-        OxCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('基础系统提示词', style: t.typography.sectionTitle),
+              if (!harness) ...[
+                if (_connectedProviders.isNotEmpty) ...[
+                  OxSelectField(
+                    label: 'Provider',
+                    value: _providerId,
+                    options: {
+                      '': '跟随默认',
+                      for (final provider in _connectedProviders)
+                        provider.id: provider.name,
+                    },
+                    onChanged: (id) => setState(() {
+                      _providerId = id;
+                      _selectedModel = '';
+                    }),
                   ),
-                  if (_promptController.text.isNotEmpty)
-                    OxButton(
-                      label: '清空',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () =>
-                          setState(() => _promptController.clear()),
-                    ),
+                  SizedBox(height: sp.md),
                 ],
-              ),
-              SizedBox(height: sp.xs),
-              Semantics(
-                label: '基础系统提示词',
-                child: OxTextField(
-                  hint: '输入角色设定或回复要求',
-                  controller: _promptController,
-                  minLines: 2,
-                  maxLines: 6,
-                  onChanged: (_) => setState(() {}),
+                OxSelectField(
+                  label: '默认模型',
+                  value: _selectedModel,
+                  options: _modelChoices,
+                  showIdentifiers: true,
+                  searchHint: '搜索模型',
+                  emptyLabel: '没有匹配的模型',
+                  onChanged: (id) => setState(() => _selectedModel = id),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -583,7 +559,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                 spacing: sp.sm,
                 runSpacing: sp.xs,
                 children: [
-                  Text('人设插件', style: t.typography.sectionTitle),
+                  Text('人设与资料', style: t.typography.sectionTitle),
                   Wrap(
                     spacing: sp.xs,
                     children: [
@@ -594,12 +570,6 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                           size: OxButtonSize.compact,
                           onPressed: _previewDraft,
                         ),
-                      OxButton(
-                        label: '互动偏好',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        onPressed: _openQuizForThisAgent,
-                      ),
                       OxButton(
                         label: '添加',
                         tone: OxButtonTone.primary,

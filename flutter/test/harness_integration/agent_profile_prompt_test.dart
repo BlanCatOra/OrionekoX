@@ -89,6 +89,9 @@ void main() {
   Finder moduleSwitch(String title) =>
       find.byWidgetPredicate((w) => w is OxSwitch && w.semanticLabel == title);
 
+  OxPromptModule module(OxAgentSummary agent, String id) =>
+      agent.promptModules.singleWhere((item) => item.id == id);
+
   OxAppProviders reopen() {
     final fresh = OxAppProviders(
       persistence: OxPersistenceService(filePath: storage.filePath),
@@ -100,21 +103,17 @@ void main() {
   testWidgets('工作区保存停用模块，重开可从结构化编辑器恢复，保留原始 Markdown', (tester) async {
     await pump(tester, AgentWorkspacePage(providers: state));
     await tap(tester, find.text('编辑'));
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is TextField && w.controller?.text == legacy,
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('人物设定'), findsOneWidget);
     expect(moduleSwitch('旧目录'), findsNothing);
     await tap(tester, moduleSwitch(imported.title));
     await tap(tester, find.text('保存'));
 
     final fresh = reopen();
     var agent = fresh.resolveAgent(source.id);
-    expect(agent.systemPrompt, legacy);
+    expect(agent.systemPrompt, isEmpty);
+    expect(module(agent, 'persona_text_catalog').content, legacy);
     expect(
-      agent.promptModules.single.toJson(),
+      module(agent, imported.id).toJson(),
       imported.copyWith(enabled: false).toJson(),
     );
     expect(
@@ -141,7 +140,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      reopen().resolveAgent(source.id).promptModules.single.enabled,
+      module(reopen().resolveAgent(source.id), imported.id).enabled,
       isTrue,
     );
   });
@@ -170,15 +169,23 @@ void main() {
     await tap(tester, find.text('保存'));
 
     final updated = reopen().resolveAgent(source.id);
-    expect(updated.systemPrompt, legacy);
-    expect(updated.promptModules.first.toJson(), imported.toJson());
-    expect(updated.promptModules.last.content, '{{assistant_name}} 使用三行摘要。');
+    expect(updated.systemPrompt, isEmpty);
+    expect(module(updated, 'persona_text_catalog').content, legacy);
+    expect(module(updated, imported.id).toJson(), imported.toJson());
+    expect(
+      updated.promptModules.singleWhere((m) => m.title == '摘要格式').content,
+      '{{assistant_name}} 使用三行摘要。',
+    );
     expect(state.composeModularSystemPrompt(updated), contains('目录助手 使用三行摘要。'));
 
     await tap(tester, find.text('浅色纸墨'));
     await tap(tester, moduleSwitch('摘要格式'));
     await tap(tester, find.byType(OxTopBarBackAction));
-    expect(state.resolveAgent(source.id).promptModules.last.enabled, isTrue);
+    expect(
+      state.resolveAgent(source.id).promptModules
+          .singleWhere((m) => m.title == '摘要格式').enabled,
+      isTrue,
+    );
   });
 
   testWidgets('无法写盘时保留草稿，重试后更新 Agent 和磁盘', (tester) async {
@@ -200,7 +207,7 @@ void main() {
     await tap(tester, find.text('保存'));
     expect(find.text('编辑'), findsOneWidget);
     expect(
-      reopen().resolveAgent(source.id).promptModules.single.enabled,
+      module(reopen().resolveAgent(source.id), imported.id).enabled,
       isFalse,
     );
   });

@@ -13,6 +13,7 @@ import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page
 void main() {
   const selected = 'archive/catalog-edition';
   const alternative = 'press/Catalog-Complete-299';
+  const followDefault = '跟随默认 · $selected';
   const agent = OxAgentSummary(
     id: 'catalog',
     name: '目录助手',
@@ -48,6 +49,17 @@ void main() {
     double scale = 1,
     bool catalog = false,
   }) async {
+    if (catalog) {
+      providers.upsertProvider(
+        OxProviderConfig(
+          id: 'catalog-provider',
+          name: 'Catalog',
+          endpoint: 'http://127.0.0.1:8123/v1',
+          models: [selected, ...models],
+          selectedModel: selected,
+        ),
+      );
+    }
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 760);
     addTearDown(tester.view.reset);
@@ -69,7 +81,6 @@ void main() {
                     child: PaperInkAgentEditPage(
                       agent: providers.resolveAgent(agent.id),
                       providers: providers,
-                      availableModels: catalog ? models : const [],
                     ),
                   ),
                 ),
@@ -100,10 +111,11 @@ void main() {
     matching: find.byType(TextField),
   );
 
-  testWidgets('手机首屏显示身份、当前模型、基础提示词与人设入口', (tester) async {
+  testWidgets('手机首屏显示身份、当前模型和人设模块', (tester) async {
     await open(tester, catalog: true);
     expect(find.text(alternative), findsNothing);
-    expect(find.text('基础系统提示词').hitTestable(), findsOneWidget);
+    expect(find.text('基础系统提示词'), findsNothing);
+    expect(find.text('人物设定'), findsOneWidget);
     expect(find.text('添加').hitTestable(), findsOneWidget);
     expect(tester.getSemantics(getModelField()).value, selected);
     final avatar = find.bySemanticsLabel('更换头像');
@@ -132,7 +144,7 @@ void main() {
       matching: find.byType(ListView),
     );
     final first = find.ancestor(
-      of: find.text('跟随默认'),
+      of: find.text(followDefault),
       matching: find.byType(OxListTile),
     );
     expect(tester.getTopLeft(first).dy, closeTo(tester.getTopLeft(list).dy, 1));
@@ -179,12 +191,12 @@ void main() {
     expect(reopen().model, alternative);
     await tap(tester, find.text('编辑'));
     await tap(tester, getModelField());
-    await tap(tester, find.text('跟随默认'));
+    await tap(tester, find.text(followDefault));
     await tap(tester, find.bySemanticsLabel('返回'));
     expect(reopen().model, alternative);
     await tap(tester, find.text('编辑'));
     await tap(tester, getModelField());
-    await tap(tester, find.text('跟随默认'));
+    await tap(tester, find.text(followDefault));
     await tap(tester, find.text('保存'));
     expect(reopen().model, isEmpty);
     expect(tester.takeException(), isNull);
@@ -263,8 +275,9 @@ void main() {
       ),
     );
     await tap(tester, find.text('保存'));
-    expect(reopen().promptModules.single.tokenBudget, 2);
-    expect(reopen().promptModules.single.content, '书目修订');
+    final saved = reopen().promptModules.singleWhere((m) => m.id == original.id);
+    expect(saved.tokenBudget, 2);
+    expect(saved.content, '书目修订');
     expect(tester.takeException(), isNull);
   });
 
@@ -287,8 +300,9 @@ void main() {
     await tap(tester, find.text('保存模块'));
     await tap(tester, find.text('保存'));
     final saved = reopen();
-    expect(saved.promptModules.single.title, '表达风格');
-    expect(saved.promptModules.single.content, body);
+    expect(saved.promptModules.first.content, agent.systemPrompt);
+    expect(saved.promptModules.last.title, '表达风格');
+    expect(saved.promptModules.last.content, body);
     expect(providers.composeModularSystemPrompt(saved), contains(body));
   });
 
@@ -314,6 +328,6 @@ void main() {
     );
     await tap(tester, find.text('保存模块'));
     await tap(tester, find.text('保存'));
-    expect(reopen().promptModules.single.content, '将页码写在条目末尾。');
+    expect(reopen().promptModules.last.content, '将页码写在条目末尾。');
   });
 }

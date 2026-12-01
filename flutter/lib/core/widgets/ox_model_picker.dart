@@ -84,7 +84,7 @@ Future<String?> showOxSearchPicker(
                     itemBuilder: (context, index) {
                       final item = matches[index];
                       final selected = item.key == selectedId;
-                      return OxListTile(
+                      final row = OxListTile(
                         title: item.value,
                         wrapTitle: true,
                         subtitle:
@@ -104,6 +104,12 @@ Future<String?> showOxSearchPicker(
                             : null,
                         onTap: () => Navigator.of(context).pop(item.key),
                       );
+                      return selected
+                          ? ClipRRect(
+                              borderRadius: t.radius.controlBorderRadius,
+                              child: row,
+                            )
+                          : row;
                     },
                   );
                 },
@@ -127,6 +133,7 @@ class OxSelectField extends StatelessWidget {
     this.placeholder = '请选择',
     this.searchHint,
     this.showIdentifiers = false,
+    this.emptyLabel = '没有匹配的选项',
   });
 
   final String label;
@@ -136,12 +143,30 @@ class OxSelectField extends StatelessWidget {
   final String placeholder;
   final String? searchHint;
   final bool showIdentifiers;
+  final String emptyLabel;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final enabled = onChanged != null && options.isNotEmpty;
     final selected = options[value] ?? value;
+    final display = selected == null || selected.isEmpty ? placeholder : selected;
+    Future<void> open() async {
+      final owner = ModalRoute.of(context);
+      final next = await showOxSearchPicker(
+        context,
+        title: label,
+        choices: options,
+        selectedId: value ?? '',
+        searchHint: searchHint,
+        emptyLabel: emptyLabel,
+        showIdentifiers: showIdentifiers,
+        trigger: context,
+      );
+      if (next != null && next != value && (owner?.isCurrent ?? context.mounted)) {
+        onChanged?.call(next);
+      }
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -157,36 +182,25 @@ class OxSelectField extends StatelessWidget {
               width: t.components.borderThin,
             ),
           ),
-          child: OxListTile(
-            title: selected == null || selected.isEmpty
-                ? placeholder
-                : selected,
-            horizontalPadding: t.spacing.md,
-            showDivider: false,
-            trailing: Icon(
-              Icons.unfold_more_rounded,
-              size: t.components.iconSm,
-              color: enabled ? t.colors.contentSecondary : t.colors.disabledInk,
+          child: Semantics(
+            container: true,
+            excludeSemantics: true,
+            label: label,
+            value: display,
+            button: true,
+            enabled: enabled,
+            onTap: enabled ? open : null,
+            child: OxListTile(
+              title: display,
+              horizontalPadding: t.spacing.md,
+              showDivider: false,
+              trailing: Icon(
+                Icons.unfold_more_rounded,
+                size: t.components.iconSm,
+                color: enabled ? t.colors.contentSecondary : t.colors.disabledInk,
+              ),
+              onTap: enabled ? open : null,
             ),
-            onTap: enabled
-                ? () async {
-                    final owner = ModalRoute.of(context);
-                    final next = await showOxSearchPicker(
-                      context,
-                      title: label,
-                      choices: options,
-                      selectedId: value ?? '',
-                      searchHint: searchHint,
-                      emptyLabel: '没有匹配的选项',
-                      showIdentifiers: showIdentifiers,
-                      trigger: context,
-                    );
-                    if (next != null && next != value &&
-                        (owner?.isCurrent ?? context.mounted)) {
-                      onChanged?.call(next);
-                    }
-                  }
-                : null,
           ),
         ),
       ],

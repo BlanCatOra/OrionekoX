@@ -85,24 +85,6 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     );
   }
 
-  List<String> _availableModels() {
-    final pv = widget.providers;
-    if (pv == null) return const <String>[];
-    final models = <String>{};
-    for (final p in pv.providers.where((p) => p.isConfigured)) {
-      for (final m in p.models) {
-        if (m.trim().isNotEmpty) models.add(m.trim());
-      }
-    }
-    final active = pv.activeProvider;
-    if (active != null) {
-      for (final m in active.models) {
-        if (m.trim().isNotEmpty) models.add(m.trim());
-      }
-    }
-    return models.toList();
-  }
-
   String _modelDisplayLabel(OxAgentSummary agent) {
     if (agent.model.trim().isNotEmpty) return agent.model.trim();
     final pv = widget.providers;
@@ -166,7 +148,6 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         builder: (_) => PaperInkAgentEditPage(
           agent: agent,
           sourceAvailable: widget.runtime?.memorySourceAvailable,
-          availableModels: _availableModels(),
           providers: widget.providers,
           onSave: (draft) {
             final nextName = (draft['name']?.toString() ?? '').trim();
@@ -179,6 +160,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
               systemPrompt: nextPrompt,
               promptModules: draft['promptModules'] as List<OxPromptModule>?,
               disabledTools: draft['disabledTools'] as Set<String>?,
+              providerId: draft['providerId'] as String?,
               model: nextModel,
             );
             final idx = _fallbackAgents.indexWhere((a) => a.id == agent.id);
@@ -194,10 +176,8 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
   void _openQuizForAgent(OxAgentSummary agent) {
     Navigator.of(context).push(
       OxPageRoute<void>(
-        builder: (_) => PersonalityQuizPage(
-          providers: widget.providers,
-          agentId: agent.id,
-        ),
+        builder: (_) =>
+            PersonalityQuizPage(providers: widget.providers, agentId: agent.id),
       ),
     );
   }
@@ -225,18 +205,28 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 child: Column(
                   children: [
                     row('编辑与人设', () => _openEditPage(agent)),
-                    row('互动偏好', () => _openQuizForAgent(agent),
-                        divider: providers != null),
+                    row(
+                      '互动偏好',
+                      () => _openQuizForAgent(agent),
+                      divider: providers != null,
+                    ),
                     if (providers != null) ...[
-                      row('MCP 授权', () => showOxAgentMcp(context, providers, agent.id)),
-                      row('Harness', () => Navigator.of(context).push(
-                        OxPageRoute<void>(
-                          builder: (_) => HarnessConnectionPage(
-                            providers: providers,
-                            agentId: agent.id,
+                      row(
+                        'MCP 授权',
+                        () => showOxAgentMcp(context, providers, agent.id),
+                      ),
+                      row(
+                        'Harness',
+                        () => Navigator.of(context).push(
+                          OxPageRoute<void>(
+                            builder: (_) => HarnessConnectionPage(
+                              providers: providers,
+                              agentId: agent.id,
+                            ),
                           ),
                         ),
-                      ), divider: false),
+                        divider: false,
+                      ),
                     ],
                   ],
                 ),
@@ -247,34 +237,49 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                   padding: EdgeInsets.zero,
                   child: Column(
                     children: [
-                      row('作品库', () => showOxAgentArtifacts(
-                        context, providers: providers, agentId: agent.id,
-                      )),
-                      row('日记', () => showOxAgentDiary(
-                        context,
-                        providers: providers,
-                        agentId: agent.id,
-                        sharing: widget.diarySharing?.call(agent.id),
-                      )),
-                      row('账号', () => showOxAgentAccounts(
-                        context,
-                        accounts: providers.agentAccounts,
-                        agentId: agent.id,
-                        agentName: agent.name,
-                      ), divider: false),
+                      row(
+                        '作品库',
+                        () => showOxAgentArtifacts(
+                          context,
+                          providers: providers,
+                          agentId: agent.id,
+                        ),
+                      ),
+                      row(
+                        '日记',
+                        () => showOxAgentDiary(
+                          context,
+                          providers: providers,
+                          agentId: agent.id,
+                          sharing: widget.diarySharing?.call(agent.id),
+                        ),
+                      ),
+                      row(
+                        '账号',
+                        () => showOxAgentAccounts(
+                          context,
+                          accounts: providers.agentAccounts,
+                          agentId: agent.id,
+                          agentName: agent.name,
+                        ),
+                        divider: false,
+                      ),
                     ],
                   ),
                 ),
-                if (!agent.builtIn) ...[
+                if (providers.agents.length > 1) ...[
                   SizedBox(height: sp.sm),
                   OxListTile(
                     title: '归档',
                     destructive: true,
                     showDivider: false,
-                    onTap: () => Navigator.of(sheet).pop(() {
-                      final current = providers.activeAgentById(agent.id);
-                      if (current != null) {
-                        providers.upsertAgent(current.copyWith(archived: true));
+                    onTap: () => Navigator.of(sheet).pop(() async {
+                      final saved = await providers.setAgentArchived(
+                        agent.id,
+                        true,
+                      );
+                      if (mounted) {
+                        OxToast.show(context, saved ? '已归档' : 'Agent 未归档');
                       }
                     }),
                   ),
@@ -285,33 +290,88 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         },
       ),
     );
-    if (!mounted || (providers != null && providers.activeAgentById(agent.id) == null)) {
+    if (!mounted ||
+        (providers != null && providers.activeAgentById(agent.id) == null)) {
       return;
     }
     action?.call();
   }
 
+  Future<void> _showArchived(OxAppProviders providers) {
+    return OxSheet.show<void>(
+      context,
+      title: '已归档的 Agent',
+      child: ListenableBuilder(
+        listenable: providers,
+        builder: (sheet, _) {
+          final agents = providers.archivedAgents;
+          if (agents.isEmpty) return const Text('暂无归档');
+          return Column(
+            children: [
+              for (final agent in agents)
+                OxListTile(
+                  title: agent.name,
+                  leading: OxAvatar(
+                    name: agent.name,
+                    avatarSpec: agent.avatar,
+                    size: 22,
+                    isAssistant: true,
+                  ),
+                  horizontalPadding: 0,
+                  showDivider: agent != agents.last,
+                  trailing: OxButton(
+                    label: '恢复',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
+                    onPressed: () async {
+                      final saved = await providers.setAgentArchived(
+                        agent.id,
+                        false,
+                      );
+                      if (sheet.mounted && !saved)
+                        OxToast.show(sheet, 'Agent 未恢复');
+                    },
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openCreateSheet() async {
     String selectedModel = '';
+    String providerId = '';
     var selectedAvatar = const OxAvatarChoice('');
     bool creating = false;
-    final models = _availableModels();
+    final app = widget.providers;
 
     await OxSheet.show<void>(
       context,
       title: '新建 Agent',
       child: OxModalControllers(
-        create: () => <TextEditingController>[
-          TextEditingController(),
-          TextEditingController(),
-        ],
+        create: () => [TextEditingController()],
         builder: (_, ctrls) {
-          final nameCtrl = ctrls[0];
-          final promptCtrl = ctrls[1];
+          final nameCtrl = ctrls.single;
           return StatefulBuilder(
             builder: (ctx, setSheetState) {
               final t = OxThemeScope.of(ctx);
               final sp = t.spacing;
+              final providers =
+                  app?.visibleProviders
+                      .where((item) => item.isConfigured)
+                      .toList() ??
+                  const <OxProviderConfig>[];
+              final selectedProvider = providerId.isEmpty
+                  ? app?.activeProvider
+                  : providers
+                        .where((item) => item.id == providerId)
+                        .firstOrNull;
+              final models = selectedProvider?.isConfigured == true
+                  ? selectedProvider!.models
+                  : const <String>[];
+              final fallback = selectedProvider?.selectedModel ?? '';
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -326,8 +386,12 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                           : () async {
                               setSheetState(() => creating = true);
                               try {
-                                final added = await importCharacterCard(ctx, app);
-                                if (added && ctx.mounted) Navigator.of(ctx).pop();
+                                final added = await importCharacterCard(
+                                  ctx,
+                                  app,
+                                );
+                                if (added && ctx.mounted)
+                                  Navigator.of(ctx).pop();
                               } finally {
                                 if (ctx.mounted) {
                                   setSheetState(() => creating = false);
@@ -365,8 +429,9 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                       SizedBox(width: sp.md),
                       Expanded(
                         child: OxTextField(
-                          label: '名称',
-                          hint: '输入 Agent 名称',
+                          semanticLabel: '名称',
+                          hint: 'Agent 名称',
+                          textInputAction: TextInputAction.done,
                           controller: nameCtrl,
                           onChanged: (_) => setSheetState(() {}),
                         ),
@@ -374,28 +439,36 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     ],
                   ),
                   SizedBox(height: sp.md),
-                  Text('默认模型', style: t.typography.label),
-                  SizedBox(height: sp.xs),
-                  OxChoiceChipGroup<String>(
-                    scrollable: false,
-                    compact: true,
-                    items: <String>['', ...models]
-                        .map(
-                          (m) => OxSegmentItem<String>(
-                            value: m,
-                            label: m.isEmpty ? '跟随默认' : m,
-                          ),
-                        )
-                        .toList(),
-                    selectedValue: selectedModel,
-                    onChanged: (m) => setSheetState(() => selectedModel = m),
-                  ),
-                  SizedBox(height: sp.md),
-                  OxTextField(
-                    label: '系统提示词（可选）',
-                    hint: '可留空',
-                    controller: promptCtrl,
-                    maxLines: 3,
+                  if (providers.length > 1) ...[
+                    OxSelectField(
+                      label: 'Provider',
+                      options: {
+                        '': '跟随默认',
+                        for (final item in providers) item.id: item.name,
+                      },
+                      value: providerId,
+                      onChanged: creating
+                          ? null
+                          : (id) => setSheetState(() {
+                              providerId = id;
+                              selectedModel = '';
+                            }),
+                    ),
+                    SizedBox(height: sp.md),
+                  ],
+                  OxSelectField(
+                    label: '默认模型',
+                    options: {
+                      '': fallback.isEmpty ? '跟随默认' : '跟随默认 · $fallback',
+                      for (final id in models)
+                        id: selectedProvider?.modelCatalog[id]?.name ?? id,
+                    },
+                    value: selectedModel,
+                    searchHint: models.length > 5 ? '搜索模型' : null,
+                    showIdentifiers: true,
+                    onChanged: creating
+                        ? null
+                        : (id) => setSheetState(() => selectedModel = id),
                   ),
                   SizedBox(height: sp.md),
                   OxButton(
@@ -422,8 +495,8 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                                     id: newId,
                                     name: newName,
                                     avatar: spec,
+                                    providerId: providerId,
                                     model: selectedModel,
-                                    systemPrompt: promptCtrl.text.trim(),
                                   );
                                   if (widget.providers != null) {
                                     if (!await widget.providers!.saveAgent(
@@ -538,6 +611,17 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         for (var i = 0; i < agents.length; i++) ...[
           _buildAgentCard(t, agents[i], i),
           if (i < agents.length - 1) SizedBox(height: sp.sm),
+        ],
+        if (widget.providers case final providers?
+            when providers.archivedAgents.isNotEmpty) ...[
+          SizedBox(height: sp.md),
+          OxListTile(
+            title: '已归档',
+            horizontalPadding: 0,
+            showDivider: false,
+            showChevron: true,
+            onTap: () => _showArchived(providers),
+          ),
         ],
       ],
     );
@@ -701,10 +785,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Center(
-                    child: Text(
-                      '暂无对话记录',
-                      style: t.typography.bodyMuted,
-                    ),
+                    child: Text('暂无对话记录', style: t.typography.bodyMuted),
                   ),
                 )
               else
@@ -729,8 +810,8 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                                   color: buckets[i] == 0
                                       ? t.colors.borderSubtle
                                       : (ratio >= 0.7
-                                          ? t.colors.brandPrimary
-                                          : t.colors.accentSoft),
+                                            ? t.colors.brandPrimary
+                                            : t.colors.accentSoft),
                                   borderRadius: t.radius.chipBorderRadius,
                                 ),
                               ),

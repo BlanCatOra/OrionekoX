@@ -134,7 +134,6 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
     try {
       final initial = OxReplyRules.parse(source).toJson();
       final fields = Map<String, Object>.of(initial);
-      var defaultMode = providers.replyMode;
       String? rangeError;
       final applied = await OxSheet.show<bool>(
         context,
@@ -152,28 +151,25 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  OxChoiceChipGroup<String>(
-                    selectedValue: fields['mode']! as String,
-                    items: [
-                      const OxSegmentItem(value: 'inherit', label: '跟随默认'),
+                  OxSelectField(
+                    label: '切句方式',
+                    value: fields['mode'] as String,
+                    options: {
+                      'inherit': '跟随默认 · ${providers.replyMode.label}',
                       for (final mode in OxReplyMode.values)
-                        OxSegmentItem(value: mode.name, label: mode.label),
-                    ],
+                        mode.name: mode.label,
+                    },
                     onChanged: (mode) => setDraft(() => fields['mode'] = mode),
                   ),
-                  if (fields['mode'] == 'inherit') ...[
-                    SizedBox(height: sp.sm),
-                    Text('全局默认', style: t.typography.label),
-                    SizedBox(height: sp.xs),
-                    OxChoiceChipGroup<OxReplyMode>(
-                      selectedValue: defaultMode,
-                      items: [
-                        for (final mode in OxReplyMode.values)
-                          OxSegmentItem(value: mode, label: mode.label),
-                      ],
-                      onChanged: (mode) => setDraft(() => defaultMode = mode),
-                    ),
-                  ],
+                  SizedBox(height: sp.md),
+                  _WaifuLivePreview(
+                    rules: OxReplyRules.parse(
+                      OxReplyRules.updateDocument(
+                        OxReplyRules.template,
+                        fields,
+                      ),
+                    ).resolve(providers.replyMode),
+                  ),
                   SizedBox(height: sp.md),
                   OxCard(
                     padding: EdgeInsets.zero,
@@ -306,7 +302,6 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
       final next = changes.isEmpty
           ? source
           : OxReplyRules.updateDocument(source, changes);
-      providers.updateReplyMode(defaultMode);
       setState(() {
         _editor.text = next;
         _error = null;
@@ -392,7 +387,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
         if (_dirty && _previous != null) {
           final chosen = await OxSheet.show<bool>(
             context,
-            title: '导出 waifu.md',
+            title: '导出规则',
             child: Builder(
               builder: (sheet) => Column(
                 mainAxisSize: MainAxisSize.min,
@@ -429,7 +424,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
           bom: bom,
         );
         if (mounted && exported && current()) {
-          OxToast.show(context, '已导出 waifu.md');
+          OxToast.show(context, '已导出规则');
         }
       }
     } on Exception catch (error) {
@@ -534,13 +529,13 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
               ),
             ),
             SizedBox(height: t.spacing.md),
-            OxSectionHeader(title: 'waifu.md'),
+            const OxSectionHeader(title: '规则文件'),
             Wrap(
               spacing: t.spacing.xs,
               runSpacing: t.spacing.xs,
               children: [
                 OxButton(
-                  label: _showDocument ? '收起正文' : '编辑 waifu.md',
+                  label: _showDocument ? '收起正文' : '编辑规则',
                   tone: OxButtonTone.secondary,
                   size: OxButtonSize.compact,
                   onPressed: () => setState(() {
@@ -550,7 +545,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
                 ),
                 if (OxWorkspaceDocuments.supported) ...[
                   OxButton(
-                    label: '导入 waifu.md',
+                    label: '导入',
                     tone: OxButtonTone.ghost,
                     size: OxButtonSize.compact,
                     onPressed: _transfer == null
@@ -558,7 +553,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
                         : null,
                   ),
                   OxButton(
-                    label: '导出 waifu.md',
+                    label: '导出',
                     tone: OxButtonTone.ghost,
                     size: OxButtonSize.compact,
                     onPressed: _transfer == null

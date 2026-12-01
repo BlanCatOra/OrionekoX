@@ -3076,13 +3076,13 @@ class OxChatRuntimeController extends ChangeNotifier {
   String get currentDraft => _drafts[activeSessionId] ?? '';
 
   String get activeAgentLabel {
-    final agent = _appProviders?.resolveAgent(activeSession.agentId);
+    final agent = _appProviders?.agentById(activeSession.agentId);
     return agent?.name ?? activeSession.agentId;
   }
 
   /// 指定 Agent 的显示名；未知时退回标识本身。
   String agentLabelOf(String agentId) {
-    final agent = _appProviders?.resolveAgent(agentId);
+    final agent = _appProviders?.agentById(agentId);
     return agent?.name ?? agentId;
   }
 
@@ -3093,7 +3093,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       return (model: session.desktopModel, harness: session._terminalLink?.harness ?? '');
     }
     if (providers == null) return (model: session.modelOverride, harness: '');
-    final agent = providers.resolveAgent(session.agentId);
+    final agent = providers.activeAgentById(session.agentId);
+    if (agent == null) return (model: '', harness: '');
     if (providers.agentUsesHarness(agent)) {
       final config = providers.resolveHarnessConfig(agent);
       return (model: config.model.trim(), harness: config.harness);
@@ -3113,9 +3114,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (activeSession.usesDesktopSettings || activeAgentUsesHarness) return null;
     final providers = _appProviders;
     if (providers == null) return null;
-    final provider = providers.resolveProviderForAgent(
-      providers.resolveAgent(activeSession.agentId),
-    );
+    final agent = providers.activeAgentById(activeSession.agentId);
+    if (agent == null) return null;
+    final provider = providers.resolveProviderForAgent(agent);
     final model = activeEffectiveModel;
     return provider?.modelSettings[model]?.contextTokens ??
         provider?.modelCatalog[model]?.contextTokens;
@@ -3131,7 +3132,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   bool get activeAgentUsesHarness {
     final pv = _appProviders;
     if (pv == null) return false;
-    return pv.agentUsesHarness(pv.resolveAgent(activeSession.agentId));
+    final agent = pv.activeAgentById(activeSession.agentId);
+    return agent != null && pv.agentUsesHarness(agent);
   }
 
   /// 对齐 Java OxDrafts.save：上限 8000 字符，空内容直接移除记录，300ms 节流写盘。
@@ -5471,8 +5473,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   String? get _currentContextKey {
     final providersState = _appProviders;
     if (providersState == null) return null;
-    final agent = providersState.resolveAgent(activeSession.agentId);
-    if (!providersState.agentUsesHarness(agent)) return null;
+    final agent = providersState.activeAgentById(activeSession.agentId);
+    if (agent == null || !providersState.agentUsesHarness(agent)) return null;
     final config = providersState.resolveHarnessConfig(agent);
     return _contextKeyFor(activeSessionId, config.binding);
   }
@@ -5685,7 +5687,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (providersState == null) {
       return const OxHarnessContextResult(ok: false, message: '全局状态容器未初始化');
     }
-    final agent = providersState.resolveAgent(activeSession.agentId);
+    final agent = providersState.activeAgentById(activeSession.agentId);
+    if (agent == null) {
+      return const OxHarnessContextResult(ok: false, message: '请先恢复此会话的 Agent。');
+    }
     if (!providersState.agentUsesHarness(agent)) {
       return const OxHarnessContextResult(
         ok: false,
@@ -5717,8 +5722,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   bool get harnessShouldCompact {
     final providersState = _appProviders;
     if (providersState == null) return false;
-    final agent = providersState.resolveAgent(activeSession.agentId);
-    if (!providersState.agentUsesHarness(agent)) return false;
+    final agent = providersState.activeAgentById(activeSession.agentId);
+    if (agent == null || !providersState.agentUsesHarness(agent)) return false;
     final config = providersState.resolveHarnessConfig(agent);
     if (!config.isConfigured) return false;
     return _harnessService.shouldCompact(config, activeSessionId);
@@ -5744,7 +5749,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 已经有一次压缩在跑：不重复触发。用令牌判断，同一会话上的
     // 先后两次压缩能被区分。
     if (_activeCompactToken != null) return '正在压缩上下文，请等待完成';
-    final agent = providersState.resolveAgent(activeSession.agentId);
+    final agent = providersState.activeAgentById(activeSession.agentId);
+    if (agent == null) return '请先恢复此会话的 Agent。';
     if (!providersState.agentUsesHarness(agent)) {
       return '当前助手使用本地模型，无需远端上下文压缩';
     }

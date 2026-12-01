@@ -87,7 +87,7 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
         ? c.brandPrimary.withValues(alpha: isLight ? 0.48 : 0.62)
         : c.borderDefault;
     final resolvedLeftAccent =
-        widget.leftAccentColor ?? (widget.highlighted ? c.brandPrimary : null);
+        widget.leftAccentColor;
 
     Widget surface;
     if (useChamfer) {

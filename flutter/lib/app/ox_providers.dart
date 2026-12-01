@@ -3750,6 +3750,8 @@ class OxAppProviders extends ChangeNotifier {
       List<OxProviderConfig>.unmodifiable(_providers);
   List<OxAgentSummary> get agents =>
       List<OxAgentSummary>.unmodifiable(_agents.where((a) => !a.archived));
+  List<OxAgentSummary> get archivedAgents =>
+      List<OxAgentSummary>.unmodifiable(_agents.where((a) => a.archived));
 
   /// 当前是否存在用户实际配置完成的服务商（排除默认未主动选中的本地 Ollama 占位项）。
   bool get hasConfiguredProvider {
@@ -3782,6 +3784,9 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   OxAgentSummary get currentAgent => resolveAgent(_currentAgentId);
+
+  OxAgentSummary? agentById(String id) =>
+      _agents.where((agent) => agent.id == id).firstOrNull;
 
   OxAgentSummary? activeAgentById(String id) =>
       _agents.where((agent) => agent.id == id && !agent.archived).firstOrNull;
@@ -4014,7 +4019,6 @@ class OxAppProviders extends ChangeNotifier {
         OxAgentSummary(
           id: 'ox',
           name: 'Ox 助手',
-          systemPrompt: '你是 OrionekoX 本地优先的 AI Agent，回答清晰、诚实、直接。',
           pinned: true,
           builtIn: true,
         ),
@@ -4549,6 +4553,7 @@ class OxAppProviders extends ChangeNotifier {
     List<OxProviderConfig>? providersOverride,
     String? activeProviderOverride,
     List<OxAgentSummary>? agentsOverride,
+    String? currentAgentOverride,
     List<OxMcpServerConfig>? mcpServersOverride,
     List<OxCustomVaultEntry>? vaultEntriesOverride,
     List<OxPromptModule>? promptModulesOverride,
@@ -4574,7 +4579,7 @@ class OxAppProviders extends ChangeNotifier {
       'activeProviderId': activeProviderOverride ?? _activeProviderId,
       'providers': effectiveProviders.map((p) => p.toJson()).toList(),
       'agents': effectiveAgents.map((a) => a.toJson()).toList(),
-      'agentId': _currentAgentId,
+      'agentId': currentAgentOverride ?? _currentAgentId,
       'sessionId': _currentSessionId,
       'fontScale': _fontScale,
       'motion': _motionState(_motion),
@@ -5064,6 +5069,12 @@ class OxAppProviders extends ChangeNotifier {
     ),
   );
 
+  Future<bool> setAgentArchived(String id, bool archived) =>
+      _enqueueConfirmedMutation(() => _saveAgentLocked(id, (current) {
+        if (current == null || current.archived == archived) return null;
+        return current.copyWith(archived: archived);
+      }));
+
   Future<bool> saveAgentVoiceProfile(
     String agentId,
     OxAgentVoiceProfile profile, {
@@ -5285,6 +5296,7 @@ class OxAppProviders extends ChangeNotifier {
         return current.copyWith(
           name: edited.name == original.name ? null : edited.name,
           avatar: edited.avatar == original.avatar ? null : edited.avatar,
+          providerId: edited.providerId == original.providerId ? null : edited.providerId,
           model: edited.model == original.model ? null : edited.model,
           temperature: edited.temperatureOverride == original.temperatureOverride
               ? null
@@ -5316,6 +5328,7 @@ class OxAppProviders extends ChangeNotifier {
   }) async {
     while (true) {
       final original = List<OxAgentSummary>.of(_agents);
+      final selectedId = _currentAgentId;
       final idx = original.indexWhere((agent) => agent.id == id);
       final current = idx < 0 ? null : original[idx];
       final updated = update(current);
@@ -5327,12 +5340,17 @@ class OxAppProviders extends ChangeNotifier {
       } else {
         next[idx] = agent;
       }
+      final remaining = next.where((profile) => !profile.archived).firstOrNull;
+      if (agent.archived && remaining == null) return false;
+      final nextSelected = agent.archived && selectedId == id
+          ? remaining!.id
+          : selectedId;
 
       final svc = persistence;
       if (svc != null) {
         try {
           await svc.saveConfirmed(
-            _composeStateMap(agentsOverride: next),
+            _composeStateMap(agentsOverride: next, currentAgentOverride: nextSelected),
             deletedSlots: deletedCredentials?.call(current, agent) ?? const {},
           );
         } catch (error) {
@@ -5340,11 +5358,12 @@ class OxAppProviders extends ChangeNotifier {
           if (!_disposed) notifyListeners();
           return false;
         }
-        if (!listEquals(original, _agents)) continue;
+        if (!listEquals(original, _agents) || _currentAgentId != selectedId) continue;
       }
       _agents
         ..clear()
         ..addAll(next);
+      _currentAgentId = nextSelected;
       _lastCredentialError = svc?.lastVaultError;
       if (!_disposed) notifyListeners();
       return true;
@@ -5638,11 +5657,16 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 聊天选中项与所属 Agent 一起更新。冷启动时等首屏构建结束后通知。
   void setChatSelection(String session, String agent, {bool restoring = false}) {
-    if (_currentSessionId == session && _currentAgentId == agent) return;
+    final selectedAgent = agentById(agent)?.archived == true
+        ? currentAgent.id
+        : agent;
+    if (_currentSessionId == session && _currentAgentId == selectedAgent) return;
     _currentSessionId = session;
-    _currentAgentId = agent;
+    _currentAgentId = selectedAgent;
     void publish() {
-      if (_disposed || _currentSessionId != session || _currentAgentId != agent) return;
+      if (_disposed ||
+          _currentSessionId != session ||
+          _currentAgentId != selectedAgent) return;
       persistNow();
       notifyListeners();
     }
@@ -5654,7 +5678,7 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void setAgent(String id) {
-    if (_currentAgentId == id) return;
+    if (_currentAgentId == id || agentById(id)?.archived == true) return;
     _currentAgentId = id;
     persistNow();
     notifyListeners();

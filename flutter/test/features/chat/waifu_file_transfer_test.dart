@@ -55,8 +55,8 @@ Future<void> showAgent(WidgetTester tester, OxAppProviders pv, String id) async 
   await tester.pumpWidget(
     wrap(WaifuRulesPage(providers: pv, agent: pv.resolveAgent(id))),
   );
-  if (find.text('编辑 waifu.md').evaluate().isNotEmpty) {
-    await tap(tester, '编辑 waifu.md');
+  if (find.text('编辑规则').evaluate().isNotEmpty) {
+    await tap(tester, '编辑规则');
   }
 }
 
@@ -118,16 +118,16 @@ void main() {
     });
     await tester.pumpWidget(wrap(AgentWorkspacePage(providers: pv)));
     await tap(tester, '切句规则');
-    await tap(tester, '编辑 waifu.md');
+    await tap(tester, '编辑规则');
     const edited = '# 正在编辑\n$template';
     await tester.enterText(editor(), edited);
-    await tap(tester, '导入 waifu.md');
+    await tap(tester, '导入');
     expect(draft(tester), edited);
     incoming = file(document);
-    await tap(tester, '导入 waifu.md');
+    await tap(tester, '导入');
     await tap(tester, '取消');
     expect(draft(tester), edited);
-    await tap(tester, '导入 waifu.md');
+    await tap(tester, '导入');
     await tap(tester, '替换草稿');
     expect(draft(tester), document.substring(1));
     expect(pv.waifuStore.readDocument('ox'), template);
@@ -147,15 +147,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(editor(), '${draft(tester)}\n新增备注');
     final expected = '$document\r\n新增备注';
-    await tap(tester, '导出 waifu.md');
+    await tap(tester, '导出');
     await tap(tester, '已保存版本');
     expect(exports.single, utf8.encode(template));
     allowSave = false;
-    await tap(tester, '导出 waifu.md');
+    await tap(tester, '导出');
     await tap(tester, '当前草稿');
     expect(exports, hasLength(1));
     allowSave = true;
-    await tap(tester, '导出 waifu.md');
+    await tap(tester, '导出');
     await tap(tester, '当前草稿');
     expect(exports.last, utf8.encode(expected));
     expect(pv.waifuStore.readDocument('ox'), template);
@@ -165,9 +165,9 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tap(tester, '切句规则');
-    await tap(tester, '编辑 waifu.md');
+    await tap(tester, '编辑规则');
     expect(draft(tester), expected.substring(1));
-    await tap(tester, '导出 waifu.md');
+    await tap(tester, '导出');
     expect(exports.last, utf8.encode(expected));
   });
 
@@ -197,7 +197,7 @@ void main() {
       ),
     ]) {
       incoming = data;
-      await tap(tester, '导入 waifu.md');
+      await tap(tester, '导入');
       expect(find.textContaining(error).first, findsOneWidget);
       expect(draft(tester), original);
       expect(pv.waifuStore.readDocument('ox'), isNull);
@@ -212,14 +212,14 @@ void main() {
     var result = Completer<Object?>();
     picker(tester, TargetPlatform.android, (call) => result.future);
     await showAgent(tester, pv, 'ox');
-    await tap(tester, '导入 waifu.md');
+    await tap(tester, '导入');
     pv.setAgent('other');
     pv.setAgent('ox');
     result.complete(file(document));
     await tester.pumpAndSettle();
     expect(draft(tester), template);
     result = Completer<Object?>();
-    await tap(tester, '导入 waifu.md');
+    await tap(tester, '导入');
     await showAgent(tester, pv, 'other');
     result.complete(file(document));
     await tester.pumpAndSettle();
@@ -259,9 +259,9 @@ void main() {
       await tester.runAsync(() => tester.tap(item));
     }
 
-    await invoke('导入 waifu.md');
+    await invoke('导入');
     await waitFor(tester, () => draft(tester) == document.substring(1));
-    await invoke('导出 waifu.md');
+    await invoke('导出');
     await waitFor(tester, output.existsSync);
     expect(output.readAsBytesSync(), input.readAsBytesSync());
     expect(pv.waifuStore.readDocument('ox'), isNull);

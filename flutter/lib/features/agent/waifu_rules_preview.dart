@@ -1,5 +1,42 @@
 part of 'waifu_rules_page.dart';
 
+class _WaifuLivePreview extends StatelessWidget {
+  const _WaifuLivePreview({required this.rules});
+
+  final OxReplyRules rules;
+  static const _example = '下午有空吗？我想去河边走走。\n晚一点也可以。';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final parts = _previewReply((rules: rules, text: _example));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('预览 · ${parts.length} 段', style: t.typography.label),
+        SizedBox(height: t.spacing.xs),
+        for (final part in parts)
+          Padding(
+            padding: EdgeInsets.only(bottom: t.spacing.xs),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: t.colors.surfaceTinted,
+                borderRadius: t.radius.controlBorderRadius,
+              ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: t.spacing.md,
+                  vertical: t.spacing.sm,
+                ),
+                child: Text(part.text, style: t.typography.body),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 List<OxReplySegment> _previewReply(({OxReplyRules rules, String text}) sample) {
   final segments = sample.rules.schedule(sample.text, 0);
   if (segments.isEmpty) return [OxReplySegment(sample.text, 0)];

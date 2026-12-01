@@ -23,7 +23,10 @@ class McpServersPage extends StatefulWidget {
 class _McpServersPageState extends State<McpServersPage> {
   final _busy = <String>{};
 
-  Future<void> _toolSearch(OxAppProviders app, List<OxProviderConfig> providers) {
+  Future<void> _toolSearch(
+    OxAppProviders app,
+    List<OxProviderConfig> providers,
+  ) {
     var selected = providers.first.id;
     var saving = false;
     return OxSheet.show<void>(
@@ -55,13 +58,18 @@ class _McpServersPageState extends State<McpServersPage> {
                 trailing: OxSwitch(
                   value: enabled,
                   semanticLabel: '按需加载工具',
-                  onChanged: saving || provider == null ? null : (next) async {
-                    update(() => saving = true);
-                    final saved = await app.setProviderToolSearch(provider.id, next);
-                    if (!sheet.mounted) return;
-                    update(() => saving = false);
-                    if (!saved) OxToast.show(sheet, '工具搜索设置未保存。');
-                  },
+                  onChanged: saving || provider == null
+                      ? null
+                      : (next) async {
+                          update(() => saving = true);
+                          final saved = await app.setProviderToolSearch(
+                            provider.id,
+                            next,
+                          );
+                          if (!sheet.mounted) return;
+                          update(() => saving = false);
+                          if (!saved) OxToast.show(sheet, '工具搜索设置未保存。');
+                        },
                 ),
               ),
             ],
@@ -70,6 +78,7 @@ class _McpServersPageState extends State<McpServersPage> {
       ),
     );
   }
+
   Future<void> _edit(OxAppProviders app, [OxMcpServerConfig? initial]) =>
       OxSheet.show<void>(
         context,
@@ -296,9 +305,15 @@ class _McpServersPageState extends State<McpServersPage> {
   Widget _content(OxAppProviders? app) {
     final t = OxThemeScope.of(context);
     final agentId = app?.currentAgentId;
-    final searchProviders = app?.visibleProviders
-        .where((entry) => entry.protocol == 'anthropic' || entry.protocol == 'openai-responses')
-        .toList() ?? const <OxProviderConfig>[];
+    final searchProviders =
+        app?.visibleProviders
+            .where(
+              (entry) =>
+                  entry.protocol == 'anthropic' ||
+                  entry.protocol == 'openai-responses',
+            )
+            .toList() ??
+        const <OxProviderConfig>[];
     final configs =
         app?.mcpServers.where(
           (cfg) =>
