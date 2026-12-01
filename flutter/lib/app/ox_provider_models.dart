@@ -352,6 +352,7 @@ class OxPromptModule {
       '可通过内置桌面工具读取与更新应用桌面卡片（日历日程、倒数日、待办清单、随手便笺）。操作前核对条目 ID，避免覆盖用户未提及的数据。';
 
   bool get isOxMd => builtIn && id == _oxMdId;
+  bool get canReorder => !builtIn && writingStyle == null;
   bool get isLegacyDefaultPersona =>
       builtIn && id == 'mod_persona' && content == _legacyPersonaText;
 

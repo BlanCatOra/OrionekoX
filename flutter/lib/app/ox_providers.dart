@@ -5662,6 +5662,12 @@ class OxAppProviders extends ChangeNotifier {
     String agentId,
     List<OxPromptModule> selected, {
     bool Function()? canCommit,
+  }) => addPromptModules(selected, agentId: agentId, canCommit: canCommit);
+
+  Future<bool> addPromptModules(
+    List<OxPromptModule> selected, {
+    String? agentId,
+    bool Function()? canCommit,
   }) {
     final batch = List.of(selected, growable: false);
     return _changePromptModules(agentId, (modules) {
@@ -5682,9 +5688,11 @@ class OxAppProviders extends ChangeNotifier {
     OxPromptModule module, {
     String? agentId,
     bool remove = false,
+    OxPromptModule? expected,
   }) => _updatePromptModule(
     module.id,
     agentId: agentId,
+    expected: expected,
     update: (_) => remove ? null : module,
   );
 
@@ -5702,11 +5710,13 @@ class OxAppProviders extends ChangeNotifier {
     String id, {
     required String? agentId,
     required OxPromptModule? Function(OxPromptModule? current) update,
+    OxPromptModule? expected,
   }) {
     List<OxPromptModule>? apply(List<OxPromptModule> source) {
       final modules = List<OxPromptModule>.of(source);
       final index = modules.indexWhere((entry) => entry.id == id);
       final current = index < 0 ? null : modules[index];
+      if (expected != null && !identical(current, expected)) return null;
       final module = update(current);
       if (module == null) {
         if (current == null || current.builtIn) return null;
@@ -5720,6 +5730,33 @@ class OxAppProviders extends ChangeNotifier {
     }
 
     return _changePromptModules(agentId, apply);
+  }
+
+  Future<bool> reorderPromptModules({
+    required List<String> originalOrder,
+    required List<String> order,
+    String? agentId,
+  }) {
+    final previous = List.of(originalOrder);
+    final next = List.of(order);
+    return _changePromptModules(agentId, (modules) {
+      final current = modules.where((module) => module.canReorder).toList();
+      final movable = {
+        for (final module in current) module.id: module,
+      };
+      if (movable.length != current.length ||
+          !listEquals(movable.keys.toList(), previous) ||
+          next.length != movable.length ||
+          next.toSet().length != movable.length ||
+          !next.every(movable.containsKey)) {
+        return null;
+      }
+      var index = 0;
+      return [
+        for (final module in modules)
+          module.canReorder ? movable[next[index++]]! : module,
+      ];
+    });
   }
 
   Future<bool> saveWritingStyles(

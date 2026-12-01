@@ -9,11 +9,14 @@
 | 记忆 | `memory_search`、`memory_add` |
 | 桌面应用 | `desk_list`、`desk_note_add`、`desk_todo_add`、`desk_pet_set_svg` |
 | Agent 资料 | `agent_reading`、`agent_activity`、`agent_accounts`、`agent_diary_append`、`agent_diary_visibility` |
-| 设备 | `phone_files`、`phone_display`、`device_usage_today` |
+| 设备 | `phone_system`、`phone_files`、`phone_display`、`device_usage_today` |
+| 播放与歌词 | `music_playback`、`music_lyrics` |
 | 任务 | `schedule_reminder`、`schedule_follow_up` |
 | 技能和连接 | `skill_read`、`connect_mcp` |
 | 联网 | `provider_web` |
 
 工作区工具以相对路径和 `scope` 定位文档。先读取原文，再决定是否写入。写入型工具可能需要确认。检索结果带有标识、段号或翻页位置时，沿用这些值继续读取。连接 MCP 后，请按当前会话新返回的工具声明操作。
+
+`phone_system` 按发起操作的 Agent 和操作类别读取审批设置。根据返回的状态区分已应用的设置、已打开的页面和仍需授权的操作。更多系统操作见 `ox-devices.md`。
 
 `provider_web` 使用当前 Agent 的 Provider 联网服务。搜索返回网页链接和摘要，读取返回标题与 Markdown 正文。回答引用网页时保留返回的来源链接。

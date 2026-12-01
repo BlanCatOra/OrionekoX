@@ -3629,11 +3629,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.description_outlined),
-                        title: '人设与资料',
-                        trailing: _trailingValueText(
-                          t,
-                          '${widget.providers.promptModules.where((m) => m.enabled).length} 模块',
-                        ),
+                        title: OxSearchSetting.persona.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.agentPersona),

@@ -194,6 +194,7 @@ void main() {
       wrap(PersonaEditorPage(providers: app, agentId: 'a')),
     );
     await tap(tester, '添加模块');
+    await tap(tester, '新建空白模块');
     await tester.enterText(field('模块名称'), '原草稿');
     await tap(tester, '从 Operit 标签导入');
     expect(tester.widget<EditableText>(field('模块名称')).controller.text, '原草稿');
@@ -249,8 +250,6 @@ void main() {
     await tap(tester, '添加模块');
     await tap(tester, '从 Operit 标签导入');
     expect(find.text('已添加 · 资料'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     final cold = OxAppProviders(persistence: disk)..restoreFromDisk();
@@ -334,6 +333,7 @@ void main() {
       wrap(PersonaEditorPage(providers: app, agentId: 'a')),
     );
     await tap(tester, '添加模块');
+    await tap(tester, '新建空白模块');
     await tester.enterText(field('模块名称'), '保留的草稿');
     await tap(tester, '从 Operit 标签导入');
     await tap(tester, '多选');

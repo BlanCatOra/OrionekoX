@@ -306,6 +306,96 @@ void main() {
     expect(updatedSystem, isNot(contains(agentModule.content)));
   });
 
+  test('资料顺序保存后与真实 API 系统消息一致，并在不同问题间保持稳定', () async {
+    providers.upsertProvider(
+      OxProviderConfig(
+        id: 'local',
+        name: '本地测试端点',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['local-model'],
+        selectedModel: 'local-model',
+      ),
+    );
+    const shared = OxPromptModule(
+      id: 'catalog',
+      title: '目录规则',
+      category: '自定义',
+      content: '按照目录依次读。',
+    );
+    const correction = OxPromptModule(
+      id: 'correction',
+      title: '复核规则',
+      category: '人设',
+      content: '最后复核页码。',
+    );
+    const agent = OxAgentSummary(
+      id: 'role',
+      name: '资料助手',
+      providerId: 'local',
+      promptModules: [agentModule, correction],
+    );
+    expect(await providers.addPromptModules([shared]), isTrue);
+    providers.upsertAgent(agent);
+    runtime.createSession('资料会话', agentId: agent.id);
+
+    final previous = providers.captureTurnPrompt(agent);
+    expect(
+      await providers.reorderPromptModules(
+        originalOrder: [module.id, shared.id],
+        order: [shared.id, module.id],
+      ),
+      isTrue,
+    );
+    expect(
+      await providers.reorderPromptModules(
+        agentId: agent.id,
+        originalOrder: [agentModule.id, correction.id],
+        order: [correction.id, agentModule.id],
+      ),
+      isTrue,
+    );
+    final arranged = providers.resolveAgent(agent.id);
+    final before = previous(arranged, 'chat', const []).hostText;
+    expect(
+      before.indexOf(moduleText),
+      lessThan(before.indexOf(shared.content)),
+    );
+    final preview = providers.previewSystemPrompt(arranged).text;
+    final sections = [
+      '工具调用规范',
+      shared.content,
+      moduleText,
+      correction.content,
+      agentModule.content,
+    ];
+    expect(
+      sections.map(preview.indexOf),
+      everyElement(greaterThanOrEqualTo(0)),
+    );
+    final indexes = sections.map(preview.indexOf).toList();
+    expect(indexes, [...indexes]..sort());
+
+    await sendAndWait('读取目录');
+    await sendAndWait('核对书目');
+    for (final request in requests['/v1/chat/completions']!) {
+      expectApiSystemMatchesPreview(request, preview);
+    }
+    expect(requests['/v1/chat/completions'], hasLength(2));
+
+    expect(
+      await providers.reorderPromptModules(
+        agentId: agent.id,
+        originalOrder: [agentModule.id, correction.id],
+        order: [agentModule.id, correction.id],
+      ),
+      isFalse,
+    );
+    expect(
+      providers.resolveAgent(agent.id).promptModules.map((entry) => entry.id),
+      [correction.id, agentModule.id],
+    );
+  });
+
   test('基础提示词和导入的角色卡只展开识别的变量，保留第三方宏和 JSON 示例', () async {
     const raw =
         '卡片 {{char}} 与 {{user}}。\n'

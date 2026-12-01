@@ -1,6 +1,7 @@
 import 'dart:async' show unawaited;
 
 import 'package:orionekox/features/agent/operit_tag_picker.dart';
+import 'package:orionekox/features/agent/prompt_module_library_sheet.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/features/agent/prompt_profiles_page.dart';
@@ -10,6 +11,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_block.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
+import 'package:orionekox/core/services/tools/ox_tool_guides.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -82,12 +84,19 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     OxPromptModule module, {
     String? agentId,
     bool remove = false,
+    OxPromptModule? expected,
+    bool add = false,
   }) async {
     final p = widget.providers;
     if (p != null) {
-      return agentId == null
-          ? p.savePromptModule(module, remove: remove)
-          : p.saveAgentPromptModule(agentId, module, remove: remove);
+      return add
+          ? p.addPromptModules([module], agentId: agentId)
+          : p.savePromptModule(
+              module,
+              agentId: agentId,
+              remove: remove,
+              expected: expected,
+            );
     }
     if (agentId != null) return false;
     final idx = _fallbackModules.indexWhere((m) => m.id == module.id);
@@ -104,17 +113,118 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     return true;
   }
 
+  List<(OxAgentSummary, OxPromptModule)> _copySources(OxAgentSummary? target) {
+    final providers = widget.providers;
+    if (target == null || providers == null) return const [];
+    final installed = target.promptModules.map((module) => module.id).toSet();
+    return [
+      for (final agent in providers.agents)
+        if (!agent.archived && agent.id != target.id)
+          for (final module in agent.promptModules)
+            if (module.canReorder && !installed.contains(module.id))
+              (agent, module),
+    ];
+  }
+
+  Future<void> _addModule(OxAgentSummary? target) async {
+    final agentId = target?.id;
+    final providers = widget.providers;
+    final route = ModalRoute.of(context);
+    final canImport = OxWorkspaceDocuments.supported;
+    final sources = _copySources(target);
+    bool isCurrent() =>
+        mounted &&
+        route?.isCurrent != false &&
+        identical(providers, widget.providers) &&
+        (agentId == null || _targetAgent?.id == agentId);
+
+    final choice = await showOxPromptModuleLibrary(
+      context,
+      canImportFile: canImport,
+      canImportOperit: canImport && agentId != null && providers != null,
+      canCopy: sources.isNotEmpty,
+    );
+    if (!mounted || choice == null || !isCurrent()) return;
+    try {
+      OxPromptModule? initial;
+      switch (choice.source) {
+        case OxPromptModuleSource.blank:
+          break;
+        case OxPromptModuleSource.template:
+          initial = choice.template;
+        case OxPromptModuleSource.file:
+          final doc = await OxWorkspaceDocuments.open(
+            extensions: ['md', 'txt', 'markdown'],
+          );
+          if (doc == null || !isCurrent()) return;
+          final name = OxWorkspaceDocuments.displayName(doc) ?? '资料';
+          initial = OxPromptModule(
+            id: '',
+            title: name.replaceFirst(
+              RegExp(r'\.(md|txt|markdown)$', caseSensitive: false),
+              '',
+            ),
+            category: agentId == null ? '自定义' : '人设',
+            content: doc.content,
+          );
+        case OxPromptModuleSource.operit:
+          final selection = await pickOperitTags(context, providers!, agentId!);
+          if (!mounted || selection == null || !isCurrent()) return;
+          if (selection.savedCount > 0) {
+            return;
+          }
+          initial = selection.tag;
+        case OxPromptModuleSource.copy:
+          final selected = await showOxSearchPicker(
+            context,
+            title: '从其他 Agent 复制',
+            choices: {
+              for (final (i, (agent, module)) in sources.indexed)
+                '$i': '${module.title} · ${agent.name}',
+            },
+            selectedId: '',
+            searchHint: sources.length > 5 ? '搜索模块' : null,
+            showIdentifiers: false,
+            emptyLabel: '没有匹配的模块',
+          );
+          if (!mounted || selected == null || !isCurrent()) return;
+          final (source, module) = sources[int.parse(selected)];
+          if (providers!
+                  .activeAgentById(source.id)
+                  ?.promptModules
+                  .contains(module) !=
+              true) {
+            OxToast.show(context, '源模块已更新，请重新选择');
+            return;
+          }
+          initial = module;
+      }
+      if (mounted && isCurrent()) {
+        await _openModuleEditor(agentId: agentId, initial: initial);
+      }
+    } on Exception catch (error) {
+      if (mounted && isCurrent()) {
+        OxToast.show(
+          context,
+          error is FormatException ? error.message : '未能读取资料',
+        );
+      }
+    }
+  }
+
   Future<void> _openModuleEditor({
     OxPromptModule? existing,
+    OxPromptModule? initial,
     String? agentId,
   }) async {
+    final draft = existing ?? initial;
     final categories = <String>{
       if (agentId != null) '人设',
       '工具',
       '记忆',
       '应用',
       '自定义',
-      ?existing?.category,
+      ?draft?.category,
     };
     final agent = agentId == null
         ? _targetAgent
@@ -123,26 +233,30 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
       OxToast.show(context, '此 Agent 已归档或移除');
       return;
     }
-    final variables = agent == null
-        ? const <String>['{{assistant_name}}', '{{user_nickname}}']
-        : widget.providers!.promptVariablesForAgent(agent).keys;
-    var category = existing?.category ?? (agentId == null ? '自定义' : '人设');
-    var saving = false, picking = false, enableImported = true;
+    final values = agent == null
+        ? const {'{{assistant_name}}': '助手', '{{user_nickname}}': '用户'}
+        : widget.providers!.promptVariablesForAgent(agent);
+    var category = draft?.category ?? (agentId == null ? '自定义' : '人设');
+    var saving = false, picking = false, enableOnSave = draft?.enabled ?? true;
     var showAdvanced = false;
+    final draftId = switch (draft?.id) {
+      final String id when id.isNotEmpty => id,
+      _ => 'mod_custom_${DateTime.now().microsecondsSinceEpoch}',
+    };
     String? importedId;
     await OxSheet.show<void>(
       context,
       title: existing != null
           ? '编辑模块 · ${existing.title}'
-          : (agentId == null ? '新增全局模块' : '新增模块 · ${agent!.name}'),
+          : (agentId == null ? '新增共享模块' : '新增模块 · ${agent!.name}'),
       child: OxModalControllers(
         create: () => <TextEditingController>[
-          TextEditingController(text: existing?.title ?? ''),
-          TextEditingController(text: existing?.content ?? ''),
-          TextEditingController(text: existing?.description ?? ''),
+          TextEditingController(text: draft?.title ?? ''),
+          TextEditingController(text: draft?.content ?? ''),
+          TextEditingController(text: draft?.description ?? ''),
           TextEditingController(
-            text: (existing?.tokenBudget ?? 0) > 0
-                ? existing!.tokenBudget.toString()
+            text: (draft?.tokenBudget ?? 0) > 0
+                ? draft!.tokenBudget.toString()
                 : '',
           ),
         ],
@@ -155,53 +269,42 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
             builder: (ctx, setSheetState) {
               final t = OxThemeScope.of(ctx);
               final sp = t.spacing;
-              final usesRoleVariables =
-                  importedId != null ||
-                  (existing != null &&
-                      OxOperitRoleImporter.isImportedModule(existing.id));
+              final usesRoleVariables = OxOperitRoleImporter.isImportedModule(
+                importedId ?? draftId,
+              );
               final availableVariables = usesRoleVariables
                   ? const ['{{char}}', '{{user}}']
-                  : variables;
+                  : values.keys;
               Future<void> submit(
                 OxPromptModule module, {
                 bool remove = false,
               }) async {
                 if (saving || picking) return;
                 setSheetState(() => saving = true);
-                final saved = importedId != null && agentId != null
-                    ? await widget.providers!.addAgentPromptModule(
-                        agentId,
-                        module,
-                      )
-                    : await _writeModule(
-                        module,
-                        agentId: agentId,
-                        remove: remove,
-                      );
-                if (!ctx.mounted) return;
+                final saved = await _writeModule(
+                  module,
+                  agentId: agentId,
+                  remove: remove,
+                  expected: existing,
+                  add: existing == null,
+                );
+                if (!ctx.mounted || ModalRoute.isCurrentOf(ctx) == false) {
+                  return;
+                }
                 if (!saved) {
                   setSheetState(() => saving = false);
                   final exists =
-                      importedId != null &&
+                      existing == null &&
+                      agentId != null &&
                       widget.providers
-                              ?.activeAgentById(agentId!)
+                              ?.activeAgentById(agentId)
                               ?.promptModules
-                              .any((m) => m.id == importedId) ==
+                              .any((m) => m.id == module.id) ==
                           true;
-                  OxToast.show(
-                    ctx,
-                    exists ? '此标签已添加，已有模块已保留' : '无法保存提示词模块，请重试',
-                  );
+                  OxToast.show(ctx, exists ? '此模块已添加' : '未保存更改，请核对模块后重试');
                   return;
                 }
                 Navigator.of(ctx).pop();
-                if (!remove && mounted) {
-                  OxToast.show(
-                    context,
-                    '已保存「${module.title}」',
-                    tone: OxToastTone.success,
-                  );
-                }
               }
 
               Future<void> importTag() async {
@@ -215,12 +318,12 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                       ModalRoute.isCurrentOf(ctx) == false) {
                     return;
                   }
-                  final hasDraft =
-                      ctrls.any((c) => c.text.isNotEmpty) || category != '自定义';
+                  final hasDraft = ctrls.any((c) => c.text.isNotEmpty);
                   if (selection.savedCount > 0) {
-                    if (!hasDraft) Navigator.of(ctx).pop();
-                    if (mounted) {
-                      OxToast.show(context, '已导入 ${selection.savedCount} 个标签');
+                    if (hasDraft) {
+                      OxToast.show(ctx, '已导入 ${selection.savedCount} 个标签');
+                    } else {
+                      Navigator.of(ctx).pop();
                     }
                     return;
                   }
@@ -240,13 +343,15 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                   }
                   setSheetState(() {
                     importedId = tag.id;
-                    enableImported = true;
+                    enableOnSave = tag.enabled;
                     categories.add(tag.category);
                     category = tag.category;
                     titleCtrl.text = tag.title;
                     contentCtrl.text = tag.content;
                     descriptionCtrl.text = tag.description;
-                    budgetCtrl.clear();
+                    budgetCtrl.text = tag.tokenBudget > 0
+                        ? tag.tokenBudget.toString()
+                        : '';
                   });
                 } on Exception catch (error) {
                   if (ctx.mounted && ModalRoute.isCurrentOf(ctx) != false) {
@@ -260,20 +365,59 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                 }
               }
 
+              int? readBudget() {
+                final raw = budgetCtrl.text.trim();
+                final budget = raw.isEmpty ? 0 : int.tryParse(raw);
+                if (budget == null || budget < 0) {
+                  OxToast.show(ctx, '请输入非负整数预算');
+                  return null;
+                }
+                return budget;
+              }
+
+              void previewDraft() {
+                final budget = readBudget();
+                if (budget == null) return;
+                final title = titleCtrl.text.trim();
+                final expanded = OxPromptBlock.expand(
+                  title: title.isEmpty ? '当前模块' : title,
+                  source: contentCtrl.text,
+                  values: {
+                    ...values,
+                    '{{char}}': agent?.name ?? '助手',
+                    '{{user}}': switch (values['{{user_nickname}}']) {
+                      final String name when name.isNotEmpty => name,
+                      _ => '用户',
+                    },
+                    if (values['{{current_date}}'] case final String date)
+                      '{{date}}': date,
+                  },
+                  tokenBudget: budget,
+                  syntax: usesRoleVariables
+                      ? OxPromptSyntax.roleCard
+                      : OxPromptSyntax.module,
+                );
+                showOxPromptDocument(
+                  ctx,
+                  title: '模块预览',
+                  text: expanded.text,
+                  empty: '模块正文为空',
+                  searchLabel: '查找正文',
+                  copyLabel: '复制正文',
+                  copied: '已复制正文',
+                  notes: expanded.notes,
+                );
+              }
+
+              final guide = switch (existing?.id) {
+                'mod_tools' when existing!.builtIn => OxToolGuides.tools,
+                'mod_memory' when existing!.builtIn => OxToolGuides.memory,
+                _ => null,
+              };
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (existing == null &&
-                      agentId != null &&
-                      widget.providers != null &&
-                      OxWorkspaceDocuments.supported)
-                    OxListTile(
-                      title: '从 Operit 标签导入',
-                      leading: const Icon(Icons.file_upload_outlined, size: 19),
-                      horizontalPadding: 0,
-                      onTap: picking || saving ? null : importTag,
-                    ),
                   OxTextField(label: '模块名称', controller: titleCtrl),
                   SizedBox(height: sp.md),
                   OxSelectField(
@@ -292,6 +436,43 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                     maxLines: 8,
                   ),
                   SizedBox(height: sp.sm),
+                  Wrap(
+                    spacing: sp.sm,
+                    runSpacing: sp.xs,
+                    children: [
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: contentCtrl,
+                        builder: (_, value, _) => OxButton(
+                          label: '预览正文',
+                          icon: Icons.visibility_outlined,
+                          tone: OxButtonTone.ghost,
+                          size: OxButtonSize.compact,
+                          onPressed:
+                              saving || picking || value.text.trim().isEmpty
+                              ? null
+                              : previewDraft,
+                        ),
+                      ),
+                      if (guide != null)
+                        OxButton(
+                          label: '查看 $guide',
+                          tone: OxButtonTone.ghost,
+                          size: OxButtonSize.compact,
+                          onPressed: () => _openGuide(ctx, guide),
+                        ),
+                      if (existing == null &&
+                          agentId != null &&
+                          widget.providers != null &&
+                          OxWorkspaceDocuments.supported)
+                        OxButton(
+                          label: '从 Operit 标签导入',
+                          icon: Icons.label_outline_rounded,
+                          tone: OxButtonTone.ghost,
+                          size: OxButtonSize.compact,
+                          onPressed: picking || saving ? null : importTag,
+                        ),
+                    ],
+                  ),
                   OxListTile(
                     title: '模块选项',
                     horizontalPadding: 0,
@@ -321,15 +502,19 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                         final end = selection.isValid
                             ? selection.end
                             : value.text.length;
-                      final insert = [
-                        if (start > 0 && value.text[start - 1].trim().isNotEmpty) ' ',
-                        token,
-                        if (end < value.text.length && value.text[end].trim().isNotEmpty) ' ',
-                      ].join();
+                        final insert = [
+                          if (start > 0 &&
+                              value.text[start - 1].trim().isNotEmpty)
+                            ' ',
+                          token,
+                          if (end < value.text.length &&
+                              value.text[end].trim().isNotEmpty)
+                            ' ',
+                        ].join();
                         contentCtrl.value = TextEditingValue(
-                        text: value.text.replaceRange(start, end, insert),
+                          text: value.text.replaceRange(start, end, insert),
                           selection: TextSelection.collapsed(
-                          offset: start + insert.length,
+                            offset: start + insert.length,
                           ),
                         );
                       },
@@ -344,15 +529,15 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                       keyboardType: TextInputType.number,
                     ),
                   ],
-                  if (importedId != null)
+                  if (existing == null)
                     OxListTile(
                       title: '保存后启用',
                       showChevron: false,
                       trailing: OxSwitch(
-                        value: enableImported,
+                        value: enableOnSave,
                         semanticLabel: '保存后启用',
                         onChanged: (value) =>
-                            setSheetState(() => enableImported = value),
+                            setSheetState(() => enableOnSave = value),
                       ),
                     ),
                   SizedBox(height: sp.md),
@@ -365,7 +550,22 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                           size: OxButtonSize.compact,
                           onPressed: saving
                               ? null
-                              : () => submit(existing, remove: true),
+                              : () async {
+                                  final accepted = await OxDialog.confirm(
+                                    ctx,
+                                    title: '删除「${existing.title}」？',
+                                    message: agentId == null
+                                        ? '从共享资料中移除这个模块。'
+                                        : '从 ${agent!.name} 的资料中移除这个模块。',
+                                    confirmLabel: '删除模块',
+                                    destructive: true,
+                                  );
+                                  if (accepted &&
+                                      ctx.mounted &&
+                                      ModalRoute.isCurrentOf(ctx) != false) {
+                                    await submit(existing, remove: true);
+                                  }
+                                },
                         ),
                         const SizedBox(width: 10),
                       ],
@@ -382,32 +582,19 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                                     OxToast.show(ctx, '请填写模块名称与内容');
                                     return;
                                   }
-                                  final rawBudget = budgetCtrl.text.trim();
-                                  final limit = rawBudget.isEmpty
-                                      ? 0
-                                      : int.tryParse(rawBudget);
-                                  if (limit == null || limit < 0) {
-                                    OxToast.show(ctx, '请输入非负整数预算');
-                                    return;
-                                  }
+                                  final limit = readBudget();
+                                  if (limit == null) return;
                                   unawaited(
                                     submit(
                                       OxPromptModule(
                                         tokenBudget: limit,
-                                        id:
-                                            importedId ??
-                                            existing?.id ??
-                                            'mod_custom_${DateTime.now().millisecondsSinceEpoch}',
+                                        id: importedId ?? draftId,
                                         title: title,
                                         category: category,
-                                        content: importedId == null
-                                            ? content
-                                            : contentCtrl.text,
-                                        description: importedId == null
-                                            ? descriptionCtrl.text.trim()
-                                            : descriptionCtrl.text,
+                                        content: contentCtrl.text,
+                                        description: descriptionCtrl.text,
                                         enabled:
-                                            existing?.enabled ?? enableImported,
+                                            existing?.enabled ?? enableOnSave,
                                         builtIn: existing?.builtIn ?? false,
                                       ),
                                     ),
@@ -464,8 +651,19 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     );
     return OxListTile(
       title: title,
+      subtitle: module.description.trim().isEmpty
+          ? null
+          : module.description.trim(),
+      subtitleMaxLines: 1,
       leading: Icon(
-        protocol ? Icons.code_rounded : Icons.extension_outlined,
+        protocol
+            ? Icons.code_rounded
+            : switch (module.category) {
+                '人设' => Icons.person_outline_rounded,
+                '工具' => Icons.build_outlined,
+                '记忆' => Icons.inventory_2_outlined,
+                _ => Icons.article_outlined,
+              },
         size: 19,
         color: t.colors.contentSecondary,
       ),
@@ -498,6 +696,29 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     );
   }
 
+  Future<void> _openGuide(BuildContext context, String name) async {
+    final route = ModalRoute.of(context);
+    try {
+      final guide = await OxToolGuides.read(name, includeChatEffect: false);
+      if (!context.mounted || route?.isCurrent == false || guide == null) {
+        return;
+      }
+      await showOxPromptDocument(
+        context,
+        title: name,
+        text: guide.body,
+        empty: '文档为空',
+        searchLabel: '查找文档',
+        copyLabel: '复制文档',
+        copied: '已复制文档',
+      );
+    } on Exception {
+      if (context.mounted && route?.isCurrent != false) {
+        OxToast.show(context, '无法读取文档');
+      }
+    }
+  }
+
   Future<void> _openOxMdSheet() async {
     final t = OxThemeScope.of(context);
     final agent = _targetAgent;
@@ -527,6 +748,23 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
   void _openPreviewSheet() =>
       showOxPromptPreview(context, _preview, name: _targetAgent?.name);
 
+  Future<void> _orderModules(
+    OxAppProviders providers,
+    String? agentId,
+    List<OxPromptModule> modules,
+  ) {
+    final original = modules.map((module) => module.id).toList();
+    return showOxPromptModuleOrder(
+      context,
+      modules,
+      (order) => providers.reorderPromptModules(
+        originalOrder: original,
+        order: order,
+        agentId: agentId,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -540,56 +778,22 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
       );
     }
     final providers = widget.providers;
-
-    Widget group(OxAgentSummary? owner) {
-      final entries = (owner?.promptModules ?? modules)
-          .where((entry) => entry.writingStyle == null && !entry.isOxMd)
-          .toList(growable: false);
-      final rows = [
-        if (owner != null && providers != null)
-          OxListTile(
-            title: '高级提示词配置',
-            leading: const Icon(Icons.tune_rounded, size: 19),
-            showChevron: true,
-            onTap: () => Navigator.of(context).push(
-              OxPageRoute<void>(
-                builder: (_) => OxPromptProfilesPage(
-                  providers: providers,
-                  agentId: owner.id,
-                  sourceAvailable: widget.sourceAvailable,
-                ),
-              ),
-            ),
-          ),
-        for (final (index, module) in entries.indexed)
-          _moduleRow(
-            context,
-            module,
-            agentId: owner?.id,
-            showDivider: index + 1 < entries.length,
-          ),
-      ];
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          OxSectionHeader(
-            title: owner == null ? '共享模块' : owner.name,
-            trailing: OxButton(
-              label: '添加模块',
-              icon: Icons.add_rounded,
-              tone: OxButtonTone.tintedCapsule,
-              size: OxButtonSize.compact,
-              onPressed: () => _openModuleEditor(agentId: owner?.id),
-            ),
-          ),
-          if (rows.isNotEmpty)
-            OxCard(
-              padding: EdgeInsets.zero,
-              child: Column(children: rows),
-            ),
-        ],
-      );
-    }
+    final owner = _shared ? null : agent;
+    final scoped = owner?.promptModules ?? modules;
+    final entries = scoped.where((module) => module.canReorder).toList();
+    final haveOrder =
+        providers != null &&
+        entries.length > 1 &&
+        entries.map((module) => module.id).toSet().length == entries.length;
+    final protocol = modules.where((module) => module.isOxMd).firstOrNull;
+    final system = scoped
+        .where(
+          (module) =>
+              module.builtIn &&
+              module.writingStyle == null &&
+              !module.isLegacyDefaultPersona,
+        )
+        .toList();
 
     return OxPageScaffold(
       title: '人设与资料',
@@ -598,6 +802,21 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         tone: OxButtonTone.ghost,
         size: OxButtonSize.compact,
         onPressed: _openPreviewSheet,
+      ),
+      bottom: Padding(
+        padding: EdgeInsets.fromLTRB(
+          sp.pageHorizontal,
+          sp.xs,
+          sp.pageHorizontal,
+          sp.sm,
+        ),
+        child: OxButton(
+          label: '添加模块',
+          icon: Icons.add_rounded,
+          tone: OxButtonTone.tintedCapsule,
+          expanded: true,
+          onPressed: () => _addModule(owner),
+        ),
       ),
       children: [
         if (widget.agentId == null && agent != null) ...[
@@ -611,15 +830,95 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
           ),
           SizedBox(height: sp.md),
         ],
-        if (modules.where((module) => module.isOxMd).firstOrNull
-            case final protocol?) ...[
+        if (owner == null && system.isNotEmpty) ...[
+          const OxSectionHeader(title: '系统资料'),
           OxCard(
             padding: EdgeInsets.zero,
-            child: _moduleRow(context, protocol, showDivider: false),
+            child: Column(
+              children: [
+                for (final (index, module) in system.indexed)
+                  _moduleRow(
+                    context,
+                    module,
+                    showDivider: index + 1 < system.length,
+                  ),
+              ],
+            ),
           ),
-          SizedBox(height: sp.md),
+          SizedBox(height: sp.lg),
         ],
-        group(_shared ? null : agent),
+        OxSectionHeader(
+          title: owner?.name ?? '共享模块',
+          trailing: !haveOrder
+              ? null
+              : OxButton(
+                  label: '排序',
+                  icon: Icons.sort_rounded,
+                  tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
+                  onPressed: () => _orderModules(providers, owner?.id, entries),
+                ),
+        ),
+        OxCard(
+          padding: entries.isEmpty ? null : EdgeInsets.zero,
+          child: entries.isEmpty
+              ? Text(
+                  owner == null ? '暂无共享模块' : '暂无专属模块',
+                  style: t.typography.bodyMuted,
+                )
+              : Column(
+                  children: [
+                    for (final (index, module) in entries.indexed)
+                      _moduleRow(
+                        context,
+                        module,
+                        agentId: owner?.id,
+                        showDivider: index + 1 < entries.length,
+                      ),
+                  ],
+                ),
+        ),
+        if (owner != null) ...[
+          SizedBox(height: sp.lg),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                if (protocol != null)
+                  OxListTile(
+                    title: 'OX.md',
+                    leading: const Icon(Icons.code_rounded, size: 19),
+                    showChevron: true,
+                    showDivider: providers != null || system.isNotEmpty,
+                    onTap: _openOxMdSheet,
+                  ),
+                for (final (index, module) in system.indexed)
+                  _moduleRow(
+                    context,
+                    module,
+                    agentId: owner.id,
+                    showDivider: providers != null || index + 1 < system.length,
+                  ),
+                if (providers != null)
+                  OxListTile(
+                    title: '高级提示词配置',
+                    leading: const Icon(Icons.tune_rounded, size: 19),
+                    showDivider: false,
+                    showChevron: true,
+                    onTap: () => Navigator.of(context).push(
+                      OxPageRoute<void>(
+                        builder: (_) => OxPromptProfilesPage(
+                          providers: providers,
+                          agentId: owner.id,
+                          sourceAvailable: widget.sourceAvailable,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -51,6 +52,25 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 200));
+  }
+
+  Future<void> tapText(WidgetTester tester, String text) async {
+    final target = find.text(text).hitTestable();
+    if (target.evaluate().isEmpty) await tester.ensureVisible(find.text(text));
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> waitForSave(WidgetTester tester, bool Function() saved) async {
+    for (var i = 0; i < 100 && !saved(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(saved(), isTrue);
+    await tester.pumpAndSettle();
   }
 
   test('旧写作风格记录确认落盘才生效，失败可重试', () async {
@@ -134,6 +154,7 @@ void main() {
       expect(find.text('共享模块'), findsNothing);
       await tester.tap(find.text('添加模块'));
       await tester.pumpAndSettle();
+      await tapText(tester, '新建空白模块');
       expect(find.text('新增模块 · 资料助手'), findsOneWidget);
       await tester.enterText(find.byType(TextField).at(0), '馆藏资料');
       await tester.enterText(find.byType(TextField).at(1), '保留馆藏编号。');
@@ -262,6 +283,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('添加模块'));
       await tester.pumpAndSettle();
+      await tapText(tester, '新建空白模块');
       final fields = find.byType(TextField);
       await tester.enterText(fields.at(0), '代码风格资料');
       await tester.enterText(fields.at(1), '优先返回极简可编译实现');
@@ -278,6 +300,157 @@ void main() {
       expect(agent.model, 'm1');
       expect(agent.harness, 'claude');
       expect(agent.harnessEndpoint, 'http://127.0.0.1:9000');
+    });
+
+    testWidgets('从文本导入后可预览变量、修改内容并在确认后启用', (tester) async {
+      const channel = MethodChannel('orionekox/file_picker');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'openWorkspaceText');
+        return {
+          'name': '工作说明.md',
+          'bytes': Uint8List.fromList(utf8.encode('{{assistant_name}} 整理书目。')),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      providers.upsertAgent(const OxAgentSummary(id: 'catalog', name: '目录助手'));
+      await pump(
+        tester,
+        PersonaEditorPage(providers: providers, agentId: 'catalog'),
+      );
+      await tapText(tester, '添加模块');
+      await tapText(tester, '导入文本文件');
+      expect(providers.resolveAgent('catalog').promptModules, isEmpty);
+
+      await tapText(tester, '预览正文');
+      expect(find.text('目录助手 整理书目。'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField).at(1),
+        '{{assistant_name}} 整理书目并标注版次。',
+      );
+      await tapText(tester, '保存模块');
+      expect(
+        providers.resolveAgent('catalog').promptModules.single.title,
+        '工作说明',
+      );
+      expect(
+        providers.composeModularSystemPrompt(providers.resolveAgent('catalog')),
+        contains('目录助手 整理书目并标注版次。'),
+      );
+    });
+
+    testWidgets('模板可修改并复制另一个 Agent 的模块，源内容保持独立', (tester) async {
+      const original = OxPromptModule(
+        id: 'references',
+        title: '参考资料',
+        category: '人设',
+        content: '每条保留出处。',
+      );
+      providers.upsertAgent(
+        const OxAgentSummary(
+          id: 'source',
+          name: '资料助手',
+          promptModules: [original],
+        ),
+      );
+      providers.upsertAgent(const OxAgentSummary(id: 'target', name: '编辑助手'));
+      await pump(
+        tester,
+        PersonaEditorPage(providers: providers, agentId: 'target'),
+      );
+      await tapText(tester, '添加模块');
+      await tapText(tester, '回复风格');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .controller
+            .text,
+        '回复风格',
+      );
+      await tester.enterText(find.byType(TextField).at(1), '按照读者熟悉的术语写。');
+      await tapText(tester, '保存模块');
+      await waitForSave(
+        tester,
+        () => providers.resolveAgent('target').promptModules.length == 1,
+      );
+
+      await tapText(tester, '添加模块');
+      await tapText(tester, '从其他 Agent 复制');
+      await tapText(tester, '参考资料 · 资料助手');
+      await tester.enterText(find.byType(TextField).at(1), '附上页码与章节。');
+      await tapText(tester, '保存模块');
+      await waitForSave(
+        tester,
+        () => providers.resolveAgent('target').promptModules.length == 2,
+      );
+
+      expect(
+        providers.resolveAgent('source').promptModules.single.content,
+        original.content,
+      );
+      expect(
+        providers
+            .resolveAgent('target')
+            .promptModules
+            .map((item) => item.content),
+        ['按照读者熟悉的术语写。', '附上页码与章节。'],
+      );
+    });
+
+    testWidgets('拖动顺序后保存到当前 Agent，重开后按新顺序生成提示词', (tester) async {
+      providers.upsertAgent(
+        const OxAgentSummary(
+          id: 'catalog',
+          name: '目录助手',
+          promptModules: [
+            OxPromptModule(
+              id: 'a',
+              title: '字段',
+              category: '人设',
+              content: '校验字段。',
+            ),
+            OxPromptModule(
+              id: 'b',
+              title: '目录',
+              category: '人设',
+              content: '先读取目录。',
+            ),
+          ],
+        ),
+      );
+      await pump(
+        tester,
+        PersonaEditorPage(providers: providers, agentId: 'catalog'),
+      );
+      await tapText(tester, '排序');
+      final handles = find.byType(ReorderableDragStartListener);
+      expect(handles, findsNWidgets(2));
+      final last = tester.getCenter(handles.last);
+      final first = tester.getCenter(handles.first);
+      await tester.timedDrag(
+        handles.last,
+        Offset(0, first.dy - last.dy - 18),
+        const Duration(milliseconds: 450),
+      );
+      await tester.pumpAndSettle();
+      expect(providers.resolveAgent('catalog').promptModules.first.id, 'a');
+      await tapText(tester, '保存顺序');
+      await waitForSave(
+        tester,
+        () => providers.resolveAgent('catalog').promptModules.first.id == 'b',
+      );
+
+      final restored = OxAppProviders(persistence: providers.persistence)
+        ..restoreFromDisk();
+      addTearDown(restored.dispose);
+      final modules = restored.resolveAgent('catalog').promptModules;
+      expect(modules.map((m) => m.id), ['b', 'a']);
+      final preview = restored
+          .previewSystemPrompt(restored.resolveAgent('catalog'))
+          .text;
+      expect(preview.indexOf('先读取目录。'), lessThan(preview.indexOf('校验字段。')));
     });
 
     testWidgets('编辑导入的模块后仅修改所属 Agent', (tester) async {
