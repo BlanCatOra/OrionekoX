@@ -9,6 +9,13 @@
     <string name="ox_assistant_confirm">批准执行</string>
     <string name="ox_assistant_decline">拒绝</string>
     <string name="ox_assistant_reply_waiting">等待回复…</string>
+    <string name="ox_assistant_voice_starting">正在准备麦克风…</string>
+    <string name="ox_assistant_voice_listening">正在听…</string>
+    <string name="ox_assistant_voice_transcribing">正在转写…</string>
+    <string name="ox_assistant_voice_synthesizing">正在准备播报…</string>
+    <string name="ox_assistant_voice_speaking">正在播报…</string>
+    <string name="ox_assistant_voice_finish">说完了</string>
+    <string name="ox_assistant_voice_again">再说一句</string>
     <string name="ox_assistant_reply_stopped">已停止</string>
     <string name="ox_assistant_reply_empty">本轮无文字回复</string>
     <string name="ox_assistant_reply_unavailable">暂时无法连接助手，请重试。</string>

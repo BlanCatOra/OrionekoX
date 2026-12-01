@@ -45,7 +45,9 @@ class OxVoiceSample {
 
   Future<void> stop() async {
     if (Platform.isAndroid) {
-      await OxAndroidVoiceAudio._channel.invokeMethod<void>('cancel', {'ticket': _ticket});
+      await OxAndroidVoiceAudio._channel.invokeMethod<void>('cancel', {
+        'ticket': _ticket,
+      });
     } else {
       final output = _desktop;
       _desktop = null;
@@ -57,15 +59,20 @@ class OxVoiceSample {
 
 class OxAndroidVoiceAudio implements OxVoiceAudio {
   static const _channel = MethodChannel('orionekox/voice-audio');
-  static OxAndroidVoiceAudio? _handler;
+  static const _assistantChannel = MethodChannel(
+    'orionekox/assistant-voice-audio',
+  );
+  static final _handlers = <MethodChannel, OxAndroidVoiceAudio>{};
+  final MethodChannel _audioChannel;
   @override
   String? inputDescription;
   String? _ticket;
   void Function(Uint8List)? _frame;
   void Function(String)? _lost;
-  OxAndroidVoiceAudio() {
-    _handler = this;
-    _channel.setMethodCallHandler((call) async {
+  OxAndroidVoiceAudio({bool assistant = false})
+    : _audioChannel = assistant ? _assistantChannel : _channel {
+    _handlers[_audioChannel] = this;
+    _audioChannel.setMethodCallHandler((call) async {
       final args = call.arguments;
       if (args is! Map || args['ticket'] != _ticket) return;
       if (call.method == 'frame' && args['pcm'] is Uint8List) {
@@ -85,9 +92,10 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
     _ticket = ticket;
     _frame = frame;
     _lost = lost;
-    final info = await _channel.invokeMapMethod<String, dynamic>('capture', {
-      'ticket': ticket,
-    });
+    final info = await _audioChannel.invokeMapMethod<String, dynamic>(
+      'capture',
+      {'ticket': ticket},
+    );
     if (_ticket == ticket) {
       inputDescription = info?['aec'] == true
           ? '16 kHz 单声道 PCM · 系统回声消除已启用'
@@ -97,7 +105,7 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
 
   @override
   Future<void> endCapture(String ticket) async {
-    await _channel.invokeMethod<void>('endCapture', {'ticket': ticket});
+    await _audioChannel.invokeMethod<void>('endCapture', {'ticket': ticket});
     if (_ticket == ticket) _frame = null;
   }
 
@@ -109,7 +117,7 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
   ) async {
     _ticket = ticket;
     _lost = lost;
-    await _channel.invokeMethod<void>('play', {
+    await _audioChannel.invokeMethod<void>('play', {
       'ticket': ticket,
       'pcm': audio.samples,
       'rate': audio.rate,
@@ -122,7 +130,7 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
     if (_ticket == ticket) _frame = null;
     // 释放确认前仍接收该轮次的中断原因。
     try {
-      await _channel.invokeMethod<void>('cancel', {'ticket': ticket});
+      await _audioChannel.invokeMethod<void>('cancel', {'ticket': ticket});
     } finally {
       if (_ticket == ticket) {
         _ticket = null;
@@ -133,9 +141,9 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
 
   @override
   void dispose() {
-    if (identical(_handler, this)) {
-      _handler = null;
-      _channel.setMethodCallHandler(null);
+    if (identical(_handlers[_audioChannel], this)) {
+      _handlers.remove(_audioChannel);
+      _audioChannel.setMethodCallHandler(null);
     }
   }
 }

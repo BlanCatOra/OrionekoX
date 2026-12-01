@@ -31,8 +31,13 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 
 /** 语音轮次持有系统中断监听，录音和各段播报分别持有音频设备。 */
-class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
-    private val channel = MethodChannel(messenger, "orionekox/voice-audio")
+class OxVoiceAudio(
+    private val activity: Activity,
+    messenger: BinaryMessenger,
+    channelName: String = "orionekox/voice-audio",
+    private val canUseAudio: () -> Boolean = { true },
+) {
+    private val channel = MethodChannel(messenger, channelName)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -43,6 +48,7 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
     private var turn: Turn? = null
     private var active: Job? = null
     private var permissionDialog = false
+    val requestingPermission: Boolean get() = permissionDialog
     private var closed = false
 
     private class Turn(val ticket: String) {
@@ -105,7 +111,7 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
 
     private fun requestCapture(ticket: String, result: MethodChannel.Result) {
         val state = (activity as? LifecycleOwner)?.lifecycle?.currentState
-        if (state?.isAtLeast(Lifecycle.State.STARTED) == false) {
+        if (!canUseAudio() || state?.isAtLeast(Lifecycle.State.STARTED) == false) {
             result.error("VOICE_CLOSED", BACKGROUND_INTERRUPTION, null)
             return
         }
@@ -204,6 +210,11 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         if (!checkAudioMode(result)) return
         if (owner == null || turn !== owner) {
             result.error("VOICE_CANCELLED", "语音轮次已结束。", null)
+            return
+        }
+        if (!canUseAudio()) {
+            endTurn(owner)
+            result.error("VOICE_CLOSED", BACKGROUND_INTERRUPTION, null)
             return
         }
         if (active != null || permissionDialog || closed) {

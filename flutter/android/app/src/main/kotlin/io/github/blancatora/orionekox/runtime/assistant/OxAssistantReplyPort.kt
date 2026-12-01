@@ -1,26 +1,39 @@
 package io.github.blancatora.orionekox.runtime.assistant
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import io.github.blancatora.orionekox.runtime.OxVoiceAudio
+import io.github.blancatora.orionekox.runtime.speech.OxLocalSpeechBridge
 
 internal class OxAssistantReplyPort(
-    messenger: BinaryMessenger,
+    private val messenger: BinaryMessenger,
     private val onIdle: () -> Unit,
 ) {
     class Request(
         val id: String,
-        val prompt: String,
+        val prompt: String?,
         val context: Context,
         var isVisible: () -> Boolean,
         var openSystem: (Intent) -> Boolean,
         var render: (Map<*, *>) -> Unit,
+        val voiceActivity: Activity? = null,
     ) {
         var started = false
         var movedToChat = false
+        var voiceAudio: OxVoiceAudio? = null
+        var localSpeech: OxLocalSpeechBridge? = null
+
+        fun closeVoice() {
+            voiceAudio?.close()
+            voiceAudio = null
+            localSpeech?.close()
+            localSpeech = null
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -46,6 +59,7 @@ internal class OxAssistantReplyPort(
                         if (arguments["terminal"] == true) {
                             request = null
                             main.removeCallbacks(handoffTimeout)
+                            turn.closeVoice()
                         }
                         turn.render(arguments)
                         if (request == null) onIdle()
@@ -78,6 +92,18 @@ internal class OxAssistantReplyPort(
     fun start(turn: Request): Boolean {
         if (request != null) return false
         request = turn
+        val host = turn.voiceActivity
+        if (host != null) {
+            turn.voiceAudio = OxVoiceAudio(
+                host, messenger, "orionekox/assistant-voice-audio",
+                canUseAudio = {
+                    request === turn && turn.isVisible() && !host.isFinishing && !host.isDestroyed
+                },
+            )
+            turn.localSpeech = OxLocalSpeechBridge(
+                host, messenger, "orionekox/assistant-local-speech",
+            ).also { it.start() }
+        }
         main.postDelayed(startupTimeout, 30_000)
         dispatch()
         return true
@@ -93,7 +119,7 @@ internal class OxAssistantReplyPort(
         main.removeCallbacks(startupTimeout)
         turn.started = true
         channel.invokeMethod(
-            "send",
+            if (turn.voiceActivity == null) "send" else "speak",
             mapOf("id" to turn.id, "text" to turn.prompt),
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
@@ -111,10 +137,23 @@ internal class OxAssistantReplyPort(
         channel.invokeMethod("decide", mapOf("id" to id, "approval" to approval, "approved" to approved))
     }
 
+    fun finishVoice(id: String) {
+        if (request?.takeIf { it.id == id && it.voiceActivity != null }?.isVisible() == true) {
+            channel.invokeMethod("finishVoice", id)
+        }
+    }
+
+    fun requestingVoicePermission(activity: Activity): Boolean =
+        request?.takeIf { it.voiceActivity === activity }?.voiceAudio?.requestingPermission == true
+
+    fun voicePermissionResult(activity: Activity, code: Int, grants: IntArray): Boolean =
+        request?.takeIf { it.voiceActivity === activity }?.voiceAudio?.permissionResult(code, grants) == true
+
     fun cancel(id: String) {
         val turn = request?.takeIf { it.id == id } ?: return
         turn.isVisible = { false }
         turn.movedToChat = false
+        turn.voiceAudio?.stop()
         if (!turn.started) {
             complete(turn, "interrupted")
             return
@@ -129,7 +168,7 @@ internal class OxAssistantReplyPort(
 
     fun handoff(id: String, toChat: Boolean) {
         val turn = request?.takeIf { it.id == id } ?: return
-        if (!turn.started && !toChat) {
+        if (!turn.started && (!toChat || turn.voiceActivity != null)) {
             complete(turn, "interrupted")
             return
         }
@@ -138,6 +177,16 @@ internal class OxAssistantReplyPort(
         turn.openSystem = { false }
         turn.render = {}
         main.postDelayed(handoffTimeout, 120_000)
+        if (turn.voiceActivity != null) {
+            channel.invokeMethod("handoffVoice", id, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    turn.closeVoice()
+                    if (result != true) complete(turn, "interrupted")
+                }
+                override fun error(code: String, message: String?, details: Any?) = success(false)
+                override fun notImplemented() = success(false)
+            })
+        }
     }
 
     fun attached() {
@@ -150,6 +199,7 @@ internal class OxAssistantReplyPort(
         channel.setMethodCallHandler(null)
         val turn = request ?: return
         request = null
+        turn.closeVoice()
         turn.render(mapOf("state" to "unavailable", "terminal" to true))
     }
 
@@ -158,6 +208,7 @@ internal class OxAssistantReplyPort(
         request = null
         main.removeCallbacks(startupTimeout)
         main.removeCallbacks(handoffTimeout)
+        turn.closeVoice()
         turn.render(mapOf("state" to state, "terminal" to true))
         onIdle()
     }

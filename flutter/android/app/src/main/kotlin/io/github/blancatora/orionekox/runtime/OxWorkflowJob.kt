@@ -1,6 +1,7 @@
 package io.github.blancatora.orionekox.runtime
 
 import android.Manifest
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -53,6 +54,16 @@ class OxWorkflowJob : JobService() {
         internal fun decideAssistantReply(id: String, approval: String, approved: Boolean) {
             owner?.assistant?.decide(id, approval, approved)
         }
+
+        internal fun finishAssistantVoice(id: String) {
+            owner?.assistant?.finishVoice(id)
+        }
+
+        internal fun requestingAssistantVoicePermission(activity: Activity): Boolean =
+            owner?.assistant?.requestingVoicePermission(activity) == true
+
+        internal fun assistantVoicePermissionResult(activity: Activity, code: Int, grants: IntArray): Boolean =
+            owner?.assistant?.voicePermissionResult(activity, code, grants) == true
 
         internal fun cancelAssistantReply(id: String) {
             owner?.assistant?.cancel(id)

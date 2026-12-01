@@ -95,6 +95,35 @@
         android:layout_weight="1"
         android:visibility="gone" />
     <LinearLayout
+        android:id="@+id/ox_assistant_voice_reply"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical|end"
+        android:orientation="horizontal"
+        android:visibility="gone">
+        <io.github.blancatora.orionekox.runtime.assistant.OxAssistantVoiceMeter
+            android:id="@+id/ox_assistant_voice_meter"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="1"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
+        <Button
+            android:id="@+id/ox_assistant_voice_turn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/ox_assistant_primary"
+            android:filterTouchesWhenObscured="true"
+            android:minHeight="48dp"
+            android:paddingHorizontal="16dp"
+            android:stateListAnimator="@null"
+            android:text="@string/ox_assistant_voice_finish"
+            android:textAllCaps="false"
+            android:textColor="@color/ox_assistant_on_accent" />
+    </LinearLayout>
+    <LinearLayout
         android:id="@+id/ox_assistant_composer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -136,6 +165,17 @@
         android:layout_marginTop="4dp"
         android:gravity="end"
         android:orientation="horizontal">
+        <Button
+            android:id="@+id/ox_assistant_voice_keyboard"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:filterTouchesWhenObscured="true"
+            android:minHeight="48dp"
+            android:text="@string/ox_assistant_text"
+            android:textAllCaps="false"
+            android:textColor="@color/ox_assistant_ink"
+            android:visibility="gone" />
         <Button
             android:id="@+id/ox_assistant_stop"
             style="?android:attr/borderlessButtonStyle"

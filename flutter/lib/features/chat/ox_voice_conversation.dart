@@ -76,10 +76,12 @@ class OxVoiceConversation extends OxVoiceChainService {
     this.providers, {
     OxVoiceAudio? audio,
     OxSpeechTransport Function()? transport,
+    OxChatSessionMeta? target,
+    this.assistantRequestId,
   }) : audio = audio ?? OxVoiceAudio.platform(),
        transport = transport ?? OxVoiceHttp.new,
-       session = chat.activeSessionId,
-       agent = chat.activeSession.agentId {
+       _owner = target ?? chat.activeSession,
+       agent = (target ?? chat.activeSession).agentId {
     chat.addListener(_chatChanged);
     providers.addListener(_chatChanged);
   }
@@ -87,7 +89,12 @@ class OxVoiceConversation extends OxVoiceChainService {
   final OxAppProviders providers;
   final OxVoiceAudio audio;
   final OxSpeechTransport Function() transport;
-  final String session, agent;
+  final OxChatSessionMeta _owner;
+  final String agent;
+  final String? assistantRequestId;
+  String get session => _owner.id;
+  bool get _assistant => assistantRequestId != null;
+  OxChatMessage? get boundReply => _reply;
   static int _serial = 0;
   String? _ticket;
   String? _recognizingLocally;
@@ -117,8 +124,8 @@ class OxVoiceConversation extends OxVoiceChainService {
   String heard = '', replyText = '', notice = '';
   final meter = ValueNotifier<(int, List<double>)>((0, const []));
   bool get ownsSession =>
-      chat.activeSessionId == session &&
-      chat.sessions.any((s) => s.id == session && s.agentId == agent) &&
+      (_assistant || chat.activeSessionId == session) &&
+      chat.sessions.contains(_owner) && _owner.agentId == agent &&
       providers.activeAgentById(agent) != null;
   String? get chatBusy => chat.inputBusyReason(session);
   bool get localTranscription =>
@@ -134,10 +141,10 @@ class OxVoiceConversation extends OxVoiceChainService {
   OxVoiceToolApproval? get toolApproval {
     final reply = _reply;
     if (reply == null || !waitingForToolConfirmation) return null;
-    final approval = chat.approvalFor(reply.id);
+    final approval = chat.approvalFor(reply.id, sessionId: session);
     if (approval == null) return null;
     final tool = approval.tool;
-    final harness = chat.harnessApprovalFor(reply.id);
+    final harness = chat.harnessApprovalFor(reply.id, sessionId: session);
     final id = tool?.id ?? harness?.id;
     if (id == null) return null;
     return (
@@ -158,7 +165,7 @@ class OxVoiceConversation extends OxVoiceChainService {
 
   Future<OxLocalSpeechStatus> refreshLocalSpeech() async {
     final revision = ++_localStatusRevision;
-    final status = await OxLocalSpeech.status();
+    final status = await OxLocalSpeech.status(assistant: _assistant);
     if (!_disposed && _localStatusRevision == revision) {
       _localSpeechStatus = status;
       _update();
@@ -175,7 +182,7 @@ class OxVoiceConversation extends OxVoiceChainService {
           : '请先为当前 Agent 配置 Harness 地址。';
     }
     return providers.resolveProviderForAgent(current)?.isConfigured == true &&
-            chat.activeEffectiveModel.isNotEmpty
+            chat.effectiveModelOf(_owner).isNotEmpty
         ? null
         : '请先为当前 Agent 选择可用的聊天服务商和模型。';
   }
@@ -209,7 +216,7 @@ class OxVoiceConversation extends OxVoiceChainService {
           .where((p) => p.id == config.provider.id)
           .firstOrNull;
       if (live == null ||
-          !OxSpeechSettings.supports(live) ||
+          !OxSpeechSettings.supports(live, protocol: config.protocol) ||
           !_sameProvider(live, config.provider)) {
         return false;
       }
@@ -227,7 +234,7 @@ class OxVoiceConversation extends OxVoiceChainService {
     final current = providers.resolveAgent(agent);
     final harness = providers.agentUsesHarness(current);
     return (
-      model: chat.activeEffectiveModel,
+      model: chat.effectiveModelOf(_owner),
       harness: harness
           ? providers.resolveHarnessConfig(current).memoryBinding
           : '',
@@ -283,7 +290,7 @@ class OxVoiceConversation extends OxVoiceChainService {
     if (unavailable != null ||
         (!local && settings == null) ||
         !_destinationsCurrent(settings)) {
-      notice = unavailable ?? '当前语音服务不可用。';
+      notice = unavailable ?? '请在「语音档案」选择可用的语音服务。';
       _update();
       return;
     }
@@ -374,6 +381,7 @@ class OxVoiceConversation extends OxVoiceChainService {
         transcript,
         sessionId: session,
         agentId: agent,
+        assistantRequestId: assistantRequestId,
         isCurrent: () => _live(t),
         onBound: (reply, _) {
           if (!_live(t)) {
@@ -433,7 +441,7 @@ class OxVoiceConversation extends OxVoiceChainService {
   Future<String> _recognizeLocally(String ticket, OxPcmAudio audio) async {
     _recognizingLocally = ticket;
     try {
-      return await OxLocalSpeech.recognize(ticket, audio);
+      return await OxLocalSpeech.recognize(ticket, audio, assistant: _assistant);
     } on PlatformException catch (error) {
       if (_live(ticket)) unawaited(refreshLocalSpeech());
       throw FormatException(OxLocalSpeech.describeError(error));
@@ -472,7 +480,7 @@ class OxVoiceConversation extends OxVoiceChainService {
         .then(
           (_) => Future.wait<void>([
             Future.sync(() => audio.cancel(ticket)),
-            if (local) OxLocalSpeech.cancel(ticket),
+            if (local) OxLocalSpeech.cancel(ticket, assistant: _assistant),
           ]),
         )
         .then<void>((_) {})
@@ -481,7 +489,7 @@ class OxVoiceConversation extends OxVoiceChainService {
     return done;
   }
 
-  Future<void> _release(String t) {
+  Future<void> _release(String t, {bool cancelReply = true}) {
     if (_ticket != t) return _closing?.done ?? Future.value();
     _ticket = null;
     _capture = null;
@@ -502,10 +510,18 @@ class OxVoiceConversation extends OxVoiceChainService {
     meter.value = (0, const []);
     if (answer != null && !answer.isCompleted) {
       answer.complete(false);
-      if (reply != null) chat.cancelVoiceReply(session, reply);
+      if (cancelReply && reply != null) chat.cancelVoiceReply(session, reply);
     }
     _update();
     return closing;
+  }
+
+  /// 在完整聊天继续处理回复时，释放录音与播报并保留已提交的对话轮次。
+  Future<void> handoff() {
+    final ticket = _ticket;
+    return ticket == null
+        ? _closing?.done ?? Future.value()
+        : _release(ticket, cancelReply: false);
   }
 
   Future<void> cancel([String reason = '已打断。']) {

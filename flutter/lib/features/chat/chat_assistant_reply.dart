@@ -50,8 +50,13 @@ class _OxAssistantReply {
     _paint?.cancel();
     final request = _request;
     _request = null;
-    if (request?.reply case final reply?) {
-      chat._cancelBoundReply(request!.session.id, reply);
+    if (request != null) {
+      final voice = _detachVoice(request);
+      if (voice != null) {
+        voice.dispose();
+      } else if (request.reply case final reply?) {
+        chat._cancelBoundReply(request.session.id, reply);
+      }
     }
   }
 
@@ -68,28 +73,60 @@ class _OxAssistantReply {
   Future<Object?> _handle(MethodCall call) async {
     switch (call.method) {
       case 'send':
+      case 'speak':
         final args = call.arguments;
         if (args is! Map ||
             args['id'] is! String ||
-            args['text'] is! String ||
             _request != null ||
             chat._disposed) {
           return false;
         }
         final id = args['id'] as String;
-        final prompt = (args['text'] as String).trim();
+        final prompt = call.method == 'speak'
+            ? null
+            : (args['text'] is String ? (args['text'] as String).trim() : '');
         if (id.isEmpty ||
-            prompt.isEmpty ||
-            prompt.length > OxChatRuntimeController.maxDraftChars) {
+            prompt?.isEmpty == true ||
+            (prompt?.length ?? 0) > OxChatRuntimeController.maxDraftChars) {
           return false;
         }
         unawaited(_send(id, prompt));
+        return true;
+      case 'finishVoice':
+        final request = _request;
+        final voice = request?.voice;
+        if (request?.id != call.arguments || voice == null) return false;
+        unawaited(voice.finish());
+        return true;
+      case 'handoffVoice':
+        final request = _request;
+        if (request == null || request.id != call.arguments) return false;
+        final voice = _detachVoice(request);
+        if (voice == null) return false;
+        request.reply ??= voice.boundReply;
+        await voice.handoff();
+        voice.dispose();
+        if (!identical(_request, request)) return true;
+        if (request.reply == null) {
+          _request = null;
+          await _publish('update', {
+            'id': request.id,
+            'state': 'interrupted',
+            'terminal': true,
+          });
+        } else {
+          _update();
+        }
         return true;
       case 'cancel':
         final request = _request;
         if (request == null || request.id != call.arguments) return false;
         _request = null;
-        if (request.reply case final reply?) {
+        final voice = _detachVoice(request);
+        if (voice != null) {
+          await voice.cancel();
+          voice.dispose();
+        } else if (request.reply case final reply?) {
           chat._cancelBoundReply(request.session.id, reply);
         }
         return true;
@@ -120,7 +157,7 @@ class _OxAssistantReply {
     }
   }
 
-  Future<void> _send(String id, String prompt) async {
+  Future<void> _send(String id, String? prompt) async {
     final destination = chat.systemAssistantDestination();
     final providers = chat._appProviders;
     if (destination == null || providers == null) {
@@ -149,6 +186,10 @@ class _OxAssistantReply {
     }
     final request = _AssistantRequest(id, session);
     _request = request;
+    if (prompt == null) {
+      await _startVoice(request, providers);
+      return;
+    }
     bool ownsInput() =>
         identical(_request, request) &&
         !chat._disposed &&
@@ -182,6 +223,40 @@ class _OxAssistantReply {
       }
       _error(id, '助手回复中断。请重试。');
     }
+  }
+
+  Future<void> _startVoice(
+    _AssistantRequest request,
+    OxAppProviders providers,
+  ) async {
+    final voice = OxVoiceConversation(
+      chat,
+      providers,
+      target: request.session,
+      assistantRequestId: request.id,
+      audio: OxAndroidVoiceAudio(assistant: true),
+    );
+    request.voice = voice;
+    voice.addListener(_schedule);
+    voice.meter.addListener(_schedule);
+    try {
+      final settings = OxSpeechSettings.forAgent(providers, voice.agent);
+      await voice.start(settings);
+      if (identical(_request, request)) _update();
+    } on Exception {
+      if (!identical(_request, request)) return;
+      _request = null;
+      _detachVoice(request)?.dispose();
+      _error(request.id, '无法开始语音，请检查 Agent 的语音档案。');
+    }
+  }
+
+  OxVoiceConversation? _detachVoice(_AssistantRequest request) {
+    final voice = request.voice;
+    voice?.removeListener(_schedule);
+    voice?.meter.removeListener(_schedule);
+    request.voice = null;
+    return voice;
   }
 
   void _error(String id, String message) {
@@ -228,7 +303,10 @@ class _OxAssistantReply {
   }
 
   void _schedule() {
-    if (_request?.reply != null) {
+    final request = _request;
+    if (request == null) return;
+    request.reply ??= request.voice?.boundReply;
+    if (request.reply != null || request.voice != null) {
       _paint ??= Timer(const Duration(milliseconds: 45), _update);
     }
   }
@@ -237,49 +315,77 @@ class _OxAssistantReply {
     _paint?.cancel();
     _paint = null;
     final request = _request;
-    final reply = request?.reply;
-    if (request == null || reply == null) return;
+    if (request == null) return;
+    final voice = request.voice;
+    final reply = request.reply ??= voice?.boundReply;
+    if (reply == null && voice == null) return;
     final approval = _approval(request);
-    final needsChat = [
-      chat._pendingUserQuestion?._reply,
-      chat._pendingMcpConnection?._reply,
-      chat._pendingMcpElicitation?._reply,
-      chat._pendingCredentialRequest?._reply,
-    ].any((row) => identical(row, reply));
-    final terminal =
-        approval == null &&
-        !needsChat &&
-        reply.deliveryState != 'streaming' &&
-        !reply.awaitingSegmentCommit;
-    final state = approval != null
+    final needsChat =
+        reply != null &&
+        [
+          chat._pendingUserQuestion?._reply,
+          chat._pendingMcpConnection?._reply,
+          chat._pendingMcpElicitation?._reply,
+          chat._pendingCredentialRequest?._reply,
+        ].any((row) => identical(row, reply));
+    final terminal = voice != null
+        ? !voice.active
+        : approval == null &&
+              !needsChat &&
+              reply!.deliveryState != 'streaming' &&
+              !reply.awaitingSegmentCommit;
+    final state = terminal && voice != null
+        ? switch (voice.phase) {
+            OxVoicePhase.interrupted => 'interrupted',
+            _ => voice.notice.isEmpty ? 'sent' : 'failed',
+          }
+        : approval != null
         ? 'approval'
         : needsChat
         ? 'continueInChat'
         : terminal
-        ? reply.deliveryState
-        : 'streaming';
-    final text = reply.holdsStreamingText ? '' : reply.text;
-    const previewLimit = 3200;
-    final short = text.length <= previewLimit
-        ? text
-        : '${String.fromCharCodes(text.runes.take(previewLimit))}…';
+        ? reply!.deliveryState
+        : switch (voice?.phase) {
+            OxVoicePhase.idle => 'voiceStarting',
+            OxVoicePhase.recording => 'listening',
+            OxVoicePhase.recognizing => 'transcribing',
+            OxVoicePhase.segmenting ||
+            OxVoicePhase.synthesizing => 'synthesizing',
+            OxVoicePhase.playing => 'speaking',
+            _ => 'streaming',
+          };
+    final preview = _preview(
+      reply?.holdsStreamingText == true
+          ? ''
+          : reply?.text ?? voice?.replyText ?? '',
+    );
+    final heard = _preview(voice?.heard ?? '');
+    final meter = state == 'listening' ? voice?.meter.value : null;
     final snapshot = (
       state: state,
-      text: short,
+      text: preview,
+      heard: heard,
+      recordedMs: meter?.$1 ?? 0,
       id: approval?.id,
       submitting: approval?.submitting == true,
     );
     if (!terminal && request.previous == snapshot) return;
     request.previous = snapshot;
-    if (terminal) _request = null;
+    if (terminal) {
+      _request = null;
+      _detachVoice(request)?.dispose();
+    }
     unawaited(
       _publish('update', {
         'id': request.id,
         'sessionId': request.session.id,
         'state': state,
-        'text': short,
+        'text': preview,
+        if (voice != null) 'heard': heard,
+        if (meter != null) 'levels': meter.$2,
         if (terminal && state != 'sent')
-          'message': ?chat.errorForSession(request.session.id),
+          'message':
+              ?(voice?.notice ?? chat.errorForSession(request.session.id)),
         if (approval != null) ...{
           'approval': approval.id,
           'title': approval.title,
@@ -291,6 +397,13 @@ class _OxAssistantReply {
       }),
     );
   }
+
+  String _preview(String text) {
+    const limit = 3200;
+    return text.length <= limit
+        ? text
+        : '${String.fromCharCodes(text.runes.take(limit))}…';
+  }
 }
 
 class _AssistantRequest {
@@ -299,5 +412,14 @@ class _AssistantRequest {
   final String id;
   final OxChatSessionMeta session;
   OxChatMessage? reply;
-  ({String state, String text, String? id, bool submitting})? previous;
+  OxVoiceConversation? voice;
+  ({
+    String state,
+    String text,
+    String heard,
+    int recordedMs,
+    String? id,
+    bool submitting,
+  })?
+  previous;
 }

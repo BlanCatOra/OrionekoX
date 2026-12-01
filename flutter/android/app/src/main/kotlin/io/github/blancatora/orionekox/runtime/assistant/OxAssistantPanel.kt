@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import io.github.blancatora.orionekox.R
+import io.github.blancatora.orionekox.runtime.OxWorkflowJob
 import java.util.function.Consumer
 import kotlin.math.roundToInt
 
@@ -36,6 +37,7 @@ internal class OxAssistantPanel(
     private val context: Context,
     private val source: OxAssistantSource,
     private val open: (OxAssistantMode, String?) -> Boolean,
+    private val speak: (OxAssistantPresentation) -> Unit,
     private val dismiss: () -> Unit,
     private val openSystem: (Intent) -> Boolean,
     askScreen: (() -> Unit)? = null,
@@ -64,6 +66,7 @@ internal class OxAssistantPanel(
         isVisible = { hostWindow != null && view.isShown && OxSystemAssistant.canOpen(context, source) },
         openSystem = ::openReplySystemScreen,
         openChat = { sessionId -> launch(OxAssistantMode.Text, sessionId) },
+        openKeyboard = ::beginTyping,
     )
 
     init {
@@ -83,23 +86,10 @@ internal class OxAssistantPanel(
             }
             renderPresentation()
         }
-        voice.setOnClickListener { launch(OxAssistantMode.Voice) }
+        voice.setOnClickListener { speak(presentation) }
         view.findViewById<ImageButton>(R.id.ox_assistant_full_voice)
-            .setOnClickListener { launch(OxAssistantMode.Voice) }
-        text.setOnClickListener {
-            val window = hostWindow ?: return@setOnClickListener
-            if (!OxSystemAssistant.canOpen(context, source)) {
-                dismiss()
-                return@setOnClickListener
-            }
-            error.visibility = View.GONE
-            reply.show()
-            window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-            @Suppress("DEPRECATION")
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            reply.showKeyboard(window)
-            renderPresentation()
-        }
+            .setOnClickListener { speak(presentation) }
+        text.setOnClickListener { beginTyping() }
         if (askScreen != null) {
             screen.visibility = View.VISIBLE
             screen.setOnClickListener { askScreen() }
@@ -122,6 +112,21 @@ internal class OxAssistantPanel(
         view.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) renderPresentation()
         }
+    }
+
+    private fun beginTyping() {
+        val window = hostWindow ?: return
+        if (!OxSystemAssistant.canOpen(context, source)) {
+            dismiss()
+            return
+        }
+        error.visibility = View.GONE
+        reply.show()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        @Suppress("DEPRECATION")
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        reply.showKeyboard(window)
+        renderPresentation()
     }
 
     private fun launch(mode: OxAssistantMode, sessionId: String? = null) {
@@ -152,12 +157,22 @@ internal class OxAssistantPanel(
         error.visibility = View.VISIBLE
     }
 
+    fun startVoice(activity: Activity, style: OxAssistantPresentation) {
+        if (hostWindow == null || !OxSystemAssistant.canOpen(context, source)) return
+        error.visibility = View.GONE
+        presentation = style
+        reply.showVoice(activity)
+        renderPresentation()
+    }
+
     fun prepare(window: Window?) {
         opening = false
         name.text = OxSystemAssistant.displayName(view.context)
         error.visibility = View.GONE
-        presentation = OxSystemAssistant.presentation(context)
-        loadSystemControls()
+        if (!reply.visible) {
+            presentation = OxSystemAssistant.presentation(context)
+            loadSystemControls()
+        }
         attachWindow(window)
         renderPresentation()
     }
@@ -281,9 +296,12 @@ internal class OxAssistantPanel(
 open class OxAssistActivity : Activity() {
     private var source = OxAssistantSource.AssistIntent
     private var panel: OxAssistantPanel? = null
+    private var initialVoice: OxAssistantPresentation? = null
 
     internal open fun sourceFor(intent: Intent): OxAssistantSource? =
         OxAssistantSource.AssistIntent.takeIf { intent.action == Intent.ACTION_ASSIST }
+
+    internal open fun voicePresentation(intent: Intent): OxAssistantPresentation? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -293,9 +311,10 @@ open class OxAssistActivity : Activity() {
             return
         }
         source = activation
+        if (savedInstanceState == null) initialVoice = voicePresentation(intent)
         if (source != OxAssistantSource.Preview) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val assistant = OxAssistantPanel(
-            this, source, ::openChat, ::finish,
+            this, source, ::openChat, speak = { panel?.startVoice(this, it) }, dismiss = ::finish,
             openSystem = { target -> OxSystemAssistant.tryStart { startActivity(target) } },
         )
         panel = assistant
@@ -308,8 +327,26 @@ open class OxAssistActivity : Activity() {
     }
 
     override fun onPause() {
-        panel?.detachWindow()
+        if (!OxWorkflowJob.requestingAssistantVoicePermission(this)) panel?.detachWindow()
         super.onPause()
+    }
+
+    override fun onStop() {
+        panel?.detachWindow()
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) initialVoice?.let { style ->
+            initialVoice = null
+            panel?.startVoice(this, style)
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, grants: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, grants)
+        OxWorkflowJob.assistantVoicePermissionResult(this, code, grants)
     }
 
     private fun openChat(mode: OxAssistantMode, sessionId: String?): Boolean {
@@ -325,13 +362,22 @@ class OxAssistantOverlayActivity : OxAssistActivity() {
     override fun sourceFor(intent: Intent): OxAssistantSource? =
         OxAssistantSource.entries.firstOrNull { it.wireName == intent.getStringExtra(SOURCE) }
 
+    override fun voicePresentation(intent: Intent): OxAssistantPresentation? =
+        OxAssistantPresentation.entries.firstOrNull { it.wireName == intent.getStringExtra(VOICE_STYLE) }
+
     internal companion object {
         private const val SOURCE = "assistant_overlay_source"
+        private const val VOICE_STYLE = "assistant_voice_style"
 
-        fun intent(context: Context, source: OxAssistantSource): Intent? {
+        fun intent(
+            context: Context,
+            source: OxAssistantSource,
+            voiceStyle: OxAssistantPresentation? = null,
+        ): Intent? {
             if (!OxSystemAssistant.canOpen(context, source)) return null
             return Intent(context, OxAssistantOverlayActivity::class.java)
                 .putExtra(SOURCE, source.wireName)
+                .putExtra(VOICE_STYLE, voiceStyle?.wireName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }

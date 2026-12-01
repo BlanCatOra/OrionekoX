@@ -29,13 +29,17 @@ class OxLocalSpeechStatus {
 
 abstract final class OxLocalSpeech {
   static const _channel = MethodChannel('orionekox/local-speech');
+  static const _assistantChannel = MethodChannel(
+    'orionekox/assistant-local-speech',
+  );
   static const unsupportedMessage = '当前版本不支持本机转写。';
   static final _modelChanges = ValueNotifier(0);
   static Listenable get modelChanges => _modelChanges;
 
-  static Future<OxLocalSpeechStatus> status() async {
+  static Future<OxLocalSpeechStatus> status({bool assistant = false}) async {
     try {
-      final result = await _channel.invokeMapMethod<String, Object?>('status');
+      final channel = assistant ? _assistantChannel : _channel;
+      final result = await channel.invokeMapMethod<String, Object?>('status');
       final supported = result?['supported'] == true;
       return OxLocalSpeechStatus(
         supported: supported,
@@ -59,9 +63,14 @@ abstract final class OxLocalSpeech {
     _modelChanges.value++;
   }
 
-  static Future<String> recognize(String ticket, OxPcmAudio audio) async {
+  static Future<String> recognize(
+    String ticket,
+    OxPcmAudio audio, {
+    bool assistant = false,
+  }) async {
     try {
-      final text = await _channel.invokeMethod<String>('recognize', {
+      final channel = assistant ? _assistantChannel : _channel;
+      final text = await channel.invokeMethod<String>('recognize', {
         'ticket': ticket,
         'pcm': audio.samples,
       });
@@ -96,7 +105,9 @@ abstract final class OxLocalSpeech {
         return (
           text: text.trim(),
           tokens: tokens.cast<String>(),
-          timestamps: [for (final stamp in timestamps) (stamp as num).toDouble()],
+          timestamps: [
+            for (final stamp in timestamps) (stamp as num).toDouble(),
+          ],
         );
       }
       return (
@@ -109,12 +120,13 @@ abstract final class OxLocalSpeech {
     }
   }
 
-  static Future<void> cancel(String ticket) =>
-      _channel.invokeMethod<void>('cancel', {'ticket': ticket});
+  static Future<void> cancel(String ticket, {bool assistant = false}) =>
+      (assistant ? _assistantChannel : _channel).invokeMethod<void>('cancel', {
+        'ticket': ticket,
+      });
 
   static String describeError(Object error) => switch (error) {
-    PlatformException(:final message) =>
-      message ?? '本机转写操作失败，请重试。',
+    PlatformException(:final message) => message ?? '本机转写操作失败，请重试。',
     MissingPluginException() => unsupportedMessage,
     _ => '本机转写操作失败，请重试。',
   };

@@ -1,5 +1,6 @@
 package io.github.blancatora.orionekox.runtime.assistant
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.view.View
@@ -23,8 +24,14 @@ internal class OxAssistantReplyView(
     private val isVisible: () -> Boolean,
     private val openSystem: (Intent) -> Boolean,
     private val openChat: (String?) -> Unit,
+    private val openKeyboard: () -> Unit,
 ) {
     private val section = view.findViewById<View>(R.id.ox_assistant_reply)
+    private val composer = view.findViewById<View>(R.id.ox_assistant_composer)
+    private val voiceRow = view.findViewById<View>(R.id.ox_assistant_voice_reply)
+    private val meter = view.findViewById<OxAssistantVoiceMeter>(R.id.ox_assistant_voice_meter)
+    private val voiceTurn = view.findViewById<Button>(R.id.ox_assistant_voice_turn)
+    private val voiceKeyboard = view.findViewById<Button>(R.id.ox_assistant_voice_keyboard)
     private val prompt = view.findViewById<EditText>(R.id.ox_assistant_prompt)
     private val send = view.findViewById<ImageButton>(R.id.ox_assistant_send)
     private val question = view.findViewById<TextView>(R.id.ox_assistant_question)
@@ -39,6 +46,7 @@ internal class OxAssistantReplyView(
     private var request: String? = null
     private var approvalId: String? = null
     private var sessionId: String? = null
+    private var voiceHost: Activity? = null
     val visible: Boolean get() = section.visibility == View.VISIBLE
 
     init {
@@ -51,11 +59,30 @@ internal class OxAssistantReplyView(
         confirm.setOnClickListener { decide(true) }
         decline.setOnClickListener { decide(false) }
         stop.setOnClickListener { request?.let(OxWorkflowJob::cancelAssistantReply) }
+        voiceTurn.setOnClickListener {
+            val active = request
+            if (active == null) voiceHost?.let(::showVoice) else OxWorkflowJob.finishAssistantVoice(active)
+        }
+        voiceKeyboard.setOnClickListener { if (request == null) openKeyboard() }
         view.findViewById<Button>(R.id.ox_assistant_open_chat).setOnClickListener { openChat(sessionId) }
     }
 
     fun show() {
+        if (voiceHost != null) setText(status, null)
+        voiceHost = null
+        composer.visibility = View.VISIBLE
+        renderVoice(null, null)
         section.visibility = View.VISIBLE
+    }
+
+    fun showVoice(activity: Activity) {
+        if (request != null || !isVisible()) return
+        voiceHost = activity
+        hideKeyboard()
+        composer.visibility = View.GONE
+        voiceRow.visibility = View.GONE
+        section.visibility = View.VISIBLE
+        begin(null)
     }
 
     fun showKeyboard(window: Window) {
@@ -85,6 +112,7 @@ internal class OxAssistantReplyView(
         request?.let(OxWorkflowJob::cancelAssistantReply)
         request = null
         sessionId = null
+        voiceHost = null
         hideKeyboard()
         section.visibility = View.GONE
         setBusy(false)
@@ -92,6 +120,7 @@ internal class OxAssistantReplyView(
         setText(answer, null)
         setText(status, null)
         renderApproval(emptyMap<Any, Any>())
+        renderVoice(null, null)
         prompt.text.clear()
     }
 
@@ -99,13 +128,19 @@ internal class OxAssistantReplyView(
         if (request != null || !isVisible()) return
         val text = prompt.text.toString().trim()
         if (text.isEmpty()) return
+        begin(text)
+    }
+
+    private fun begin(text: String?) {
         val id = UUID.randomUUID().toString()
         request = id
         hideKeyboard()
         setBusy(true)
+        renderVoice(null, null)
         setText(question, text)
         setText(answer, null)
-        setText(status, context.getString(R.string.ox_assistant_reply_waiting))
+        val capable = if (text == null) R.string.ox_assistant_voice_starting else R.string.ox_assistant_reply_waiting
+        setText(status, context.getString(capable))
         val started = OxWorkflowJob.assistantReply(
             context,
             OxAssistantReplyPort.Request(
@@ -115,10 +150,11 @@ internal class OxAssistantReplyView(
                 isVisible = { request == id && isVisible() },
                 openSystem = openSystem,
                 render = { update -> if (request == id) render(update, text) },
+                voiceActivity = voiceHost,
             ),
         )
-        if (started) prompt.text.clear()
-        else render(mapOf("state" to "unavailable", "terminal" to true), text)
+        if (started && text != null) prompt.text.clear()
+        if (!started) render(mapOf("state" to "unavailable", "terminal" to true), text)
     }
 
     private fun decide(approved: Boolean) {
@@ -127,20 +163,27 @@ internal class OxAssistantReplyView(
         OxWorkflowJob.decideAssistantReply(id, gate, approved)
     }
 
-    private fun render(update: Map<*, *>, submittedText: String) {
+    private fun render(update: Map<*, *>, submittedText: String?) {
         val state = update["state"]
         (update["sessionId"] as? String)?.let { sessionId = it }
         if (update.containsKey("text")) setText(answer, update["text"] as? String)
+        if (update.containsKey("heard")) setText(question, update["heard"] as? String)
         renderApproval(update)
         if (update["terminal"] == true) {
             request = null
             setBusy(false)
-            if ((state == "unavailable" || state == "failed") && answer.visibility != View.VISIBLE) {
+            if (submittedText != null &&
+                (state == "unavailable" || state == "failed") && answer.visibility != View.VISIBLE) {
                 prompt.setText(submittedText)
                 prompt.setSelection(prompt.length())
             }
         }
         val message = when (state) {
+            "voiceStarting" -> context.getString(R.string.ox_assistant_voice_starting)
+            "listening" -> context.getString(R.string.ox_assistant_voice_listening)
+            "transcribing" -> context.getString(R.string.ox_assistant_voice_transcribing)
+            "synthesizing" -> context.getString(R.string.ox_assistant_voice_synthesizing)
+            "speaking" -> context.getString(R.string.ox_assistant_voice_speaking)
             "streaming" -> if (answer.visibility == View.VISIBLE) null
                 else context.getString(R.string.ox_assistant_reply_waiting)
             "continueInChat" -> context.getString(R.string.ox_assistant_reply_follow_up)
@@ -152,8 +195,18 @@ internal class OxAssistantReplyView(
             else -> null
         }
         setText(status, message)
+        renderVoice(state, update["levels"] as? List<*>)
     }
 
+    private fun renderVoice(state: Any?, levels: List<*>?) {
+        val listening = state == "listening"
+        val idleVoice = voiceHost != null && request == null
+        voiceRow.visibility = if (listening || idleVoice) View.VISIBLE else View.GONE
+        voiceKeyboard.visibility = if (idleVoice) View.VISIBLE else View.GONE
+        meter.visibility = if (listening) View.VISIBLE else View.GONE
+        if (listening) meter.update(levels)
+        voiceTurn.setText(if (listening) R.string.ox_assistant_voice_finish else R.string.ox_assistant_voice_again)
+    }
     private fun renderApproval(update: Map<*, *>) {
         approvalId = update["approval"] as? String
         approval.visibility = if (approvalId != null) View.VISIBLE else View.GONE

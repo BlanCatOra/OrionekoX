@@ -921,6 +921,47 @@ void main() {
       expect(room.chat.messages.last.text, 'Hello, listener. 次の文。');
     });
 
+    test('助手语音使用绑定会话，转入聊天后继续文本回复并释放音频', () async {
+      final target = room.chat.activeSession;
+      room.chat.saveDraft('voice room draft');
+      final foreground = room.chat.createSession('other', agentId: 'voice-agent');
+      room.chat.saveDraft('foreground draft');
+      final speech = _Speech();
+      final voice = OxVoiceConversation(
+        room.chat,
+        room.providers,
+        target: target,
+        assistantRequestId: 'assistant-turn',
+        audio: room.audio,
+        transport: () => speech,
+      );
+      addTearDown(voice.dispose);
+      gate = Completer<void>();
+
+      await voice.start(room.settings);
+      expect(voice.phase, OxVoicePhase.recording);
+      room.audio.frames.single(_samples(1600));
+      final finishing = voice.finish();
+      await received.future;
+      expect(voice.boundReply, same(room.chat.messagesOf(target.id).last));
+      await voice.handoff();
+      gate!.complete();
+      await finishing;
+
+      expect(room.chat.activeSessionId, foreground.id);
+      expect(room.chat.currentDraft, 'foreground draft');
+      expect(room.chat.messages, isEmpty);
+      final history = room.chat.messagesOf(target.id);
+      expect(history.map((message) => message.text), [
+        'voice question', 'Hello, listener. 次の文。',
+      ]);
+      expect(history.last.deliveryState, 'sent');
+      expect(room.audio.plays, isEmpty);
+      expect(speech.closed, isTrue);
+      room.chat.switchSession(target.id);
+      expect(room.chat.currentDraft, 'voice room draft');
+    });
+
     test('switching session during TTS discards the clip and keeps both histories scoped', () async {
       final speech = _Speech()..synthesis = Completer<OxPcmAudio>();
       room.speech.add(speech);

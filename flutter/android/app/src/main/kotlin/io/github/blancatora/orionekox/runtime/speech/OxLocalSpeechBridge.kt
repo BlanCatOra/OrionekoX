@@ -16,10 +16,11 @@ import java.util.concurrent.Future
 internal class OxLocalSpeechBridge(
     private val activity: Activity,
     messenger: BinaryMessenger,
+    channelName: String = "orionekox/local-speech",
 ) {
     private val models = OxLocalSpeechModels(activity.applicationContext)
     private val main = Handler(Looper.getMainLooper())
-    private val channel = MethodChannel(messenger, "orionekox/local-speech")
+    private val channel = MethodChannel(messenger, channelName)
 
     // 请求及回复归主线程管理，工作线程只读取本次识别的取消标记。
     private val pending = mutableSetOf<Result>()

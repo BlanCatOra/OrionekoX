@@ -37,6 +37,9 @@ import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_mcp_elicitation.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/ox_voice_chain_service.dart';
+import 'package:orionekox/core/services/voice/ox_voice_audio.dart';
+import 'package:orionekox/core/services/voice/ox_voice_http.dart';
 import 'package:orionekox/core/services/providers/ox_anthropic_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_anthropic_tool_search.dart';
 import 'package:orionekox/core/services/providers/ox_image_generation.dart';
@@ -84,6 +87,8 @@ import 'package:orionekox/core/services/tools/ox_workspace_document_tools.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:ox_chat/ox_chat.dart' show OxEditorialMarkdown, OxPlanQuestionnaire;
+
+import 'ox_voice_conversation.dart';
 
 export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
 export 'package:orionekox/core/services/providers/ox_image_generation.dart'
@@ -3100,9 +3105,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     return agent?.name ?? agentId;
   }
 
-  ({String model, String harness}) get _activeExecutionIdentity {
+  ({String model, String harness}) get _activeExecutionIdentity =>
+      _executionIdentityOf(activeSession);
+
+  ({String model, String harness}) _executionIdentityOf(OxChatSessionMeta session) {
     final providers = _appProviders;
-    final session = activeSession;
     if (session.usesDesktopSettings) {
       return (model: session.desktopModel, harness: session._terminalLink?.harness ?? '');
     }
@@ -3123,6 +3130,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   String get activeEffectiveModel => _activeExecutionIdentity.model;
+
+  String effectiveModelOf(OxChatSessionMeta session) =>
+      _executionIdentityOf(session).model;
 
   int? get activeContextCapacity {
     if (activeSession.usesDesktopSettings || activeAgentUsesHarness) return null;
@@ -3677,11 +3687,19 @@ class OxChatRuntimeController extends ChangeNotifier {
     required String agentId,
     required void Function(OxChatMessage reply, Object operation) onBound,
     bool Function()? isCurrent,
+    String? assistantRequestId,
   }) {
+    final owner = assistantRequestId == null
+        ? activeSession
+        : sessions.where((row) => row.id == sessionId && !row.usesDesktopSettings).firstOrNull;
+    if (owner == null || owner.id != sessionId || owner.agentId != agentId) {
+      return Future.value(false);
+    }
     bool ownsInput() =>
         !_disposed &&
-        activeSessionId == sessionId &&
-        activeSession.agentId == agentId &&
+        (assistantRequestId != null || activeSessionId == sessionId) &&
+        sessions.contains(owner) &&
+        owner.agentId == agentId &&
         isCurrent?.call() != false;
     if (!ownsInput()) {
       return Future.value(false);
@@ -3689,6 +3707,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     return _sendConfiguredMessage(
       prompt,
       source: OxChatInputSource.voice,
+      target: owner,
+      assistantRequestId: assistantRequestId,
       onReplyBound: (reply, operation) {
         reply._boundToVoice = true;
         onBound(reply, operation);

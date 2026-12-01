@@ -11,6 +11,13 @@
     <string name="ox_assistant_confirm">Approve</string>
     <string name="ox_assistant_decline">Decline</string>
     <string name="ox_assistant_reply_waiting">Waiting for reply…</string>
+    <string name="ox_assistant_voice_starting">Preparing the microphone…</string>
+    <string name="ox_assistant_voice_listening">Listening…</string>
+    <string name="ox_assistant_voice_transcribing">Transcribing…</string>
+    <string name="ox_assistant_voice_synthesizing">Preparing audio…</string>
+    <string name="ox_assistant_voice_speaking">Speaking…</string>
+    <string name="ox_assistant_voice_finish">Done speaking</string>
+    <string name="ox_assistant_voice_again">Speak again</string>
     <string name="ox_assistant_reply_stopped">Stopped</string>
     <string name="ox_assistant_reply_empty">No text in this reply.</string>
     <string name="ox_assistant_reply_unavailable">The assistant is unavailable. Try again.</string>

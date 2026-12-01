@@ -89,12 +89,24 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
     override fun onCreateContentView(): View {
         val theme = ContextThemeWrapper(context, R.style.OxAssistantTheme)
         val assistant = OxAssistantPanel(
-            theme, source, ::openChat, ::hide,
+            theme, source, ::openChat, speak = ::startVoicePanel, dismiss = ::hide,
             openSystem = { target -> OxSystemAssistant.tryStart { startAssistantActivity(target) } },
             askScreen = ::askScreen,
         )
         panel = assistant
         return assistant.view
+    }
+
+    private fun startVoicePanel(style: OxAssistantPresentation) {
+        if (!showPanel) return
+        val intent = OxAssistantOverlayActivity.intent(context, source, voiceStyle = style) ?: return
+        showPanel = false
+        if (OxSystemAssistant.tryStart { startAssistantActivity(intent) }) {
+            hide()
+        } else {
+            showPanel = true
+            panel?.showError(R.string.ox_assistant_open_failed)
+        }
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
