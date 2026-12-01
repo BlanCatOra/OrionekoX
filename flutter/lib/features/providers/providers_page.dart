@@ -276,10 +276,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _maxRetries != base.maxRetries ||
         _fetchedModels != null ||
         !mapEquals(_capabilityDraft, base.modelCapabilities) ||
-        _modelSettingsDraft.entries.any((entry) => !mapEquals(
-          entry.value.toJson(),
-          _settingsFor(base, entry.key, base.modelSettings).toJson(),
-        )) ||
+        _modelSettingsDraft.entries.any(
+          (entry) => !mapEquals(
+            entry.value.toJson(),
+            _settingsFor(base, entry.key, base.modelSettings).toJson(),
+          ),
+        ) ||
         !mapEquals(
           _modelDraft.toJson(),
           _settingsFor(base, _draftModel, base.modelSettings).toJson(),
@@ -405,7 +407,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<bool> _saveCurrentProvider({bool unfocus = true}) async {
     if (_saving || _visibleProviders.isEmpty) return false;
     final updated = _draftProvider();
-    if (unfocus) FocusScope.of(context).unfocus();
+    if (unfocus) FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _saving = true;
       _lastSaveOk = null;
@@ -566,7 +568,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   Future<void> _openAddProviderSheet() async {
     if (!await _finishDraftBeforeSwitch() || !mounted) return;
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final providerId = await OxSheet.show<String>(
       context,
       title: '添加 Provider',
@@ -1433,7 +1435,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   }
 
   void _selectPreset(String id) {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(
       () =>
           _applyPreset(widget.presets.firstWhere((preset) => preset.id == id)),
@@ -1454,7 +1456,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
 
   Future<void> _loadModels() async {
     if (_saving || _probe != null || !_validEndpoint()) return;
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final saved = _savedConnection;
     final probe = OxProviderProbe();
     setState(() {
@@ -1535,7 +1537,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
               userAdded: true,
             );
 
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     _probe?.cancel();
     setState(() {
       _probe = null;

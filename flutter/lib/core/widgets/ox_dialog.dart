@@ -184,6 +184,7 @@ Future<T?> _showStyledDialog<T>({
   final scrim = t.colors.surfaceOverlay.withValues(
     alpha: (t.glass.overlayScrimOpacity * 0.56).clamp(0.20, 0.72),
   );
+  FocusManager.instance.primaryFocus?.unfocus();
   return Navigator.of(context, rootNavigator: true).push<T>(
     _OxDialogRoute<T>(
       enterDuration: enterDuration,
@@ -538,6 +539,7 @@ abstract final class OxSheet {
         ? control.localToGlobal(Offset.zero) & control.size
         : null;
     final navigator = Navigator.of(context);
+    FocusManager.instance.primaryFocus?.unfocus();
     return navigator.push<T>(
       _OxSpringSheetRoute<T>(
         title: title,

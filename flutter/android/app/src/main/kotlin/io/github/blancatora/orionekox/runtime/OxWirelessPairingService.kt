@@ -152,7 +152,10 @@ class OxWirelessPairingService : Service() {
                     (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                 val pending = PendingIntent.getService(this, port, reply, flags)
                 builder.addAction(Notification.Action.Builder(null, "输入配对码", pending)
-                    .addRemoteInput(input).setAllowGeneratedReplies(false).build())
+                    .addRemoteInput(input)
+                    .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
+                    .setAllowGeneratedReplies(false)
+                    .build())
             }
             builder.addAction(Notification.Action.Builder(null, "取消配对", PendingIntent.getService(
                 this, 0, action(CANCEL, token), PendingIntent.FLAG_IMMUTABLE,
@@ -259,7 +262,7 @@ class OxWirelessPairingService : Service() {
                 activity.startForegroundService(Intent(activity, OxWirelessPairingService::class.java).setAction(START))
             }.isSuccess
             if (!started) return "failed"
-            runCatching { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+            OxAndroidSettings.wirelessDebugging(activity)
             return "started"
         }
 

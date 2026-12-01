@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/data_security/wireless_pairing_guide.dart';
+import 'package:orionekox/features/data_security/android_permission_panel.dart';
 
 class PermissionsPage extends StatefulWidget {
   const PermissionsPage({
@@ -190,7 +191,7 @@ class _PermissionsPageState extends State<PermissionsPage>
     final shizukuConnection = _shizuku?.connection;
 
     return OxPageScaffold(
-      title: '权限与系统通道',
+      title: '权限',
       children: [
         if (p != null) ...[
           const OxSectionHeader(title: '工具权限等级'),
@@ -279,7 +280,7 @@ class _PermissionsPageState extends State<PermissionsPage>
           ),
         ),
         SizedBox(height: sp.md),
-        const OxSectionHeader(title: '系统调试与提权通道'),
+        const OxSectionHeader(title: '无线调试与 Shizuku'),
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
@@ -337,6 +338,25 @@ class _PermissionsPageState extends State<PermissionsPage>
             ),
           ),
         ],
+        if (OxAndroidPermissionPanel.supported) ...[
+          SizedBox(height: sp.lg),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: '应用权限',
+              leading: const Icon(Icons.security_rounded, size: 20),
+              showChevron: true,
+              showDivider: false,
+              onTap: () => oxPushPage<void>(
+                context,
+                const OxPageScaffold(
+                  title: '应用权限',
+                  children: [OxAndroidPermissionPanel()],
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -382,6 +402,7 @@ class _WirelessPairingFormState extends State<_WirelessPairingForm> {
       setState(() => _error = '请输入完整的 6 位数字配对码');
       return;
     }
+    FocusScope.of(context).unfocus();
     setState(() {
       _busy = true;
       _error = '';
@@ -429,6 +450,12 @@ class _WirelessPairingFormState extends State<_WirelessPairingForm> {
           enabled: !_busy,
           mono: true,
           keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(6),
+          ],
+          onSubmitted: (_) => _verify(),
         ),
         if (_error.isNotEmpty) ...[
           SizedBox(height: sp.xs),

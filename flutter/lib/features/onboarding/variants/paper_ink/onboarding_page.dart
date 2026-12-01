@@ -4,10 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart'
     show oxContainerHarnessEndpoint, oxDesktopHarnessEndpoint;
-import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
-import 'package:orionekox/features/chat/chat_task_notifications.dart';
+import 'package:orionekox/features/data_security/android_permission_panel.dart';
 import 'package:orionekox/features/data_security/permissions_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
@@ -45,17 +44,13 @@ class PaperInkOnboardingPage extends StatefulWidget {
   State<PaperInkOnboardingPage> createState() => _PaperInkOnboardingPageState();
 }
 
-class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
-    with WidgetsBindingObserver {
+class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
   late final OnboardingController _controller;
   bool _submitting = false;
   bool _opening = false;
-  bool _requestingNotification = false;
-  String? _notificationPermission;
 
   bool get _desktopLocal => oxAvailableLocalHarness == oxDesktopHarnessEndpoint;
   bool get _guided => widget.providers != null;
-  bool get _androidPermissions => _guided && OxSystemAssistant.isAndroid;
   int get _sectionCount => _guided ? 5 : _controller.steps.length;
   int get _sectionNumber => !_guided
       ? _controller.stepIndex + 1
@@ -76,26 +71,12 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
       onPersist: widget.onPersist,
       guided: _guided,
     );
-    if (_androidPermissions) {
-      WidgetsBinding.instance.addObserver(this);
-      _controller.addListener(_readPermissionOnEntry);
-      _readPermissionOnEntry();
-    }
   }
 
   @override
   void dispose() {
-    if (_androidPermissions) WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        _controller.draft.currentStep == OnboardingStep.permissions) {
-      unawaited(_readNotificationPermission());
-    }
   }
 
   void _back() {
@@ -367,34 +348,6 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     );
   }
 
-  Future<void> _requestNotifications() async {
-    if (_requestingNotification) return;
-    setState(() => _requestingNotification = true);
-    final permission = await OxChatTaskNotifications.permission(request: true);
-    if (!mounted) return;
-    setState(() {
-      _requestingNotification = false;
-      _notificationPermission = permission;
-    });
-  }
-
-  void _readPermissionOnEntry() {
-    if (_notificationPermission == null &&
-        _controller.draft.currentStep == OnboardingStep.permissions) {
-      unawaited(_readNotificationPermission());
-    }
-  }
-
-  Future<void> _readNotificationPermission() async {
-    if (_requestingNotification) return;
-    final permission = await OxChatTaskNotifications.permission();
-    if (mounted &&
-        !_requestingNotification &&
-        permission != _notificationPermission) {
-      setState(() => _notificationPermission = permission);
-    }
-  }
-
   String _permissionLabel(OxToolPermissionMode mode) => switch (mode) {
     OxToolPermissionMode.readOnly => '只读',
     OxToolPermissionMode.workspaceFull => '工作区内完全',
@@ -408,49 +361,9 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
       children: [
         Text('权限申请与等级', style: t.typography.display),
         SizedBox(height: t.spacing.md),
-        if (OxSystemAssistant.isAndroid) ...[
-          _buildPaperCard(
-            t,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('通知', style: t.typography.sectionTitle),
-                SizedBox(height: t.spacing.xs),
-                Text('离开应用后可收到回复完成与待审批提醒。', style: t.typography.body),
-                SizedBox(height: t.spacing.sm),
-                if (_notificationPermission == 'allowed')
-                  Semantics(
-                    liveRegion: true,
-                    child: Text('通知已允许', style: t.typography.label),
-                  )
-                else ...[
-                  OxButton(
-                    label: _notificationPermission == 'settings'
-                        ? '打开通知设置'
-                        : '申请通知权限',
-                    tone: OxButtonTone.secondary,
-                    busy: _requestingNotification,
-                    onPressed: _requestingNotification
-                        ? null
-                        : _requestNotifications,
-                  ),
-                  if (_notificationPermission == 'unavailable')
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        '请在系统的应用通知设置中查看权限。',
-                        style: t.typography.bodyMuted,
-                      ),
-                    ),
-                ],
-                Divider(height: t.spacing.lg, color: t.colors.borderSubtle),
-                Text('麦克风', style: t.typography.sectionTitle),
-                SizedBox(height: t.spacing.xs),
-                Text('开启语音或录音时，系统会询问麦克风权限。', style: t.typography.body),
-              ],
-            ),
-          ),
-          SizedBox(height: t.spacing.md),
+        if (OxAndroidPermissionPanel.supported) ...[
+          const OxAndroidPermissionPanel(),
+          SizedBox(height: t.spacing.lg),
         ],
         OxCard(
           padding: EdgeInsets.zero,
@@ -467,11 +380,6 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
               ),
             ],
           ),
-        ),
-        SizedBox(height: t.spacing.sm),
-        Text(
-          '工具等级决定 Ox 的 Agent 可以读取、写入或执行哪些操作。CLI 的权限在对应的 Harness 中管理。',
-          style: t.typography.bodyMuted,
         ),
       ],
     );
@@ -1014,29 +922,28 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
       label: title,
       checked: checked,
       onTap: onToggle,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onToggle,
-          borderRadius: t.radius.cardBorderRadius,
-          child: Ink(
-            padding: EdgeInsets.all(sp.cardPadding),
-            decoration: BoxDecoration(
-              color: checked ? c.accentSoft : c.surfaceElevated,
-              borderRadius: t.radius.cardBorderRadius,
-              border: Border.all(color: checked ? c.accent : c.border),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  checked ? Icons.check_box : Icons.check_box_outline_blank,
-                  size: 20,
-                  color: checked ? c.accent : c.inkMuted,
-                ),
-                SizedBox(width: sp.sm),
-                Expanded(child: Text(title, style: t.typography.body)),
-              ],
-            ),
+      child: OxPressScale(
+        pressedScale: 0.988,
+        onTap: onToggle,
+        child: AnimatedContainer(
+          duration: OxMotionScope.of(context).microDuration,
+          curve: OxMotionSpec.microCurve,
+          padding: EdgeInsets.all(sp.cardPadding),
+          decoration: BoxDecoration(
+            color: checked ? c.accentSoft : c.surfaceElevated,
+            borderRadius: t.radius.cardBorderRadius,
+            border: Border.all(color: checked ? c.accent : c.border),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                size: 20,
+                color: checked ? c.accent : c.inkMuted,
+              ),
+              SizedBox(width: sp.sm),
+              Expanded(child: Text(title, style: t.typography.body)),
+            ],
           ),
         ),
       ),

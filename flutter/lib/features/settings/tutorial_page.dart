@@ -125,16 +125,13 @@ class OxLegalNotice extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('AGPL-3.0-or-later', style: t.typography.sectionTitle),
-          SizedBox(height: t.spacing.xs),
-          Text(
-            'OrionekoX 采用 GNU Affero General Public License 第 3 版或更高版本。',
-            style: t.typography.body,
-          ),
-          OxButton(
-            label: '查看完整许可',
-            tone: OxButtonTone.ghost,
-            onPressed: () => Navigator.of(context).push(
+          OxListTile(
+            title: '开源许可',
+            subtitle: 'AGPL-3.0-or-later',
+            horizontalPadding: 0,
+            showDivider: false,
+            showChevron: true,
+            onTap: () => Navigator.of(context).push(
               OxSwipeBackRoute<void>(
                 builder: (_) => const _ProjectLicensePage(),
               ),
@@ -145,16 +142,15 @@ class OxLegalNotice extends StatelessWidget {
           Text('免责声明', style: t.typography.sectionTitle),
           SizedBox(height: t.spacing.xs),
           Text(
-            '软件按现状提供。担保和责任范围见许可协议第 15、16 节。'
-            '使用模型、工具和外部资料时，请遵守适用法律及相关服务条款。',
+            '软件按现状提供。担保与责任条款见开源许可第 15、16 节。',
             style: t.typography.body,
           ),
           SizedBox(height: t.spacing.md),
-          Text('数据与执行', style: t.typography.sectionTitle),
+          Text('发送消息', style: t.typography.sectionTitle),
           SizedBox(height: t.spacing.xs),
           Text(
-            '对话与配置保存在设备上。发送时，选用的模型服务或 Host 会接收本轮输入、'
-            '选中的附件和生成回复所需的上下文。工具按所授予的权限执行。',
+            '所选 Provider 或 Host 会收到消息、附件和本轮使用的上下文。'
+            '你可以在会话设置中调整记忆范围。',
             style: t.typography.body,
           ),
         ],
@@ -309,7 +305,7 @@ const _lessons = <_Lesson>[
       (
         icon: Icons.shield_outlined,
         action: '默认权限等级',
-        detail: '在权限与系统通道选择默认工具等级。在对话中点开待审批的工具卡，核对操作后作出选择。',
+        detail: '在权限选择默认工具等级。在对话中点开待审批的工具卡，核对操作后作出选择。',
       ),
     ],
     route: OxSubRouteId.agentWorkspace,

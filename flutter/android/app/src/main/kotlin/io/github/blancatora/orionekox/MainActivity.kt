@@ -38,6 +38,7 @@ import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
 import io.github.blancatora.orionekox.runtime.OxVoiceAudio
 import io.github.blancatora.orionekox.runtime.OxVaultRuntime
 import io.github.blancatora.orionekox.runtime.OxWirelessPairingService
+import io.github.blancatora.orionekox.runtime.OxAndroidSettings
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantLauncherShortcut
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
@@ -68,6 +69,7 @@ class MainActivity : FlutterActivity() {
     private var secondaryDisplay: OxSecondaryDisplayBridge? = null
     private var deviceUsage: OxDeviceUsageChannel? = null
     private val systemAssistant = OxSystemAssistantBridge(this)
+    private val androidPermissionRequests = OxAndroidSettings.Requests(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         receiveTutorialLink(intent)
@@ -150,14 +152,13 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "moveTaskToBack" -> result.success(moveTaskToBack(true))
-                    "openDeveloperOptions", "openDeviceInfo" -> {
-                        val action = if (call.method == "openDeviceInfo") {
-                            Settings.ACTION_DEVICE_INFO_SETTINGS
-                        } else {
-                            Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
-                        }
+                    "openDeveloperOptions" -> result.success(OxAndroidSettings.wirelessDebugging(this))
+                    "permissionState" -> result.success(OxAndroidSettings.state(this))
+                    "openPermissionSetting" -> result.success(OxAndroidSettings.permissionSetting(this, call.arguments as? String))
+                    "requestDevicePermission" -> androidPermissionRequests.start(call.arguments as? String, result)
+                    "openDeviceInfo" -> {
                         val opened = try {
-                            startActivity(Intent(action))
+                            startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
                             true
                         } catch (_: ActivityNotFoundException) {
                             false
@@ -428,6 +429,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (androidPermissionRequests.complete(requestCode)) return
         if (systemAssistant.wakePermissionResult(requestCode)) return
         if (voiceAudio?.permissionResult(requestCode, grantResults) == true) return
         replyNotifications?.permissionReturned(requestCode)
@@ -435,6 +437,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        androidPermissionRequests.detach()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OxFilePickerRuntime.CHANNEL)
             .setMethodCallHandler(null)
         releaseFilePicker()

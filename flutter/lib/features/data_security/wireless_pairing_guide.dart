@@ -51,7 +51,7 @@ class _WirelessPairingGuideState extends State<WirelessPairingGuide> {
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
           SizedBox(height: t.spacing.xs),
           OxButton(
-            label: '打开开发者选项',
+            label: '打开无线调试',
             tone: OxButtonTone.secondary,
             size: OxButtonSize.compact,
             onPressed: () => _openSettings('openDeveloperOptions'),
@@ -165,7 +165,10 @@ class _OxWirelessPairingPanelState extends State<OxWirelessPairingPanel>
           ),
         ),
         SizedBox(height: t.spacing.sm),
-        Text('在系统的「无线调试」打开配对码，下拉通知输入六位数字。', style: t.typography.body),
+        Text(
+          '点「使用配对码配对设备」，然后在 OrionekoX 的配对通知中输入并发送六位数字。',
+          style: t.typography.body,
+        ),
         if (_error case final error?) ...[
           SizedBox(height: t.spacing.xs),
           Text(
@@ -175,7 +178,7 @@ class _OxWirelessPairingPanelState extends State<OxWirelessPairingPanel>
         ],
         SizedBox(height: t.spacing.md),
         OxButton(
-          label: status.paired ? '重新配对' : '打开开发者选项',
+          label: status.paired ? '重新配对' : '打开无线调试',
           busy: _starting,
           onPressed: _starting ? null : _start,
         ),

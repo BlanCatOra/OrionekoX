@@ -267,10 +267,10 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await openPermissionForm(tester);
-      await tapVisible(tester, '打开开发者选项');
+      await tapVisible(tester, '打开无线调试');
       expect(find.textContaining('请在系统设置中手动进入'), findsOneWidget);
       shouldOpen = true;
-      await tapVisible(tester, '打开开发者选项');
+      await tapVisible(tester, '打开无线调试');
       expect(find.textContaining('请在系统设置中手动进入'), findsNothing);
       await tapVisible(tester, '关于手机');
       expect(opens, ['openDeveloperOptions', 'openDeveloperOptions', 'openDeviceInfo']);
