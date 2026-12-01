@@ -88,21 +88,36 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     }
   }
 
-  Future<void> _enableSkill(OxAppProviders app, _SkillCatalogEntry item) async {
+  Future<OxSkillEntry> _readCatalogSkill(_SkillCatalogEntry item) async =>
+      OxSkillDocument.parse(
+        OxWorkspaceFile(
+          path: 'SKILL.md',
+          kind: OxWorkspaceFileKind.code,
+          content: await rootBundle.loadString(
+            'assets/skills/${item.name}/SKILL.md',
+          ),
+        ),
+      ).copyWith(source: OxSkillSource.official);
+
+  Future<void> _enableSkill(
+    OxAppProviders app,
+    _SkillCatalogEntry item, {
+    bool preview = false,
+  }) async {
     final previous = app.skillStore.byName(item.name);
-    if (previous?.enabled == true && previous!.hasBody) return;
-    final skill = previous?.hasBody == true
-        ? previous!.copyWith(enabled: true)
-        : OxSkillDocument.parse(
-            OxWorkspaceFile(
-              path: 'SKILL.md',
-              kind: OxWorkspaceFileKind.code,
-              content: await rootBundle.loadString('assets/skills/${item.name}/SKILL.md'),
-            ),
-          ).copyWith(source: OxSkillSource.official);
+    if (previous?.hasBody == true) return;
+    final skill = await _readCatalogSkill(item);
     if (!mounted || !_here(app)) return;
+    if (preview) {
+      final action = await OxSheet.show<_SkillAction>(
+        context,
+        title: item.title,
+        bodyHandlesScroll: true,
+        child: _SkillPreview(skill: skill, action: '启用'),
+      );
+      if (action != _SkillAction.install || !mounted || !_here(app)) return;
+    }
     await app.replaceSkill(previous, skill);
-    if (mounted && _here(app)) OxToast.show(context, '已启用${item.title}');
   }
 
   Future<void> _details(OxAppProviders app, OxSkillEntry skill) async {
@@ -149,12 +164,19 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
         children: [
           for (final (index, skill) in entries.indexed)
             OxListTile(
-              title: skill.name,
+              title: skill.source == OxSkillSource.official
+                  ? _skillCatalog
+                            .where((item) => item.name == skill.name)
+                            .firstOrNull
+                            ?.title ??
+                        skill.name
+                  : skill.name,
               subtitle: [
-                if (skill.matchesLegacyExample) '与旧版示例资料一致',
-                if (!skill.hasBody) '尚无正文',
-                if (skill.version.isNotEmpty) skill.version,
-                if (skill.description.isNotEmpty) skill.description,
+                if (!skill.hasBody) ...[
+                  '尚无正文',
+                  if (skill.version.isNotEmpty) skill.version,
+                ] else if (skill.description.isNotEmpty)
+                  skill.description,
               ].join(' · '),
               leading: Icon(
                 skill.hasBody ? Icons.description_outlined : Icons.history,
@@ -193,98 +215,62 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     final skills = store?.skills ?? const <OxSkillEntry>[];
     final documents = skills.where((skill) => skill.hasBody).toList();
     final legacy = skills.where((skill) => !skill.hasBody).toList();
+    final available = _skillCatalog
+        .where((item) => store?.byName(item.name)?.hasBody != true)
+        .toList();
     final canImport = store != null && OxWorkspaceDocuments.supported;
     return OxPageScaffold(
       title: 'Skills 管理',
       children: [
-        if (documents.isEmpty)
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('尚未导入技能', style: t.typography.cardTitle),
-                SizedBox(height: t.spacing.xs),
-                Text(
-                  canImport ? '选择 SKILL.md，预览名称、说明和正文后添加。' : '当前环境无法打开技能文件。',
-                  style: t.typography.bodyMuted,
-                ),
-                if (canImport) ...[
-                  SizedBox(height: t.spacing.md),
-                  OxButton(
-                    label: '导入 SKILL.md',
-                    icon: Icons.file_open_outlined,
-                    onPressed: _busy ? null : () => _perform(_import),
-                  ),
-                ],
-              ],
-            ),
-          )
-        else ...[
-          Padding(
-            padding: EdgeInsets.only(bottom: t.spacing.xs),
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: t.spacing.sm,
-              runSpacing: t.spacing.xs,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('已导入技能', style: t.typography.label),
-                    Text(
-                      '已启用 ${store!.enabledDocuments.length} / ${documents.length}',
-                      style: t.typography.bodyMuted,
-                    ),
-                  ],
-                ),
-                if (canImport)
-                  OxButton(
-                    label: '导入 SKILL.md',
-                    size: OxButtonSize.compact,
-                    tone: OxButtonTone.secondary,
-                    onPressed: _busy ? null : () => _perform(_import),
-                  ),
-              ],
+        if (store == null) Text('尚未导入技能', style: t.typography.bodyMuted),
+        if (canImport)
+          SizedBox(
+            width: double.infinity,
+            child: OxButton(
+              label: '导入 SKILL.md',
+              icon: Icons.file_open_outlined,
+              tone: OxButtonTone.secondary,
+              onPressed: _busy ? null : () => _perform(_import),
             ),
           ),
+        if (documents.isNotEmpty) ...[
+          OxSectionHeader(title: '我的技能', topPadding: t.spacing.lg),
           _list(documents),
         ],
-        if (legacy.isNotEmpty) ...[
-          OxSectionHeader(
-            title: '旧版登记',
-            topPadding: t.spacing.md,
-          ),
-          _list(legacy),
-        ],
-        if (store != null) ...[
-          OxSectionHeader(title: '技能库', topPadding: t.spacing.lg),
+        if (store != null && available.isNotEmpty) ...[
+          OxSectionHeader(title: '内置技能', topPadding: t.spacing.lg),
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (final (index, item) in _skillCatalog.indexed)
+                for (final (index, item) in available.indexed)
                   OxListTile(
                     title: item.title,
                     subtitle: item.description,
                     leading: const Icon(Icons.auto_stories_outlined),
-                    showDivider: index + 1 < _skillCatalog.length,
-                    trailing: store.byName(item.name)?.enabled == true &&
-                            store.byName(item.name)?.hasBody == true
-                        ? const Icon(Icons.check_rounded)
-                        : OxButton(
-                            label: '启用',
-                            semanticLabel: '启用${item.title}',
-                            size: OxButtonSize.compact,
-                            tone: OxButtonTone.tintedCapsule,
-                            onPressed: _busy
-                                ? null
-                                : () => _perform((app) => _enableSkill(app, item)),
+                    showDivider: index + 1 < available.length,
+                    onTap: _busy
+                        ? null
+                        : () => _perform(
+                            (app) => _enableSkill(app, item, preview: true),
                           ),
+                    trailing: OxButton(
+                      label: '启用',
+                      semanticLabel: '启用${item.title}',
+                      size: OxButtonSize.compact,
+                      tone: OxButtonTone.tintedCapsule,
+                      onPressed: _busy
+                          ? null
+                          : () => _perform((app) => _enableSkill(app, item)),
+                    ),
                   ),
               ],
             ),
           ),
+        ],
+        if (legacy.isNotEmpty) ...[
+          OxSectionHeader(title: '待补充正文', topPadding: t.spacing.lg),
+          _list(legacy),
         ],
       ],
     );
@@ -329,10 +315,7 @@ class _SkillPreview extends StatelessWidget {
             children: [
               SelectableText(skill.name, style: t.typography.cardTitle),
               if (skill.version.isNotEmpty)
-                Text(
-                  skill.version,
-                  style: t.typography.label,
-                ),
+                Text(skill.version, style: t.typography.label),
               if (skill.description.isNotEmpty) ...[
                 SizedBox(height: t.spacing.xs),
                 SelectableText(skill.description, style: t.typography.body),

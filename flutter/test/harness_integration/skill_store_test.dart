@@ -358,6 +358,18 @@ void main() {
       final builtIn = providers.skillStore.byName('ox-document-review');
       expect(builtIn?.enabled, isTrue);
       expect(builtIn?.body, contains('workspace_search'));
+      expect(find.text('文档审阅'), findsOneWidget);
+      expect(enable, findsNothing);
+      final toggle = find.byWidgetPredicate(
+        (widget) => widget is OxSwitch &&
+            widget.semanticLabel == '启用 ox-document-review',
+      );
+      await tester.tap(toggle);
+      await tester.runAsync(() => providers.flushPersistence());
+      await tester.pumpAndSettle();
+      expect(providers.skillStore.byName('ox-document-review')?.enabled, isFalse);
+      expect(providers.skillStore.enabledDocuments, isEmpty);
+      expect(enable, findsNothing);
 
       final import = find.text('导入 SKILL.md');
       await tester.ensureVisible(import);
