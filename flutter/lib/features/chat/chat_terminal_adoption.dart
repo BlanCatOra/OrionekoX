@@ -233,10 +233,11 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     final config = providers.resolveHarnessConfig(agent);
     if (config.usesManagedHost) {
       if (!allowManagedHost) return null;
-      final platform = config.usesContainer
-          ? TargetPlatform.android
-          : TargetPlatform.linux;
-      return defaultTargetPlatform == platform ? config : null;
+      final supported = config.usesContainer
+          ? defaultTargetPlatform == TargetPlatform.android
+          : const {TargetPlatform.linux, TargetPlatform.windows}
+              .contains(defaultTargetPlatform);
+      return supported ? config : null;
     }
     if (!config.isConfigured ||
         OxAppProviders.harnessEndpointOrigin(config.endpoint) == null) {

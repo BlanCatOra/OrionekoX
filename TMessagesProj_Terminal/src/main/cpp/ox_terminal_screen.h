@@ -306,7 +306,7 @@ struct Terminal {
     data[2] = cursor.row;
     data[3] = cursor.col;
     data[4] = visible;
-    data[5] = history.size();
+    data[5] = static_cast<int32_t>(history.size());
     data[6] = scrollTotal;
     data[7] = alternate;
     for (int r = 0; r < rows; r++)
