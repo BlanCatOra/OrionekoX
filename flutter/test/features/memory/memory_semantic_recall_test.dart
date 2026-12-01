@@ -306,8 +306,8 @@ void main() {
     }
 
     await tap('向量模型');
-    expect(find.textContaining('已保留偏好 bge-small-zh-v1.5'), findsOneWidget);
-    expect(find.textContaining('未安装模型与运行器'), findsWidgets);
+    expect(find.textContaining('bge-small-zh-v1.5 未就绪 · 使用全文检索'), findsOneWidget);
+    expect(find.text('Qwen3-Embedding-0.6B'), findsNothing);
     await tap('本地 LSA');
     expect(p.embeddingModel, OxLocalLsa.model);
     await tap('召回测试');
@@ -476,11 +476,16 @@ void main() {
       final rebuild = find.text('重建索引');
       await tester.ensureVisible(rebuild);
       await tester.pumpAndSettle();
+      final progress = find.byWidgetPredicate(
+        (widget) =>
+            widget is LinearProgressIndicator &&
+            widget.semanticsLabel == '索引重建进度',
+      );
       await tester.runAsync(() async {
         await tester.tap(rebuild);
         await tester.pump();
         final elapsed = Stopwatch()..start();
-        while (find.text('同步中…').evaluate().isNotEmpty) {
+        while (progress.evaluate().isNotEmpty) {
           if (elapsed.elapsed > const Duration(seconds: 5)) fail('重建索引未返回');
           await Future<void>.delayed(const Duration(milliseconds: 10));
           await tester.pump();

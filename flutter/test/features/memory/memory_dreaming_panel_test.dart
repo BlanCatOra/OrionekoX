@@ -246,6 +246,14 @@ void main() {
     final providers = OxAppProviders();
     addTearDown(providers.dispose);
     providers.upsertAgent(const OxAgentSummary(id: 'other', name: '另一位'));
+    providers.upsertAgent(const OxAgentSummary(
+      id: 'archive',
+      name: '已归档的研究助手',
+      archived: true,
+    ));
+    final library = ValueNotifier('ox');
+    addTearDown(library.dispose);
+    final originalName = providers.resolveAgent('ox').name;
     final store = providers.memoryStore;
     for (final agent in ['ox', 'other']) {
       for (var i = 0; i < 3; i++) {
@@ -262,9 +270,14 @@ void main() {
       MaterialApp(
         home: OxThemeHost(
           controller: providers.themeController,
-          child: MemoryWorkbenchPage(
-            providers: providers,
-            onOpenSource: (r) => opened = r,
+          child: ValueListenableBuilder(
+            valueListenable: library,
+            builder: (context, libraryId, _) => MemoryWorkbenchPage(
+              providers: providers,
+              libraryAgentId: libraryId,
+              onAgentSelected: (id) => library.value = id,
+              onOpenSource: (r) => opened = r,
+            ),
           ),
         ),
       ),
@@ -289,15 +302,20 @@ void main() {
     final oldConfirm = tester
         .widget<OxButton>(find.widgetWithText(OxButton, '确认存为 L2'))
         .onPressed!;
-    providers.setAgent('other');
-    await tester.pumpAndSettle();
+    await tap(originalName);
+    expect(find.text('选择记忆库'), findsOneWidget);
+    expect(find.text('已归档的研究助手'), findsNothing);
+    await tap('另一位');
+    expect(library.value, 'other');
+    expect(providers.currentAgentId, 'ox');
     oldConfirm();
     await tester.pumpAndSettle();
     expect(store.recordsOf('other').where((r) => r.isLongTerm), isEmpty);
     expect(store.recordsOf('ox').where((r) => r.isLongTerm), isEmpty);
     expect(find.text('给 ox 的整理论据'), findsNothing);
-    providers.setAgent('ox');
-    await tester.pumpAndSettle();
+    await tap('另一位');
+    await tap(originalName);
+    expect(library.value, 'ox');
     await tap('暂停');
     await tap('继续整理');
     await tap('确认存为 L2');

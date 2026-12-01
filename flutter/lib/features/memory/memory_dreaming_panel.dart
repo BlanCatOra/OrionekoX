@@ -269,6 +269,8 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
     final open =
         phase == OxDreamingPhase.scanning || phase == OxDreamingPhase.reviewing;
     final pending = _review.pending.firstOrNull;
+    final resumable = _review.paused ||
+        (phase == OxDreamingPhase.scanning && !_scanning);
     final original = pending == null
         ? null
         : evidence.verifiedText(pending, owner: owner);
@@ -279,13 +281,22 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
     }) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextButton(
-          onPressed: () => _write(
-            () => _sources = _sources == item.digest ? null : item.digest,
+        OxListTile(
+          horizontalPadding: 0,
+          title: _sources == item.digest
+              ? '收起来源'
+              : '查看 ${item.sources.length} 个来源',
+          showDivider: _sources == item.digest,
+          trailing: Icon(
+            _sources == item.digest ? Icons.expand_less : Icons.expand_more,
+            color: t.colors.contentSecondary,
           ),
-          child: Text(
-            _sources == item.digest ? '收起来源' : '查看 ${item.sources.length} 个来源',
-          ),
+          onTap: () {
+            if (!_active) return;
+            setState(
+              () => _sources = _sources == item.digest ? null : item.digest,
+            );
+          },
         ),
         if (_sources == item.digest)
           for (var i = 0; i < item.sources.length; i++)
@@ -300,8 +311,9 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                 if (source == null ||
                     oxDreamingDigest(source.text) != item.digest) {
                   return OxListTile(
+                    horizontalPadding: 0,
                     title: '来源 ${i + 1} 当前不可用',
-                    subtitle: ref.session,
+                    showDivider: i + 1 < item.sources.length,
                   );
                 }
                 if (ref.fromChat || records[(ref.id, ref.layer)] == null) {
@@ -309,8 +321,10 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                   final openChat = widget.onOpenChat;
                   final title = ref.layer == OxMemoryLayer.l1 ? '会话摘要' : '对话';
                   return OxListTile(
+                    horizontalPadding: 0,
                     title: '来源 ${i + 1} · $title',
                     subtitle: source.text,
+                    showDivider: i + 1 < item.sources.length,
                     showChevron: read != null || openChat != null,
                     onTap: read == null && openChat == null
                         ? null
@@ -323,8 +337,10 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                   );
                 }
                 return OxListTile(
+                  horizontalPadding: 0,
                   title: '来源 ${i + 1} · ${ref.layer.key}',
-                  subtitle: '${ref.session} · ${ref.turn}',
+                  subtitle: source.text,
+                  showDivider: i + 1 < item.sources.length,
                   showChevron: widget.onOpenSource != null,
                   onTap: widget.onOpenSource == null
                       ? null
@@ -342,49 +358,72 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('核对重复原文', style: t.typography.cardTitle),
-        SizedBox(height: sp.xs),
-        Text(
-          '在当前 Agent 的对话原文和会话摘要中查找相同正文，至少需要三个独立来源。',
-          style: t.typography.bodyMuted,
+        const OxSectionHeader(title: '手动整理'),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: sp.sm,
+            children: [
+              Text(
+                switch (phase) {
+                  _ when _scanning => '正在核对本机原文…',
+                  _ when _review.paused => '整理已暂停',
+                  OxDreamingPhase.scanning => '上次查找尚未完成',
+                  OxDreamingPhase.reviewing => '待核对 ${_review.pending.length} 条',
+                  OxDreamingPhase.finished => '本次没有待处理建议',
+                  _ => '查找在至少三个对话轮次中重复出现的原文。',
+                },
+                style: t.typography.body,
+              ),
+              if (_error case final error?)
+                Text(
+                  error,
+                  style: t.typography.body.copyWith(color: t.colors.statusError),
+                ),
+              if (!open)
+                OxButton(
+                  label: phase == OxDreamingPhase.finished ? '重新查找' : '开始整理',
+                  expanded: true,
+                  onPressed: _scan,
+                )
+              else if (resumable)
+                OxButton(
+                  label: '继续整理',
+                  expanded: true,
+                  onPressed: () {
+                    if (phase == OxDreamingPhase.scanning) {
+                      _scan();
+                    } else {
+                      _write(
+                        () => _store.pauseDreaming(widget.agent, _review, paused: false),
+                      );
+                    }
+                  },
+                ),
+              if (open)
+                Wrap(
+                  spacing: sp.xs,
+                  runSpacing: sp.xs,
+                  children: [
+                    if (!_review.paused)
+                      OxButton(
+                        label: '暂停',
+                        size: OxButtonSize.compact,
+                        tone: OxButtonTone.ghost,
+                        onPressed: () => _halt(discard: false),
+                      ),
+                    OxButton(
+                      label: '取消本次整理',
+                      size: OxButtonSize.compact,
+                      tone: OxButtonTone.ghost,
+                      onPressed: () => _halt(discard: true),
+                    ),
+                  ],
+                ),
+            ],
+          ),
         ),
-        SizedBox(height: sp.md),
-        if (_error != null) ...[
-          Text(_error!, style: t.typography.body),
-          SizedBox(height: sp.sm),
-        ],
-        if (!open) ...[
-          if (phase == OxDreamingPhase.finished)
-            Text('本次没有待处理建议。', style: t.typography.body),
-          OxButton(
-            label: phase == OxDreamingPhase.finished ? '重新查找' : '开始整理',
-            expanded: true,
-            onPressed: _scan,
-          ),
-        ] else if (_review.paused ||
-            (phase == OxDreamingPhase.scanning && !_scanning)) ...[
-          Text(_review.paused ? '整理已暂停' : '上次查找尚未完成', style: t.typography.body),
-          OxButton(
-            label: '继续整理',
-            expanded: true,
-            onPressed: () {
-              if (phase == OxDreamingPhase.scanning) {
-                _scan();
-              } else {
-                _write(
-                  () => _store.pauseDreaming(
-                    widget.agent,
-                    _review,
-                    paused: false,
-                  ),
-                );
-              }
-            },
-          ),
-        ] else if (_scanning)
-          Text('正在核对本机原文…', style: t.typography.body)
-        else if (pending != null) ...[
-          Text('待核对 ${_review.pending.length} 条', style: t.typography.label),
+        if (open && !resumable && !_scanning && pending != null) ...[
           SizedBox(height: sp.sm),
           OxCard(
             child: Column(
@@ -436,20 +475,6 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
             ),
           ),
         ],
-        if (open)
-          Wrap(
-            children: [
-              if (!_review.paused)
-                TextButton(
-                  onPressed: () => _halt(discard: false),
-                  child: const Text('暂停'),
-                ),
-              TextButton(
-                onPressed: () => _halt(discard: true),
-                child: const Text('取消本次整理'),
-              ),
-            ],
-          ),
         if (_review.confirmed.isNotEmpty) ...[
           SizedBox(height: sp.md),
           Text('已确认', style: t.typography.cardTitle),
@@ -490,6 +515,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                         OxButton(
                           label: '撤销此次保存',
                           tone: OxButtonTone.secondary,
+                          expanded: true,
                           onPressed: () => _write(() {
                             _store.undoDreaming(
                               widget.agent,
@@ -500,10 +526,12 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                           }),
                         )
                       else if (reviewed != null)
-                        OxButton(
-                          label: '查看版本',
-                          tone: OxButtonTone.secondary,
-                          onPressed: () {
+                        OxListTile(
+                          title: '查看版本',
+                          horizontalPadding: 0,
+                          showDivider: false,
+                          showChevron: true,
+                          onTap: () {
                             if (!_active) return;
                             MemoryDiffPage.showRecord(
                               context,

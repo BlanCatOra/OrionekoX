@@ -330,50 +330,69 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text('后台整理', style: t.typography.cardTitle)),
-              if (bg.epoch.isNotEmpty)
-                OxIconButton(
-                  icon: Icons.refresh_rounded,
-                  semanticLabel: '刷新进度',
-                  tooltip: '刷新进度',
-                  onPressed: _busy ? null : widget.refresh,
-                ),
-            ],
+          OxSectionHeader(
+            title: '后台整理',
+            trailing: bg.epoch.isEmpty
+                ? null
+                : OxIconButton(
+                    icon: Icons.refresh_rounded,
+                    semanticLabel: '刷新进度',
+                    tooltip: '刷新进度',
+                    onPressed: _busy ? null : widget.refresh,
+                  ),
           ),
-          if (OxDreamingScheduler.supported)
-            OxListTile(
-              title: '为当前 Agent 启用',
-              subtitle: '充电、设备闲置且电量高于 30% 时，每满 50 个新完成的对话轮次，在本机生成草稿。',
-              showChevron: false,
-              trailing: OxSwitch(
-                value: bg.enabled,
-                onChanged: _busy ? null : _toggle,
-                semanticLabel: '后台整理',
-              ),
+          OxCard(
+            padding: EdgeInsets.symmetric(
+              horizontal: t.spacing.cardPadding,
+              vertical: t.spacing.sm,
             ),
-          if (_error != null) Text(_error!, style: t.typography.body),
-          if (bg.epoch.isNotEmpty) ...[
-            if (bg.enabled && bg.batch == null && bg.lastReports.isEmpty)
-              Text('等待满足后台整理条件', style: t.typography.body),
-            if (bg.batch != null)
-              Text('已记录 ${bg.batch!.stage} / 6 个阶段', style: t.typography.body),
-            if (!bg.enabled) Text('已暂停后台整理', style: t.typography.body),
-            if (bg.batch != null)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: OxButton(
-                  label: '取消这一批',
-                  tone: OxButtonTone.ghost,
-                  onPressed: _busy
-                      ? null
-                      : () => _change(() async {
-                          store.cancelBackgroundBatch(owner, opened);
-                        }),
-                ),
-              ),
-          ],
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: t.spacing.xs,
+              children: [
+                if (OxDreamingScheduler.supported)
+                  OxListTile(
+                    title: '为当前 Agent 启用',
+                    subtitle: '每完成 50 个新轮次，充电、闲置且电量高于 30% 时生成草稿。',
+                    subtitleMaxLines: null,
+                    horizontalPadding: 0,
+                    showDivider: false,
+                    trailing: OxSwitch(
+                      value: bg.enabled,
+                      onChanged: _busy ? null : _toggle,
+                      semanticLabel: '后台整理',
+                    ),
+                  ),
+                if (_error case final error?)
+                  Text(
+                    error,
+                    style: t.typography.body.copyWith(color: t.colors.statusError),
+                  ),
+                if (bg.epoch.isNotEmpty) ...[
+                  if (!bg.enabled)
+                    Text('已暂停后台整理', style: t.typography.bodyMuted)
+                  else if (bg.batch == null && bg.lastReports.isEmpty)
+                    Text('等待满足后台整理条件', style: t.typography.bodyMuted),
+                  if (bg.batch != null) ...[
+                    Text('已记录 ${bg.batch!.stage} / 6 个阶段', style: t.typography.body),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: OxButton(
+                        label: '取消这一批',
+                        tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
+                        onPressed: _busy
+                            ? null
+                            : () => _change(() async {
+                                store.cancelBackgroundBatch(owner, opened);
+                              }),
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
           if (draft != null) ...[
             SizedBox(height: t.spacing.sm),
             OxCard(
