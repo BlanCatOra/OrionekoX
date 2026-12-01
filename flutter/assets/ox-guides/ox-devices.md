@@ -11,7 +11,7 @@
 ## Android 助手与系统操作
 
 - 在「设置 → Android 助手」选择悬浮或全屏。面板可以展开或收起，完整语音和文字会话使用已绑定的 Agent。网络、蓝牙、显示、电池和音量按钮打开当前设备提供的系统界面。
-- 前台聊天可用 `phone_system`。先用 `action: "status"` 读取当前支持的操作。要打开应用，先用 `find_app` 和应用名称查询，再将结果的 `package_name` 交给 `open_app`。
+- 前台聊天和 Android 助手可用 `phone_system`。用户给出明确的设置值或开关状态时，调用对应的操作。查询设备当前状态或支持的操作时使用 `status`。按名称打开应用时用 `find_app` 查询，再将结果的 `package_name` 交给 `open_app`。
 - 使用 `set_media_volume` 和 `value`（0 到 100）设置媒体音量。读取返回的 `media_volume_percent` 确认实际档位。已启用「OrionekoX 助手快捷操作」无障碍服务时，还可使用 `home`、`back`、`recents` 和 `quick_settings`。
 - 用户可在「Android 助手 → 屏幕亮度」授权修改系统设置。手动亮度用 `set_brightness` 和 `value`，自动亮度用 `set_auto_brightness` 和 `enabled`。设备有闪光灯时可用 `set_flashlight` 和 `enabled` 控制手电筒。
 

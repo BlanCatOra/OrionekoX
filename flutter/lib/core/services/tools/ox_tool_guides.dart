@@ -14,7 +14,7 @@ abstract final class OxToolGuides {
     memory: (description: '记忆分层、检索、写入与来源', version: '2'),
     app: (description: '应用工作区、作品与桌面卡片', version: '2'),
     'ox-container.md': (description: '本机 Ubuntu 容器与 CLI', version: '1'),
-    'ox-devices.md': (description: '已配对电脑、Android 系统操作、手机副屏与共享文件', version: '3'),
+    'ox-devices.md': (description: '已配对电脑、Android 系统操作、手机副屏与共享文件', version: '4'),
     'netease-cloud-music.md': (description: '网易云音乐播放进度、歌词与队列', version: '2'),
   };
 

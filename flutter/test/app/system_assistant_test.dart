@@ -171,6 +171,37 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('从 Agent 的本机工具预设操作审批，助手设置显示同一规则', (tester) async {
+    await launch(tester);
+    providers.setSystemAssistantBinding((
+      agent: 'research',
+      session: 'reading',
+    ));
+    router.pushSubRoute(OxSubRouteId.agentWorkspace);
+    await tester.pumpAndSettle();
+    await tapVisible(tester, label('配置').last);
+    await tapVisible(tester, label('本机工具'));
+    await tapVisible(tester, label('系统操作审批'));
+    expect(label('研究 Agent · 系统操作审批'), findsOneWidget);
+    await tapVisible(tester, label('媒体音量'));
+    await tapVisible(tester, label('自动执行'));
+
+    expect(providers.currentAgentId, 'writer');
+    expect(storage.loadSync()['phoneSystemApprovals'], {
+      'research': {'mediaVolume': 'auto'},
+    });
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    await tapVisible(tester, label('系统操作审批'));
+    expect(label('研究 Agent · 系统操作审批'), findsOneWidget);
+    expect(label('自动执行'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('系统操作按发起 Agent 取授权，撤销后结束尚未执行的操作', () async {
     final calls = <MethodCall>[];
     final messenger =

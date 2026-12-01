@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
+import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/settings/phone_system_approval_sheet.dart';
 
 class AgentToolsPage extends StatefulWidget {
   const AgentToolsPage({
@@ -50,7 +53,8 @@ class _AgentToolsPageState extends State<AgentToolsPage> {
 
   Widget _tool(
     OxToolSpec tool, {
-    required bool sharedMemory,
+    bool sharedMemory = false,
+    bool systemApproval = false,
     required bool divider,
   }) {
     final t = OxThemeScope.of(context);
@@ -66,7 +70,7 @@ class _AgentToolsPageState extends State<AgentToolsPage> {
       (false, _, _, _) => '全局已停用',
       (_, OxToolPolicy.deny, _, _) => '全局策略禁止使用',
       (_, _, true, _) => '全局要求逐次确认，无法自动共享记忆',
-      (_, _, _, true) => '调用前确认',
+      (_, _, _, true) when !systemApproval => '调用前确认',
       _ => null,
     };
     final subtitle = [
@@ -74,11 +78,19 @@ class _AgentToolsPageState extends State<AgentToolsPage> {
       ?status,
     ].join(' · ');
     return OxListTile(
-      title: tool.displayName,
+      title: systemApproval ? '系统操作审批' : tool.displayName,
       subtitle: subtitle.isEmpty ? null : subtitle,
-      showChevron: tool.description.trim().isNotEmpty,
+      showChevron: systemApproval || tool.description.trim().isNotEmpty,
       showDivider: divider,
-      onTap: _saving || tool.description.trim().isEmpty
+      onTap: _saving
+          ? null
+          : systemApproval
+          ? () => showPhoneSystemApprovals(
+              context,
+              widget.providers,
+              widget.agentId,
+            )
+          : tool.description.trim().isEmpty
           ? null
           : () => OxSheet.show<void>(
               context,
@@ -87,7 +99,9 @@ class _AgentToolsPageState extends State<AgentToolsPage> {
             ),
       trailing: OxSwitch(
         value: canToggle && !tool.disabledFor(_disabled),
-        semanticLabel: tool.packageName.isEmpty
+        semanticLabel: systemApproval
+            ? '启用系统操作'
+            : tool.packageName.isEmpty
             ? tool.displayName
             : '${tool.packageName} · ${tool.displayName}',
         onChanged: !canToggle || _saving
@@ -125,6 +139,16 @@ class _AgentToolsPageState extends State<AgentToolsPage> {
                       tool.name == 'memory_search')))
             tool,
       ];
+      final phoneSystem = tools
+          .where(
+            (tool) =>
+                tool.source == OxToolSource.builtin &&
+                tool.name == OxPhoneSystemTool.name,
+          )
+          .firstOrNull;
+      tools.remove(phoneSystem);
+      final showSystemApproval =
+          phoneSystem != null && OxSystemAssistant.isAndroid;
       return OxPageScaffold(
         title: '本机工具',
         trailing: OxButton(
@@ -137,17 +161,24 @@ class _AgentToolsPageState extends State<AgentToolsPage> {
           OxSectionHeader(title: agent.name),
           OxCard(
             padding: EdgeInsets.zero,
-            child: OxListTile(
-              title: '允许 Agent 调用工具',
-              showDivider: false,
-              trailing: OxSwitch(
-                value: _policy != 'never',
-                semanticLabel: '启用 Agent 工具',
-                onChanged: _saving
-                    ? null
-                    : (enabled) =>
-                          setState(() => _policy = enabled ? 'auto' : 'never'),
-              ),
+            child: Column(
+              children: [
+                OxListTile(
+                  title: '允许 Agent 调用工具',
+                  showDivider: showSystemApproval,
+                  trailing: OxSwitch(
+                    value: _policy != 'never',
+                    semanticLabel: '启用 Agent 工具',
+                    onChanged: _saving
+                        ? null
+                        : (enabled) => setState(
+                            () => _policy = enabled ? 'auto' : 'never',
+                          ),
+                  ),
+                ),
+                if (showSystemApproval)
+                  _tool(phoneSystem, systemApproval: true, divider: false),
+              ],
             ),
           ),
           if (tools.isNotEmpty) ...[
