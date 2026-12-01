@@ -1632,6 +1632,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                   _ => null,
                 };
                 final rootSubActive = baseSub != null;
+                final rootIndex = switch (widget.router.tab) {
+                  OxMainTab.life => 1,
+                  OxMainTab.settings => 2,
+                  _ => 0,
+                };
+                final chatOwnsTopBar = !rootSubActive && rootIndex == 0;
+                final topBarPadding = EdgeInsets.only(
+                  top: media.padding.top + ChatWorkbenchPage.navigationHeight,
+                );
                 final drawerMaxW = OxV4DrawerPanel.widthFor(media.size.width);
                 final screenW = media.size.width <= 0 ? 400.0 : media.size.width;
                 final shellCanPop = widget.router.hasSubRoute ||
@@ -1937,17 +1946,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                     ),
                                   );
                                 },
-                                child: Column(
+                                child: Stack(
+                                  fit: StackFit.expand,
                                   children: [
-                                    Builder(
-                                      builder: (context) => _buildV4TopBar(
-                                        context,
-                                        t,
-                                        isWide: isWide,
-                                        isDarkTerminal: isDarkTerminal,
-                                      ),
-                                    ),
-                                    Expanded(
+                                    Positioned.fill(
                                       child: AnimatedBuilder(
                                         animation: _destFadeCtrl,
                                         builder: (context, bodyChild) {
@@ -1993,14 +1995,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                   child: ExcludeFocus(
                                                     excluding: rootSubActive,
                                                     child: IndexedStack(
-                                                      index: widget.router.tab ==
-                                                              OxMainTab.life
-                                                          ? 1
-                                                          : (widget.router.tab ==
-                                                                  OxMainTab
-                                                                      .settings
-                                                              ? 2
-                                                              : 0),
+                                                      index: rootIndex,
                                                       children: [
                                                         ChatWorkbenchPage(
                                                           key: _chatPageKey,
@@ -2022,6 +2017,26 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                           attachmentTrayOpen:
                                                               _chatAttachmentTrayOpen,
                                                           showTopBar: false,
+                                                          navigationLeadingWidth:
+                                                              widget.router.memoryVisit == null
+                                                                  ? 104
+                                                                  : 148,
+                                                          buildNavigation: (
+                                                            context, {
+                                                            required width,
+                                                            required leadingWidth,
+                                                            required titleWidth,
+                                                          }) => _buildV4TopBar(
+                                                            context,
+                                                            t,
+                                                            isWide: isWide,
+                                                            isDarkTerminal: false,
+                                                            chatLayout: (
+                                                              width: width,
+                                                              leadingWidth: leadingWidth,
+                                                              titleWidth: titleWidth,
+                                                            ),
+                                                          ),
                                                           focusInputEpoch:
                                                               _focusChatEpoch,
                                                           onOpenProviders: () =>
@@ -2070,30 +2085,31 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                                 .chatSessionSettings,
                                                           ),
                                                         ),
-                                                        OxV4AppsDeskPage(
-                                                          chat: _chatRuntime,
-                                                          providers:
-                                                              widget.providers,
-                                                          onOpenTerminal: () =>
-                                                              _selectDestination(
-                                                            OxV4NavDestination
-                                                                .terminal,
-                                                          ),
-                                                          onOpenChat: () =>
-                                                              _selectDestination(
-                                                            OxV4NavDestination
-                                                                .chat,
-                                                          ),
-                                                          onOpenMemory: () =>
-                                                              widget.router
-                                                                  .pushSubRoute(
-                                                            OxSubRouteId
-                                                                .memoryWorkbench,
+                                                        Padding(
+                                                          padding: topBarPadding,
+                                                          child: OxV4AppsDeskPage(
+                                                            chat: _chatRuntime,
+                                                            providers: widget.providers,
+                                                            onOpenTerminal: () =>
+                                                                _selectDestination(
+                                                              OxV4NavDestination.terminal,
+                                                            ),
+                                                            onOpenChat: () =>
+                                                                _selectDestination(
+                                                              OxV4NavDestination.chat,
+                                                            ),
+                                                            onOpenMemory: () =>
+                                                                widget.router.pushSubRoute(
+                                                              OxSubRouteId.memoryWorkbench,
+                                                            ),
                                                           ),
                                                         ),
-                                                        _buildSettingsHub(
-                                                          themedContext,
-                                                          t,
+                                                        Padding(
+                                                          padding: topBarPadding,
+                                                          child: _buildSettingsHub(
+                                                            themedContext,
+                                                            t,
+                                                          ),
                                                         ),
                                                       ],
                                                     ),
@@ -2105,9 +2121,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                   key: ValueKey<String>(
                                                     baseSub.toUri(),
                                                   ),
-                                                  child: _buildSubRoutePage(
-                                                    themedContext,
-                                                    baseSub,
+                                                  child: Padding(
+                                                    padding: topBarPadding,
+                                                    child: _buildSubRoutePage(
+                                                      themedContext,
+                                                      baseSub,
+                                                    ),
                                                   ),
                                                 ),
                                             ],
@@ -2115,6 +2134,20 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                         ),
                                       ),
                                     ),
+                                    if (!chatOwnsTopBar)
+                                      Positioned(
+                                        left: 0,
+                                        right: 0,
+                                        top: 0,
+                                        child: Builder(
+                                          builder: (context) => _buildV4TopBar(
+                                            context,
+                                            t,
+                                            isWide: isWide,
+                                            isDarkTerminal: isDarkTerminal,
+                                          ),
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),
@@ -2325,6 +2358,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               fitTitle: fitTitle,
               semanticLabel: semanticLabel,
               running: running,
+              compact: maxWidth < 76,
               foregroundColor: OxThemeScope.of(context).colors.canvasInk,
               onTap: () => widget.router.pushSubRoute(
                 OxSubRouteId.agentToday,
@@ -2505,6 +2539,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     OxThemeTokens t, {
     required bool isWide,
     required bool isDarkTerminal,
+    ({double width, double leadingWidth, double titleWidth})? chatLayout,
   }) {
     final c = t.colors;
     final topInset = MediaQuery.paddingOf(context).top;
@@ -2645,23 +2680,27 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
 
     final double rightPad = math.max(4.0, sp.pageHorizontal - 13.0);
-    final navigationWidth = visit == null ? 104.0 : 148.0;
+    final navigationWidth = chatLayout?.leadingWidth ??
+        (visit == null ? 104.0 : 148.0);
     final activityWidth = math.min(
       210.0,
       math.max(
         0.0,
-        MediaQuery.sizeOf(context).width -
+        (chatLayout?.width ?? MediaQuery.sizeOf(context).width) -
             sp.pageHorizontal -
             rightPad -
             2 * 44.0 -
-            navigationWidth,
+            navigationWidth -
+            (chatLayout?.titleWidth ?? 0),
       ),
     );
     final bool seamlessCanvasBar = !isDarkTerminal;
     final bar = Container(
-      height: 54 + topInset,
+      height: ChatWorkbenchPage.navigationHeight + topInset,
       padding: EdgeInsets.fromLTRB(sp.pageHorizontal, topInset, rightPad, 0),
-      decoration: seamlessCanvasBar
+      decoration: chatLayout != null
+          ? null
+          : seamlessCanvasBar
           ? BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
@@ -2687,7 +2726,17 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         children: [
           Row(
             children: [
-              if (isDarkTerminal)
+              if (chatLayout != null) ...[
+                SizedBox(
+                  width: chatLayout.leadingWidth,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: leftControl,
+                  ),
+                ),
+                SizedBox(width: chatLayout.titleWidth),
+                const Spacer(),
+              ] else if (isDarkTerminal)
                 leftControl
               else
                 Expanded(

@@ -315,9 +315,13 @@ void main() {
         matching: find.byType(AnimatedContainer),
       ).first;
       expect(tester.widget<AnimatedContainer>(transition).duration, Duration.zero);
-      final region = tester.getRect(find.byType(ListView).first);
+      final region = tester.getRect(find.byType(CustomScrollView));
+      final toolbar = tester.getRect(find.descendant(
+        of: find.byType(PinnedHeaderSliver),
+        matching: find.byType(BackdropFilter),
+      ));
       final row = tester.getRect(selected);
-      expect(row.top, greaterThanOrEqualTo(region.top - 1));
+      expect(row.top, greaterThanOrEqualTo(toolbar.bottom - 1));
       expect(row.bottom, lessThanOrEqualTo(region.bottom + 1));
       final expected = runtime.sessions.singleWhere(
         (session) => selectedTitle(session.title).evaluate().isNotEmpty,

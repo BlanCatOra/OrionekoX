@@ -114,7 +114,7 @@ void main() {
       await pumpFor(tester, 'claude');
       await tester.dragUntilVisible(
         find.text('连接状态'),
-        find.byType(ListView),
+        find.byType(CustomScrollView),
         const Offset(0, -300),
       );
       expect(find.text('连接状态'), findsWidgets);

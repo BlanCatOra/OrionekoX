@@ -140,6 +140,61 @@ void main() {
       });
     }
 
+    testWidgets('列表划过吸顶顶栏，动态标题高度和固定底栏保持稳定', (tester) async {
+      for (final listKind in ['children', 'delegate', 'slivers']) {
+        final controller = ScrollController();
+        const firstRow = ValueKey('scroll-under-header');
+        const headerAction = ValueKey('pin-header-action');
+        const bottomAction = ValueKey('pin-bottom-action');
+        const rows = [
+          SizedBox(key: firstRow, height: 192, child: ColoredBox(color: Colors.red)),
+          SizedBox(height: 700),
+        ];
+        await tester.pumpWidget(_wrap(
+          child: OxPageScaffold(
+            key: ValueKey(listKind),
+            title: '详情',
+            trailing: const SizedBox(key: headerAction, height: 60, width: 44),
+            bottom: const SizedBox(key: bottomAction, height: 48),
+            scrollController: controller,
+            children: listKind == 'children' ? rows : const [],
+            listDelegate: listKind == 'delegate'
+                ? SliverChildListDelegate(rows)
+                : null,
+            slivers: listKind == 'slivers'
+                ? [SliverList(delegate: SliverChildListDelegate(rows))]
+                : null,
+          ),
+        ));
+        await tester.pumpAndSettle();
+        final title = find.text('详情');
+        final titleBefore = tester.getRect(title);
+        final bottomBefore = tester.getRect(find.byKey(bottomAction));
+        expect(tester.getTopLeft(find.byKey(firstRow)).dy,
+            greaterThan(tester.getBottomLeft(find.byKey(headerAction)).dy));
+        final activeBlur = find.byWidgetPredicate(
+          (widget) => widget is BackdropFilter && widget.enabled,
+        );
+        expect(activeBlur, findsNothing);
+
+        controller.jumpTo(90);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(title), titleBefore);
+        expect(tester.getRect(find.byKey(bottomAction)), bottomBefore);
+        expect(tester.getTopLeft(find.byKey(firstRow)).dy, lessThan(titleBefore.top));
+        expect(tester.getBottomLeft(find.byKey(firstRow)).dy,
+            greaterThan(titleBefore.bottom));
+        expect(activeBlur, findsOneWidget);
+        expect(tester.getSize(activeBlur).height, lessThan(100));
+
+        controller.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(activeBlur, findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+      }
+    });
+
     testWidgets('OxIconButton 始终满足 >=44x44dp 触控热区并响应点击与禁用态', (tester) async {
       var taps = 0;
       await tester.pumpWidget(

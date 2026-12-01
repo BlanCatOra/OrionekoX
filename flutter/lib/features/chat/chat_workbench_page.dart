@@ -35,6 +35,7 @@ import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_toolbar_surface.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -86,6 +87,8 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenDevices,
     this.onPairDevice,
     this.showTopBar = true,
+    this.buildNavigation,
+    this.navigationLeadingWidth = 104,
     this.chatVisible = true,
     this.focusInputEpoch = 0,
   });
@@ -111,8 +114,17 @@ class ChatWorkbenchPage extends StatefulWidget {
   final VoidCallback? onOpenDevices;
   final ValueChanged<String>? onPairDevice;
   final bool showTopBar;
+  final Widget Function(
+    BuildContext context, {
+    required double width,
+    required double leadingWidth,
+    required double titleWidth,
+  })? buildNavigation;
+  final double navigationLeadingWidth;
   final bool chatVisible;
   final int focusInputEpoch;
+
+  static const navigationHeight = 54.0;
 
   @override
   State<ChatWorkbenchPage> createState() => ChatWorkbenchPageState();
@@ -122,6 +134,24 @@ class _ChatRowKey extends ValueKey<String> {
   const _ChatRowKey(super.value, this.index);
 
   final int index;
+}
+
+class _ChatScrollHeading {
+  const _ChatScrollHeading({
+    required this.title,
+    required this.left,
+    required this.width,
+    required this.height,
+    required this.style,
+    required this.iconColor,
+  });
+
+  final String title;
+  final double left;
+  final double width;
+  final double height;
+  final TextStyle style;
+  final Color iconColor;
 }
 
 enum _ChatScrollMode { following, reading, returning }
@@ -1313,7 +1343,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final scaledSize = MediaQuery.textScalerOf(context).scale(bodySize);
     // 默认一行约 46 个全角字，大字号在宽窗格内可以用更多空间。
     final readingWidth = (scaledSize * 46).clamp(640.0, 920.0).toDouble();
-    final content = AnimatedBuilder(
+    Widget buildContent(BuildContext _, BoxConstraints viewport) => AnimatedBuilder(
       animation: Listenable.merge([
         _runtime.layoutChanges,
         widget.providers,
@@ -1330,10 +1360,42 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           _clearChatEffect();
         }
         final msgs = _runtime.messages;
+        final buildNavigation = widget.buildNavigation;
+        final hasNavigation = buildNavigation != null;
+        final isSelecting = _runtime.multiSelect;
+        final pinNavigation = hasNavigation && !isSelecting;
+        final inset = MediaQuery.paddingOf(context).top;
+        const navHeight = ChatWorkbenchPage.navigationHeight;
+        final topReserve = pinNavigation ? inset + navHeight : 0.0;
+        final rightPad = math.max(4.0, sp.pageHorizontal - 13);
+        final room = math.max(
+          0.0,
+          viewport.maxWidth - sp.pageHorizontal - rightPad - 88,
+        );
+        final leadingWidth = math.min(
+          widget.navigationLeadingWidth,
+          math.max(44.0, room - 55),
+        );
+        final titleRoom = math.max(0.0, room - leadingWidth);
+        final canCollapse = pinNavigation && msgs.isNotEmpty && titleRoom >= 55;
+        final titleWidth = canCollapse
+            ? math.min(200.0, titleRoom - (titleRoom >= 116 ? 44 : 0))
+            : 0.0;
+        final heading = canCollapse
+            ? _measureScrollHeading(context, t, viewport.maxWidth, readingWidth)
+            : null;
+        final navigation = buildNavigation?.call(
+          context,
+          width: viewport.maxWidth,
+          leadingWidth: leadingWidth,
+          titleWidth: titleWidth,
+        );
         final body = Column(
           children: [
             if (widget.showTopBar) _buildTopBar(t),
-            if (_runtime.multiSelect) _buildBatchBar(t),
+            if (isSelecting && navigation != null)
+              OxToolbarSurface(scrolledUnder: false, child: navigation),
+            if (isSelecting) _buildBatchBar(t),
             Expanded(
               child: Stack(
                 children: [
@@ -1380,7 +1442,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                       ScrollViewKeyboardDismissBehavior.onDrag,
                                   padding: EdgeInsets.fromLTRB(
                                     sp.pageHorizontal,
-                                    0,
+                                    topReserve,
                                     sp.pageHorizontal,
                                     composerReserve,
                                   ),
@@ -1388,7 +1450,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                     constraints: BoxConstraints(
                                       minHeight: math.max(
                                         0.0,
-                                        constraints.maxHeight - composerReserve,
+                                        constraints.maxHeight -
+                                            composerReserve - topReserve,
                                       ),
                                     ),
                                     child: Column(
@@ -1425,10 +1488,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                               readingWidth,
                               EdgeInsets.fromLTRB(
                                 sp.pageHorizontal,
-                                0,
+                                topReserve,
                                 sp.pageHorizontal,
                                 composerReserve,
                               ),
+                              heading: heading,
                             ),
                       ),
                     ),
@@ -1490,6 +1554,42 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   Positioned.fill(
                     child: _buildComposerOverlay(t, readingWidth),
                   ),
+                  if (pinNavigation && navigation != null)
+                    Positioned.fill(
+                      child: ListenableBuilder(
+                        listenable: _scrollCtrl,
+                        child: navigation,
+                        builder: (context, bar) {
+                          final position = _scrollCtrl.positions.singleOrNull;
+                          final hasAnchor = _searchAnchor != null;
+                          final offset = position?.hasContentDimensions == true
+                              ? position!.extentBefore
+                              : 0.0;
+                          return Stack(
+                            children: [
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: OxToolbarSurface(
+                                  scrolledUnder: hasAnchor || offset > 2,
+                                  child: bar!,
+                                ),
+                              ),
+                              if (heading != null)
+                                _buildScrollingTitle(
+                                  heading,
+                                  compactLeft:
+                                      sp.pageHorizontal + leadingWidth + 4,
+                                  compactWidth: titleWidth - 8,
+                                  inset: inset,
+                                  offset: hasAnchor ? double.infinity : offset,
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -1514,6 +1614,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         );
       },
     );
+    final content = LayoutBuilder(builder: buildContent);
     if (widget.attachmentTrayOpen != null) return content;
     return PopScope<Object?>(
       canPop: !_attachmentTrayOpen,
@@ -1524,7 +1625,129 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Widget _buildThreadHeader(OxThemeTokens t, {required bool hasMessages}) {
+  Future<void> _renameThread() async {
+    final owner = _runtime.activeSession;
+    final renamed = await OxDialog.prompt(
+      context,
+      title: '重命名对话',
+      label: '会话标题',
+      initialValue: owner.title,
+      confirmLabel: '保存',
+    );
+    if (renamed == null || renamed.trim().isEmpty || !mounted ||
+        owner.id != _runtime.activeSessionId) {
+      return;
+    }
+    _runtime.renameActiveSession(renamed);
+    OxToast.show(context, '会话标题已更新', tone: OxToastTone.success);
+  }
+
+  _ChatScrollHeading _measureScrollHeading(
+    BuildContext context,
+    OxThemeTokens t,
+    double viewport,
+    double readingWidth,
+  ) {
+    final title = _runtime.activeSession.title;
+    final width = math.min(
+      readingWidth,
+      math.max(1.0, viewport - 2 * t.spacing.pageHorizontal),
+    );
+    final style = t.typography.resolvedPageTitle.copyWith(
+      fontSize: t.typography.sp(25, max: 34),
+      color: t.colors.contentOnCanvas,
+      fontWeight: FontWeight.w700,
+      height: 1.2,
+      letterSpacing: -0.45,
+    );
+    final painter = TextPainter(
+      text: TextSpan(text: title, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 2,
+      ellipsis: '…',
+    )..layout(maxWidth: math.max(1.0, width - 24));
+    final height = math.max(44.0, painter.height + 4);
+    painter.dispose();
+    return _ChatScrollHeading(
+      title: title,
+      left: (viewport - width) / 2,
+      width: width,
+      height: height,
+      style: style,
+      iconColor: t.colors.canvasInk ?? t.colors.contentSecondary,
+    );
+  }
+
+  Widget _buildScrollingTitle(
+    _ChatScrollHeading heading, {
+    required double compactLeft,
+    required double compactWidth,
+    required double inset,
+    required double offset,
+  }) {
+    const navHeight = ChatWorkbenchPage.navigationHeight;
+    const touchExtent = 44.0;
+    final progress = (offset / (heading.height + 18)).clamp(0.0, 1.0);
+    final start = ui.lerpDouble(heading.left, compactLeft, progress)!;
+    final top = inset + ui.lerpDouble(
+      navHeight + 12,
+      (navHeight - touchExtent) / 2,
+      progress,
+    )!;
+    final width = ui.lerpDouble(heading.width, compactWidth, progress)!;
+    final height = ui.lerpDouble(heading.height, touchExtent, progress)!;
+    final compactSize = OxThemeScope.of(context).typography.sp(14, max: 18);
+    final size = ui.lerpDouble(heading.style.fontSize, compactSize, progress);
+    return PositionedDirectional(
+      start: start,
+      top: top,
+      width: width,
+      height: height,
+      child: Semantics(
+        header: true,
+        button: true,
+        label: '会话标题：${heading.title}，点击重命名',
+        onTap: _renameThread,
+        excludeSemantics: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _renameThread,
+          child: ClipRect(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    heading.title,
+                    maxLines: progress < 0.56 ? 2 : 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: heading.style.copyWith(fontSize: size),
+                  ),
+                ),
+                if (progress < 0.55)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 6),
+                    child: Icon(
+                      Icons.edit_outlined,
+                      size: 15,
+                      color: heading.iconColor.withValues(
+                        alpha: 0.72 * (1 - progress / 0.55),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThreadHeader(
+    OxThemeTokens t, {
+    required bool hasMessages,
+    _ChatScrollHeading? heading,
+  }) {
     final c = t.colors;
     final showProviderSetup = !_runtime.activeAgentUsesHarness &&
         !widget.providers.hasConfiguredProvider;
@@ -1533,30 +1756,33 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         : '';
 
     Future<void> onTitleTap() async {
-      if (!hasMessages) {
+      if (hasMessages) {
+        await _renameThread();
+      } else {
         if (widget.onOpenSessionSettings != null) {
           widget.onOpenSessionSettings!();
         } else {
           await _openSessionSheet();
         }
-        return;
-      }
-      final renamed = await OxDialog.prompt(
-        context,
-        title: '重命名对话',
-        label: '会话标题',
-        initialValue: _runtime.activeSession.title,
-        confirmLabel: '保存',
-      );
-      if (renamed != null && renamed.trim().isNotEmpty && mounted) {
-        _runtime.renameActiveSession(renamed);
-        OxToast.show(context, '会话标题已更新', tone: OxToastTone.success);
       }
     }
 
     final double titleScale = (t.typography.body.fontSize ?? 15.0) / 15.0;
     final double titleFontSize =
         ((hasMessages ? 21.0 : 26.0) * titleScale.clamp(0.90, 1.25));
+
+    final model = modelLabel.isNotEmpty && !showProviderSetup
+        ? Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              modelLabel,
+              style: t.typography.mono.copyWith(
+                fontSize: t.typography.sp(11.5, max: 15.0),
+                color: c.canvasInk ?? c.contentSecondary,
+              ),
+            ),
+          )
+        : null;
 
     final Widget titleWidget = Semantics(
       button: true,
@@ -1597,16 +1823,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ],
                 ],
               ),
-              if (modelLabel.isNotEmpty && !showProviderSetup) ...[
-                const SizedBox(height: 3),
-                Text(
-                  modelLabel,
-                  style: t.typography.mono.copyWith(
-                    fontSize: t.typography.sp(11.5, max: 15.0),
-                    color: c.canvasInk ?? c.contentSecondary,
-                  ),
-                ),
-              ],
+              ?model,
             ],
           ),
         ),
@@ -1634,7 +1851,23 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ),
                 )
               : null,
-          child: titleWidget,
+          child: heading == null
+              ? titleWidget
+              : Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: math.max(
+                      0.0,
+                      heading.left - t.spacing.pageHorizontal,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(height: heading.height),
+                      ?model,
+                    ],
+                  ),
+                ),
         ),
         OxAnimatedSize(
           duration: const Duration(milliseconds: 180),
@@ -1946,8 +2179,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     OxThemeTokens tokens,
     List<OxChatMessage> messages,
     double readingWidth,
-    EdgeInsets padding,
-  ) {
+    EdgeInsets padding, {
+    _ChatScrollHeading? heading,
+  }) {
     final owner = (
       sessionId: _runtime.activeSessionId,
       agentId: _runtime.activeSession.agentId,
@@ -1967,7 +2201,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     Widget messageAt(BuildContext context, int index) {
       if (index == 0) {
         return RepaintBoundary(
-          child: _buildThreadHeader(tokens, hasMessages: true),
+          child: _buildThreadHeader(tokens, hasMessages: true, heading: heading),
         );
       }
       final message = messages[index - 1];

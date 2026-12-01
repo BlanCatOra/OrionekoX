@@ -6,11 +6,13 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
+import 'package:orionekox/core/widgets/ox_toolbar_surface.dart';
 import 'package:orionekox/features/chat/chat_find_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/session_settings_page.dart';
 import 'package:orionekox/main.dart';
+import 'package:ox_glass/ox_glass.dart' show OxGlassScope;
 
 void main() {
   group('聊天入口首装空态、单处错误提示与会话模型设置 Widget 测试', () {
@@ -26,6 +28,95 @@ void main() {
       if (await tempDir.exists()) {
         await tempDir.delete(recursive: true);
       }
+    });
+
+    testWidgets('窄屏大字号下会话标题随滚动进入顶栏，仍能重命名和打开导航', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(340, 760);
+      tester.view.padding = const FakeViewPadding(top: 24);
+      final dispatcher = tester.binding.platformDispatcher;
+      dispatcher.textScaleFactorTestValue = 1.7;
+      addTearDown(dispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.view.reset);
+
+      final persistence = OxPersistenceService(filePath: stateFilePath);
+      final providers = OxAppProviders(persistence: persistence);
+      addTearDown(providers.dispose);
+      const id = 'reading-thread';
+      const title = '周末散步时的几条阅读记录';
+      persistence.saveSync({
+        'onboardingCompleted': true,
+        'activeChatSessionId': id,
+        'chatSessions': [
+          OxChatSessionMeta(
+            id: id,
+            title: title,
+            agentId: providers.currentAgentId,
+            updatedAt: '',
+          ).toJson(),
+        ],
+        'chatMessages': {
+          id: List.generate(20, (index) => OxChatMessage(
+            id: 'record-$index',
+            isUser: index.isEven,
+            text: '阅读记录 $index\n河边还有一段没读完的内容。',
+          ).toJson()),
+        },
+      });
+      await tester.pumpWidget(OxApp(persistence: persistence, providers: providers));
+      await tester.pumpAndSettle();
+
+      final history = find.descendant(
+        of: find.byType(ChatWorkbenchPage),
+        matching: find.byType(ListView),
+      );
+      final position = tester.state<ScrollableState>(
+        find.descendant(of: history, matching: find.byType(Scrollable)).first,
+      ).position;
+      final heading = find.text(title);
+      final nav = find.bySemanticsLabel('打开 OrionekoX 导航面板');
+      final toolbar = find.byType(OxToolbarSurface);
+      final glass = find.descendant(
+        of: toolbar,
+        matching: find.byType(BackdropFilter),
+      );
+
+      await tester.dragFrom(const Offset(200, 255), const Offset(0, 160));
+      await tester.pumpAndSettle();
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(heading, findsOneWidget);
+      final element = tester.element(heading);
+      final large = tester.getRect(heading);
+      expect(large.top, greaterThan(tester.getRect(nav).bottom));
+      expect(tester.widget<BackdropFilter>(glass).enabled, isFalse);
+
+      position.jumpTo(36);
+      await tester.pumpAndSettle();
+      expect(tester.element(heading), same(element));
+      final moving = tester.getRect(heading);
+      expect(moving.top, lessThan(large.top));
+      expect(moving.height, lessThanOrEqualTo(large.height));
+
+      position.jumpTo(180);
+      await tester.pumpAndSettle();
+      expect(tester.element(heading), same(element));
+      final small = tester.getRect(heading);
+      expect(small.left, greaterThanOrEqualTo(tester.getRect(nav).right));
+      expect(small.bottom, lessThanOrEqualTo(tester.getRect(glass).bottom));
+      expect(tester.widget<OxToolbarSurface>(toolbar).scrolledUnder, isTrue);
+      expect(tester.widget<BackdropFilter>(glass).enabled,
+          OxGlassScope.allowsBlur(tester.element(toolbar)));
+      await tester.tap(find.bySemanticsLabel('会话标题：$title，点击重命名'));
+      await tester.pumpAndSettle();
+      expect(find.text('重命名对话'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await tester.tap(nav);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('关闭导航'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('恢复长会话停在最新消息，键盘保留贴底状态和历史阅读位置', (tester) async {
@@ -83,7 +174,8 @@ void main() {
       final historyBounds = tester.getRect(history);
       for (var i = 0; i < 2; i++) {
         await tester.dragFrom(
-          historyBounds.topLeft + const Offset(120, 50),
+          historyBounds.topLeft +
+              const Offset(120, ChatWorkbenchPage.navigationHeight + 50),
           const Offset(0, 260),
         );
         await tester.pumpAndSettle();

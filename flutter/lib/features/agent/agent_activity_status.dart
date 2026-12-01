@@ -120,6 +120,7 @@ class AgentActivityStatus extends StatelessWidget {
     required this.onTap,
     this.running = false,
     this.fitTitle = false,
+    this.compact = false,
     this.semanticLabel,
     this.foregroundColor,
   });
@@ -129,6 +130,7 @@ class AgentActivityStatus extends StatelessWidget {
   final VoidCallback onTap;
   final bool running;
   final bool fitTitle;
+  final bool compact;
   final String? semanticLabel;
   final Color? foregroundColor;
 
@@ -175,22 +177,25 @@ class AgentActivityStatus extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
                     icon,
                     size: 16,
                     color: foregroundColor ?? tokens.colors.brandPrimary,
                   ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: fitTitle
-                        ? FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: AlignmentDirectional.centerStart,
-                            child: label,
-                          )
-                        : label,
-                  ),
+                  if (!compact) ...[
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: fitTitle
+                          ? FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: AlignmentDirectional.centerStart,
+                              child: label,
+                            )
+                          : label,
+                    ),
+                  ],
                 ],
               ),
             ),

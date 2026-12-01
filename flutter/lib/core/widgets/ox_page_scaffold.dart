@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_geometry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_toolbar_surface.dart';
 import 'package:orionekox/core/widgets/ox_unsaved_guard.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 
@@ -248,12 +249,14 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     super.dispose();
   }
 
-  bool _handleScroll(ScrollNotification notification) {
-    if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
-      final isScrolled = notification.metrics.pixels > 2.0;
-      if (_scrolled.value != isScrolled) {
-        _scrolled.value = isScrolled;
-      }
+  bool _handleScroll(Notification notification) {
+    final metrics = switch (notification) {
+      ScrollNotification(depth: 0, :final metrics) => metrics,
+      ScrollMetricsNotification(depth: 0, :final metrics) => metrics,
+      _ => null,
+    };
+    if (metrics?.axis == Axis.vertical) {
+      _scrolled.value = metrics!.extentBefore > 2;
     }
     return false;
   }
@@ -275,43 +278,33 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     final slivers = widget.slivers;
     assert((delegate == null && slivers == null) || widget.children.isEmpty);
     assert(delegate == null || slivers == null);
-    final Widget listView = slivers != null
-        ? CustomScrollView(
-            controller: widget.scrollController,
-            physics: physics,
-            slivers: [
-              SliverPadding(
-                padding: padding.copyWith(bottom: padding.bottom + bottom),
-                sliver: SliverMainAxisGroup(slivers: slivers),
-              ),
-            ],
-          )
-        : delegate == null
-        ? ListView(
-            controller: widget.scrollController,
-            physics: physics,
-            padding: padding,
-            children: [
-              ...widget.children,
-              SizedBox(height: bottom),
-            ],
-          )
-        : ListView.custom(
-            controller: widget.scrollController,
-            physics: physics,
-            padding: padding.copyWith(bottom: padding.bottom + bottom),
-            childrenDelegate: delegate,
-          );
+    final scrollView = CustomScrollView(
+      controller: widget.scrollController,
+      physics: physics,
+      slivers: [
+        PinnedHeaderSliver(child: _buildTopBar(context, t)),
+        SliverPadding(
+          padding: padding.copyWith(bottom: padding.bottom + bottom),
+          sliver: slivers == null
+              ? SliverList(
+                  delegate:
+                      delegate ?? SliverChildListDelegate(widget.children),
+                )
+              : SliverMainAxisGroup(slivers: slivers),
+        ),
+      ],
+    );
 
-    final Widget scrollBody = NotificationListener<ScrollNotification>(
+    final Widget scrollBody = NotificationListener<Notification>(
       onNotification: _handleScroll,
       child: widget.onRefresh == null
-          ? listView
+          ? scrollView
           : RefreshIndicator(
+              edgeOffset: 54 + MediaQuery.paddingOf(context).top,
               color: t.colors.brandPrimary,
               backgroundColor: t.colors.surfaceElevated,
               onRefresh: widget.onRefresh!,
-              child: listView,
+              child: scrollView,
             ),
     );
 
@@ -342,7 +335,6 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    _buildTopBar(context, t),
                     Expanded(
                       child: Stack(
                         children: <Widget>[
@@ -389,14 +381,12 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
   Widget _buildTopBar(BuildContext context, OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
-    final motion = OxMotionScope.of(context);
     final shellPop = OxShellPopScope.maybeOf(context);
     final navCanPop = Navigator.of(context).canPop();
     final canPop =
         widget.showBack && (navCanPop || (shellPop != null && shellPop.canPop));
     final hasBack = canPop || widget.onBack != null;
     final topPad = MediaQuery.paddingOf(context).top;
-    final isDark = t.brightness == Brightness.dark;
     final titleSize = t.typography.topBarTitle.fontSize ?? 18.0;
     final largeText =
         MediaQuery.textScalerOf(context).scale(titleSize) > titleSize * 1.2;
@@ -454,34 +444,20 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     return RepaintBoundary(
       child: ValueListenableBuilder<bool>(
         valueListenable: _scrolled,
-        child: row,
-        builder: (context, isScrolled, child) {
-          final borderAlpha = isScrolled
-              ? (isDark ? 0.78 : 0.72)
-              : (isDark ? 0.24 : 0.22);
-          return AnimatedContainer(
-            duration: motion.microDuration,
-            curve: OxMotionSpec.standardCurve,
-            constraints: BoxConstraints(minHeight: 54 + topPad),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: 54 + topPad),
+          child: Padding(
             padding: EdgeInsets.fromLTRB(
               leftPad,
               topPad + 5,
               sp.pageHorizontal,
               5,
             ),
-            decoration: BoxDecoration(
-              color: OxGlobalWallpaperScope.isActive(context)
-                  ? c.canvas.withValues(alpha: isScrolled ? 0.88 : 0.72)
-                  : c.canvas,
-              border: Border(
-                bottom: BorderSide(
-                  color: c.borderDefault.withValues(alpha: borderAlpha),
-                  width: t.components.borderThin,
-                ),
-              ),
-            ),
-            child: child,
-          );
+            child: row,
+          ),
+        ),
+        builder: (context, isScrolled, child) {
+          return OxToolbarSurface(scrolledUnder: isScrolled, child: child!);
         },
       ),
     );
