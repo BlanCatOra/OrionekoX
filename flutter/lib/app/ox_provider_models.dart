@@ -310,8 +310,7 @@ class OxCustomPermissionProfile {
   }
 }
 
-/// 插件化 Agent System Prompt 模块（人设与资料）。
-@immutable
+/// 提示词模块匹配的运行环境。
 enum OxPromptEnvironment {
   any('所有环境'),
   windows('Windows'),

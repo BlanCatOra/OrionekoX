@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <string>
+#include <thread>
 
 #pragma push_macro("small")
 #undef small
@@ -40,6 +41,7 @@ private:
          job_ = nullptr;
   HPCON console_ = nullptr;
   std::string pending_;
+  std::thread closing_console_;
 };
 } // namespace ox
 #endif // RUNNER_OX_PTY_SESSION_H_

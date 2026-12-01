@@ -150,7 +150,7 @@ bool PtySession::Start(const std::wstring &program,
 
 bool PtySession::Write(const std::string &text) {
   constexpr size_t capacity = 256 * 1024;
-  if (!alive() || pending_.size() + text.size() > capacity)
+  if (!alive() || !input_ || pending_.size() + text.size() > capacity)
     return false;
   pending_ += text;
   DWORD sent = 0;
@@ -204,12 +204,22 @@ bool PtySession::Poll() {
     changed = true;
   }
   if (WaitForSingleObject(process_, 0) == WAIT_OBJECT_0) {
-    DWORD code = 1;
-    GetExitCodeProcess(process_, &code);
-    exit_code = static_cast<int>(code);
-    if (remaining > 0)
+    if (console_) {
+      DWORD code = 1;
+      GetExitCodeProcess(process_, &code);
+      exit_code = static_cast<int>(code);
+      CloseHandleIfOpen(job_);
+      CloseHandleIfOpen(input_);
+      // The host writes its final VT frame while closing the pseudoconsole.
+      // Keep the reader polling until the output pipe reaches EOF.
+      const auto console = std::exchange(console_, nullptr);
+      closing_console_ = std::thread([console] { ClosePseudoConsole(console); });
+    }
+    if (!PeekNamedPipe(output_, nullptr, 0, nullptr, &available, nullptr)) {
       Close();
-    return true;
+      return true;
+    }
+    return changed;
   }
   Flush();
   return changed;
@@ -228,6 +238,8 @@ void PtySession::Close() {
     ClosePseudoConsole(console_);
     console_ = nullptr;
   }
+  if (closing_console_.joinable())
+    closing_console_.join();
   CloseHandleIfOpen(process_);
 }
 } // namespace ox

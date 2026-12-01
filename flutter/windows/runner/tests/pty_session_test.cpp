@@ -31,7 +31,9 @@ int main() {
   const auto output = session.screen.historyText(24000);
   if (session.alive() || session.exit_code != 7 ||
       output.find("OX_PTY_READY") == std::string::npos) {
-    std::cerr << "ConPTY output or exit status missing\n";
+    std::cerr << "ConPTY running=" << session.alive() << " exit=" << session.exit_code
+              << " textBytes=" << output.size() << " marker="
+              << (output.find("OX_PTY_READY") != std::string::npos) << "\n";
     return 4;
   }
   std::cout << "PowerShell 7 input, resize, output and exit verified\n";
