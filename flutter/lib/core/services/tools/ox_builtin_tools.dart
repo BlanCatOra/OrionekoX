@@ -293,6 +293,7 @@ abstract final class OxBuiltinTools {
             'memory_add',
             OxAskUserQuestion.name,
             OxSkillReadTool.name,
+            OxPhoneSystemTool.name,
             'workspace_list',
             OxWorkspaceDocumentTools.searchName,
             'workspace_read',

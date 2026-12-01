@@ -26,9 +26,9 @@
 
 ## 预设系统操作审批
 
-打开「设置 → 系统 → Android 助手」，确认「绑定 Agent」后点「系统操作审批」。也可以从该 Agent 的「本机工具」打开同一份规则。音量、亮度、手电筒、打开应用和系统导航等操作可分别选「自动执行」「每次询问」或「禁止」。选择后立即保存，系统助手、应用内语音和聊天共用这份规则。
+打开「设置 → 系统 → Android 助手」，绑定使用 API 的 Agent 后点「系统操作审批」。也可以从该 Agent 的「本机工具」打开同一份规则。音量、亮度、手电筒、打开应用和系统导航等操作可分别选「自动执行」「每次询问」或「禁止」。选择后立即保存，系统助手、应用内语音和聊天共用这份规则。
 
-例如，把「媒体音量」设为「自动执行」，下次唤出助手说「把音量调到四成」即可调整。按应用名称启动时，可同时配置「查询状态和应用」和「打开应用」。首次设置屏幕亮度，可在 Android 助手页点「屏幕亮度」打开系统授权。 [Android 修改系统设置](https://developer.android.com/reference/android/provider/Settings.System#canWrite(android.content.Context))
+例如，把「媒体音量」设为「自动执行」，下次可说「把音量调到四成」。按名称启动应用使用「打开应用」的审批规则。首次设置屏幕亮度，可在 Android 助手页点「屏幕亮度」打开系统授权。 [Android 修改系统设置](https://developer.android.com/reference/android/provider/Settings.System#canWrite(android.content.Context))
 
 ## Android 本机转写
 

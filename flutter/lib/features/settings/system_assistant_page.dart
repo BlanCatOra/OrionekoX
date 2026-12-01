@@ -226,6 +226,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
         final sessions = agent == null
             ? const <OxChatSessionMeta>[]
             : _sessionsFor(agent.id).toList();
+        final canUseSystemTools = agent != null && !providers.agentUsesHarness(agent);
         final selectedSession = binding == null
             ? chat.activeSessionId
             : binding.session ?? '';
@@ -334,6 +335,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                       subtitle: agent?.name,
                       horizontalPadding: 0,
                       showChevron: agent != null,
+                      showDivider: canUseSystemTools,
                       onTap: agent == null
                           ? null
                           : () => showOxVoiceProfile(
@@ -342,19 +344,18 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                               agent.id,
                             ),
                     ),
-                    Builder(
-                      builder: (context) => OxListTile(
+                    if (canUseSystemTools)
+                      OxListTile(
                         title: '系统操作审批',
                         horizontalPadding: 0,
-                        showChevron: agent != null,
+                        showChevron: true,
                         showDivider: false,
-                        onTap: agent == null
-                            ? null
-                            : () => showPhoneSystemApprovals(
-                                  context, providers, agent.id,
-                                ),
+                        onTap: () => showPhoneSystemApprovals(
+                          context,
+                          providers,
+                          agent.id,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

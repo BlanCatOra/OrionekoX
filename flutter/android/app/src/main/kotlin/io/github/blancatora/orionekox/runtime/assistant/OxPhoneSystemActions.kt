@@ -72,8 +72,8 @@ internal object OxPhoneSystemActions {
                 return context.getString(R.string.ox_assistant_action_find_app, query)
             }
             "open_app" -> {
-                val packageName = args.opt("package_name") as? String ?: return null
-                return context.getString(R.string.ox_assistant_action_open_app, packageName)
+                val target = (args.opt("query") ?: args.opt("package_name")) as? String ?: return null
+                return context.getString(R.string.ox_assistant_action_open_app, target)
             }
             "status" -> R.string.ox_assistant_action_status
             "back" -> R.string.ox_assistant_action_back
@@ -184,13 +184,33 @@ internal object OxPhoneSystemActions {
         if (action == "find_app") {
             val name = query?.trim()?.takeIf { it.isNotEmpty() && it.length <= 60 }
                 ?: return result("invalid_query")
-            return mapOf("status" to "ready", "apps" to findApps(context, name))
+            val apps = launchableApps(context)
+                .filter { (packageId, label) ->
+                    label.contains(name, ignoreCase = true) || packageId.contains(name, ignoreCase = true)
+                }
+                .sortedWith(compareBy({ !it.second.equals(name, ignoreCase = true) }, { it.second }))
+                .distinctBy { it.first }
+                .take(12)
+                .map { (packageId, label) -> mapOf("package_name" to packageId, "label" to label) }
+            return mapOf("status" to "ready", "apps" to apps)
         }
         if (action == "open_app") {
-            if (packageName == null || packageName.length > 255 || !PACKAGE.matches(packageName)) {
-                return result("invalid_package")
+            val target = if (query == null) {
+                if (packageName == null || packageName.length > 255 || !PACKAGE.matches(packageName)) {
+                    return result("invalid_package")
+                }
+                packageName
+            } else {
+                val name = query.trim()
+                if (name.isEmpty() || name.length > 60 || packageName != null) return result("invalid_query")
+                val matches = launchableApps(context)
+                    .filter { (_, label) -> label.equals(name, ignoreCase = true) }
+                    .map { it.first }
+                    .distinct()
+                if (matches.size > 1) return result("ambiguous_app")
+                matches.singleOrNull() ?: return result("not_found")
             }
-            val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+            val intent = context.packageManager.getLaunchIntentForPackage(target)
                 ?: return result("not_found")
             return result(if (open(intent)) "opened" else "unavailable")
         }
@@ -209,21 +229,15 @@ internal object OxPhoneSystemActions {
         }
 
     @Suppress("DEPRECATION")
-    private fun findApps(context: Context, query: String): List<Map<String, String>> {
+    private fun launchableApps(context: Context): List<Pair<String, String>> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val packages = context.packageManager
-        val matches = packages.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        return packages.queryIntentActivities(intent, PackageManager.MATCH_ALL)
             .mapNotNull { entry ->
                 val name = entry.activityInfo?.packageName ?: return@mapNotNull null
                 val label = entry.loadLabel(packages).toString().trim().take(100)
-                if (!label.contains(query, ignoreCase = true) && !name.contains(query, ignoreCase = true)) {
-                    return@mapNotNull null
-                }
                 name to label
             }
-            .distinctBy { it.first }
-            .sortedWith(compareBy({ !it.second.equals(query, ignoreCase = true) }, { it.second }))
-        return matches.take(12).map { (name, label) -> mapOf("package_name" to name, "label" to label) }
     }
 
     private val PACKAGE = Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")

@@ -342,6 +342,9 @@ class _ToolsPageState extends State<ToolsPage> {
     final providers = widget.providers;
     final phoneSystem = tool.source == OxToolSource.builtin &&
         tool.name == OxPhoneSystemTool.name && OxSystemAssistant.isAndroid;
+    final systemAgent = phoneSystem
+        ? providers?.activeAgentById(providers.currentAgentId)
+        : null;
     return Padding(
       padding: EdgeInsets.only(bottom: sp.sm),
       child: OxCard(
@@ -407,12 +410,12 @@ class _ToolsPageState extends State<ToolsPage> {
                                 : _nextPolicy(tool.displayPolicy),
                           ),
                   ),
-                if (phoneSystem && providers != null)
+                if (systemAgent != null && !providers!.agentUsesHarness(systemAgent))
                   OxButton(
                     label: '系统操作审批',
                     tone: OxButtonTone.ghost,
                     onPressed: () => showPhoneSystemApprovals(
-                      context, providers, providers.currentAgentId,
+                      context, providers, systemAgent.id,
                     ),
                   ),
                 if (tool.source == OxToolSource.operit ||

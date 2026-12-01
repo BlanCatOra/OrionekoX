@@ -52,7 +52,7 @@ abstract final class OxPhoneSystemTool {
   ];
   static const spec = OxToolSpec(
     name: name,
-    description: '读取 Android 系统操作状态，启动应用，设置音量、亮度和手电筒，打开系统设置或进行系统导航。',
+    description: '读取 Android 系统操作状态，按名称或包名打开应用，设置音量、亮度和手电筒，打开系统设置或进行系统导航。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.ask,
     permissions: ['Android 系统操作'],
@@ -73,12 +73,12 @@ abstract final class OxPhoneSystemTool {
         'query': {
           'type': 'string',
           'maxLength': 60,
-          'description': 'find_app 使用的应用名称',
+          'description': 'find_app 使用的搜索词，或 open_app 使用的准确应用名。open_app 只传 query 与 package_name 中的一项。',
         },
         'package_name': {
           'type': 'string',
           'maxLength': 255,
-          'description': 'open_app 使用的已安装应用包名',
+          'description': '已知包名时用于 open_app；按名称打开应用时使用 query。',
         },
       },
       'required': ['action'],
@@ -102,6 +102,16 @@ abstract final class OxPhoneSystemTool {
       final enabled = args['enabled'];
       final query = args['query'];
       final package = args['package_name'];
+      final validQuery =
+          query is String && query.trim().isNotEmpty && query.length <= 60;
+      final validPackage =
+          package is String && package.isNotEmpty && package.length <= 255;
+      final validTarget = switch (action) {
+        'open_app' =>
+          (query == null && validPackage) || (package == null && validQuery),
+        'find_app' => package == null && validQuery,
+        _ => query == null && package == null,
+      };
       if (!operations.contains(action) ||
           (action == 'set_media_volume' || action == 'set_brightness'
               ? value is! int || value < 0 || value > 100
@@ -109,12 +119,7 @@ abstract final class OxPhoneSystemTool {
           (action == 'set_auto_brightness' || action == 'set_flashlight'
               ? enabled is! bool
               : enabled != null) ||
-          (action == 'find_app'
-              ? query is! String || query.trim().isEmpty || query.length > 60
-              : query != null) ||
-          (action == 'open_app'
-              ? package is! String || package.isEmpty || package.length > 255
-              : package != null)) {
+          !validTarget) {
         throw const OxToolExecutionError('请检查系统操作参数。');
       }
       checkCurrent();

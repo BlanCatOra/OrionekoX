@@ -199,6 +199,12 @@ void main() {
     await tapVisible(tester, label('系统操作审批'));
     expect(label('研究 Agent · 系统操作审批'), findsOneWidget);
     expect(label('自动执行'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final agent = providers.activeAgentById('research')!;
+    providers.upsertAgent(agent.copyWith(harness: 'claude'));
+    await tester.pumpAndSettle();
+    expect(label('系统操作审批'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -276,6 +282,56 @@ void main() {
     providers.setPhoneSystemApproval('research', volume, OxToolPolicy.auto);
     providers.toolRegistry.setEnabled(OxPhoneSystemTool.name, false);
     expect((await adjust()).denied, isTrue);
+    expect(calls, hasLength(1));
+  });
+
+  test('按名称打开应用沿用打开权限，同时保留独立的查询权限', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(OxSystemAssistant.channel, (call) async {
+      calls.add(call);
+      return {'status': 'opened'};
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(OxSystemAssistant.channel, null),
+    );
+    providers
+      ..restoreFromDisk()
+      ..ensureBuiltinTools()
+      ..setPhoneSystemApproval(
+        'research',
+        OxPhoneSystemApproval.appLaunch,
+        OxToolPolicy.auto,
+      )
+      ..setPhoneSystemApproval(
+        'research',
+        OxPhoneSystemApproval.lookup,
+        OxToolPolicy.deny,
+      );
+    Future<OxToolExecutionResult> run(Map<String, dynamic> args) =>
+        providers.toolExecutor.execute(
+          callId: 'open-notes',
+          toolName: OxPhoneSystemTool.name,
+          arguments: args,
+          context: (agentId: 'research', sessionId: 'reading'),
+        );
+
+    expect((await run({'action': 'open_app', 'query': 'Notes'})).ok, isTrue);
+    expect(calls.single.arguments, {'action': 'open_app', 'query': 'Notes'});
+    expect(
+      (await run({'action': 'find_app', 'query': 'Notes'})).denied,
+      isTrue,
+    );
+    expect((await run({'action': 'open_app'})).ok, isFalse);
+    expect(
+      (await run({
+        'action': 'open_app',
+        'query': 'Notes',
+        'package_name': 'com.example.notes',
+      })).ok,
+      isFalse,
+    );
     expect(calls, hasLength(1));
   });
 
