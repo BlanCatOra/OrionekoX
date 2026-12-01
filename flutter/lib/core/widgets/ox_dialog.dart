@@ -76,7 +76,6 @@ Widget _wrapModalGlass({
   required OxThemeTokens t,
   required BorderRadius borderRadius,
   required Widget child,
-  bool topOnlyBorder = false,
 }) {
   return Builder(builder: (context) {
     final c = t.colors;
@@ -90,7 +89,6 @@ Widget _wrapModalGlass({
       blurSigma: t.glass.blurSigma > 0 ? 12.0 : 0.0,
       borderRadius: borderRadius,
       borderWidth: t.components.borderThin,
-      topOnlyBorder: topOnlyBorder,
       child: child,
     );
   });
@@ -154,15 +152,14 @@ class _OxDialogRoute<T> extends PopupRoute<T> {
     }
     final curved = _transition ??= CurvedAnimation(
       parent: animation,
-      curve: OxMotionSpec.enterCurve,
-      reverseCurve: OxMotionSpec.exitCurve,
+      curve: OxMotionSpec.pageTransitionCurve,
     );
     return AnimatedBuilder(
       animation: curved,
       child: child,
       builder: (_, modalChild) {
         final p = curved.value.clamp(0.0, 1.0);
-        final scale = 0.96 + 0.04 * p;
+        final scale = 0.98 + 0.02 * p;
         final dy = 8.0 * (1.0 - p);
         return Transform.translate(
           offset: Offset(0, dy),
@@ -182,8 +179,8 @@ Future<T?> _showStyledDialog<T>({
   required OxMotionConfig motion,
   required WidgetBuilder builder,
 }) {
-  final enterDuration = motion.scale(OxMotionSpec.enterDuration);
-  final exitDuration = motion.scale(OxMotionSpec.exitDuration);
+  final enterDuration = motion.scale(OxMotionSpec.inPageMoveDuration);
+  final exitDuration = motion.scale(OxMotionSpec.enterDuration);
   final scrim = t.colors.surfaceOverlay.withValues(
     alpha: (t.glass.overlayScrimOpacity * 0.56).clamp(0.20, 0.72),
   );
@@ -229,6 +226,7 @@ abstract final class OxDialog {
           namesRoute: true,
           label: title,
           child: Dialog(
+            insetAnimationDuration: Duration.zero,
             backgroundColor: const Color(0x00000000),
             elevation: 0,
             insetPadding: const EdgeInsets.symmetric(
@@ -304,6 +302,7 @@ abstract final class OxDialog {
       motion: motion,
       builder: (dialogContext) {
         return Dialog(
+          insetAnimationDuration: Duration.zero,
           backgroundColor: const Color(0x00000000),
           elevation: 0,
           insetPadding: const EdgeInsets.symmetric(
@@ -369,6 +368,7 @@ abstract final class OxDialog {
           builder: (ctx, ctrls) {
             final ctrl = ctrls.first;
             return Dialog(
+              insetAnimationDuration: Duration.zero,
               backgroundColor: const Color(0x00000000),
               elevation: 0,
               insetPadding: const EdgeInsets.symmetric(
@@ -446,6 +446,7 @@ abstract final class OxDialog {
           builder: (ctx, ctrls) {
             final ctrl = ctrls.first;
             return Dialog(
+              insetAnimationDuration: Duration.zero,
               backgroundColor: const Color(0x00000000),
               elevation: 0,
               insetPadding: const EdgeInsets.symmetric(
@@ -875,9 +876,9 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    final media = MediaQuery.of(context);
-    final keyboardHeight = media.viewInsets.bottom;
-    final safeInsets = media.viewPadding;
+    final keyboardHeight = MediaQuery.viewInsetsOf(context).bottom;
+    final safeInsets = MediaQuery.viewPaddingOf(context);
+    final viewportHeight = MediaQuery.sizeOf(context).height;
     final safeBottom = math.max(safeInsets.bottom, hostSafeBottom);
     return _wrapModalScope(
       t: tokens,
@@ -900,7 +901,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
                     constraints: BoxConstraints(
                       maxWidth: math.min(640.0, constraints.maxWidth),
                       maxHeight: math.min(
-                        media.size.height * 0.84,
+                        viewportHeight * 0.84,
                         constraints.maxHeight,
                       ),
                     ),
@@ -1011,7 +1012,6 @@ class _OxSheetPanelState extends State<_OxSheetPanel> {
             child: _wrapModalGlass(
               t: t,
               borderRadius: radius,
-              topOnlyBorder: true,
               child: _body(
                 padding: EdgeInsets.fromLTRB(
                   sp.pageHorizontal,

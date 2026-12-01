@@ -39,7 +39,6 @@ import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/chat_find_sheet.dart';
-import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/features/cross_platform/terminal_reconnect_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_effect_layer.dart';
@@ -76,7 +75,6 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.filePicker,
     this.onOpenProviders,
     this.onOpenContextGov,
-    this.onOpenAttachments,
     this.onOpenToolChain,
     this.onOpenSessionSettings,
     this.onOpenAgentProfile,
@@ -100,7 +98,6 @@ class ChatWorkbenchPage extends StatefulWidget {
   final OxFilePickerService? filePicker;
   final VoidCallback? onOpenProviders;
   final VoidCallback? onOpenContextGov;
-  final VoidCallback? onOpenAttachments;
   final void Function(String messageId, String sessionId)? onOpenToolChain;
   final VoidCallback? onOpenSessionSettings;
   final ValueChanged<String>? onOpenAgentProfile;
@@ -260,10 +257,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   String _searchQuery = '';
   bool _composerFocused = false;
   bool _pickingAttachment = false;
+  String? _attachmentError;
   int _pasteEpoch = 0;
   bool _standaloneTrayOpen = false;
-  double _trayHeight = 264.0;
+  double _trayHeight = 0;
   bool _replacingKeyboard = false;
+  bool _resumeKeyboardAfterTray = false;
   Timer? _keyboardHandoff;
   double _observedKeyboardInset = 0;
   _ChatScrollMode _scrollMode = _ChatScrollMode.following;
@@ -648,39 +647,59 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final hasFocus = _inputFocusNode.hasFocus;
     if (!hasFocus) _pasteEpoch++;
     if (!mounted) return;
-    if (_composerFocused != hasFocus || (hasFocus && _attachmentTrayOpen)) {
+    if (_composerFocused != hasFocus) {
       setState(() {
         _composerFocused = hasFocus;
-        if (!hasFocus) {
-          _cancelKeyboardHandoff();
-        } else if (_attachmentTrayOpen) {
-          final platform = Theme.of(context).platform;
-          if (platform == TargetPlatform.android ||
-              platform == TargetPlatform.iOS) {
-            // 保留托盘位置直到输入法接手；物理键盘没有窗口高度回调。
-            _awaitKeyboard(const Duration(milliseconds: 450));
-          }
-          _attachmentTrayOpen = false;
-        }
+        if (!hasFocus) _cancelKeyboardHandoff();
       });
     }
+    if (hasFocus && _attachmentTrayOpen) {
+      _closeAttachmentTray(toKeyboard: true);
+    }
+  }
+
+  void dismissAttachmentTray() {
+    _closeAttachmentTray(toKeyboard: _resumeKeyboardAfterTray);
+  }
+
+  void _closeAttachmentTray({required bool toKeyboard}) {
+    if (!_attachmentTrayOpen) return;
+    final platform = Theme.of(context).platform;
+    setState(() {
+      if (toKeyboard &&
+          (platform == TargetPlatform.android || platform == TargetPlatform.iOS)) {
+        _awaitKeyboard(const Duration(milliseconds: 450));
+      }
+      _resumeKeyboardAfterTray = false;
+      _attachmentError = null;
+      _attachmentTrayOpen = false;
+    });
+    if (toKeyboard) _inputFocusNode.requestFocus();
   }
 
   void _toggleAttachmentTray() {
     final motion = OxMotionScope.of(context);
     OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
-    final nextOpen = !_attachmentTrayOpen;
-    if (nextOpen) {
-      final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-      final returningToTray = _keyboardHandoff != null;
-      _cancelKeyboardHandoff();
-      _replacingKeyboard = keyboard > 0 || returningToTray;
-      if (keyboard > 0 && !returningToTray) {
-        _trayHeight = keyboard - MediaQuery.viewPaddingOf(context).bottom;
-      }
-      _inputFocusNode.unfocus();
+    if (_attachmentTrayOpen) {
+      dismissAttachmentTray();
+      return;
     }
-    setState(() => _attachmentTrayOpen = nextOpen);
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final returningToTray = _keyboardHandoff != null;
+    _cancelKeyboardHandoff();
+    _resumeKeyboardAfterTray = keyboard > 0 || returningToTray;
+    if (keyboard > 0 && !returningToTray) {
+      _trayHeight = math.max(
+        0,
+        keyboard - MediaQuery.viewPaddingOf(context).bottom,
+      );
+    }
+    if (!returningToTray) _replacingKeyboard = keyboard > 0;
+    _inputFocusNode.unfocus();
+    setState(() {
+      _attachmentError = null;
+      _attachmentTrayOpen = true;
+    });
   }
 
   Future<void> _pickImageAttachment() => _pickAttachment(imagesOnly: true);
@@ -872,6 +891,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final original = message.text;
     final content = message.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
     if (content.trim().isEmpty) return;
+    _inputFocusNode.unfocus();
     final t = OxThemeScope.of(context);
     String? excerpt;
     final quote = await OxSheet.show<String>(
@@ -992,10 +1012,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final raw = _inputCtrl.text;
     final session = _runtime.activeSessionId;
     await _runtime.sendComposerDraft(raw, onAccepted: () {
-      if (mounted && _boundSessionId == session && _inputCtrl.text == raw && raw.isNotEmpty) {
-        _inputCtrl.clear();
-        _runtime.saveDraft('');
+      if (!mounted || _boundSessionId != session || _inputCtrl.text != raw) {
+        return;
       }
+      _inputFocusNode.unfocus();
+      if (raw.isEmpty) return;
+      _inputCtrl.clear();
+      _runtime.saveDraft('');
     });
   }
 
@@ -1149,6 +1172,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (_pickingAttachment) return;
     final owner = _runtime.activeSession;
     _pickingAttachment = true;
+    if (_attachmentError != null) {
+      setState(() => _attachmentError = null);
+    }
     try {
       if (!imagesOnly) setState(() => _attachmentTrayOpen = false);
       final picker = widget.filePicker ?? OxFilePickerService();
@@ -1185,7 +1211,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       }
       if (!mounted || !identical(owner, _runtime.activeSession)) return;
       if (imagesOnly && selected) setState(() => _attachmentTrayOpen = false);
-      if (message != null) OxToast.show(context, message);
+      if (message != null) {
+        if (_attachmentTrayOpen && !selected) {
+          setState(() => _attachmentError = message);
+        } else {
+          OxToast.show(context, message);
+        }
+      }
     } on Exception catch (error) {
       if (mounted && identical(owner, _runtime.activeSession)) {
         OxToast.show(context, error is FormatException ? error.message : '无法读取所选附件，请重新选择。');
@@ -1410,9 +1442,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     return PopScope<Object?>(
       canPop: !_attachmentTrayOpen,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _attachmentTrayOpen) {
-          setState(() => _attachmentTrayOpen = false);
-        }
+        if (!didPop) dismissAttachmentTray();
       },
       child: content,
     );
@@ -3577,6 +3607,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               contextMenuBuilder: _useLinuxPaste ? _pasteMenu : const TextField().contextMenuBuilder,
               focusNode: _inputFocusNode,
               controller: _inputCtrl,
+              onTap: () => _closeAttachmentTray(toKeyboard: true),
               minLines: 1,
               maxLines: 5,
               textInputAction: TextInputAction.newline,
@@ -3737,6 +3768,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_attachmentError case final String error when _attachmentTrayOpen)
+          Padding(
+            padding: EdgeInsets.only(bottom: t.spacing.sm),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                error,
+                style: t.typography.bodyMuted.copyWith(color: c.statusError),
+              ),
+            ),
+          ),
         if (assistantBlock != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -3852,10 +3894,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   double get _accessoryHeight {
+    final viewport = MediaQuery.sizeOf(context).height;
+    final labelHeight = MediaQuery.textScalerOf(context).scale(14);
     final preferred = _replacingKeyboard
-        ? math.max(0.0, _trayHeight)
-        : _trayHeight.clamp(210.0, 320.0);
-    return math.min(preferred, MediaQuery.sizeOf(context).height * 0.55);
+        ? _trayHeight
+        : math.max(140.0, 105.0 + labelHeight * 2);
+    return math.min(preferred, viewport * 0.55);
   }
 
   double get _composerBorderWidth => _composerFocused ? 1.15 : 1.0;
@@ -3953,63 +3997,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         onTap: _pickImageAttachment,
       ),
       (
-        label: '本地文件',
+        label: '文件',
         icon: Icons.folder_open_outlined,
         tint: c.statusInfo,
         onTap: _pickAttachment,
-      ),
-      (
-        label: '生成图片',
-        icon: Icons.auto_awesome_outlined,
-        tint: c.brandPrimary,
-        onTap: _openImageGenerationSheet,
-      ),
-      if (widget.onOpenAttachments case final open?)
-        (
-          label: '会话附件',
-          icon: Icons.attach_file_rounded,
-          tint: c.contentSecondary,
-          onTap: () {
-            setState(() => _attachmentTrayOpen = false);
-            open();
-          },
-        ),
-      (
-        label: '语音对话',
-        icon: Icons.mic_none_rounded,
-        tint: c.brandPrimary,
-        onTap: () {
-          setState(() => _attachmentTrayOpen = false);
-          Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => VoiceCallPage(providers: widget.providers, chat: _runtime),
-          ));
-        },
-      ),
-      (
-        label: '压缩上下文',
-        icon: Icons.compress_rounded,
-        tint: c.statusSuccess,
-        onTap: () {
-          setState(() => _attachmentTrayOpen = false);
-          if (widget.onOpenContextGov != null) {
-            widget.onOpenContextGov!();
-          } else {
-            unawaited(_compactActiveSession());
-          }
-        },
-      ),
-      (
-        label: '会话设置',
-        icon: Icons.tune_rounded,
-        tint: c.contentSecondary,
-        onTap: () {
-          setState(() => _attachmentTrayOpen = false);
-          if (widget.onOpenSessionSettings != null) {
-            widget.onOpenSessionSettings!();
-          } else {
-            unawaited(_openSessionSheet());
-          }
-        },
       ),
     ];
 
@@ -4080,6 +4071,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       ),
     );
   }
+
+  void openImageGeneration() => unawaited(_openImageGenerationSheet());
 
   Future<void> _openImageGenerationSheet({OxChatMessage? source}) async {
     final session = _runtime.activeSession;

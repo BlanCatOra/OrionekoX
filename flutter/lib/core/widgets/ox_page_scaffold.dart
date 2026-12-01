@@ -272,8 +272,9 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
 
     final padding = EdgeInsets.all(sp.pageHorizontal);
     final keyboard = OxKeyboardGeometry.of(context);
+    final safeBottom = keyboard.isKeyboardVisible ? 0.0 : keyboard.safeBottom;
     final bottom = widget.bottom == null
-        ? keyboard.scrollBottomPadding(sp.xl)
+        ? sp.xl + safeBottom
         : sp.sm;
     final physics = widget.onRefresh == null
         ? null
@@ -315,7 +316,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
             : BoxDecoration(color: t.colors.canvas, gradient: t.canvasGradient),
         child: Scaffold(
           backgroundColor: const Color(0x00000000),
-          resizeToAvoidBottomInset: false,
+          resizeToAvoidBottomInset: true,
           extendBody: true,
           extendBodyBehindAppBar: true,
           body: Container(
@@ -342,7 +343,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            height: MediaQuery.paddingOf(context).bottom + 6,
+                            height: safeBottom + 6,
                             child: IgnorePointer(
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
@@ -363,7 +364,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
                     ),
                     if (widget.bottom case final bar?)
                       Padding(
-                        padding: EdgeInsets.only(bottom: keyboard.effectiveBottom),
+                        padding: EdgeInsets.only(bottom: safeBottom),
                         child: bar,
                       ),
                   ],

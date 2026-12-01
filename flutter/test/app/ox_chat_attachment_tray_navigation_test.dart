@@ -31,7 +31,7 @@ void main() {
     return (router: router, chat: page.runtime!);
   }
 
-  final trayItem = find.text('本地文件').hitTestable();
+  final trayItem = find.text('文件').hitTestable();
 
   Future<void> openTray(WidgetTester tester) async {
     await tester.tap(find.bySemanticsLabel('添加附件'));

@@ -68,11 +68,11 @@ class _OnboardingStepTransitionState extends State<OnboardingStepTransition>
             animation: _animation,
             child: KeyedSubtree(
               key: ValueKey(widget.step),
-              child: widget.child,
+              child: RepaintBoundary(child: widget.child),
             ),
             builder: (context, child) {
               final entry = enabled
-                  ? 1 - OxMotionSpec.standardCurve.transform(_entry.value)
+                  ? 1 - OxMotionSpec.pageTransitionCurve.transform(_entry.value)
                   : 0.0;
               final drag = enabled ? 1 - _back.value : 0.0;
               return Transform.translate(
@@ -80,11 +80,7 @@ class _OnboardingStepTransitionState extends State<OnboardingStepTransition>
                   leading * _direction * entry * distance + drag * distance * 2,
                   0,
                 ),
-                child: Opacity(
-                  opacity: 1 - 0.25 * entry,
-                  alwaysIncludeSemantics: true,
-                  child: child,
-                ),
+                child: child,
               );
             },
           );

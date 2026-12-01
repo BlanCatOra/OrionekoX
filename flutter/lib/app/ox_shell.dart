@@ -1649,7 +1649,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           return;
                         }
                         if (_isChatRoot && _chatAttachmentTrayOpen.value) {
-                          _chatAttachmentTrayOpen.value = false;
+                          if (_chatPageKey.currentState case final page?) {
+                            page.dismissAttachmentTray();
+                          } else {
+                            _chatAttachmentTrayOpen.value = false;
+                          }
                           return;
                         }
                         if (backgroundTurn) {
@@ -2018,11 +2022,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                               'v4': 'devices',
                                                               'origin': 'chat',
                                                             },
-                                                          ),
-                                                          onOpenAttachments: () => widget.router.pushSubRoute(
-                                                            OxSubRouteId.chatAttachments,
-                                                            targetId: _chatRuntime.activeSessionId,
-                                                            params: {'agent': _chatRuntime.activeSession.agentId},
                                                           ),
                                                           onOpenContextGov: () =>
                                                               widget.router
@@ -2858,6 +2857,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }, icon: Icons.tune_rounded),
+        if (!_chatRuntime.activeSession.usesDesktopSettings)
+          _popoverMenuItem(t, '生成图片', '', itemFg, () {
+            _chatPageKey.currentState?.openImageGeneration();
+          }, icon: Icons.auto_awesome_outlined),
+        if (_chatRuntime.messages.any((message) => message.attachments.isNotEmpty))
+          _popoverMenuItem(t, '已发送的附件', '', itemFg, () {
+            widget.router.pushSubRoute(
+              OxSubRouteId.chatAttachments,
+              targetId: _chatRuntime.activeSessionId,
+              params: {'agent': agentId},
+            );
+          }, icon: Icons.attach_file_rounded),
         if (OxPhoneDisplayPage.handoffRestriction(
               widget.providers,
               _chatRuntime.activeSession,

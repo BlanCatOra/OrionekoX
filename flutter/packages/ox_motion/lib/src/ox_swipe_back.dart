@@ -18,6 +18,15 @@ class OxUnifiedPageTransitionsBuilder extends PageTransitionsBuilder {
   final bool reduceMotion;
   final bool motionEnabled;
 
+  OxMotionConfig get _config =>
+      OxMotionConfig(enabled: motionEnabled, reduceMotion: reduceMotion);
+
+  @override
+  Duration get transitionDuration => _config.pageTransitionDuration;
+
+  @override
+  Duration get reverseTransitionDuration => _config.pageReturnDuration;
+
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -34,16 +43,18 @@ class OxUnifiedPageTransitionsBuilder extends PageTransitionsBuilder {
     if (route.fullscreenDialog) {
       return SlideTransition(
         position: animation.drive(
-          Tween(begin: const Offset(0, 0.08), end: Offset.zero),
+          Tween(begin: const Offset(0, 0.06), end: Offset.zero)
+              .chain(CurveTween(curve: OxMotionSpec.pageTransitionCurve)),
         ),
         child: FadeTransition(opacity: animation, child: child),
       );
     }
 
     final dragging = route.navigator?.userGestureInProgressNotifier;
+    final direction = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
     return AnimatedBuilder(
       animation: Listenable.merge([animation, secondaryAnimation, dragging]),
-      child: child,
+      child: RepaintBoundary(child: child),
       builder: (context, page) {
         final linear = dragging?.value ?? false;
         double progress(Animation<double> track) {
@@ -55,33 +66,20 @@ class OxUnifiedPageTransitionsBuilder extends PageTransitionsBuilder {
         final entering = progress(animation);
         final covered = progress(secondaryAnimation);
         return FractionalTranslation(
-          translation: Offset(1 - entering - 0.24 * covered, 0),
-          child: DecoratedBox(
-            decoration: entering > 0.002 && entering < 0.998
-                ? const BoxDecoration(
-                    boxShadow: [
-                      BoxShadow(
-                        color: Color(0x24000000),
-                        blurRadius: 24,
-                        offset: Offset(-6, 0),
-                      ),
-                    ],
-                  )
-                : const BoxDecoration(),
-            child: Stack(
-              fit: StackFit.passthrough,
-              children: [
-                page!,
-                if (covered > 0.002)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: ColoredBox(
-                        color: Color.fromRGBO(0, 0, 0, 0.12 * covered),
-                      ),
+          translation: Offset(direction * (1 - entering - 0.12 * covered), 0),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              page!,
+              if (covered > 0.002)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      color: Color.fromRGBO(0, 0, 0, 0.10 * covered),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         );
       },
@@ -131,7 +129,21 @@ class OxSwipeBackRoute<T> extends PageRoute<T> {
   Duration get transitionDuration => _motion.pageTransitionDuration;
 
   @override
-  Duration get reverseTransitionDuration => transitionDuration;
+  Duration get reverseTransitionDuration => _motion.pageReturnDuration;
+
+  @override
+  Simulation? createSimulation({required bool forward}) {
+    if (forward || _gestureNavigator == null || !_motion.physicsEnabled) {
+      return null;
+    }
+    final animation = controller!;
+    return ScrollSpringSimulation(
+      _motion.scaleSpring(OxMotionSpec.softSpring),
+      animation.value,
+      0,
+      animation.velocity.clamp(-4.0, 0.0),
+    );
+  }
 
   @override
   void install() {

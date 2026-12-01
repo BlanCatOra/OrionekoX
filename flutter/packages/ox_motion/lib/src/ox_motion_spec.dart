@@ -50,8 +50,8 @@ abstract final class OxMotionSpec {
   /// 底部面板离场使用临界阻尼，面板滑出后稳定结束。
   static const SpringDescription sheetExitSpring = SpringDescription(
     mass: 1.0,
-    stiffness: 900.0,
-    damping: 60.0,
+    stiffness: 576.0,
+    damping: 48.0,
   );
 
   /// 微交互（按钮按压、开关切换）：150ms 非对称快启缓落曲线（起步干脆，尾段柔和收敛）。
@@ -62,9 +62,10 @@ abstract final class OxMotionSpec {
   static const Duration moveDuration = enterDuration;
   static const Curve moveCurve = enterCurve;
 
-  /// 页面转场与抽屉/底栏滑移：300ms ease-in-out。
-  static const Duration pageTransitionDuration = inPageMoveDuration;
-  static const Curve pageTransitionCurve = inPageMoveCurve;
+  /// 页面转场从静止起步，位移在前半程展开，尾段缓慢落位。
+  static const Duration pageTransitionDuration = Duration(milliseconds: 360);
+  static const Duration pageReturnDuration = Duration(milliseconds: 310);
+  static const Curve pageTransitionCurve = Cubic(0.26, 0.10, 0.18, 1);
 
   /// 色彩与透明度对称过渡曲线。
   static const Curve standardCurve = inPageMoveCurve;
@@ -213,11 +214,16 @@ class OxMotionConfig {
     return scale(OxMotionSpec.microDuration);
   }
 
-  /// 页面转场时长：正常 280ms，减弱动态下退化为 100ms 淡入淡出。
   Duration get pageTransitionDuration {
     if (!enabled) return Duration.zero;
     if (reduceMotion) return OxMotionSpec.reducedPageFadeDuration;
     return scale(OxMotionSpec.pageTransitionDuration);
+  }
+
+  Duration get pageReturnDuration {
+    if (!enabled) return Duration.zero;
+    if (reduceMotion) return OxMotionSpec.reducedPageFadeDuration;
+    return scale(OxMotionSpec.pageReturnDuration);
   }
 
   /// 展开/收起时长：正常 220ms，减弱动态或关闭动效时归零。

@@ -39,7 +39,7 @@ class OxFrostedSheetSurface extends StatelessWidget {
     this.blurSigma = 12.0,
     this.borderRadius = const BorderRadius.vertical(top: Radius.circular(24)),
     this.borderWidth = 1.0,
-    this.topOnlyBorder = true,
+    this.topOnlyBorder = false,
     this.showDragHandle = false,
     this.padding = EdgeInsets.zero,
     this.safeBottom = false,
@@ -107,8 +107,8 @@ class OxFrostedSheetSurface extends StatelessWidget {
         boxShadow: <BoxShadow>[
           BoxShadow(
             color: revealed(shadowColor),
-            blurRadius: 36,
-            offset: const Offset(0, 14),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
@@ -117,11 +117,15 @@ class OxFrostedSheetSurface extends StatelessWidget {
         child: Stack(
           children: <Widget>[
             Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
+              left: borderRadius.topLeft.x,
+              right: borderRadius.topRight.x,
+              top: borderWidth,
               height: 1,
-              child: ColoredBox(color: revealed(highlightColor)),
+              child: ColoredBox(
+                color: revealed(
+                  highlightColor.withValues(alpha: highlightColor.a * 0.32),
+                ),
+              ),
             ),
             content,
           ],
@@ -135,7 +139,7 @@ class OxFrostedSheetSurface extends StatelessWidget {
     if (progress == 0) return decorated;
     return OxRefractiveBackdrop.corners(
       borderRadius: borderRadius,
-      blurSigma: blurSigma * progress,
+      blurSigma: blurSigma,
       strength: progress,
       child: decorated,
     );

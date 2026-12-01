@@ -106,7 +106,7 @@ void main() {
     await tester.pumpAndSettle();
     final openedY = inputY(tester);
     expect(find.semantics.byLabel('相册图片'), findsOne);
-    expect(closedY - openedY, greaterThan(200));
+    expect(closedY - openedY, inInclusiveRange(125, 170));
     await tester.tap(close());
     await tester.pump();
     expect(image, findsOneWidget);
@@ -169,12 +169,12 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 52);
     await tester.pump(const Duration(milliseconds: 45));
     expect(inputY(tester), closeTo(opened, 1));
-    tester.view.viewInsets = const FakeViewPadding(bottom: 160);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 112);
     await tester.pump(const Duration(milliseconds: 45));
     expect(inputY(tester), closeTo(opened, 1));
     await tester.pump(const Duration(milliseconds: 550));
     await tester.pumpAndSettle();
-    expect(inputY(tester), closeTo(closed - 160, 1));
+    expect(inputY(tester), closeTo(closed - 112, 1));
 
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
@@ -187,7 +187,7 @@ void main() {
     expect(image, findsNothing);
   });
 
-  testWidgets('窄屏两倍字号可滚动到所有附件操作', (tester) async {
+  testWidgets('窄屏两倍字号可滚动至文件选择', (tester) async {
     await openChat(tester, size: const Size(320, 620), textScale: 2);
     await tester.tap(add());
     await tester.pumpAndSettle();
@@ -196,11 +196,13 @@ void main() {
       of: grid,
       matching: find.byType(Scrollable),
     );
-    final row = find.text('会话设置');
+    final row = find.text('文件');
     await tester.scrollUntilVisible(row, 80, scrollable: scrollable);
     await tester.ensureVisible(row);
     await tester.pumpAndSettle();
     expect(row.hitTestable(), findsOneWidget);
+    expect(find.text('会话设置'), findsNothing);
+    expect(find.text('生成图片'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -217,7 +219,29 @@ void main() {
     tester.view.padding = const FakeViewPadding(bottom: 24);
     await tester.pumpAndSettle();
     expect(inputY(tester), closeTo(y, 1));
-    expect(find.text('会话设置').hitTestable(), findsOneWidget);
+    expect(find.text('文件').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('从键盘打开附件后收起，恢复输入焦点和底部占位', (tester) async {
+    await openChat(tester);
+    final input = find.byType(EditableText);
+    await tester.showKeyboard(input);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    final y = inputY(tester);
+    await tester.tap(add());
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isFalse);
+
+    await tester.tap(close());
+    await tester.pump();
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
+    expect(inputY(tester), closeTo(y, 1));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    expect(inputY(tester), closeTo(y, 1));
+    expect(image, findsNothing);
   });
 
   testWidgets('减弱动效时附件面板立即收起', (tester) async {

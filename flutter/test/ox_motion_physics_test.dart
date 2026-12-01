@@ -30,7 +30,7 @@ void main() {
       expect(OxMotionSpec.inPageMoveDuration, const Duration(milliseconds: 300));
       expect(
         OxMotionSpec.pageTransitionDuration,
-        const Duration(milliseconds: 300),
+        const Duration(milliseconds: 360),
       );
       expect(
         OxMotionSpec.reducedPageFadeDuration,

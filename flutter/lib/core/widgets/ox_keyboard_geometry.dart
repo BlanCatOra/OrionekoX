@@ -28,12 +28,12 @@ class OxKeyboardGeometry {
       basePadding + effectiveBottom;
 
   static OxKeyboardGeometry of(BuildContext context) {
-    final mq = MediaQuery.of(context);
+    final padding = MediaQuery.paddingOf(context);
     return OxKeyboardGeometry(
-      keyboardHeight: mq.viewInsets.bottom,
-      safeBottom: mq.padding.bottom,
-      safeTop: mq.padding.top,
-      viewportHeight: mq.size.height,
+      keyboardHeight: MediaQuery.viewInsetsOf(context).bottom,
+      safeBottom: padding.bottom,
+      safeTop: padding.top,
+      viewportHeight: MediaQuery.sizeOf(context).height,
     );
   }
 }

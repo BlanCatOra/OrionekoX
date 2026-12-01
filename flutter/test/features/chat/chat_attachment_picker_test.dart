@@ -89,7 +89,7 @@ void main() {
   }
 
   Future<void> openTray(WidgetTester tester) async {
-    if (find.text('本地文件').evaluate().isNotEmpty) return;
+    if (find.text('文件').evaluate().isNotEmpty) return;
     await tester.tap(find.bySemanticsLabel('添加附件'));
     await tester.pumpAndSettle();
   }
@@ -101,7 +101,7 @@ void main() {
   }
 
   for (final image in [false, true]) {
-    final label = image ? '相册图片' : '本地文件';
+    final label = image ? '相册图片' : '文件';
     testWidgets('$label 多选后切回发起会话可见附件，当前会话保留自己的面板和草稿', (tester) async {
       await showChat(tester);
       final origin = runtime.activeSessionId;
@@ -121,7 +121,7 @@ void main() {
       runtime.addPendingAttachment(existing);
       await tester.pumpAndSettle();
       await openTray(tester);
-      await tester.tap(find.text(image ? '本地文件' : '相册图片'));
+      await tester.tap(find.text(image ? '文件' : '相册图片'));
       await tester.pumpAndSettle();
       expect(requests, hasLength(1));
       final names = image ? ['scan.png', 'photo'] : ['note.txt', 'clip.ogg'];
@@ -169,7 +169,7 @@ void main() {
       final dir = Directory('${directory.path}/$label')..createSync();
       paths.add((File('${dir.path}/路线.txt')..writeAsStringSync(label)).path);
     }
-    await pick(tester, '本地文件');
+    await pick(tester, '文件');
     requests.single.result.complete(paths);
     await waitForFiles(tester, runtime.activeSessionId, paths.length);
     for (final (i, expected) in ['东线', '西线'].indexed) {
@@ -193,7 +193,7 @@ void main() {
     testWidgets('${clearAll ? '清空全部会话' : '删除发起会话'}后丢弃返回的附件', (tester) async {
       await showChat(tester);
       final origin = runtime.activeSession;
-      await pick(tester, '本地文件');
+      await pick(tester, '文件');
       if (clearAll) {
         runtime.clearAllSessions();
         expect(runtime.activeSessionId, origin.id);
@@ -214,19 +214,19 @@ void main() {
     await showChat(tester);
     await pick(tester, '相册图片');
     await tester.tap(find.text('相册图片'));
-    await tester.tap(find.text('本地文件'));
+    await tester.tap(find.text('文件'));
     await tester.pumpAndSettle();
     expect(requests.map((r) => r.call.method), ['pickImages']);
-    expect(find.text('本地文件'), findsOneWidget);
+    expect(find.text('文件'), findsOneWidget);
     requests.single.result.complete(null);
     await tester.pumpAndSettle();
     expect(runtime.pendingAttachments, isEmpty);
     expect(find.byType(SnackBar), findsNothing);
-    expect(find.text('本地文件'), findsOneWidget);
+    expect(find.text('文件'), findsOneWidget);
 
-    await pick(tester, '本地文件');
+    await pick(tester, '文件');
     expect(requests.map((r) => r.call.method), ['pickImages', 'pickFiles']);
-    expect(find.text('本地文件'), findsNothing);
+    expect(find.text('文件'), findsNothing);
     final file = File('${directory.path}/note.txt')..writeAsStringSync('selection');
     requests.last.result.complete([file.path]);
     await waitForFiles(tester, runtime.activeSessionId, 1);
