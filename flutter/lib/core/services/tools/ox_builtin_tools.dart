@@ -53,6 +53,7 @@ abstract final class OxBuiltinTools {
     OxAgentActivityTool.shareSpec,
     OxAgentDiaryTool.spec,
     OxAgentDiaryTool.readSpec,
+    OxAgentDiaryTool.visibilitySpec,
     OxAgentReadingTool.spec,
     OxAgentAccountsTool.spec,
     OxDeviceUsageTool.spec,

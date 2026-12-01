@@ -64,6 +64,7 @@ SliverChildBuilderDelegate _diaryTimeline({
   required bool busy,
   required String? error,
   required Future<void> Function(String id) onRemove,
+  required ValueChanged<OxAgentDiaryEntry>? onRequestAccess,
   required _DiarySharingActions? shareActions,
   required VoidCallback onLoadMore,
 }) {
@@ -109,6 +110,7 @@ SliverChildBuilderDelegate _diaryTimeline({
             ),
         busy: busy,
         onRemove: onRemove,
+        onRequestAccess: onRequestAccess,
         shareActions: shareActions,
       );
     },
@@ -130,6 +132,7 @@ class _DiaryTimelineEntry extends StatefulWidget {
     required this.initiallyExpanded,
     required this.busy,
     required this.onRemove,
+    required this.onRequestAccess,
     required this.shareActions,
   });
 
@@ -139,6 +142,7 @@ class _DiaryTimelineEntry extends StatefulWidget {
   final bool initiallyExpanded;
   final bool busy;
   final Future<void> Function(String id) onRemove;
+  final ValueChanged<OxAgentDiaryEntry>? onRequestAccess;
   final _DiarySharingActions? shareActions;
 
   @override
@@ -182,7 +186,23 @@ class _DiaryTimelineEntryState extends State<_DiaryTimelineEntry> {
                 ],
               ),
             ),
-          OxCard(
+          if (widget.entry.isPrivate)
+            OxCard(
+              padding: EdgeInsets.zero,
+              child: OxListTile(
+                leading: const Icon(Icons.lock_outline_rounded),
+                title: '私密日记',
+                subtitle: time,
+                showDivider: false,
+                trailing: widget.onRequestAccess == null ? null : OxButton(
+                  label: '请求查看',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: widget.busy ? null : () => widget.onRequestAccess!(widget.entry),
+                ),
+              ),
+            )
+          else OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

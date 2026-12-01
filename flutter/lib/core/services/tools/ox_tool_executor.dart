@@ -481,6 +481,14 @@ class OxToolExecutor {
             spec.source == OxToolSource.builtin && toolName == OxAgentAccountsTool.name
             ? OxAgentAccountsTool.traceSummary(out.text)
             : null;
+        final diaryVisibility = spec.source == OxToolSource.builtin &&
+                toolName == OxAgentDiaryTool.visibilityName
+            ? switch ((jsonDecode(out.text) as Map)['status']) {
+                'locked' => '已锁定日记',
+                'unlocked' => '已公开日记',
+                _ => '已查看日记目录',
+              }
+            : null;
         final usageRead = spec.source == OxToolSource.builtin && toolName == oxDeviceUsageToolName;
         final activityRead = spec.source == OxToolSource.builtin &&
             toolName == OxAgentActivityTool.name;
@@ -526,7 +534,7 @@ class OxToolExecutor {
               : reminderStatus == 'recorded' ? '提醒已有记录'
               : followUpStatus == 'scheduled' ? '已安排跟进'
               : followUpStatus == 'recorded' ? '跟进已有记录'
-              : readingSummary ?? skillSummary ?? workspaceSummary ?? accountSummary ?? switch (diaryStatus) {
+              : diaryVisibility ?? readingSummary ?? skillSummary ?? workspaceSummary ?? accountSummary ?? switch (diaryStatus) {
             'saved' => '已写入日记本',
             'removed' => '日记已移除',
             _ => artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??

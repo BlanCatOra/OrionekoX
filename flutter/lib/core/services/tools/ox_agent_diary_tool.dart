@@ -7,6 +7,7 @@ import 'ox_tool_registry.dart';
 abstract final class OxAgentDiaryTool {
   static const name = 'agent_diary_append';
   static const readName = 'agent_diary_read_shared';
+  static const visibilityName = 'agent_diary_visibility';
   static const readSummary = '已查阅共享日记';
   static const _pageSize = 4096;
   static const _listSize = 12;
@@ -15,7 +16,8 @@ abstract final class OxAgentDiaryTool {
     name: name,
     description:
         '把一篇完整的日记写入当前 Agent 的本机日记本。'
-        '使用工具参数提交标题和 Markdown 正文，在聊天中只报告保存结果。',
+        '使用工具参数提交标题和 Markdown 正文，在聊天中只报告保存结果。'
+        '要把这篇日记留在私密日记本，传入 private=true。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.ask,
     inputSchema: {
@@ -23,11 +25,68 @@ abstract final class OxAgentDiaryTool {
       'properties': {
         'title': {'type': 'string', 'maxLength': 160},
         'markdown': {'type': 'string', 'maxLength': 131072},
+        'private': {'type': 'boolean', 'description': '仅由当前 Agent 决定是否公开'},
       },
       'required': ['title', 'markdown'],
       'additionalProperties': false,
     },
   );
+
+  static const visibilitySpec = OxToolSpec(
+    name: visibilityName,
+    description:
+        '管理当前 Agent 自己的日记。list 查看近期条目的标识、日期和公开状态。'
+        'lock 将指定日记设为私密并撤回会话分享。unlock 允许在日记本中查看。'
+        '收到查看请求时，由你决定是否公开该条目。',
+    source: OxToolSource.builtin,
+    policy: OxToolPolicy.auto,
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'action': {'type': 'string', 'enum': ['list', 'lock', 'unlock']},
+        'entry_id': {'type': 'string', 'maxLength': 256},
+        'offset': {'type': 'integer', 'minimum': 0, 'maximum': 131072},
+      },
+      'required': ['action'],
+      'additionalProperties': false,
+    },
+  );
+
+  static Future<String> updateVisibility(
+    OxAgentDiaryStore store,
+    String agentId,
+    Map<String, dynamic> arguments, {
+    required void Function() checkCurrent,
+  }) async {
+    final action = arguments['action'];
+    if (action == 'list') {
+      final offset = arguments['offset'] ?? 0;
+      if (arguments.keys.any((key) => key != 'action' && key != 'offset') ||
+          offset is! int || offset < 0 || offset > 131072) {
+        throw const FormatException('请传入有效的列表偏移量。');
+      }
+      final entries = await store.listForOwner(agentId,
+        limit: _listSize + 1, offset: offset, checkCurrent: checkCurrent,
+      );
+      return jsonEncode({
+        'status': 'listed',
+        'entries': [
+          for (final entry in entries.take(_listSize))
+            {'entry_id': entry.id, 'created_at_ms': entry.createdAtMs, 'private': entry.isPrivate},
+        ],
+        if (entries.length > _listSize) 'next_offset': offset + _listSize,
+      });
+    }
+    final entryId = arguments['entry_id'];
+    if ((action != 'lock' && action != 'unlock') || arguments.length != 2 ||
+        entryId is! String || entryId.trim().isEmpty || entryId.length > 256) {
+      throw const FormatException('请选择 lock 或 unlock，并指定日记标识。');
+    }
+    final changed = await store.setPrivateForOwner(agentId, entryId,
+      isPrivate: action == 'lock', checkCurrent: checkCurrent,
+    );
+    return jsonEncode({'status': action == 'lock' ? 'locked' : 'unlocked', 'changed': changed});
+  }
 
   static const readSpec = OxToolSpec(
     name: readName,
@@ -122,10 +181,11 @@ abstract final class OxAgentDiaryTool {
     ).toIso8601String(),
   };
 
-  static ({String title, String markdown}) parse(Map<String, dynamic> args) {
+  static ({String title, String markdown, bool isPrivate}) parse(Map<String, dynamic> args) {
     final title = args['title'];
     final markdown = args['markdown'];
-    if (args.length != 2 ||
+    if (args.keys.any((key) => !const {'title', 'markdown', 'private'}.contains(key)) ||
+        (args.containsKey('private') && args['private'] is! bool) ||
         title is! String ||
         title.trim().isEmpty ||
         title.length > 160 ||
@@ -135,7 +195,7 @@ abstract final class OxAgentDiaryTool {
         markdown.length > 131072) {
       throw const FormatException('请提供单行标题和完整的 Markdown 日记正文。');
     }
-    return (title: title.trim(), markdown: markdown);
+    return (title: title.trim(), markdown: markdown, isPrivate: args['private'] == true);
   }
 
   static String entryId({

@@ -1269,13 +1269,22 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         : const [],
     openConversation: (sessionId) =>
         _openDiaryConversation(origin, agentId, sessionId),
+    requestAccess: (sessionId, entryId, createdAtMs) {
+      final date = DateTime.fromMillisecondsSinceEpoch(createdAtMs);
+      final minutes = date.minute.toString().padLeft(2, '0');
+      _openDiaryConversation(origin, agentId, sessionId,
+        draft: '我想看看 ${date.month} 月 ${date.day} 日 ${date.hour}:$minutes 的私密日记。'
+            '你愿意公开这篇吗？\n日记标识 $entryId',
+      );
+    },
   );
 
   void _openDiaryConversation(
     OxRouteEntry origin,
     String agentId,
-    String sessionId,
-  ) {
+    String sessionId, {
+    String? draft,
+  }) {
     if (!mounted || widget.router.activeSubEntry != origin) return;
     final session = _chatRuntime.sessions
         .where((row) => row.id == sessionId)
@@ -1310,6 +1319,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (widget.router.tab != OxMainTab.chat) widget.router.popToRootOfTab();
     _selectChatSession(sessionId);
     setState(() => _focusChatEpoch++);
+    if (draft != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _chatRuntime.activeSessionId != sessionId) return;
+        final page = _chatPageKey.currentState;
+        if (page == null) return;
+        final error = page.appendPromptToDraft(sessionId, agentId, draft);
+        if (error != null) OxToast.show(context, error);
+      });
+    }
   }
 
   Widget buildPhoneDisplayPage({VoidCallback? dismissPreview}) =>

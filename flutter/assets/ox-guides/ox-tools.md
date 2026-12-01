@@ -8,7 +8,7 @@
 | 工作区 | `workspace_list`、`workspace_search`、`workspace_read`、`workspace_write` |
 | 记忆 | `memory_search`、`memory_add` |
 | 桌面应用 | `desk_list`、`desk_note_add`、`desk_todo_add`、`desk_pet_set_svg` |
-| Agent 资料 | `agent_reading`、`agent_activity`、`agent_accounts`、`agent_diary_append` |
+| Agent 资料 | `agent_reading`、`agent_activity`、`agent_accounts`、`agent_diary_append`、`agent_diary_visibility` |
 | 设备 | `phone_files`、`phone_display`、`device_usage_today` |
 | 任务 | `schedule_reminder`、`schedule_follow_up` |
 | 技能和连接 | `skill_read`、`connect_mcp` |

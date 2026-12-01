@@ -286,6 +286,12 @@ class OxToolPresentation {
           icon: Icons.menu_book_outlined,
           category: '日记本',
         );
+      case OxAgentDiaryTool.visibilityName:
+        return const OxToolPresentation(
+          title: '管理日记',
+          icon: Icons.lock_outline_rounded,
+          category: '日记本',
+        );
       case OxAgentReadingTool.name:
         return const OxToolPresentation(
           title: '阅读资料',

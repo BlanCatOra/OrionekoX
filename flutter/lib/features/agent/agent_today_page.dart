@@ -262,7 +262,7 @@ class _AgentTodayPageState extends State<AgentTodayPage>
         ),
       ),
       OxAgentDayDiary(:final stamp) => OxListTile(
-        title: '写了一篇日记',
+        title: stamp.isPrivate ? '写了一篇私密日记' : '写了一篇日记',
         subtitle: time,
         leading: const Icon(Icons.book_outlined, size: 19),
         showChevron: true,

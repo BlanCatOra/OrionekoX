@@ -104,6 +104,7 @@ void main() {
           'entry_id',
           'created_at_ms',
           'ciphertext',
+          'private_to_agent',
         ]),
       );
     } finally {

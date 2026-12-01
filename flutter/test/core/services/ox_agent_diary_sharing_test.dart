@@ -135,7 +135,7 @@ void main() {
 
     final migrated = sqlite3.open(databasePath, mode: OpenMode.readOnly);
     try {
-      expect(migrated.userVersion, 2);
+      expect(migrated.userVersion, 3);
       expect(
         migrated.select('SELECT ciphertext FROM diary_entries').single.values,
         [ciphertext],
@@ -277,6 +277,37 @@ void main() {
     ]);
     final all = await diary.readSharedEntries(target, limit: 2);
     expect(all.map((read) => read.entry.id), ['first', 'second']);
+  });
+
+  test('Agent 锁定日记后隐藏内容并撤销分享，公开后可重新分享', () async {
+    final diary = store(authenticate: () async => true);
+    await append(diary, entryId);
+    final target = scope();
+    final access = (await diary.open(agentId))!;
+    await access.shareEntry(entryId, scope: target);
+    final shared = (await diary.readSharedEntries(target)).single;
+    expect(await diary.setPrivateForOwner(agentId, entryId,
+      isPrivate: true, checkCurrent: () {},
+    ), isTrue);
+    expect(diary.stillShared(shared), isFalse);
+    expect(await diary.readSharedEntries(target), isEmpty);
+    final previews = vault.unwrapSlots.length;
+    final row = (await access.list()).single;
+    expect(row.isPrivate, isTrue);
+    expect(row.title, isEmpty);
+    expect(row.markdown, isEmpty);
+    expect(vault.unwrapSlots, hasLength(previews));
+    await expectLater(access.shareEntry(entryId, scope: target), diaryError);
+    await expectLater(diary.setPrivateForOwner(otherAgent, entryId,
+      isPrivate: false, checkCurrent: () {},
+    ), diaryError);
+    await diary.setPrivateForOwner(agentId, entryId,
+      isPrivate: false, checkCurrent: () {},
+    );
+    expect((await access.list()).single.title, '展览记录');
+    expect(await diary.hasSharedEntries(target), isFalse);
+    await access.shareEntry(entryId, scope: target);
+    expect(await diary.hasSharedEntries(target), isTrue);
   });
 
   test('再次分享同篇日记会置于当前范围首位并更新授权版本', () async {

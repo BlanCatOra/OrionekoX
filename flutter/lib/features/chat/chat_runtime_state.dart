@@ -566,6 +566,7 @@ class OxToolCallTrace {
               toolName == OxScheduleFollowUpTool.name ||
               toolName == OxChatEffectTool.name ||
               toolName == OxAgentDiaryTool.readName ||
+              toolName == OxAgentDiaryTool.visibilityName ||
               toolName == OxAgentReadingTool.name ||
               _interactiveChatTools.contains(toolName) ||
               _agentActivityTools.contains(toolName)));
@@ -6619,6 +6620,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final excludedTools = <String>{
           ...?authorization?.plan?.excludedTools,
           if (conversation.diaryShareScope == null) OxAgentDiaryTool.readName,
+          if (group || inputSource.isBackground) OxAgentDiaryTool.visibilityName,
           if (conversation.presentChatEffect == null &&
               providers?.toolRegistry.byName(OxChatEffectTool.name)?.source ==
                   OxToolSource.builtin)
@@ -7641,6 +7643,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 result.toolName == OxScheduleReminderTool.name ||
                 result.toolName == OxScheduleFollowUpTool.name ||
                 result.toolName == OxAgentDiaryTool.readName ||
+                result.toolName == OxAgentDiaryTool.visibilityName ||
                 result.toolName == OxAgentReadingTool.name ||
                 result.toolName == OxSkillReadTool.name ||
                 OxWorkspaceDocumentTools.readNames.contains(result.toolName) ||
@@ -7699,6 +7702,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   r.toolName == OxScheduleReminderTool.name ||
                   r.toolName == OxScheduleFollowUpTool.name ||
                   r.toolName == OxAgentDiaryTool.readName ||
+                  r.toolName == OxAgentDiaryTool.visibilityName ||
                   r.toolName == OxAgentReadingTool.name ||
                   r.toolName == OxSkillReadTool.name ||
                   OxWorkspaceDocumentTools.readNames.contains(r.toolName) ||
@@ -8534,7 +8538,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     final publishesArtifact =
         spec.source == OxToolSource.builtin && spec.name == OxWorkspacePublish.name;
     final writesDiary =
-        spec.source == OxToolSource.builtin && spec.name == OxAgentDiaryTool.name;
+        spec.source == OxToolSource.builtin &&
+        (spec.name == OxAgentDiaryTool.name || spec.name == OxAgentDiaryTool.visibilityName);
     final readsDiary =
         spec.source == OxToolSource.builtin && spec.name == OxAgentDiaryTool.readName;
     final usesReading =

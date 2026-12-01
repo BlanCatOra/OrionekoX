@@ -234,14 +234,14 @@ void main() {
     await tap(tester, find.text('打开日记'));
     final route = ModalRoute.of(tester.element(find.byType(AgentDiaryPage)))!;
     expect(route.allowSnapshotting, isFalse);
-    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('日记本受设备保护'), findsOneWidget);
     expect(find.text(_northTitle), findsNothing);
     expect(dateLabel(receipt), findsNothing);
     expect(screenRequests.single.enabled, isTrue);
     expect(authRequests, 0);
     expect(vault.reads, 0);
 
-    await tap(tester, find.text('解锁日记'));
+    await tap(tester, find.text('通过设备验证'));
     expect(authRequests, 1);
     expect(vault.readSizes, [1]);
     expect(find.text(_northTitle), findsOneWidget);
@@ -275,11 +275,11 @@ void main() {
     );
 
     await tap(tester, find.text('打开日记'));
-    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('日记本受设备保护'), findsOneWidget);
     expect(find.text('当天暂无日记'), findsNothing);
     expect(action('查看全部日记'), findsNothing);
     expect(vault.reads, 0);
-    await tap(tester, find.text('解锁日记'));
+    await tap(tester, find.text('通过设备验证'));
     expect(authRequests, 1);
     expect(find.text('当天暂无日记'), findsOneWidget);
     expect(vault.reads, 0);
@@ -298,7 +298,7 @@ void main() {
     await mount(tester, book(_north));
 
     expect(screenRequests.single.enabled, isTrue);
-    await tap(tester, find.text('解锁日记'));
+    await tap(tester, find.text('通过设备验证'));
     expect(authRequests, 1);
     expect(vault.reads, 0);
     expect(find.text('未完成设备验证。'), findsOneWidget);
@@ -306,7 +306,7 @@ void main() {
 
     final credential = Completer<bool>();
     authenticate = () => credential.future;
-    await tester.tap(find.text('解锁日记'));
+    await tester.tap(find.text('通过设备验证'));
     await tester.pump();
     expect(authRequests, 2);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -328,14 +328,14 @@ void main() {
     await mount(tester, book(_north));
     final screen = Completer<bool>();
     protect = () => screen.future;
-    await tester.tap(find.text('解锁日记'));
+    await tester.tap(find.text('通过设备验证'));
     await tester.pump();
     expect(screenRequests, hasLength(2));
     expect(vault.reads, 0);
     expect(find.text(_northTitle), findsNothing);
     screen.complete(false);
     await tester.pumpAndSettle();
-    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('日记本受设备保护'), findsOneWidget);
     expect(find.text('暂时无法保护日记画面。'), findsOneWidget);
     expect(vault.reads, 0);
   });
@@ -344,7 +344,7 @@ void main() {
     final receipt = await append(_north);
     await store.setProtected(_north.id, true);
     await mount(tester, book(_north));
-    await tap(tester, find.text('解锁日记'));
+    await tap(tester, find.text('通过设备验证'));
     await tap(tester, find.text(_northTitle));
     expect(dateLabel(receipt), findsOneWidget);
     expect(find.byType(OxEditorialMarkdown), findsOneWidget);
@@ -357,10 +357,10 @@ void main() {
     expect(screenRequests.every((request) => request.enabled), isTrue);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('日记本受设备保护'), findsOneWidget);
     expect(dateLabel(receipt), findsNothing);
 
-    await tap(tester, find.text('解锁日记'));
+    await tap(tester, find.text('通过设备验证'));
     final originalToken = screenRequests.last.token;
     unawaited(
       navigation.currentState!.push<void>(
@@ -373,7 +373,7 @@ void main() {
     expect(screenRequests.last, (token: originalToken, enabled: false));
     navigation.currentState!.pop();
     await tester.pumpAndSettle();
-    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('日记本受设备保护'), findsOneWidget);
   });
 
   testWidgets('旧书页的迟到验证不会打开另一位 Agent 的日记', (tester) async {
@@ -392,7 +392,7 @@ void main() {
     );
     final credential = Completer<bool>();
     authenticate = () => credential.future;
-    await tester.tap(find.text('解锁日记'));
+    await tester.tap(find.text('通过设备验证'));
     await tester.pump();
     final firstToken = screenRequests.single.token;
 
@@ -406,7 +406,7 @@ void main() {
     expect(secondToken, isNot(firstToken));
     credential.complete(true);
     await tester.pumpAndSettle();
-    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('日记本受设备保护'), findsOneWidget);
     expect(find.text(_northTitle, skipOffstage: false), findsNothing);
     expect(find.text(_southTitle), findsNothing);
     expect(vault.reads, 0);
@@ -418,7 +418,7 @@ void main() {
     await mount(tester, book(_north));
     final read = Completer<void>();
     vault.readGate = read;
-    await tester.tap(find.text('解锁日记'));
+    await tester.tap(find.text('通过设备验证'));
     await tester.pump();
     expect(vault.reads, 1);
 
@@ -438,7 +438,7 @@ void main() {
     expect(find.text(_northTitle), findsOneWidget);
     final credential = Completer<bool>();
     authenticate = () => credential.future;
-    await tester.tap(action('启用日记锁'));
+    await tester.tap(action('启用设备保护'));
     await tester.pump();
     expect(authRequests, 1);
     expect(dateLabel(receipt), findsNothing);
@@ -446,11 +446,11 @@ void main() {
     credential.complete(true);
     await tester.pumpAndSettle();
     expect(await store.isProtected(_north.id), isTrue);
-    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('日记本受设备保护'), findsOneWidget);
     expect(find.text(_northTitle), findsNothing);
 
     authenticate = () async => true;
-    await tap(tester, action('关闭日记锁'));
+    await tap(tester, action('关闭设备保护'));
     expect(authRequests, 2);
     expect(await store.isProtected(_north.id), isFalse);
     expect(find.text(_northTitle), findsOneWidget);
@@ -620,7 +620,7 @@ void main() {
     );
     await tap(tester, find.text('打开日记'));
     expect(find.text('聊聊这篇'), findsNothing);
-    await tap(tester, find.text('解锁日记'));
+    await tap(tester, find.text('通过设备验证'));
     await tap(tester, find.text('聊聊这篇'));
     await tap(tester, find.text(target.title));
     expect(screenRequests.every((request) => request.enabled), isTrue);
@@ -641,7 +641,7 @@ void main() {
     expect(find.byType(OxEditorialMarkdown, skipOffstage: false), findsNothing);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(find.text('日记本受设备保护'), findsOneWidget);
     expect(opened, isEmpty);
   });
 }

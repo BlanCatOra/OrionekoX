@@ -1712,6 +1712,25 @@ class OxAppProviders extends ChangeNotifier {
       },
     );
     toolExecutor.registerCancellableLocalHandler(
+      OxAgentDiaryTool.visibilityName,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        if (owner == null || invocation == null || invocation.workflow ||
+            activeAgentById(owner.agentId) == null) {
+          throw const OxToolExecutionError('请在所属 Agent 的会话中管理日记。');
+        }
+        try {
+          final output = await OxAgentDiaryTool.updateVisibility(
+            agentDiaryStore, owner.agentId, arguments, checkCurrent: checkCurrent,
+          );
+          return (text: output, memorySources: null, image: null);
+        } on OxAgentDiaryException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
+    );
+    toolExecutor.registerCancellableLocalHandler(
       OxAgentDiaryTool.name,
       (arguments, owner, _, checkCurrent, invocation) async {
         if (owner == null || invocation == null) {
@@ -1730,6 +1749,7 @@ class OxAppProviders extends ChangeNotifier {
             ),
             title: note.title,
             markdown: note.markdown,
+            isPrivate: note.isPrivate,
             checkCurrent: checkCurrent,
           );
           return (
@@ -1737,6 +1757,7 @@ class OxAppProviders extends ChangeNotifier {
               'id': receipt.id,
               'createdAtMs': receipt.createdAtMs,
               'status': receipt.removed ? 'removed' : 'saved',
+              if (receipt.isPrivate) 'private': true,
             }),
             memorySources: null,
             image: null,

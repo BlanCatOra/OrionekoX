@@ -24,10 +24,12 @@ class OxDiaryConversationSharing {
   const OxDiaryConversationSharing({
     required this.choices,
     required this.openConversation,
+    this.requestAccess,
   });
 
   final List<OxDiaryConversationChoice> Function(String agentId) choices;
   final void Function(String sessionId) openConversation;
+  final void Function(String sessionId, String entryId, int createdAtMs)? requestAccess;
 }
 
 /// 打开日记。传入 [entryId] 时展开对应条目，否则按 [day] 限定本地日期。
@@ -115,6 +117,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
   late final _store = widget.providers.agentDiaryStore;
   late OxAgentSummary? _agent;
   late bool _foreground;
+  late int _visibilityRevision;
   ModalRoute<dynamic>? _route;
   bool? _current;
   bool _popped = false;
@@ -151,6 +154,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _agent = widget.providers.activeAgentById(widget.agentId);
+    _visibilityRevision = _store.visibilityRevision;
     WidgetsBinding.instance.addObserver(this);
     widget.providers.addListener(_onAgentChanged);
     _store.addListener(_onStoreChanged);
@@ -241,7 +245,15 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
     }
   }
 
-  void _onStoreChanged() => _refresh();
+  void _onStoreChanged() {
+    if (_visibilityRevision != _store.visibilityRevision) {
+      setState(() {
+        _visibilityRevision = _store.visibilityRevision;
+        _entries = null;
+      });
+    }
+    _refresh();
+  }
 
   void _refresh() {
     if (_access?.isOpen == false) {
@@ -375,6 +387,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
     final access = _access;
     if (!_canRead(generation) || access == null || !access.isOpen) return;
     _refreshPending = false;
+    final revision = _visibilityRevision;
     final day = _day?.toLocal();
     final entries = await access.list(
       limit: _limit + 1,
@@ -386,7 +399,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
               endMs: DateUtils.addDaysToDate(day, 1).millisecondsSinceEpoch,
             ),
     );
-    if (_canRead(generation) && access.isOpen) {
+    if (_canRead(generation) && access.isOpen && revision == _visibilityRevision) {
       setState(() => _entries = entries);
     }
   }
@@ -440,6 +453,32 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
         .choices(widget.agentId)
         .where((choice) => choice.scope.agentId == widget.agentId)
         .toList(growable: false);
+  }
+
+  Future<void> _requestAccess(OxAgentDiaryEntry entry) async {
+    final request = widget.sharing?.requestAccess;
+    if (request == null) return;
+    final choices = _conversationChoices();
+    if (choices.isEmpty) {
+      OxToast.show(context, '请先与这个 Agent 建立支持工具的会话。');
+      return;
+    }
+    final id = choices.length == 1
+        ? choices.single.scope.sessionId
+        : await showOxSearchPicker(
+            context,
+            title: '向 Agent 请求查看',
+            choices: {for (final choice in choices) choice.scope.sessionId: choice.title},
+            selectedId: '',
+            searchHint: '搜索会话',
+            emptyLabel: '没有匹配的会话',
+            showIdentifiers: false,
+          );
+    if (!mounted || !_foreground || _popped || id == null ||
+        widget.sharing?.choices(widget.agentId).any((choice) => choice.scope.sessionId == id) != true) {
+      return;
+    }
+    request(id, entry.id, entry.createdAtMs);
   }
 
   Set<OxAgentDiaryShareScope> _sharedScopes(String id) {
@@ -515,7 +554,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
     }
     if (_lock case (enabled: true, :final available, :final screenReady)) {
       return _DiaryCover(
-        title: '日记已锁定',
+        title: '日记本受设备保护',
         icon: Icons.lock_outline_rounded,
         description:
             _error ??
@@ -525,7 +564,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
                 ? '当前设备锁不可用。'
                 : null),
         action: OxButton(
-          label: available && screenReady ? '解锁日记' : '重试',
+          label: available && screenReady ? '通过设备验证' : '重试',
           busy: _busy,
           onPressed: available && screenReady
               ? () => _run(
@@ -554,8 +593,8 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
     final lockAction = lock?.available != true
         ? '设备锁不可用'
         : lock!.enabled
-        ? '关闭日记锁'
-        : '启用日记锁';
+        ? '关闭设备保护'
+        : '启用设备保护';
     final entries = canRead && _access?.isOpen == true ? _entries : null;
     final focused = _entryId != null || _day != null;
     return PopScope<void>(
@@ -600,6 +639,7 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
                 busy: _busy,
                 error: _error,
                 onRemove: _remove,
+                onRequestAccess: widget.sharing?.requestAccess == null ? null : _requestAccess,
                 shareActions: widget.sharing == null
                     ? null
                     : (

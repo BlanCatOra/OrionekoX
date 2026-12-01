@@ -157,6 +157,7 @@ class OxOperitPromptHistory {
     if (function is Map &&
         (function['name'] == OxAgentDiaryTool.name ||
          function['name'] == OxAgentDiaryTool.readName ||
+         function['name'] == OxAgentDiaryTool.visibilityName ||
          function['name'] == OxAgentReadingTool.name ||
          function['name'] == OxAgentAccountsTool.name ||
          function['name'] == OxChatEffectTool.name ||

@@ -22,12 +22,14 @@ class OxAgentDiaryEntry {
     required this.title,
     required this.markdown,
     required this.createdAtMs,
+    this.isPrivate = false,
   });
 
   final String id;
   final String title;
   final String markdown;
   final int createdAtMs;
+  final bool isPrivate;
 }
 
 /// 日记分享对应的 Agent、会话与接收方指纹。
@@ -57,19 +59,26 @@ class OxAgentDiaryReceipt {
     required this.id,
     required this.createdAtMs,
     required this.removed,
+    required this.isPrivate,
   });
 
   final String id;
   final int createdAtMs;
   final bool removed;
+  final bool isPrivate;
 }
 
 @immutable
 class OxAgentDiaryEntryStamp {
-  const OxAgentDiaryEntryStamp({required this.id, required this.createdAtMs});
+  const OxAgentDiaryEntryStamp({
+    required this.id,
+    required this.createdAtMs,
+    this.isPrivate = false,
+  });
 
   final String id;
   final int createdAtMs;
+  final bool isPrivate;
 }
 
 @immutable
@@ -165,7 +174,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
   static const _liveShares = '''
     FROM diary_shares AS s
     JOIN diary_entries AS e USING (agent_id, entry_id)
-    WHERE e.ciphertext IS NOT NULL
+    WHERE e.ciphertext IS NOT NULL AND e.private_to_agent=0
   ''';
   static const _scopedShares =
       '''
@@ -178,6 +187,9 @@ class OxAgentDiaryStore extends ChangeNotifier {
   final Future<bool> Function() _authenticate;
   Database? _db;
   bool _disposed = false;
+  int _visibilityRevision = 0;
+
+  int get visibilityRevision => _visibilityRevision;
 
   Future<bool> isProtected(String agentId) async {
     _checkId(agentId);
@@ -202,7 +214,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
         }
         final rows = db.select(
           '''
-          SELECT entry_id, created_at_ms FROM diary_entries
+          SELECT entry_id, created_at_ms, private_to_agent FROM diary_entries
           WHERE agent_id=? AND ciphertext IS NOT NULL
             AND created_at_ms>=? AND created_at_ms<?
           ORDER BY created_at_ms DESC, rowid DESC
@@ -216,6 +228,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
               (row) => OxAgentDiaryEntryStamp(
                 id: row['entry_id'] as String,
                 createdAtMs: row['created_at_ms'] as int,
+                isPrivate: row['private_to_agent'] == 1,
               ),
             ),
           ),
@@ -284,6 +297,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
     required String id,
     required String title,
     required String markdown,
+    bool isPrivate = false,
     void Function()? checkCurrent,
   }) async {
     _checkId(agentId);
@@ -320,10 +334,10 @@ class OxAgentDiaryStore extends ChangeNotifier {
       () => _transaction(db, () {
         db.execute(
           '''
-        INSERT INTO diary_entries(agent_id, entry_id, created_at_ms, ciphertext)
-        VALUES (?, ?, ?, ?) ON CONFLICT(agent_id, entry_id) DO NOTHING
+        INSERT INTO diary_entries(agent_id, entry_id, created_at_ms, ciphertext, private_to_agent)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT(agent_id, entry_id) DO NOTHING
       ''',
-          [agentId, id, createdAtMs, ciphertext],
+          [agentId, id, createdAtMs, ciphertext, isPrivate ? 1 : 0],
         );
         final inserted = db.updatedRows != 0;
         final receipt = _receipt(db, agentId, id)!;
@@ -334,6 +348,65 @@ class OxAgentDiaryStore extends ChangeNotifier {
     );
     if (inserted) notifyListeners();
     return receipt;
+  }
+
+  Future<List<OxAgentDiaryEntryStamp>> listForOwner(
+    String agentId, {
+    required int limit,
+    required int offset,
+    required VoidCallback checkCurrent,
+  }) async {
+    _checkId(agentId);
+    if (limit < 0 || offset < 0) throw _invalidLimit;
+    final db = await _database();
+    checkCurrent();
+    _checkActive();
+    return _sql(() => [
+      for (final row in db.select('''
+        SELECT entry_id, created_at_ms, private_to_agent FROM diary_entries
+        WHERE agent_id=? AND ciphertext IS NOT NULL
+        ORDER BY created_at_ms DESC, rowid DESC LIMIT ? OFFSET ?
+      ''', [agentId, limit, offset]))
+        OxAgentDiaryEntryStamp(
+          id: row['entry_id'] as String,
+          createdAtMs: row['created_at_ms'] as int,
+          isPrivate: row['private_to_agent'] == 1,
+        ),
+    ]);
+  }
+
+  /// 单篇日记的公开状态由所属 Agent 管理。锁定时同步撤销全部分享。
+  Future<bool> setPrivateForOwner(
+    String agentId,
+    String entryId, {
+    required bool isPrivate,
+    required VoidCallback checkCurrent,
+  }) async {
+    _checkId(agentId);
+    _checkId(entryId);
+    final db = await _database();
+    checkCurrent();
+    _checkActive();
+    final changed = _sql(() => _transaction(db, () {
+      final entry = _receipt(db, agentId, entryId);
+      if (entry == null || entry.removed) {
+        throw const OxAgentDiaryException('这条日记已不存在。');
+      }
+      if (entry.isPrivate == isPrivate) return false;
+      db.execute('''
+        UPDATE diary_entries SET private_to_agent=? WHERE agent_id=? AND entry_id=?
+      ''', [isPrivate ? 1 : 0, agentId, entryId]);
+      if (isPrivate) {
+        db.execute('DELETE FROM diary_shares WHERE agent_id=? AND entry_id=?', [agentId, entryId]);
+      }
+      checkCurrent();
+      return true;
+    }));
+    if (changed) {
+      _visibilityRevision++;
+      notifyListeners();
+    }
+    return changed;
   }
 
   /// 查询指定会话与接收方是否有可读取的分享。
@@ -497,6 +570,9 @@ class OxAgentDiaryStore extends ChangeNotifier {
           if (entry == null || entry.removed) {
             throw const OxAgentDiaryException('这条日记已不存在。');
           }
+          if (entry.isPrivate) {
+            throw const OxAgentDiaryException('请先向 Agent 请求查看私密日记。');
+          }
           db.execute('''
             INSERT INTO diary_shares(agent_id, session_id, recipient, entry_id)
             VALUES (?, ?, ?, ?)
@@ -530,7 +606,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
       access,
       (db) => db.select(
         '''
-      SELECT entry_id, created_at_ms, ciphertext FROM diary_entries
+      SELECT entry_id, created_at_ms, ciphertext, private_to_agent FROM diary_entries
       WHERE agent_id=? AND ciphertext IS NOT NULL
       ${entryId == null ? '' : 'AND entry_id=?'}
       ${day == null ? '' : 'AND created_at_ms>=? AND created_at_ms<?'}
@@ -546,7 +622,8 @@ class OxAgentDiaryStore extends ChangeNotifier {
     );
     if (rows.isEmpty) return const [];
 
-    final plaintexts = await _unwrapEntries(agentId, rows);
+    final visibleRows = rows.where((row) => row['private_to_agent'] == 0);
+    final plaintexts = await _unwrapEntries(agentId, visibleRows);
 
     // 解密结束后复核会话与记录，避免返回在此期间撤销访问或删除的内容。
     return _duringAccess(access, (db) {
@@ -556,14 +633,20 @@ class OxAgentDiaryStore extends ChangeNotifier {
         final slot = _slot(agentId, id);
         final current = db.select(
           '''
-          SELECT 1 FROM diary_entries WHERE agent_id=? AND entry_id=? AND created_at_ms=? AND ciphertext=?
+          SELECT private_to_agent FROM diary_entries
+          WHERE agent_id=? AND entry_id=? AND created_at_ms=? AND ciphertext=?
         ''',
           [agentId, id, row['created_at_ms'], row['ciphertext']],
         );
         if (current.isEmpty) continue;
-        entries.add(
-          _decode(agentId, id, row['created_at_ms'] as int, plaintexts[slot]),
-        );
+        final createdAtMs = row['created_at_ms'] as int;
+        if (row['private_to_agent'] == 1 || current.single['private_to_agent'] == 1) {
+          entries.add(OxAgentDiaryEntry(
+            id: id, title: '', markdown: '', createdAtMs: createdAtMs, isPrivate: true,
+          ));
+        } else {
+          entries.add(_decode(agentId, id, createdAtMs, plaintexts[slot]));
+        }
       }
       return List<OxAgentDiaryEntry>.unmodifiable(entries);
     });
@@ -571,7 +654,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
 
   Future<Map<String, OxUnwrapItem>> _unwrapEntries(
     String agentId,
-    ResultSet rows,
+    Iterable<Row> rows,
   ) async {
     final ciphertexts = <String, String>{};
     for (final row in rows) {
@@ -579,6 +662,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
       if (!_isCiphertext(ciphertext)) throw _invalidEntry;
       ciphertexts[_slot(agentId, row['entry_id'] as String)] = ciphertext;
     }
+    if (ciphertexts.isEmpty) return const {};
     try {
       return await _vault.unwrapBatch(ciphertexts);
     } catch (_) {
@@ -654,7 +738,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
   static OxAgentDiaryReceipt? _receipt(Database db, String agentId, String id) {
     final rows = db.select(
       '''
-      SELECT created_at_ms, ciphertext IS NULL AS removed
+      SELECT created_at_ms, ciphertext IS NULL AS removed, private_to_agent
       FROM diary_entries WHERE agent_id=? AND entry_id=?
     ''',
       [agentId, id],
@@ -665,6 +749,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
       id: id,
       createdAtMs: row['created_at_ms'] as int,
       removed: row['removed'] == 1,
+      isPrivate: row['private_to_agent'] == 1,
     );
   }
 
@@ -800,7 +885,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
       db.execute('PRAGMA synchronous=FULL');
       db.execute('PRAGMA secure_delete=ON');
       db.execute('PRAGMA foreign_keys=ON');
-      if (db.userVersion < 2) {
+      if (db.userVersion < 3) {
         _transaction(db, () {
           if (db.userVersion == 0) {
             db.execute('''
@@ -839,9 +924,16 @@ class OxAgentDiaryStore extends ChangeNotifier {
             ''');
             db.userVersion = 2;
           }
+          if (db.userVersion == 2) {
+            db.execute('''
+              ALTER TABLE diary_entries ADD COLUMN private_to_agent INTEGER
+                NOT NULL DEFAULT 0 CHECK(private_to_agent IN (0, 1))
+            ''');
+            db.userVersion = 3;
+          }
         });
       }
-      if (db.userVersion != 2) {
+      if (db.userVersion != 3) {
         throw const OxAgentDiaryException('此版本无法读取本机日记存储。');
       }
       return db;
