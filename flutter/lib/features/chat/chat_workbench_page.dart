@@ -1210,6 +1210,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         return;
       }
       _inputFocusNode.unfocus();
+      if (widget.chatVisible && _runtime.activeSessionId == session) {
+        unawaited(_scrollToLatest());
+      }
       if (raw.isEmpty) return;
       setState(() {
         _draftInvitations = const [];

@@ -402,7 +402,7 @@ void main() {
     expect(find.bySemanticsLabel('引用'), findsOneWidget);
   });
 
-  testWidgets('同一条流式回复追加内容时复用输入区', (tester) async {
+  testWidgets('读历史时主动发送回到最新，流式追加期间复用输入区', (tester) async {
     final append = Completer<void>();
     final end = Completer<void>();
     final server = (await tester.runAsync(() async {
@@ -453,7 +453,15 @@ void main() {
       providerId: 'reading',
     ));
     runtime.createSession('阅读', agentId: 'reader');
+    runtime.messages.addAll([
+      for (var i = 0; i < 24; i++)
+        OxChatMessage(id: 'reading-$i', isUser: true, text: '阅读记录 $i'),
+    ]);
     await _mountChat(tester, providers, runtime, reduceMotion: true);
+    await _pumpStream(tester);
+    await _wheel(tester, -600);
+    await _pumpStream(tester);
+    expect(_latest, findsOneWidget);
 
     Future<void> waitFor(Finder target) async {
       final deadline = DateTime.now().add(const Duration(seconds: 5));
@@ -466,12 +474,15 @@ void main() {
       expect(target, findsOneWidget, reason: runtime.messages.lastOrNull?.text);
     }
 
-    late Future<void> send;
+    await tester.enterText(find.byType(TextField), '整理段落');
+    await tester.pump();
     await tester.runAsync(() async {
-      send = runtime.sendMessageWithActiveConfig('整理段落');
+      await tester.tap(find.bySemanticsLabel('发送'));
     });
     await waitFor(find.textContaining('开头段落', findRichText: true));
     await _pumpStream(tester);
+    expect(_latest, findsNothing);
+    expect(find.text('整理段落').hitTestable(), findsOneWidget);
     final composer = find.byKey(const ValueKey('chat_composer'));
     final widgetBefore = tester.widget(composer);
 
@@ -481,7 +492,7 @@ void main() {
     expect(_listPosition(tester).extentAfter, closeTo(0, 0.5));
 
     end.complete();
-    await tester.runAsync(() => send.timeout(const Duration(seconds: 5)));
+    await waitFor(find.bySemanticsLabel('发送'));
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('发送'), findsOneWidget);
     expect(find.text('继续补充', findRichText: true), findsOneWidget);
