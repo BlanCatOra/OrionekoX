@@ -112,7 +112,9 @@ def check(helper, fixture, suffix):
 
     action(helper, "click", named["Fixture invoke"])
     action(helper, "click", named["Fixture toggle"])
-    action(helper, "click", named["Fixture option two"])
+    option = named["Fixture option two"]
+    require(option["click"], f"The list option has no select action ({option['role']})")
+    action(helper, "click", option)
     require(not helper.command(f"type {editable['id']} 1", b"\xff")["ok"],
             "Malformed UTF-8 reached the edit control")
     text = "Fixture text \u03a9".encode("utf-8")

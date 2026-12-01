@@ -3,7 +3,9 @@
 #include <dwmapi.h>
 #include <fcntl.h>
 #include <io.h>
+#include <oleacc.h>
 #include <uiautomationclient.h>
+#include <uiautomationcoreapi.h>
 
 #include <chrono>
 #include <cstdio>
@@ -176,7 +178,7 @@ const char* Role(CONTROLTYPEID type) {
   }
 }
 
-enum class ClickPattern { None, Invoke, Toggle, Select };
+enum class ClickPattern { None, Invoke, Toggle, Select, LegacySelect };
 
 bool HasPattern(Element* element, PROPERTYID property) {
   VARIANT value{};
@@ -194,16 +196,40 @@ ComPtr<T> GetPattern(Element* element, PATTERNID pattern) {
   });
 }
 
-ClickPattern GetClickPattern(Element* element) {
+bool IsSelectionControl(CONTROLTYPEID type) {
+  return type == UIA_ListItemControlTypeId || type == UIA_RadioButtonControlTypeId ||
+         type == UIA_TabItemControlTypeId || type == UIA_TreeItemControlTypeId ||
+         type == UIA_DataItemControlTypeId;
+}
+
+ComPtr<IUIAutomationLegacyIAccessiblePattern> SelectableLegacy(Element* element) {
+  auto pattern = GetPattern<IUIAutomationLegacyIAccessiblePattern>(
+      element, UIA_LegacyIAccessiblePatternId);
+  DWORD state = 0;
+  if (!pattern || FAILED(pattern->get_CurrentState(&state)) ||
+      !(state & STATE_SYSTEM_SELECTABLE) || (state & STATE_SYSTEM_UNAVAILABLE)) {
+    return {};
+  }
+  return pattern;
+}
+
+ClickPattern GetClickPattern(Element* element, CONTROLTYPEID type) {
+  const bool selectable =
+      HasPattern(element, UIA_IsSelectionItemPatternAvailablePropertyId);
+  if (IsSelectionControl(type)) {
+    if (selectable) return ClickPattern::Select;
+    if (HasPattern(element, UIA_IsLegacyIAccessiblePatternAvailablePropertyId) &&
+        SelectableLegacy(element)) {
+      return ClickPattern::LegacySelect;
+    }
+  }
   if (HasPattern(element, UIA_IsInvokePatternAvailablePropertyId)) {
     return ClickPattern::Invoke;
   }
   if (HasPattern(element, UIA_IsTogglePatternAvailablePropertyId)) {
     return ClickPattern::Toggle;
   }
-  if (HasPattern(element, UIA_IsSelectionItemPatternAvailablePropertyId)) {
-    return ClickPattern::Select;
-  }
+  if (selectable) return ClickPattern::Select;
   return ClickPattern::None;
 }
 
@@ -314,8 +340,9 @@ class WindowsDesktopControl final : public ox::DesktopControl {
         return ClickWith<IUIAutomationTogglePattern>(
             id, target->element.get(), UIA_TogglePatternId, &IUIAutomationTogglePattern::Toggle);
       case ClickPattern::Select:
-        return ClickWith<IUIAutomationSelectionItemPattern>(
-            id, target->element.get(), UIA_SelectionItemPatternId, &IUIAutomationSelectionItemPattern::Select);
+        return SelectItem(id, *target);
+      case ClickPattern::LegacySelect:
+        return SelectLegacyItem(id, target->element.get());
       case ClickPattern::None:
         return false;
     }
@@ -473,7 +500,7 @@ class WindowsDesktopControl final : public ox::DesktopControl {
         !WithinBounds(element, walk.bounds)) {
       return;
     }
-    const auto click = enabled ? GetClickPattern(element) : ClickPattern::None;
+    const auto click = enabled ? GetClickPattern(element, type) : ClickPattern::None;
     const bool edit = enabled && HasPattern(element, UIA_IsValuePatternAvailablePropertyId) &&
                       static_cast<bool>(WritableValue(element));
     auto name = ReadName(element, type, edit);
@@ -529,6 +556,27 @@ class WindowsDesktopControl final : public ox::DesktopControl {
   bool ClickWith(int target_id, Element* element, PATTERNID pattern_id, Action action) {
     const auto pattern = GetPattern<Pattern>(element, pattern_id);
     return pattern && ActionTarget(target_id) && SUCCEEDED((pattern.get()->*action)());
+  }
+
+  bool SelectLegacyItem(int id, Element* element) {
+    const auto pattern = SelectableLegacy(element);
+    return pattern && ActionTarget(id) &&
+           SUCCEEDED(pattern->Select(SELFLAG_TAKESELECTION));
+  }
+
+  bool SelectItem(int id, const Target& target) {
+    auto* element = target.element.get();
+    const auto pattern = GetPattern<IUIAutomationSelectionItemPattern>(
+        element, UIA_SelectionItemPatternId);
+    if (pattern) {
+      if (!ActionTarget(id)) return false;
+      const auto result = pattern->Select();
+      if (SUCCEEDED(result)) return true;
+      if (result != E_NOTIMPL && result != static_cast<HRESULT>(UIA_E_NOTSUPPORTED)) {
+        return false;
+      }
+    }
+    return IsSelectionControl(target.type) && SelectLegacyItem(id, element);
   }
 
   int next_id_ = 1;
