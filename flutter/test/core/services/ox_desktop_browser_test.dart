@@ -96,8 +96,11 @@ void main() {
       await expectLater(snapshot(), throwsA(isA<OxBrowserException>()));
       await browser.setVisible(true);
       expect(browser.agentControls, isFalse);
+      final beforeResize = browser.frames.value;
+      expect(beforeResize, isNotEmpty);
       final resize = browser.resize(const Size(610, 370));
       expect(browser.inputFrameReady, isFalse);
+      expect(browser.frames.value, same(beforeResize));
       await resize;
       final wait = Stopwatch()..start();
       while (!browser.inputFrameReady &&

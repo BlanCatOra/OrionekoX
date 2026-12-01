@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/desktop/ox_chromium_session.dart';
 import 'package:orionekox/core/services/desktop/ox_desktop_browser.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart'
     show OxToolContext;
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 class DesktopBrowserPage extends StatefulWidget {
@@ -37,10 +38,13 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
   final _addressFocus = FocusNode();
   final _webFocus = FocusNode();
   final _tabs = ScrollController();
+  final _tabKeys = <String, GlobalKey>{};
+  String? _seenTab;
   String _seenUrl = '';
   String? _error;
   bool _starting = true;
   Size? _lastSize;
+  Timer? _resizeTimer;
   Offset _textAnchor = Offset.zero;
 
   OxDesktopBrowser get _browser => widget.browser;
@@ -76,6 +80,8 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
 
   void _update() {
     if (!mounted) return;
+    final openIds = _browser.tabs.map((tab) => tab.id).toSet();
+    _tabKeys.removeWhere((id, _) => !openIds.contains(id));
     _updateAddress();
     if (_browser.agentControls) {
       _webFocus.unfocus();
@@ -85,8 +91,29 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
   }
 
   void _updateAddress() {
-    final url = _browser.activeTab?.url ?? '';
-    if (_addressFocus.hasFocus || url == _seenUrl) return;
+    final tab = _browser.activeTab;
+    final tabChanged = tab?.id != _seenTab;
+    if (tabChanged) {
+      _seenTab = tab?.id;
+      if (tab != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _browser.activeTab?.id != tab.id) return;
+          if (_tabKeys[tab.id]?.currentContext case final tabContext?) {
+            unawaited(
+              Scrollable.ensureVisible(
+                tabContext,
+                duration: OxMotionScope.of(context)
+                    .scale(const Duration(milliseconds: 160)),
+                curve: OxMotionSpec.standardCurve,
+                alignment: 0.5,
+              ),
+            );
+          }
+        });
+      }
+    }
+    final url = tab?.url ?? '';
+    if (!tabChanged && (_addressFocus.hasFocus || url == _seenUrl)) return;
     _seenUrl = url;
     _address.text = url == 'about:blank' ? '' : url;
   }
@@ -107,13 +134,14 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
     final value = _typing.value;
     if (value.text.isEmpty || !value.composing.isCollapsed) return;
     _typing.clear();
-    if (_webFocus.hasFocus && !_browser.agentControls) {
+    if (_webFocus.hasFocus && _inputReady && !_browser.agentControls) {
       unawaited(_perform(() => _browser.userText(value.text)));
     }
   }
 
   @override
   void dispose() {
+    _resizeTimer?.cancel();
     _browser.removeListener(_update);
     unawaited(_browser.setVisible(false).catchError((Object _) {}));
     _address.dispose();
@@ -131,6 +159,16 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
     }
   }
 
+  Future<void> _addTab() => _perform(() async {
+    await _browser.newTab();
+    if (mounted && !_browser.agentControls) _addressFocus.requestFocus();
+  });
+
+  bool get _inputReady =>
+      _browser.inputFrameReady &&
+      _lastSize != null &&
+      _browser.viewport == OxDesktopBrowser.fittedViewport(_lastSize!);
+
   KeyEventResult _handleKeys(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -139,16 +177,33 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
     final keyboard = HardwareKeyboard.instance;
     final key = event.logicalKey;
     if (keyboard.isControlPressed &&
-        key == LogicalKeyboardKey.keyL &&
-        !_browser.agentControls) {
-      _addressFocus.requestFocus();
-      _address.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: _address.text.length,
-      );
-      return KeyEventResult.handled;
+        !keyboard.isAltPressed &&
+        !keyboard.isShiftPressed &&
+        !_browser.agentControls &&
+        _browser.ready) {
+      switch (key) {
+        case LogicalKeyboardKey.keyL:
+          _addressFocus.requestFocus();
+          _address.selection = TextSelection(
+            baseOffset: 0,
+            extentOffset: _address.text.length,
+          );
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.keyT:
+          if (event is KeyDownEvent) unawaited(_addTab());
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.keyW:
+          final tab = _browser.activeTab;
+          if (event is KeyDownEvent && tab != null) {
+            unawaited(_perform(() => _browser.closeTab(tab.id)));
+          }
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.keyR:
+          if (event is KeyDownEvent) unawaited(_perform(_browser.reload));
+          return KeyEventResult.handled;
+      }
     }
-    if (!_webFocus.hasFocus || _browser.agentControls) {
+    if (!_webFocus.hasFocus || !_inputReady || _browser.agentControls) {
       return KeyEventResult.ignored;
     }
     final special = <LogicalKeyboardKey, (String, int)>{
@@ -335,6 +390,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                 children: [
                   for (final tab in _browser.tabs)
                     Padding(
+                      key: _tabKeys.putIfAbsent(tab.id, GlobalKey.new),
                       padding: EdgeInsets.only(right: tokens.spacing.xs),
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -348,19 +404,22 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                           children: [
                             ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 172),
-                              child: OxButton(
-                                label:
-                                    tab.url == 'about:blank' ||
-                                        tab.title.isEmpty
-                                    ? '新标签'
-                                    : tab.title,
-                                size: OxButtonSize.compact,
-                                tone: OxButtonTone.ghost,
-                                onPressed: manual
-                                    ? () => _perform(
-                                        () => _browser.selectTab(tab.id),
-                                      )
-                                    : null,
+                              child: Semantics(
+                                selected: tab.id == active,
+                                child: OxButton(
+                                  label: tab.url == 'about:blank'
+                                      ? '新标签'
+                                      : tab.title.isEmpty
+                                      ? Uri.tryParse(tab.url)?.host ?? tab.url
+                                      : tab.title,
+                                  size: OxButtonSize.compact,
+                                  tone: OxButtonTone.ghost,
+                                  onPressed: manual
+                                      ? () => _perform(
+                                          () => _browser.selectTab(tab.id),
+                                        )
+                                      : null,
+                                ),
                               ),
                             ),
                             OxIconButton(
@@ -384,14 +443,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
           OxIconButton(
             icon: Icons.add_rounded,
             semanticLabel: '新建标签',
-            onPressed: manual
-                ? () => _perform(() async {
-                    await _browser.newTab();
-                    if (mounted && !_browser.agentControls) {
-                      _addressFocus.requestFocus();
-                    }
-                  })
-                : null,
+            onPressed: manual ? _addTab : null,
           ),
         ],
       ),
@@ -425,9 +477,13 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
     builder: (context, bounds) {
       final size = bounds.biggest;
       if (size != _lastSize && !size.isEmpty) {
+        final delay = _lastSize == null
+            ? Duration.zero
+            : const Duration(milliseconds: 100);
         _lastSize = size;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _lastSize == size) {
+        _resizeTimer?.cancel();
+        _resizeTimer = Timer(delay, () {
+          if (mounted) {
             unawaited(_browser.resize(size).catchError((Object _) {}));
           }
         });
@@ -473,7 +529,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                   ? (event) {
                       if (event is PointerScrollEvent &&
                           !size.isEmpty &&
-                          _browser.inputFrameReady) {
+                          _inputReady) {
                         unawaited(
                           _perform(
                             () => _browser.userScroll(
@@ -489,7 +545,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                 behavior: HitTestBehavior.opaque,
                 onTapUp: manual
                     ? (event) {
-                        if (size.isEmpty || !_browser.inputFrameReady) return;
+                        if (size.isEmpty || !_inputReady) return;
                         setState(() => _textAnchor = event.localPosition);
                         _webFocus.requestFocus();
                         unawaited(
@@ -509,7 +565,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                         return Image.memory(
                           frame,
                           fit: BoxFit.fill,
-                          gaplessPlayback: false,
+                          gaplessPlayback: true,
                           filterQuality: FilterQuality.low,
                           excludeFromSemantics: true,
                         );

@@ -17,6 +17,7 @@ import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart' show OxToolContext;
 import 'package:orionekox/features/desktop/desktop_browser_page.dart';
+import 'package:orionekox/features/desktop/desktop_browser_split.dart';
 import 'package:orionekox/features/desktop/desktop_window_picker.dart';
 import 'package:orionekox/core/services/harness/harness.dart'
     show OxGuiActivityStatus;
@@ -500,7 +501,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 ),
               ),
             ),
-          if (active != null) active,
+          ?active,
         ],
       ),
       transitionBuilder: (page, progress) {
@@ -537,56 +538,45 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
-  Widget _withDesktopBrowser(Widget chat, {required bool canShow, required OxThemeTokens tokens}) {
-    final windows = canShow ? widget.providers.desktopWindowControl : null;
-    final chatOwner = canShow ? _desktopToolOwner() : null;
-    final chatPanel = windows == null || chatOwner == null ? chat : Column(children: [
-      DesktopWindowStatus(control: windows, owner: chatOwner, agentName: widget.providers.resolveAgent(chatOwner.agentId).name),
-      Expanded(child: chat),
-    ]);
+  Widget _withDesktopBrowser(Widget chat, {required bool canShow}) {
+    final windows = widget.providers.desktopWindowControl;
+    final browser = widget.providers.desktopBrowser;
+    if (browser == null && windows == null) return chat;
+
+    final chatOwner = _desktopToolOwner();
     final owner = canShow ? _desktopBrowserOwner : null;
-    final browser = owner == null ? null : widget.providers.desktopBrowser;
-    return LayoutBuilder(builder: (context, constraints) {
-      final split = browser != null && constraints.maxWidth >= 1010;
-      final stacked = browser != null && !split && constraints.maxHeight >= 600;
-      final panelHeight = stacked ? constraints.maxHeight * .52 : constraints.maxHeight;
-      final panelWidth = split ? constraints.maxWidth * 0.45 : constraints.maxWidth;
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(
-            right: split ? panelWidth : 0,
-            top: stacked ? panelHeight : 0,
-            child: ExcludeFocus(excluding: browser != null && !split && !stacked, child: chatPanel),
-          ),
-          if (browser != null && owner != null)
-            Positioned(
-              right: 0,
-              top: 0,
-              height: panelHeight,
-              width: panelWidth,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  border: Border(left: BorderSide(color: tokens.colors.borderDefault)),
-                ),
-                child: DesktopBrowserPage(
-                  key: ValueKey(owner),
-                  browser: browser,
-                  owner: owner,
-                  agentName: widget.providers.resolveAgent(owner.agentId).name,
-                  canHandOff: !widget.providers.agentUsesHarness(
-                    widget.providers.resolveAgent(owner.agentId),
-                  ) && widget.providers.resolveAgent(owner.agentId).allowsAppToolCalls,
-                  onClose: () {
-                    browser.setAgentControl(false);
-                    setState(() => _desktopBrowserOwner = null);
-                  },
-                ),
-              ),
+    final agent = widget.providers.resolveAgent(chatOwner.agentId);
+    return DesktopBrowserSplit(
+      chat: windows == null
+          ? chat
+          : Column(
+              children: [
+                if (canShow)
+                  DesktopWindowStatus(
+                    control: windows,
+                    owner: chatOwner,
+                    agentName: agent.name,
+                  )
+                else
+                  const SizedBox.shrink(),
+                Expanded(child: chat),
+              ],
             ),
-        ],
-      );
-    });
+      browser: browser != null && owner != null
+          ? DesktopBrowserPage(
+              key: ValueKey(owner),
+              browser: browser,
+              owner: owner,
+              agentName: agent.name,
+              canHandOff: !widget.providers.agentUsesHarness(agent) &&
+                  agent.allowsAppToolCalls,
+              onClose: () {
+                browser.setAgentControl(false);
+                setState(() => _desktopBrowserOwner = null);
+              },
+            )
+          : null,
+    );
   }
 
   void _scheduleTerminalReplyRetry() {
@@ -2072,7 +2062,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                         _withDesktopBrowser(
                                                           canShow: activeSub == null &&
                                                               _activeDestination == OxV4NavDestination.chat,
-                                                          tokens: t,
                                                           ChatWorkbenchPage(
                                                           key: _chatPageKey,
                                                           chatVisible: activeSub == null && !_desktopSheetOpen &&

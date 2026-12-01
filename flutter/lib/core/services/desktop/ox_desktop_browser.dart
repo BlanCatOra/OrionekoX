@@ -209,7 +209,9 @@ class OxDesktopBrowser extends ChangeNotifier {
             }
             final time = _frameTime.elapsedMilliseconds;
             if (!_visible ||
-                (frames.value != null && time - _lastFrame < 40) ||
+                (_awaitedViewport == null &&
+                    frames.value != null &&
+                    time - _lastFrame < 40) ||
                 params['data'] is! String) {
               return;
             }
@@ -270,15 +272,17 @@ class OxDesktopBrowser extends ChangeNotifier {
     }
   }
 
+  static Size fittedViewport(Size size) => Size(
+    size.width.roundToDouble().clamp(320, 1440),
+    size.height.roundToDouble().clamp(240, 1000),
+  );
+
   Future<void> resize(Size size) {
-    final next = Size(
-      size.width.roundToDouble().clamp(320, 1440),
-      size.height.roundToDouble().clamp(240, 1000),
-    );
+    final next = fittedViewport(size);
+    if (_awaitedViewport == next) return Future.value();
     if (_viewport == next && _awaitedViewport == null) return Future.value();
     _inputEpoch++;
     _awaitedViewport = next;
-    frames.value = null;
     pointer.value = null;
     return _run(() async {
       if (_awaitedViewport != next) return;

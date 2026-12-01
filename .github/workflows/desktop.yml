@@ -176,6 +176,11 @@ jobs:
         env:
           OX_ARCH: ${{ matrix.arch }}
         run: python windows/voice_audio/check_fixture.py "build/windows/$env:OX_ARCH/runner/Release/libexec/ox-voice-audio.exe"
+      - name: Exercise embedded browser and tool handoff
+        working-directory: flutter
+        env:
+          OX_TEST_DESKTOP_BROWSER: 1
+        run: flutter test --no-pub test/core/services/ox_desktop_browser_test.dart
       - name: Package Windows bundle
         run: python tools/package-desktop.py --target windows-${{ matrix.arch }} --output desktop-dist
       - uses: actions/upload-artifact@v4
