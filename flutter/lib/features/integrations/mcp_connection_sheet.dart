@@ -27,6 +27,48 @@ bool _readyFor(OxAppProviders app, OxMcpServerConfig cfg, String agentId) {
       app.mcpChatTools.blockReason?.call(cfg.id) == null;
 }
 
+Future<void> showOxMcpRemotePicker(
+  BuildContext context,
+  OxAppProviders app,
+  String agentId, {
+  bool Function()? stillCurrent,
+}) async {
+  bool current() => context.mounted &&
+      app.activeAgentById(agentId) != null && stillCurrent?.call() != false;
+  if (!current()) return;
+  final choice = await OxSheet.show<String>(
+    context,
+    title: '添加远端 MCP',
+    child: Builder(
+      builder: (sheet) => Column(
+        children: [
+          for (final preset in OxMcpConnectorPreset.values)
+            OxListTile(
+              title: preset.label,
+              subtitle: preset.description,
+              showChevron: true,
+              onTap: () => Navigator.of(sheet).pop(preset.name),
+            ),
+          OxListTile(
+            title: '自定义 Streamable HTTP',
+            showChevron: true,
+            showDivider: false,
+            onTap: () => Navigator.of(sheet).pop(''),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (choice == null || !current() || !context.mounted) return;
+  await showOxMcpConnectionSheet(
+    context,
+    app: app,
+    agentId: agentId,
+    preset: OxMcpConnectorPreset.fromId(choice),
+    stillCurrent: current,
+  );
+}
+
 /// 打开指定 Agent 的 MCP 连接授权，工具目录可用后返回现行配置。
 Future<OxMcpServerConfig?> showOxMcpConnectionSheet(
   BuildContext context, {

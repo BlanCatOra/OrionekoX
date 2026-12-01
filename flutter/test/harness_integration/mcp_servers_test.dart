@@ -99,13 +99,47 @@ void main() {
       expect(restored.approved, isTrue);
       expect(restored.sameGrant(server), isTrue);
       expect(restored.remoteUri?.path, '/documents');
-      expect(restored.copyWith(endpoint: 'http://mcp.example.test/documents').approved, isFalse);
-      expect(restored.copyWith(endpoint: 'https://mcp.example.test/documents?access_token=example').approved, isFalse);
-      expect(restored.copyWith(endpoint: 'https://user@mcp.example.test/documents').approved, isFalse);
-      expect(restored.copyWith(headers: {'Authorization': 'token\r\nX-Foo: data'}).approved, isFalse);
-      expect(restored.copyWith(headers: {'Mcp-Session-Id': 'session'}).approved, isFalse);
-      expect(restored.copyWith(headers: {'X-Key': 'v', 'x-key': 'w'}).approved, isFalse);
-      expect(restored.sameTarget(restored.copyWith(endpoint: 'https://mcp.example.test/another')), isFalse);
+      expect(
+        restored
+            .copyWith(endpoint: 'http://mcp.example.test/documents')
+            .approved,
+        isFalse,
+      );
+      expect(
+        restored
+            .copyWith(
+              endpoint:
+                  'https://mcp.example.test/documents?access_token=example',
+            )
+            .approved,
+        isFalse,
+      );
+      expect(
+        restored
+            .copyWith(endpoint: 'https://user@mcp.example.test/documents')
+            .approved,
+        isFalse,
+      );
+      expect(
+        restored
+            .copyWith(headers: {'Authorization': 'token\r\nX-Foo: data'})
+            .approved,
+        isFalse,
+      );
+      expect(
+        restored.copyWith(headers: {'Mcp-Session-Id': 'session'}).approved,
+        isFalse,
+      );
+      expect(
+        restored.copyWith(headers: {'X-Key': 'v', 'x-key': 'w'}).approved,
+        isFalse,
+      );
+      expect(
+        restored.sameTarget(
+          restored.copyWith(endpoint: 'https://mcp.example.test/another'),
+        ),
+        isFalse,
+      );
     });
   });
 
@@ -179,7 +213,7 @@ void main() {
       expect(find.textContaining('mcp-server-fetch'), findsOneWidget);
     });
 
-    testWidgets('添加需自行填写程序，保存后在本机明确启用', (tester) async {
+    testWidgets('保存程序后由 Agent 确认授权，撤回后取消授权', (tester) async {
       await pump(tester, McpServersPage(providers: providers));
       await tester.tap(find.text('添加服务器'));
       await tester.pumpAndSettle();
@@ -196,13 +230,30 @@ void main() {
       expect(cfg.name, '本机公历');
       expect(cfg.arguments, ['one argument', 'second']);
       expect(cfg.approved, isFalse);
+      expect(cfg.agentIds, isEmpty);
       expect(providers.mcpChatTools.catalog(cfg.id), isNull);
-      await tester.tap(find.text('启用并连接'));
+      await tester.tap(find.text('Agent 授权'));
       await tester.pumpAndSettle();
-      expect(find.text('运行这个 MCP 服务器？'), findsOneWidget);
+      await tester.tap(find.text('允许使用'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('使用此服务器？'), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(providers.mcpServers.single.approved, isFalse);
+      await tester.tap(find.text('允许使用'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('授权'));
+      await tester.runAsync(() => providers.flushPersistence());
+      await tester.pumpAndSettle();
+      expect(providers.mcpServers.single.approved, isTrue);
+      expect(providers.mcpServers.single.agentIds, {providers.currentAgentId});
+      expect(find.text('读取工具'), findsOneWidget);
+      expect(providers.mcpChatTools.catalog(cfg.id), isNull);
+      await tester.tap(find.text('禁止使用'));
+      await tester.runAsync(() => providers.flushPersistence());
+      await tester.pumpAndSettle();
+      expect(providers.mcpServers.single.approved, isFalse);
+      expect(providers.mcpServers.single.agentIds, isEmpty);
     });
 
     testWidgets('窄屏大字号从多服务器 JSON 选中一条，只填写草稿', (tester) async {
@@ -234,7 +285,7 @@ void main() {
       expect(saved.name, '日历');
       expect(saved.command, 'calendar');
       expect(saved.arguments, ['one argument']);
-      expect(saved.agentIds, {providers.currentAgentId});
+      expect(saved.agentIds, isEmpty);
       expect(saved.approved, isFalse);
       expect(providers.mcpChatTools.catalog(saved.id), isNull);
       expect(tester.takeException(), isNull);

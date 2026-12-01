@@ -4,11 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
-import 'package:orionekox/core/services/tools/ox_mcp_connector_presets.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/agent_mcp_sheet.dart';
 
 import 'mcp_connection_card.dart';
 import 'mcp_connection_sheet.dart';
@@ -92,38 +92,12 @@ class _McpServersPageState extends State<McpServersPage> {
       app.currentAgentId == agentId &&
       app.activeAgentById(agentId) != null;
 
-  Future<void> _addRemote(OxAppProviders app) async {
+  Future<void> _addRemote(OxAppProviders app) {
     final agentId = app.currentAgentId;
-    if (!_remoteCurrent(app, agentId)) return;
-    final choice = await OxSheet.show<String>(
+    return showOxMcpRemotePicker(
       context,
-      title: '添加远端 MCP',
-      child: Builder(
-        builder: (sheet) => Column(
-          children: [
-            for (final preset in OxMcpConnectorPreset.values)
-              OxListTile(
-                title: preset.label,
-                subtitle: preset.description,
-                showChevron: true,
-                onTap: () => Navigator.of(sheet).pop(preset.name),
-              ),
-            OxListTile(
-              title: '自定义 Streamable HTTP',
-              showChevron: true,
-              showDivider: false,
-              onTap: () => Navigator.of(sheet).pop(''),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (choice == null || !mounted || !_remoteCurrent(app, agentId)) return;
-    await showOxMcpConnectionSheet(
-      context,
-      app: app,
-      agentId: agentId,
-      preset: OxMcpConnectorPreset.fromId(choice),
+      app,
+      agentId,
       stillCurrent: () => _remoteCurrent(app, agentId),
     );
   }
@@ -178,7 +152,15 @@ class _McpServersPageState extends State<McpServersPage> {
 
   Future<void> _enable(OxAppProviders app, OxMcpServerConfig cfg) async {
     if (cfg.agentIds.isEmpty) {
-      await _edit(app, cfg);
+      if (!cfg.enabled) {
+        await _action(
+          app,
+          cfg,
+          () => app.saveMcpServer(cfg.copyWith(enabled: true), expected: cfg),
+        );
+      } else {
+        await showOxAgentMcpServer(context, app, app.currentAgentId, cfg);
+      }
       return;
     }
     final owners = app.agents
@@ -191,7 +173,7 @@ class _McpServersPageState extends State<McpServersPage> {
       message:
           '${cfg.command} ${jsonEncode(cfg.arguments)}'
           '${cfg.env.isEmpty ? '' : '\n环境变量 · ${cfg.env.keys.join('、')}'}'
-          '\n\n授权给 $owners。之后这些 Agent 聊天时可以启动此程序，每次调用工具都需要确认。',
+          '\n\n已授权的 Agent · $owners',
       confirmLabel: '启用并连接',
     );
     if (!accepted || !mounted || widget.providers != app) return;
@@ -273,26 +255,35 @@ class _McpServersPageState extends State<McpServersPage> {
     await OxSheet.show<void>(
       context,
       title: cfg.name,
-      child: Builder(
-        builder: (sheet) => Column(
+      child: ListenableBuilder(
+        listenable: app,
+        builder: (sheet, _) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'MCP ${catalog.process.protocolVersion} · ${tools.length} 项工具',
             ),
-            for (final tool in tools)
-              OxListTile(
-                title: tool.displayName,
-                subtitle: [
-                  tool.description,
-                  if (tool.requiredParameters.isNotEmpty)
-                    '必填参数 · ${tool.requiredParameters.join('、')}',
-                ].where((s) => s.isNotEmpty).join('\n'),
-                showChevron: owner != null && cfg.agentIds.contains(owner.id),
-                onTap: owner != null && cfg.agentIds.contains(owner.id)
-                    ? () => _test(sheet, app, tool, owner)
-                    : null,
-              ),
+            for (final listed in tools)
+              if (app.toolRegistry.byName(listed.name) case final tool?)
+                OxListTile(
+                  title: tool.displayName,
+                  subtitle: [
+                    tool.description,
+                    if (tool.requiredParameters.isNotEmpty)
+                      '必填参数 · ${tool.requiredParameters.join('、')}',
+                  ].where((s) => s.isNotEmpty).join('\n'),
+                  trailing: OxSwitch(
+                    value: tool.enabled && tool.policy != OxToolPolicy.deny,
+                    semanticLabel: '启用 ${tool.displayName}',
+                    onChanged: (value) => app.setMcpToolEnabled(tool, value),
+                  ),
+                  onTap:
+                      owner != null &&
+                          cfg.agentIds.contains(owner.id) &&
+                          app.toolRegistry.denyReason(tool.name) == null
+                      ? () => _test(sheet, app, tool, owner)
+                      : null,
+                ),
             if (tools.isNotEmpty &&
                 (owner == null || !cfg.agentIds.contains(owner.id)))
               const Text('切换到已授权的 Agent 即可测试工具。'),
@@ -499,6 +490,8 @@ class _McpServersPageState extends State<McpServersPage> {
     final ready = cat?.ready == true;
     final status = !cfg.enabled
         ? '已停用'
+        : cfg.agentIds.isEmpty
+        ? '待授权'
         : !cfg.approved
         ? '待确认'
         : failed != null
@@ -536,7 +529,11 @@ class _McpServersPageState extends State<McpServersPage> {
             children: [
               if (!cfg.approved)
                 OxButton(
-                  label: cfg.agentIds.isEmpty ? '选择 Agent' : '启用并连接',
+                  label: cfg.agentIds.isNotEmpty
+                      ? '启用并连接'
+                      : cfg.enabled
+                      ? 'Agent 授权'
+                      : '启用',
                   onPressed: busy ? null : () => _enable(app, cfg),
                 ),
               if (cfg.approved)
@@ -617,11 +614,6 @@ class _EditorState extends State<_Editor> {
   );
   late final env = TextEditingController(
     text: jsonEncode(widget.initial?.env ?? {}),
-  );
-  late final owners = Set<String>.of(
-    widget.initial?.agentIds.isNotEmpty == true
-        ? widget.initial!.agentIds
-        : {widget.app.currentAgentId},
   );
   String? error;
   bool busy = false;
@@ -737,7 +729,6 @@ class _EditorState extends State<_Editor> {
           )) {
         throw const FormatException('环境变量需使用 JSON 键值对象，键和值均为文本');
       }
-      if (owners.isEmpty) throw const FormatException('请选择允许使用工具的 Agent');
       setState(() {
         busy = true;
         error = null;
@@ -749,14 +740,12 @@ class _EditorState extends State<_Editor> {
                     id: 'mcp-${OxMcpServerConfig.newGrant()}',
                     name: '',
                     command: '',
-                    enabled: false,
                   ))
               .copyWith(
                 name: name.text.trim(),
                 command: command.text.trim(),
                 arguments: args.cast<String>(),
                 env: vars.cast<String, String>(),
-                agentIds: owners,
               );
       final saved = await widget.app.saveMcpServer(
         draft,
@@ -816,24 +805,6 @@ class _EditorState extends State<_Editor> {
           mono: true,
         ),
         const SizedBox(height: 8),
-        Text('允许使用的 Agent', style: t.typography.cardTitle),
-        for (final agent in widget.app.agents)
-          OxListTile(
-            title: agent.name,
-            trailing: OxSwitch(
-              value: owners.contains(agent.id),
-              semanticLabel: agent.name,
-              onChanged: busy
-                  ? null
-                  : (allowed) => setState(() {
-                      if (allowed) {
-                        owners.add(agent.id);
-                      } else {
-                        owners.remove(agent.id);
-                      }
-                    }),
-            ),
-          ),
         if (error != null) Text(error!, style: t.typography.bodyMuted),
         OxButton(label: '保存配置', onPressed: busy ? null : _save),
       ],

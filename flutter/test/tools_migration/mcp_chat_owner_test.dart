@@ -141,10 +141,18 @@ void main() {
       expect(await chat.sendMessageWithActiveConfig('请查星期'), isTrue);
       final reply = chat.messages.last;
       expect(reply.approvalStatus, OxApprovalStatus.pending);
-      final restored = OxChatMessage.fromJson(jsonDecode(jsonEncode(reply.toJson())));
+      final restored = OxChatMessage.fromJson(
+        jsonDecode(jsonEncode(reply.toJson())),
+      );
       expect(restored.approvalStatus, OxApprovalStatus.timeout);
-      expect(restored.toolChain.single.resolvedOutcome, OxToolCallOutcome.timeout);
-      expect(restored.toolChain.single.mcpLabel, reply.toolChain.single.mcpLabel);
+      expect(
+        restored.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.timeout,
+      );
+      expect(
+        restored.toolChain.single.mcpLabel,
+        reply.toolChain.single.mcpLabel,
+      );
       expect(reply.toolChain.single.mcpLabel, 'A 日历 · weekday');
       final initial = ((captured.single['tools'] as List).map(
         (v) => v['function'] as Map,
@@ -156,9 +164,8 @@ void main() {
       expect(events('A').where((e) => e['method'] == 'tools/call'), isEmpty);
       expect(events('B'), isEmpty);
       expect(events('legacy'), isEmpty);
-      File('${root.path}/A.catalog').writeAsStringSync(
-        '{"schema":"reverse_keys"}',
-      );
+      File('${root.path}/A.catalog')
+          .writeAsStringSync('{"schema":"reverse_keys"}');
       expect(await app.mcpChatTools.connect('A', retry: true), isTrue);
       final refreshed = app
           .toolsForAgent(app.activeAgentById('A')!)
@@ -194,7 +201,10 @@ void main() {
       final calls = events('A').where((e) => e['method'] == 'tools/call');
       expect(calls.single['params']['arguments'], {'date': '2024-01-05'});
       expect(chat.messages.last.text, '星期五');
-      expect(OxToolCallTrace.fromJson(reply.toolChain.single.toJson()).mcpLabel, 'A 日历 · weekday');
+      expect(
+        OxToolCallTrace.fromJson(reply.toolChain.single.toJson()).mcpLabel,
+        'A 日历 · weekday',
+      );
       await app.prepareMcpTools('B');
       final b = app
           .toolsForAgent(app.activeAgentById('B')!)
@@ -327,6 +337,100 @@ void main() {
       )).ok,
       isFalse,
     );
+    expect(events('A').where((e) => e['method'] == 'tools/call'), isEmpty);
+  });
+
+  test('预设审批按 Agent 保存，冷启动后仍只执行本 Agent 已授权的工具', () async {
+    final p = await open();
+    addTearDown(p.dispose);
+    agent(p, 'A');
+    agent(p, 'B');
+    expect(
+      await p.saveMcpServer(
+        server('A', 'shared').copyWith(agentIds: {'A', 'B'}),
+        approveLaunch: true,
+      ),
+      isTrue,
+    );
+    expect(await p.connectMcpServer('shared'), isTrue);
+    final tool = p
+        .registeredForAgent('A')
+        .singleWhere((t) => t.remoteName == 'weekday');
+    expect(await p.setMcpToolApproval('A', tool, OxToolPolicy.auto), isTrue);
+    expect(p.mcpToolApprovalFor('B', tool), OxToolPolicy.ask);
+    await p.flushPersistence();
+    await p.mcpChatTools.catalog('shared')!.process.stop();
+
+    final restored = await open();
+    addTearDown(restored.dispose);
+    expect(await restored.connectMcpServer('shared'), isTrue);
+    final live = restored
+        .registeredForAgent('A')
+        .singleWhere((t) => t.remoteName == 'weekday');
+    expect(live.name, isNot(tool.name));
+    final executed = await restored.toolExecutor.execute(
+      callId: 'auto',
+      toolName: live.name,
+      context: (agentId: 'A', sessionId: 'A-chat'),
+      arguments: const {'date': '2024-01-05'},
+    );
+    expect(executed.ok, isTrue);
+    expect(executed.output, contains('星期5'));
+    final asks = await restored.toolExecutor.execute(
+      callId: 'ask',
+      toolName: live.name,
+      context: (agentId: 'B', sessionId: 'B-chat'),
+    );
+    expect(asks.needsConfirmation, isTrue);
+
+    expect(
+      await restored.setMcpToolApproval('A', live, OxToolPolicy.deny),
+      isTrue,
+    );
+    expect(
+      restored.toolsForAgent(restored.activeAgentById('A')!),
+      isNot(contains(live)),
+    );
+    final denied = await restored.toolExecutor.execute(
+      callId: 'denied',
+      toolName: live.name,
+      context: (agentId: 'A', sessionId: 'A-chat'),
+      confirmed: true,
+    );
+    expect(denied.ok, isFalse);
+    expect(
+      events('shared').where((e) => e['method'] == 'tools/call'),
+      hasLength(1),
+    );
+  });
+
+  test('重新读取相同工具保留自动执行，工具定义或连接授权变化后恢复询问', () async {
+    final p = await open();
+    addTearDown(p.dispose);
+    agent(p, 'A');
+    expect(
+      await p.saveMcpServer(server('A', 'A'), approveLaunch: true),
+      isTrue,
+    );
+    expect(await p.connectMcpServer('A'), isTrue);
+    OxToolSpec tool() =>
+        p.registeredForAgent('A').singleWhere((t) => t.remoteName == 'weekday');
+    expect(await p.setMcpToolApproval('A', tool(), OxToolPolicy.auto), isTrue);
+    final settings = File('${root.path}/A.catalog');
+    settings.writeAsStringSync('{"schema":"reverse_keys"}');
+    expect(await p.connectMcpServer('A'), isTrue);
+    expect(p.mcpToolApprovalFor('A', tool()), OxToolPolicy.auto);
+    settings.writeAsStringSync('{"schema":"reverse_array"}');
+    expect(await p.connectMcpServer('A'), isTrue);
+    expect(p.mcpToolApprovalFor('A', tool()), OxToolPolicy.ask);
+    expect(await p.setMcpToolApproval('A', tool(), OxToolPolicy.auto), isTrue);
+    final config = p.mcpServers.single;
+    expect(
+      await p.saveMcpServer(config, expected: config, approveLaunch: true),
+      isTrue,
+    );
+    expect(await p.connectMcpServer('A'), isTrue);
+    expect(p.mcpToolApprovalFor('A', tool()), OxToolPolicy.ask);
     expect(events('A').where((e) => e['method'] == 'tools/call'), isEmpty);
   });
 }

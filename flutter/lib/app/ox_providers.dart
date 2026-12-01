@@ -717,6 +717,7 @@ class OxAgentSummary {
     this.promptModules = const <OxPromptModule>[],
     this.promptProfiles = const OxPromptProfiles(),
     this.disabledTools = const <String>{},
+    this.mcpAutoApprovals = const <String, String>{},
     this.pinned = false,
     this.builtIn = false,
     this.archived = false,
@@ -786,6 +787,9 @@ class OxAgentSummary {
 
   /// 在全局工具策略之外，由此 Agent 单独停用的工具名。
   final Set<String> disabledTools;
+
+  /// MCP 工具的逐项自动执行授权，以稳定的工具标识保存。
+  final Map<String, String> mcpAutoApprovals;
 
   final bool pinned;
   final bool builtIn;
@@ -861,6 +865,7 @@ class OxAgentSummary {
     List<OxPromptModule>? promptModules,
     OxPromptProfiles? promptProfiles,
     Set<String>? disabledTools,
+    Map<String, String>? mcpAutoApprovals,
     bool? pinned,
     bool? builtIn,
     bool? archived,
@@ -903,6 +908,7 @@ class OxAgentSummary {
           pausedCharacterBookEntries ?? this.pausedCharacterBookEntries,
       standaloneBook: removeStandaloneBook ? null : standaloneBook ?? this.standaloneBook,
       disabledTools: disabledTools ?? this.disabledTools,
+      mcpAutoApprovals: mcpAutoApprovals ?? this.mcpAutoApprovals,
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
       archived: archived ?? this.archived,
@@ -946,6 +952,7 @@ class OxAgentSummary {
     if (promptModules.isNotEmpty)
       'promptModules': promptModules.map((module) => module.toJson()).toList(),
     if (disabledTools.isNotEmpty) 'disabledTools': (disabledTools.toList()..sort()),
+    if (mcpAutoApprovals.isNotEmpty) 'mcpAutoApprovals': mcpAutoApprovals,
     'pinned': pinned,
     'builtIn': builtIn,
     'archived': archived,
@@ -980,6 +987,7 @@ class OxAgentSummary {
     final harness = _readString(json, 'harness').trim();
     final modules = json['promptModules'];
     final disabledTools = json['disabledTools'];
+    final mcpAutoApprovals = json['mcpAutoApprovals'];
     final paused = json['pausedCharacterBookEntries'];
     // 旧格式会为每个 Agent 都写入编辑器初始值。
     final explicit = json['explicitSampling'] == true;
@@ -1012,6 +1020,13 @@ class OxAgentSummary {
       disabledTools: disabledTools is List
           ? Set<String>.unmodifiable(disabledTools.whereType<String>())
           : const <String>{},
+      mcpAutoApprovals: mcpAutoApprovals is Map
+          ? Map<String, String>.unmodifiable({
+              for (final entry in mcpAutoApprovals.entries)
+                if (entry.key is String && entry.value is String)
+                  entry.key as String: entry.value as String,
+            })
+          : const <String, String>{},
       pinned: _readBool(json, 'pinned'),
       builtIn: _readBool(json, 'builtIn'),
       archived: _readBool(json, 'archived'),
@@ -1915,6 +1930,7 @@ class OxAppProviders extends ChangeNotifier {
     operitHandler: operitChatTools?.execute,
     agentPresence: agentPresence,
     phoneSystemApproval: phoneSystemApprovalFor,
+    mcpToolApproval: mcpToolApprovalFor,
     agentDenyReason: (name, context) {
       final id = context?.agentId ?? currentAgentId;
       final agent = _agents.where((a) => a.id == id).firstOrNull;
@@ -1959,6 +1975,68 @@ class OxAppProviders extends ChangeNotifier {
 
   Iterable<OxToolSpec> registeredForAgent(String id) =>
       toolRegistry.tools.where((t) => mcpChatTools.available(t, id));
+
+  OxToolPolicy mcpToolApprovalFor(String agentId, OxToolSpec tool) {
+    final agent = activeAgentById(agentId);
+    if (agent == null || tool.disabledFor(agent.disabledTools)) {
+      return OxToolPolicy.deny;
+    }
+    final saved = agent.mcpAutoApprovals[tool.agentPreferenceKey];
+    return saved != null &&
+            saved == mcpChatTools.approvalFingerprint(tool, agentId)
+        ? OxToolPolicy.auto
+        : OxToolPolicy.ask;
+  }
+
+  void setMcpToolEnabled(OxToolSpec tool, bool enabled) {
+    if (tool.source != OxToolSource.mcp ||
+        !identical(toolRegistry.byName(tool.name), tool)) {
+      return;
+    }
+    toolRegistry.upsert(
+      tool.copyWith(
+        enabled: enabled,
+        policy: enabled ? OxToolPolicy.ask : OxToolPolicy.deny,
+      ),
+    );
+    persistNow();
+    notifyListeners();
+  }
+
+  Future<bool> setMcpToolApproval(
+    String agentId,
+    OxToolSpec tool,
+    OxToolPolicy policy,
+  ) => _enqueueConfirmedMutation(
+    () => _saveAgentLocked(agentId, (agent) {
+      if (_disposed ||
+          agent == null ||
+          agent.archived ||
+          tool.source != OxToolSource.mcp ||
+          toolRegistry.byName(tool.name)?.registration != tool.registration ||
+          toolRegistry.denyReason(tool.name) != null ||
+          !mcpChatTools.available(tool, agentId)) {
+        return null;
+      }
+      final key = tool.agentPreferenceKey;
+      final disabled = Set<String>.of(agent.disabledTools)
+        ..remove(tool.name)
+        ..remove(key);
+      final approved = Map<String, String>.of(agent.mcpAutoApprovals)
+        ..remove(key);
+      if (policy == OxToolPolicy.deny) disabled.add(key);
+      if (policy == OxToolPolicy.auto) {
+        final fingerprint = mcpChatTools.approvalFingerprint(tool, agentId);
+        if (fingerprint == null) return null;
+        approved[key] = fingerprint;
+      }
+      return agent.copyWith(
+        disabledTools: Set.unmodifiable(disabled),
+        mcpAutoApprovals: Map.unmodifiable(approved),
+      );
+    }),
+  );
+
   Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent) {
     final tools = toolRegistry.availableTo(agent.disabledTools).where((t) =>
         mcpChatTools.available(t, agent.id) &&
@@ -3734,7 +3812,12 @@ class OxAppProviders extends ChangeNotifier {
       final index = _mcpServers.indexWhere((s) => s.id == draft.id);
       final old = index >= 0 ? _mcpServers[index] : null;
       if ((createOnly && old != null) || (expected != null && !identical(expected, old))) return false;
-      if (draft.usesHttp && !draft.hasTarget) return false;
+      if (draft.usesHttp && !draft.hasTarget) {
+        final restrictExisting = old != null && !approveLaunch &&
+            old.sameProgram(draft) && old.agentIds.containsAll(draft.agentIds) &&
+            (!draft.enabled || old.enabled);
+        if (!restrictExisting) return false;
+      }
       if (renewOAuth &&
           (expected == null || old == null || !old.approved || !draft.enabled ||
               !old.sameTarget(draft) || !setEquals(old.agentIds, draft.agentIds) ||

@@ -436,7 +436,8 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     final agent = widget.agent;
     final harness = agent != null && providers?.agentUsesHarness(agent) == true;
     final registered =
-        providers?.registeredForAgent(agent?.id ?? '').toList() ??
+        providers?.registeredForAgent(agent?.id ?? '')
+            .where((tool) => tool.source != OxToolSource.mcp).toList() ??
         const <OxToolSpec>[];
     final tools = harness
         ? registered.where((tool) => tool.name == 'memory_search').toList()

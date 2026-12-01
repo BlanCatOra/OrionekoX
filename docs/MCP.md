@@ -2,7 +2,7 @@
 
 ## 连接远端服务
 
-打开「设置 → 工具与 MCP → MCP 与技能 → MCP 服务器」，点「添加远端」。选择 GitHub、Gmail、Slack，或填入自己的 Streamable HTTP 地址。预设提供「账号授权」和「手动令牌」。自定义服务器可粘贴包含 `url` 和 `headers` 的 JSON。OAuth 凭据和请求头经本机凭据库加密保存。
+打开目标 Agent 的「MCP 授权」，点「添加远端」。选择 GitHub、Gmail、Slack，或填入自己的 Streamable HTTP 地址。预设提供「账号授权」和「手动令牌」。自定义服务器可粘贴包含 `url` 和 `headers` 的 JSON。OAuth 凭据和请求头经本机凭据库加密保存。
 
 - **GitHub** 使用官方只读入口。准备启用 Device Flow 的 GitHub App 或 OAuth App，填写 Client ID，在浏览器登录并输入连接卡上的设备码。访问私有仓库时，先按应用类型配置相应仓库权限。也可使用适用的 PAT。 [GitHub 设备授权](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) · [GitHub MCP 远端配置](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
 - **Gmail** 使用 Google Workspace MCP，申请邮件只读权限。在 Google Cloud 启用 Gmail API 和 MCP，创建供 AI Agent 使用的 OAuth 客户端。Android 版按当前 APK 的包名和签名证书登记 Android 客户端，再通过系统 Google 账号选择窗口授权。桌面版填写 Desktop app 的 Client ID 和 Client Secret，浏览器回到本机完成授权。也可手动填写有邮件读取权限的 Google access token。 [Google Workspace MCP 设置](https://developers.google.com/workspace/guides/configure-mcp-servers) · [Android 账号授权](https://developer.android.com/identity/authorization) · [桌面 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)
@@ -19,17 +19,20 @@
 - **服务器程序**填写可执行文件的程序名或路径。
 - **参数**填写 JSON 字符串数组。每项作为一个独立参数传入，含空格的路径放在同一项中。
 - **环境变量**填写 JSON 键值对象，值使用字符串。Ox 将这部分保存到本机凭据库。使用空对象 `{}` 可以清空环境变量。
-- **允许使用的 Agent**决定哪些 Agent 可以在普通模型对话中使用这个服务器。
 
-点击「保存配置」，检查程序、参数和 Agent 后选择「启用并连接」。完成协议协商并读取清单后，页面会显示工具数量。「查看工具」列出服务器提供的名称和必填参数。当前 Agent 已获授权时，可选择工具、输入 JSON 参数，点击「运行工具」查看结果。
+点击「保存配置」。在目标 Agent 的「MCP 授权」选择这台服务器，点「允许使用」并确认程序和参数。点「读取工具」连接服务器并查看可配置的工具。
 
-聊天中由模型请求工具时，展开工具卡检查参数，点击「批准执行」后，Ox 会将执行结果送回同一轮对话。更换程序、参数、环境变量或 Agent 后需要重新确认。从备份恢复的服务器也需要在当前设备重新启用。
+## 设置工具审批
+
+在 Agent 的「MCP 授权」选择服务器，再点具体工具。可选择「自动执行」「每次询问」或「禁止」。初次连接的工具默认逐次询问。自动执行沿用此 Agent 对当前连接与工具定义保存的授权。服务器重新授权或工具定义变化时，请再次核对该工具的审批设置。
+
+在「MCP 服务器」可停用连接，或在「查看工具」停用一项工具。已授权的 Agent 可以输入 JSON 参数试用启用的工具。在 API 对话里，逐次审批可展开工具卡确认参数，点击「批准执行」后，Ox 会将结果送回同一轮。
 
 在「设置 → 工具与 MCP → 调用记录」可按工具名称、显示名、输入或结果查找当前会话中的调用。点开一条记录可查看它所属的回复和步骤。长输入与长结果可展开查找，返回后继续浏览原来的搜索结果。
 
 ## 按需发现工具
 
-使用 Anthropic Messages 协议时，可在服务商的「协议与高级参数」打开「工具搜索」。支持 Tool Search 的 Claude 模型会按需查找当前 Agent 已获准使用的工具。技能读取、记忆搜索和常用工作区工具仍可随时调用。找到工具后，按对话中的工具卡确认执行。[Anthropic Tool Search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
+在「MCP 服务器 → 工具搜索」选择使用 Anthropic Messages 协议的 Provider，打开「按需加载工具」。支持 Tool Search 的模型会按需查找当前 Agent 已获准使用的工具。技能读取、记忆搜索和常用工作区工具仍可随时调用。[Anthropic Tool Search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool)
 
 使用 OpenAI Responses 协议时，同一位置可单独开启「工具搜索」。支持该功能的模型（如 GPT-5.4 mini）会向本机请求所需的工具定义。Ox 在当前 Agent 本轮可用的工具中查找，并按原有工具权限执行后续调用。续轮使用服务商保存的响应。自定义请求设置 `store: false` 时，Ox 使用常规工具声明。OX.md 的按需操作说明仍可通过 `skill_read` 查看。[OpenAI Tool Search](https://developers.openai.com/api/docs/guides/tools-tool-search)
 

@@ -126,6 +126,29 @@ class OxMcpChatTools {
         (_config(spec.server)?.sameGrant(session.config) ?? false);
   }
 
+  /// 审批绑定已授权的连接与工具定义，工具清单重建时可沿用相同定义。
+  String? approvalFingerprint(OxToolSpec spec, String owner) {
+    final config = _config(spec.server);
+    if (config == null ||
+        !config.approved ||
+        !config.agentIds.contains(owner)) {
+      return null;
+    }
+    return sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              config.id,
+              config.launchGrant,
+              spec.remoteName,
+              spec.description,
+              _orderedJson(spec.inputSchema),
+            ]),
+          ),
+        )
+        .toString();
+  }
+
   Future<void>? prepare(String owner, {Set<String> skip = const {}}) {
     final pending = <Future<bool>>[];
     for (final config in configs()) {

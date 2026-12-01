@@ -876,10 +876,6 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     final packagesFuture = _operitPackages ??= widget.providers?.operitChatTools?.listPackages();
     final mcpCount = widget.providers?.mcpServers.length ?? 0;
     final providers = widget.providers;
-    final mcpTools = providers?.registeredForAgent(providers.currentAgentId)
-            .where((tool) => tool.source == OxToolSource.mcp)
-            .toList() ??
-        const <OxToolSpec>[];
     final skillCount =
         providers?.skillStore.skills.where((skill) => skill.hasBody).length ?? 0;
 
@@ -969,45 +965,6 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
               );
             },
           ),
-        if (mcpTools.isNotEmpty) ...[
-          SizedBox(height: sp.md),
-          for (var i = 0; i < mcpTools.length; i++) ...[
-            OxCard(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          [mcpTools[i].packageName, mcpTools[i].displayName].where((s) => s.isNotEmpty).join(' · '),
-                          style: t.typography.mono.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: t.colors.contentPrimary,
-                          ),
-                        ),
-                        if (mcpTools[i].description.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            mcpTools[i].description,
-                            style: t.typography.bodyMuted,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  OxSwitch(
-                    value: mcpTools[i].enabled &&
-                        mcpTools[i].policy != OxToolPolicy.deny,
-                    semanticLabel: mcpTools[i].displayName,
-                    onChanged: (v) => _toggleTool(mcpTools[i], v),
-                  ),
-                ],
-              ),
-            ),
-            if (i < mcpTools.length - 1) SizedBox(height: sp.sm),
-          ],
-        ],
       ],
     );
   }

@@ -225,6 +225,7 @@ class OxToolExecutor {
     this.agentDenyReason,
     this.agentPresence,
     this.phoneSystemApproval,
+    this.mcpToolApproval,
   })  : _registry = registry,
         _mcp = mcpTools,
         _operit = operitHandler;
@@ -234,6 +235,7 @@ class OxToolExecutor {
   final String? Function(String toolName, OxToolContext? context)? agentDenyReason;
   final OxToolPolicy Function(String agentId, OxPhoneSystemApproval approval)?
   phoneSystemApproval;
+  final OxToolPolicy Function(String agentId, OxToolSpec tool)? mcpToolApproval;
   final OxMcpChatTools? _mcp;
   final OxOperitToolHandler? _operit;
 
@@ -375,12 +377,21 @@ class OxToolExecutor {
             spec.name == OxPhoneSystemTool.name && chatInvocation?.workflow != true
         ? OxPhoneSystemApproval.forAction(arguments['action'])
         : null;
-    OxToolPolicy? readActionPolicy() => actionApproval == null || context == null
-        ? null
-        : phoneSystemApproval?.call(context.agentId, actionApproval);
+    OxToolPolicy? readActionPolicy() {
+      if (context == null) return null;
+      if (spec.source == OxToolSource.mcp) {
+        return mcpToolApproval?.call(context.agentId, spec);
+      }
+      return actionApproval == null
+          ? null
+          : phoneSystemApproval?.call(context.agentId, actionApproval);
+    }
+    final policyDenied = spec.source == OxToolSource.mcp
+        ? '此 Agent 已停用该 MCP 工具。'
+        : '此系统操作已设为「禁止」。';
     final actionPolicy = readActionPolicy();
     if (actionPolicy == OxToolPolicy.deny) {
-      return denied('此系统操作已设为「禁止」。');
+      return denied(policyDenied);
     }
     if (!confirmed && actionPolicy != OxToolPolicy.auto &&
         _registry.needsConfirmation(toolName)) {
@@ -412,7 +423,7 @@ class OxToolExecutor {
               : null) ??
           (removedAfterSend ? null : _registry.denyReason(toolName)) ??
           agentDenyReason?.call(toolName, context) ??
-          (actionPolicy == OxToolPolicy.deny ? '此系统操作已设为「禁止」。' : null) ??
+          (actionPolicy == OxToolPolicy.deny ? policyDenied : null) ??
           (!confirmed && actionPolicy != OxToolPolicy.auto && _registry.needsConfirmation(toolName)
               ? '工具授权已改为需要确认'
               : null);
