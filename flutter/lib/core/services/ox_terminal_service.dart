@@ -180,19 +180,19 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
   final bool? platformSupportedOverride;
   Stream<OxTerminalEvent>? _cachedStream;
 
-  bool get _linuxShell =>
-      Platform.isLinux &&
-      defaultTargetPlatform == TargetPlatform.linux &&
-      owner == 'main';
+  bool get _desktopShell =>
+      owner == 'main' &&
+      ((Platform.isLinux && defaultTargetPlatform == TargetPlatform.linux) ||
+          (Platform.isWindows && defaultTargetPlatform == TargetPlatform.windows));
 
   @override
   bool get isPlatformSupported =>
-      platformSupportedOverride ?? (Platform.isAndroid || _linuxShell);
+      platformSupportedOverride ?? (Platform.isAndroid || _desktopShell);
 
   @override
   String get unsupportedReason => owner == 'ubuntu'
       ? 'Ubuntu 容器终端可在 Android 设备上打开。'
-      : '本机交互终端支持 Android 和 Linux。';
+      : '本机交互终端支持 Android、Linux 和 Windows 11。';
 
   @override
   Stream<OxTerminalEvent> get events {
@@ -293,7 +293,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
       <String, dynamic>{
         'owner': owner,
         'sessionId': sessionId,
-        'shell': _linuxShell && shell == '/system/bin/sh'
+        'shell': _desktopShell && shell == '/system/bin/sh'
             ? 'login-shell'
             : shell,
         'cwd': ?cwd,

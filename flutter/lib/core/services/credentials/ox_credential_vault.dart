@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 
-/// 与原生 `OxVault` 一致的密文前缀：`ox1:` + Base64(12B IV || GCM 密文与标签)。
+/// 系统凭据密文的统一前缀。
 const String oxVaultPrefix = 'ox1:';
 
 /// 判断字符串是否为已封装的 Vault 密文。
@@ -69,7 +69,7 @@ abstract interface class OxVaultClient {
   Future<Map<String, OxUnwrapItem>> unwrapBatch(Map<String, String> entries);
 }
 
-/// AndroidKeyStore 和 Linux Secret Service 共用的原生凭据通道。
+/// 系统凭据通道，使用 AndroidKeyStore、Linux Secret Service 或 Windows DPAPI。
 class OxPlatformVaultClient implements OxVaultClient {
   static Future<bool> copySecret(String value) async {
     if (value.isEmpty || isOxVaultWrapped(value)) return false;
@@ -99,8 +99,11 @@ class OxPlatformVaultClient implements OxVaultClient {
   final MethodChannel _channel;
   final bool _isAndroid;
   final bool _isLinux;
-  bool get _supported => _isAndroid || _isLinux;
-  String get _storeName => _isLinux ? '系统钥匙环' : 'AndroidKeyStore';
+  bool get _isWindows => !_isAndroid && !_isLinux && Platform.isWindows;
+  bool get _supported => _isAndroid || _isLinux || _isWindows;
+  String get _storeName => _isLinux
+      ? '系统钥匙环'
+      : _isWindows ? 'Windows 凭据保护' : 'AndroidKeyStore';
 
   // Flutter Linux 以 C 字符串传递槽位名和值，含 NUL 的文本需要无损编码。
   String _wireKey(String slot) =>
@@ -149,15 +152,13 @@ class OxPlatformVaultClient implements OxVaultClient {
       return OxVaultAvailability(
         state: OxVaultPlatformState.available,
         code: 'OK',
-        message: _isLinux ? '系统钥匙环可用' : 'AndroidKeyStore 可用',
+        message: '$_storeName 可用',
       );
     }
     final code =
         resp?['code']?.toString() ??
         (_isLinux ? 'KEYRING_UNAVAILABLE' : 'KEYSTORE_UNAVAILABLE');
-    final error =
-        resp?['error']?.toString() ??
-        (_isLinux ? '系统钥匙环不可用' : 'AndroidKeyStore 不可用');
+    final error = resp?['error']?.toString() ?? '$_storeName 不可用';
     return OxVaultAvailability(
       state: OxVaultPlatformState.keystoreUnavailable,
       code: code,

@@ -16,10 +16,13 @@ class OxDesktopHarnessHost {
   OxDesktopHarnessHost({
     required this.dataDirectory,
     String? bridgePath,
-    this.python = 'python3',
+    String? python,
     this.environment = const {},
     this.startTimeout = const Duration(seconds: 8),
-  }) : script =
+  }) : python = python ?? (Platform.isWindows ? 'py.exe' : 'python3'),
+       _pythonArguments = python == null && Platform.isWindows
+           ? const ['-3', '-X', 'utf8'] : const [],
+       script =
            bridgePath ??
            '${File(Platform.resolvedExecutable).parent.path}/libexec/ox-harness-bridge.py';
 
@@ -32,6 +35,7 @@ class OxDesktopHarnessHost {
 
   final Directory dataDirectory;
   final String script, python;
+  final List<String> _pythonArguments;
   final Map<String, String> environment;
   final Duration startTimeout;
   final _hosts = <String, Future<_DesktopHost>>{};
@@ -83,7 +87,7 @@ class OxDesktopHarnessHost {
 
   Future<_DesktopHost> _start(String cwd, void Function() forget) async {
     if (!await File(script).exists()) {
-      throw OxHarnessException('缺少 Ox Host 文件，请重新安装完整的 Linux 应用。');
+      throw OxHarnessException('缺少 Ox Host 文件，请重新解压完整的桌面应用。');
     }
     final state = await _stateFor(cwd).create(recursive: true);
     final tokenFile = File('${state.path}/token');
@@ -93,6 +97,7 @@ class OxDesktopHarnessHost {
       process = await Process.start(
         python,
         [
+          ..._pythonArguments,
           '-I',
           script,
           '--host',

@@ -1,0 +1,154 @@
+name: Desktop packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Build targets
+        type: choice
+        options: [all, linux, windows]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: inputs.platform != 'windows'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev libsecret-1-dev libssl-dev zlib1g-dev libmpv-dev \
+            libgl1-mesa-dri libegl1 xvfb xdotool
+      - name: Set up Flutter
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("flutter/.fvmrc"))["flutter"])')
+          git clone --depth 1 --branch "$version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build and open the desktop window
+        working-directory: flutter
+        env:
+          OX_ARCH: ${{ matrix.arch }}
+        run: |
+          version=$(python3 ../tools/package-desktop.py --version)
+          build_number=$(python3 ../tools/package-desktop.py --build-number)
+          flutter pub get --enforce-lockfile
+          flutter build linux --release --no-pub --target-platform "linux-$OX_ARCH" \
+            --build-name "$version" --build-number "$build_number" --split-debug-info "$RUNNER_TEMP/desktop-symbols"
+          bundle="$PWD/build/linux/$OX_ARCH/release/bundle"
+          ox_state=$(mktemp -d)
+          export XDG_DATA_HOME="$ox_state/data"
+          export XDG_CONFIG_HOME="$ox_state/config"
+          export XDG_CACHE_HOME="$ox_state/cache"
+          xvfb-run -a dbus-run-session -- bash -eu -c '
+            "$1/orionekox" &
+            child=$!
+            trap '"'"'kill "$child" 2>/dev/null || true'"'"' EXIT
+            for attempt in {1..40}; do
+              kill -0 "$child"
+              if xdotool search --onlyvisible --pid "$child" >/dev/null; then
+                echo "OrionekoX window opened"
+                exit 0
+              fi
+              sleep 0.25
+            done
+            exit 1
+          ' bash "$bundle"
+      - name: Package Linux bundle
+        run: python3 tools/package-desktop.py --target linux-${{ matrix.arch }} --output desktop-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-${{ matrix.arch }}
+          path: desktop-dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  windows:
+    if: inputs.platform != 'linux'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Flutter
+        run: |
+          $version = (Get-Content -Raw -LiteralPath 'flutter/.fvmrc' | ConvertFrom-Json).flutter
+          $sdk = Join-Path $env:RUNNER_TEMP 'flutter'
+          git -c core.longpaths=true clone --depth 1 --branch $version https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $sdk 'bin' | Add-Content -LiteralPath $env:GITHUB_PATH
+      - name: Build Windows app
+        working-directory: flutter
+        run: |
+          $version = python ../tools/package-desktop.py --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $buildNumber = python ../tools/package-desktop.py --build-number
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $symbols = Join-Path $env:RUNNER_TEMP 'desktop-symbols'
+          flutter build windows --release --no-pub --build-name $version --build-number $buildNumber --split-debug-info $symbols
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Open the window and exercise the PowerShell terminal
+        working-directory: flutter
+        env:
+          OX_ARCH: ${{ matrix.arch }}
+        run: |
+          $build = "build/windows/$env:OX_ARCH"
+          cmake --build $build --config Release --target ox-windows-pty-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $build 'checks/Release/ox-windows-pty-test.exe')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'ox-clean-profile'
+          $executable = Join-Path $build 'runner/Release/orionekox.exe'
+          $app = Start-Process -FilePath $executable -PassThru
+          try {
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+              $app.Refresh()
+              if ($app.HasExited) { throw "OrionekoX exited during startup" }
+              if ($app.MainWindowHandle -ne 0 -and $app.Responding) {
+                Write-Output 'OrionekoX window opened'
+                break
+              }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($app.MainWindowHandle -eq 0) { throw "OrionekoX window did not open" }
+          } finally {
+            if (-not $app.HasExited) {
+              $null = $app.CloseMainWindow()
+              if (-not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id }
+            }
+          }
+      - name: Package Windows bundle
+        run: python tools/package-desktop.py --target windows-${{ matrix.arch }} --output desktop-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-${{ matrix.arch }}
+          path: desktop-dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

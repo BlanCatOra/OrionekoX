@@ -568,7 +568,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             mode: ConnectionMode.localContainer,
             title: _guided
                 ? 'Ox Linux'
-                : (_desktopLocal ? '本机 Linux' : '本地容器运行时'),
+                : (_desktopLocal ? oxLocalHarnessLabel(oxDesktopHarnessEndpoint) : '本地容器运行时'),
             subtitle: _desktopLocal
                 ? '使用本机已安装的 CLI。'
                 : '在手机的 Ubuntu 里安装和运行 CLI。',
@@ -598,7 +598,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
         switch (draft.connectionMode) {
           ConnectionMode.apiKeyDirect => Text('配置模型', style: t.typography.display),
           ConnectionMode.localContainer => Text(
-            _desktopLocal ? '本机 Linux' : '本机 Ubuntu',
+            oxLocalHarnessLabel(oxAvailableLocalHarness ?? oxContainerHarnessEndpoint),
             style: t.typography.display,
           ),
           ConnectionMode.lanService => Text('局域网服务', style: t.typography.display),

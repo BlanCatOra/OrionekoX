@@ -1361,7 +1361,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   OxAgentSummary? get _chatProjectAgent {
-    if (defaultTargetPlatform != TargetPlatform.linux) return null;
+    if (!const {TargetPlatform.linux, TargetPlatform.windows}.contains(defaultTargetPlatform)) {
+      return null;
+    }
     final owner = _chatRuntime.activeSession.agentId;
     final agent = widget.providers.currentAgent;
     return agent.id == owner && widget.providers.agentUsesHarness(agent) &&
@@ -1396,7 +1398,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return;
       }
       if (!mounted || !current()) return;
-      final parts = folder.split('/').where((s) => s.isNotEmpty).toList();
+      final parts = Directory(folder).uri.pathSegments.where((s) => s.isNotEmpty).toList();
       var first = math.max(0, parts.length - 2);
       var name = parts.isEmpty ? '/' : parts.sublist(first).join('/');
       final names = _terminalController.sessions.map((session) => session.name).toSet();
@@ -3038,7 +3040,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             _createNewTerminal,
             icon: Icons.add_rounded,
           ),
-        if (defaultTargetPlatform == TargetPlatform.linux && _terminalController.isPlatformSupported)
+        if (const {TargetPlatform.linux, TargetPlatform.windows}.contains(defaultTargetPlatform) &&
+            _terminalController.isPlatformSupported)
           _popoverMenuItem(t, '在本机文件夹中新建', '', itemFg,
             _openTerminalInFolder, icon: Icons.create_new_folder_outlined),
         if (_terminalController.activeSession != null)

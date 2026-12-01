@@ -13,7 +13,7 @@ abstract final class OxCharacterCardDocuments {
     final String? path;
     if (Platform.isAndroid) {
       path = await _channel.invokeMethod<String>('openCharacterCard');
-    } else if (Platform.isLinux) {
+    } else if (Platform.isLinux || Platform.isWindows) {
       final paths = await _channel.invokeListMethod<String>('pickFiles', {
         'allowMultiple': false,
         'extensions': ['json', 'png'],
@@ -67,7 +67,9 @@ abstract final class OxCharacterCardDocuments {
           }) ??
           false;
     }
-    if (!Platform.isLinux) throw const FileSystemException('当前平台无法保存角色卡');
+    if (!Platform.isLinux && !Platform.isWindows) {
+      throw const FileSystemException('当前平台无法保存角色卡');
+    }
     final path = await _channel.invokeMethod<String>('saveFile', {
       'suggestedName': fileName,
       'extensions': [extension],

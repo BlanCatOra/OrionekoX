@@ -33,7 +33,9 @@ abstract final class OxBackupDocuments {
       if (result is String) return result;
       return result == true ? '' : null;
     }
-    if (!Platform.isLinux) throw const FileSystemException('当前平台无法打开文件选择器');
+    if (!Platform.isLinux && !Platform.isWindows) {
+      throw const FileSystemException('当前平台无法打开文件选择器');
+    }
     final path = await _desktopPath(save: true);
     if (path == null || path.isEmpty) return null;
     final target = File(path);
@@ -51,7 +53,7 @@ abstract final class OxBackupDocuments {
   static Future<String?> open() async {
     final path = Platform.isAndroid
         ? await _channel.invokeMethod<String>('openOxBackup')
-        : Platform.isLinux
+        : (Platform.isLinux || Platform.isWindows)
         ? await _desktopPath(save: false)
         : throw const FileSystemException('当前平台无法打开文件选择器');
     if (path == null || path.isEmpty) return null;

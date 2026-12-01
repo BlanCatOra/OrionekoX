@@ -127,6 +127,8 @@ class OxTerminalController extends ChangeNotifier {
   final _exitsDuringAttach = <String, int>{};
   String? _attachError;
   String? get attachError => _attachError;
+  bool _needsPowerShell = false;
+  bool get needsPowerShell => _needsPowerShell;
 
   MethodChannelOxTerminalBridge? get _native => switch (_bridge) {
     MethodChannelOxTerminalBridge bridge when bridge.isPlatformSupported =>
@@ -412,6 +414,7 @@ class OxTerminalController extends ChangeNotifier {
       entry.cwd = info.cwd;
       entry.alive = entry.exitCode == null;
       entry.errorMessage = null;
+      _needsPowerShell = false;
       if (entry.alive &&
           identical(entry, activeSession) &&
           (spawnRows != _lastRows || spawnColumns != _lastColumns)) {
@@ -434,12 +437,19 @@ class OxTerminalController extends ChangeNotifier {
       return entry;
     } catch (e) {
       if (_disposed || !_sessions.any((s) => s.id == id)) return null;
+      if (e is PlatformException && e.code == 'PWSH_REQUIRED') {
+        _needsPowerShell = true;
+        _removeEntry(entry, fallback: previous);
+        notifyListeners();
+        if (cwd != null) rethrow;
+        return null;
+      }
       if (cwd != null && entry.pid < 0) {
         _removeEntry(entry, fallback: previous);
         rethrow;
       }
       entry.alive = false;
-      entry.errorMessage = '$e';
+      entry.errorMessage = e is PlatformException ? (e.message ?? e.code) : '$e';
       notifyListeners();
       return entry;
     }

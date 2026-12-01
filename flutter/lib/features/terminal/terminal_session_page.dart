@@ -20,6 +20,7 @@ import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:ox_glass/ox_glass.dart' show OxFloatingDock, OxGlassScope;
+import 'package:url_launcher/url_launcher.dart';
 
 class OxUbuntuCliLaunch {
   const OxUbuntuCliLaunch({
@@ -384,7 +385,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                         vertical: sp.xs,
                       ),
                       child: current == null
-                          ? _buildEmptyState(t)
+                          ? (_controller.needsPowerShell ? _buildPowerShellSetup(t) : _buildEmptyState(t))
                           : OxTerminalCanvas(
                               key: ValueKey<String>(
                                 'tty_canvas_${current.id}_${_controller.inputEpoch}',
@@ -445,7 +446,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                     _buildV4DarkSessionStrip(t, sessions),
                   Expanded(
                     child: current == null
-                        ? _buildV4DarkEmptyState(t)
+                        ? (_controller.needsPowerShell ? _buildPowerShellSetup(t) : _buildV4DarkEmptyState(t))
                         : RepaintBoundary(
                             child: OxTerminalCanvas(
                               key: ValueKey<String>(
@@ -1162,6 +1163,49 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           if (current.errorMessage != null)
             OxBadge(label: current.errorMessage!, tone: OxBadgeTone.danger),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPowerShellSetup(OxThemeTokens t) {
+    Future<void> openGuide() async {
+      final opened = await launchUrl(
+        Uri.parse('https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows#install-the-msi-package'),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened && mounted) OxToast.show(context, '无法打开安装指南');
+    }
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(t.spacing.pageHorizontal),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: OxCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('安装 PowerShell 7', style: t.typography.sectionTitle),
+                SizedBox(height: t.spacing.xs),
+                Text('选择本机架构的安装包，安装后打开终端。', style: t.typography.bodyMuted),
+                SizedBox(height: t.spacing.lg),
+                Wrap(
+                  spacing: t.spacing.sm,
+                  runSpacing: t.spacing.sm,
+                  children: [
+                    OxButton(label: '安装指南', onPressed: openGuide),
+                    OxButton(
+                      label: '重新打开终端',
+                      tone: OxButtonTone.secondary,
+                      onPressed: _controller.openInitialSession,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

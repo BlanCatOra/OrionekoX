@@ -94,7 +94,7 @@ abstract final class OxExternalBackupDocuments {
             ? 'openLegacyLocalBackup'
             : 'openTranscript',
       );
-    } else if (Platform.isLinux) {
+    } else if (Platform.isLinux || Platform.isWindows) {
       final paths = await _channel.invokeListMethod<String>('pickFiles', {
         'extensions': [
           if (source == OxExternalBackupSource.legacyAgent) 'oxagent',

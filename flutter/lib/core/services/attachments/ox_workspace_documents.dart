@@ -35,8 +35,10 @@ abstract final class OxWorkspaceDocuments {
 
   static bool get supported =>
       !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.linux ||
-          defaultTargetPlatform == TargetPlatform.android);
+      (defaultTargetPlatform == TargetPlatform.android || _desktopPicker);
+
+  static bool get _desktopPicker =>
+      const {TargetPlatform.linux, TargetPlatform.windows}.contains(defaultTargetPlatform);
 
   static String filename(String name) {
     if (name.trim().isEmpty ||
@@ -156,7 +158,7 @@ abstract final class OxWorkspaceDocuments {
       }
       return decode(name, bytes);
     }
-    final path = await _pickLinux(extensions: extensions);
+    final path = await _pickDesktop(extensions: extensions);
     return path == null ? null : _readText(File(path));
   }
 
@@ -190,7 +192,7 @@ abstract final class OxWorkspaceDocuments {
       }
       throw const FormatException('未能读取所选文件的名称和内容。');
     }
-    final path = await _pickLinux(
+    final path = await _pickDesktop(
       extensions: imageOnly ? const ['png', 'jpg', 'jpeg', 'webp', 'gif'] : null,
     );
     if (path == null) return null;
@@ -201,8 +203,8 @@ abstract final class OxWorkspaceDocuments {
         : OxPickedWorkspaceFile._(name, path: path);
   }
 
-  static Future<String?> _pickLinux({List<String>? extensions}) async {
-    if (defaultTargetPlatform != TargetPlatform.linux) {
+  static Future<String?> _pickDesktop({List<String>? extensions}) async {
+    if (!_desktopPicker) {
       throw const FormatException('当前平台没有文本文件选择器');
     }
     final paths = await _channel.invokeListMethod<String>('pickFiles', {
@@ -253,7 +255,7 @@ abstract final class OxWorkspaceDocuments {
           }) ??
           false;
     }
-    if (defaultTargetPlatform != TargetPlatform.linux) {
+    if (!_desktopPicker) {
       throw const FormatException('当前平台没有文本文件选择器');
     }
     final path = await _channel.invokeMethod<String>('saveFile', {
@@ -270,7 +272,7 @@ abstract final class OxWorkspaceDocuments {
     File verified,
   ) async {
     filename(name);
-    if (defaultTargetPlatform == TargetPlatform.linux && (source.fromArchive || source.imported)) {
+    if (_desktopPicker && (source.fromArchive || source.imported)) {
       final path = await _channel.invokeMethod<String>('saveFile', {
         'suggestedName': name,
       });

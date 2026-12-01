@@ -13,13 +13,15 @@ import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/features/settings/harness_pairing_sheet.dart';
 
 String? get oxAvailableLocalHarness => kIsWeb ? null : switch (defaultTargetPlatform) {
-  TargetPlatform.linux => oxDesktopHarnessEndpoint,
+  TargetPlatform.linux || TargetPlatform.windows => oxDesktopHarnessEndpoint,
   TargetPlatform.android => oxContainerHarnessEndpoint,
   _ => null,
 };
 
 String oxLocalHarnessLabel(String endpoint) =>
-    endpoint == oxDesktopHarnessEndpoint ? '本机 Linux' : '本机 Ubuntu';
+    endpoint == oxDesktopHarnessEndpoint
+        ? (defaultTargetPlatform == TargetPlatform.windows ? '本机 Windows' : '本机 Linux')
+        : '本机 Ubuntu';
 
 bool _isLocalEndpoint(String endpoint) =>
     endpoint == oxContainerHarnessEndpoint || endpoint == oxDesktopHarnessEndpoint;

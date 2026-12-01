@@ -204,7 +204,8 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
 
     if (!_isBindingCurrent) return KeyEventResult.ignored;
 
-    final pasteShortcut = !kIsWeb && defaultTargetPlatform == TargetPlatform.linux &&
+    final pasteShortcut = !kIsWeb &&
+        const {TargetPlatform.linux, TargetPlatform.windows}.contains(defaultTargetPlatform) &&
         isShift && !isAlt && !HardwareKeyboard.instance.isMetaPressed &&
         (isCtrl ? key == LogicalKeyboardKey.keyV : key == LogicalKeyboardKey.insert);
     if (pasteShortcut) {

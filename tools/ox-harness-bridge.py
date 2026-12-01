@@ -87,7 +87,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.51"
+BRIDGE_VERSION = "0.61.52"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -9349,10 +9349,10 @@ def parse_args(argv=None):
                         help="control a separate private-network listener using launcher stdin and stdout")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
-    if args.exclusive_state and (os.name != "posix" or args.print_token or args.pair_device or
+    if args.exclusive_state and (os.name not in ("posix", "nt") or args.print_token or args.pair_device or
             args.list_devices or args.revoke_device is not None or args.chat or args.watch or
             args.list_harnesses or args.list_models or args.tailscale_address or args.connection_code):
-        parser.error("--exclusive-state is available when starting a POSIX Host")
+        parser.error("--exclusive-state is available when starting a Host")
     if args.managed_sharing and (args.host != "127.0.0.1" or args.advertise_lan or not (
             args.announce_stdio and args.stop_on_stdin_eof and args.exclusive_state)):
         parser.error("--managed-sharing requires --host 127.0.0.1, --announce-stdio, "
@@ -9477,14 +9477,20 @@ def main(argv=None) -> int:
 
 @contextmanager
 def lock_host_state(directory):
-    import fcntl
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # A stable directory inode keeps the same lock across atomic registry rewrites.
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    if os.name == "nt":
+        fd = os.open(directory / ".host-lock", os.O_RDWR | os.O_CREAT | os.O_BINARY, 0o600)
+    else:
+        # The directory inode is stable across registry rewrites.
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if os.name == "nt":
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):
             raise OSError("Host state directory is already in use") from None
         yield
     finally:
