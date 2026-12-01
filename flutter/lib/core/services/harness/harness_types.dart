@@ -877,6 +877,7 @@ class OxHarnessTurnCallbacks {
     this.onPermissionSender,
     this.onReplayDisconnected,
     this.onReplayInterrupted,
+    this.onTerminalRetry,
     this.onSubmissionChanged,
     this.onReplayConfirmed,
     this.onSequence,
@@ -937,6 +938,9 @@ class OxHarnessTurnCallbacks {
 
   /// 主机明确返回原轮次已中断。未指定时使用 [onError]。
   final void Function(String message)? onReplayInterrupted;
+
+  /// 原 Host 已确认本轮失败，并释放了本轮输入，可在同一会话重新发送。
+  final void Function(String message)? onTerminalRetry;
 
   /// 发出正文前保存待确认的提交编号。无回放标识的响应传入 null。
   final void Function(

@@ -3069,7 +3069,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 if (m.isModelHistory && parkedTerminalReply == null)
                   OxMessageQuickAction(
                     icon: Icons.refresh_rounded,
-                    label: resendImplementation ? '重新发送' : '重生成',
+                    label: resendImplementation
+                        ? '重新发送'
+                        : _regenerateLabel(m, compact: true),
                     iconOnly: true,
                     onTap: _requestInFlight
                         ? null
@@ -3566,6 +3568,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       };
   }
 
+  String _regenerateLabel(OxChatMessage message, {bool compact = false}) {
+    if (_runtime.canResendTerminalReply(message)) return '重新发送';
+    if (_runtime.activeSession.usesDesktopSettings) return '新建分支';
+    return compact ? '重生成' : '重新生成';
+  }
+
   Widget? _emptyReplyRecovery(OxChatMessage message) {
     if (_runtime.multiSelect ||
         _requestInFlight ||
@@ -3587,8 +3595,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final session = _runtime.activeSessionId;
     final resend = identical(messages.lastOrNull, message) &&
         identical(_runtime.retryableFailedMessage, question);
+    final terminalResend = _runtime.canResendTerminalReply(message);
     return OxButton(
-      label: resend ? '重新发送' : '重新生成',
+      label: resend ? '重新发送' : _regenerateLabel(message),
       icon: Icons.refresh_rounded,
       tone: OxButtonTone.secondary,
       size: OxButtonSize.compact,
@@ -3604,6 +3613,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 !identical(_runtime.retryableFailedMessage, question))) {
           return;
         }
+        if (terminalResend && !_runtime.canResendTerminalReply(message)) return;
         final accepted = resend
             ? await _runtime.resendFailedMessage()
             : await _runtime.regenerateMessage(message.id);
@@ -5551,7 +5561,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 size: 18,
                 color: c.contentPrimary,
               ),
-              title: '重新生成',
+              title: _regenerateLabel(m),
               onTap: () {
                 Navigator.of(context).pop();
                 if (_runtime.activeSessionId == origin.sessionId) {

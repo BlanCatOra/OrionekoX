@@ -1628,6 +1628,20 @@ class OxHarnessTransport {
     if (replayId != null && stream.outcome == OxHarnessStreamOutcome.truncated) {
       throw _HarnessReplayRouteUnavailable(failure);
     }
+    final retry = callbacks.onTerminalRetry;
+    if (stream.terminalRetry &&
+        boundNativeSession != null &&
+        replayId != null &&
+        stream.lastSequence >= checkpoint &&
+        retry != null) {
+      await sessions.releaseFailedTerminalInput(
+        owner: owner, config: config, userId: userId,
+        attempt: attempt, bridge: bridge, turn: replayId,
+      );
+      call.throwIfCancelled();
+      retry(failure);
+      return;
+    }
     callbacks.onError(failure);
     return;
   }

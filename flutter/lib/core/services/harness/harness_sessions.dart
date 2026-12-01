@@ -1139,6 +1139,25 @@ class OxHarnessSessions {
     await _store.write(record);
   });
 
+  /// 收到原 Host 的失败终态后，释放同一次提交的输入游标。
+  Future<void> releaseFailedTerminalInput({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required String userId,
+    required String attempt,
+    required String bridge,
+    required String turn,
+  }) => _withRecord(owner, config, (record) async {
+    if (!record.matchesTurn(bridge, userId, attempt) ||
+        record.pending?['replayTurn'] != turn ||
+        record.pending?['generated'] != null ||
+        record.terminalReceipt.isEmpty) {
+      throw const OxHarnessException('原电脑会话的失败回执已改变。');
+    }
+    record.pending = null;
+    await _store.write(record);
+  });
+
   Future<void> confirmReplay({
     required String owner,
     required OxHarnessConnectionConfig config,

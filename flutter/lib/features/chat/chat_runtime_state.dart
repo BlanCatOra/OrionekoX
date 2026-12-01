@@ -1174,6 +1174,7 @@ class OxChatMessage {
 
   String harnessMemoryNotice = '';
   String harnessError = '';
+  bool _terminalRetryReady = false;
   bool _hostTurnInterrupted = false;
   bool get hostTurnInterrupted => _hostTurnInterrupted;
   bool _terminalWaitEnded = false;
@@ -1345,6 +1346,7 @@ class OxChatMessage {
       'firstOperitPrompt': receipt.toJson(),
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
+    if (_terminalRetryReady) 'terminalRetryReady': true,
     if (hostTurnInterrupted) 'hostTurnInterrupted': true,
     if (terminalWaitEnded) 'terminalWaitEnded': true,
     if (_terminalStop case final stop?) 'terminalStop': stop.name,
@@ -1519,6 +1521,8 @@ class OxChatMessage {
     }
     if (harness) {
       if (json['harnessError'] case final String error) message.harnessError = error;
+      message._terminalRetryReady = json['terminalRetryReady'] == true &&
+          (rawDelivery == 'interrupted' || rawDelivery == 'failed');
       message._hostTurnInterrupted =
           rawDelivery == 'interrupted' && json['hostTurnInterrupted'] == true;
       message._terminalWaitEnded =
@@ -4330,9 +4334,22 @@ class OxChatRuntimeController extends ChangeNotifier {
           : OxAppProviders.harnessEndpointOrigin(config.endpoint) ?? '',
       model: config.model.trim(),
     );
-    list.add(reply);
+    final previous = list.lastOrNull;
+    final superseded = adopted && retry != null && previous != null &&
+            previous.turnId == retry.id && canResendTerminalReply(previous)
+        ? previous
+        : null;
+    if (superseded == null) {
+      list.add(reply);
+    } else {
+      list[list.length - 1] = reply;
+    }
 
-    if (onReplyBound == null && _drafts[originSessionId] == draftAtSend) _drafts.remove(originSessionId);
+    if (retry == null &&
+        onReplyBound == null &&
+        _drafts[originSessionId] == draftAtSend) {
+      _drafts.remove(originSessionId);
+    }
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
@@ -4353,6 +4370,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     lastErrorMessage = null;
     // 聊天记录和本次消费的引用一并落盘。
     if (!_commitComposer(composer)) {
+      if (superseded != null) list[list.length - 1] = superseded;
       if (composer != null) {
         list.remove(reply);
         list.remove(userMessage);
@@ -5200,6 +5218,13 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onError: failed,
       onReplayInterrupted: (message) => failed(message, hostInterrupted: true),
+      onTerminalRetry: (message) {
+        if (!isCurrent()) return;
+        final current = visible ? reply : prior!;
+        current._terminalRetryReady = true;
+        current.harnessError = message;
+        failed(message);
+      },
       onReplayDisconnected: (message, {required temporary}) {
         if (!isCurrent()) return;
         if (_parkTerminalReplay(message: message, temporary: temporary)) {
@@ -9296,6 +9321,16 @@ class OxChatRuntimeController extends ChangeNotifier {
     return versions;
   }
 
+  bool canResendTerminalReply(OxChatMessage reply) =>
+      activeSession.usesDesktopSettings &&
+      activeSession._parkedTerminalReplay == null &&
+      identical(messages.lastOrNull, reply) &&
+      (reply.deliveryState == 'interrupted' || reply.deliveryState == 'failed') &&
+      reply._terminalRetryReady &&
+      !reply.hostTurnInterrupted &&
+      !reply.terminalWaitEnded &&
+      reply.terminalStopLabel == null;
+
   Future<bool> regenerateMessage(String msgId) async {
     final idx = messages.indexWhere(
       (m) => m.id == msgId && !m.isUser && m.isModelHistory,
@@ -9331,6 +9366,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       (a) => !a.hasLocalFile || !File(a.path).existsSync(),
     )) {
       return reject('原提问的附件已不可读取，请重新添加附件后发送。');
+    }
+
+    if (canResendTerminalReply(target)) {
+      final question = messages[questionIndex];
+      return _sendConfiguredMessage(question.text, retry: question);
     }
 
     final originalFork = _forkFor(source, target);

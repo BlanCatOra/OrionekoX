@@ -87,7 +87,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.53"
+BRIDGE_VERSION = "0.61.54"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -6321,6 +6321,9 @@ class Bridge:
                     owner_share=None, owner_text_overflow=False):
         terminal = {"type": "error", "session_id": sess.id,
                     "message": "turn ended before reporting a result"}
+        terminal_native = sess.native if "terminal_receipt" in body and replay.request_id else None
+        has_result = False
+        reported_failure = False
         text_buffer = bytearray()
         text_overflow = False
         interrupted = False
@@ -6339,7 +6342,10 @@ class Bridge:
                     replay.check_running(finishing=finishing)
                     if finishing:
                         terminal = event
+                        reported_failure = event["type"] == "error"
                         break
+                    if event["type"] not in ("status", "session", "thinking"):
+                        has_result = True
                     if (sync and not text_overflow and event["type"] in ("text", "delta")
                             and isinstance(event.get("text"), str)):
                         chunk = event["text"].encode()
@@ -6361,12 +6367,16 @@ class Bridge:
             interrupted = True
         except Exception as exc:
             terminal["message"] = f"{type(exc).__name__}: {exc}"
+            reported_failure = False
         finally:
             with replay.changed:
                 replay.finishing = True
                 stopped = replay.cancelled
             if stopped:
                 terminal = {"type": "error", "session_id": sess.id, "message": "turn stopped"}
+            elif (reported_failure and not interrupted and not has_result and terminal_native
+                  and sess.native == terminal_native):
+                terminal = {**terminal, "terminal_retry": True}
             if sync:
                 if terminal["type"] == "done":
                     answer = terminal.get("text") or text_buffer.decode()

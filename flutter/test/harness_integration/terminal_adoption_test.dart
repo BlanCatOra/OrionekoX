@@ -272,6 +272,68 @@ void main() {
     expect(writes, isEmpty);
   });
 
+  test('终端接入的失败回复在冷启后重新发送，保留电脑会话和草稿', () async {
+    final preview = await chat.previewTerminalConversation(agent.id, bridge);
+    final owner = await chat.acceptTerminalConversation(agent.id, preview);
+    chat.switchSession(owner);
+    final count = chat.sessions.length;
+    const input = 'Read the linked project';
+    const error = '模型暂时不可用。';
+    final submitted = <String>[];
+    sourceRequest = (request) async {
+      if (request.uri.path != '/v1/sessions/$bridge/turns') return false;
+      expect(request.method, 'POST');
+      final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+      submitted.add(body['text'] as String);
+      request.response.headers.set(
+        'x-ox-turn-id', (submitted.length == 1 ? 'c' : 'd') * 32,
+      );
+      request.response.writeln(jsonEncode(
+        submitted.length == 1
+            ? {'type': 'error', 'session_id': bridge, 'message': error,
+                'terminal_retry': true, 'event_seq': 1}
+            : {'type': 'done', 'session_id': bridge, 'text': 'Original work continued',
+                'native_session': 'pi-test-session', 'event_seq': 1},
+      ));
+      await request.response.close();
+      return true;
+    };
+
+    expect(await chat.sendMessageWithActiveConfig(input), isTrue);
+    await waitFor('Host 原轮次已结束', () => chat.messages.last.deliveryState != 'streaming');
+    expect(chat.messages.last.harnessError, error);
+    expect(chat.hasParkedTerminalReply, isFalse);
+    final failedReplyId = chat.messages.last.id;
+    final questionId = chat.messages.last.turnId;
+    chat.saveDraft('Next question draft');
+    chat.flushDraftNow();
+    await persistence.flush(throwOnError: true);
+    chat.dispose();
+    providers.dispose();
+    await open();
+
+    expect(chat.activeSessionId, owner);
+    expect(chat.canResendTerminalReply(chat.messages.last), isTrue);
+    expect(await chat.regenerateMessage(failedReplyId), isTrue);
+    await waitFor('原会话的重试已经结束', () => chat.messages.last.deliveryState != 'streaming');
+    expect(
+      chat.messages.last.deliveryState,
+      'sent',
+      reason: '${chat.messages.last.harnessError} ${chat.messages.last.text}; '
+          'submitted: $submitted; other writes: $writes',
+    );
+    expect(chat.activeSessionId, owner);
+    expect(chat.sessions, hasLength(count));
+    expect(chat.messages, hasLength(4));
+    expect(chat.messages.last.text, 'Original work continued');
+    expect(chat.desktopTarget?.native, 'pi-test-session');
+    expect(chat.messages.last.turnId, questionId);
+    expect(chat.messages.where((row) => row.isUser && row.text == input), hasLength(1));
+    expect(chat.currentDraft, 'Next question draft');
+    expect(submitted, [input, input]);
+    expect(writes, isEmpty);
+  });
+
   test('确认期间离开再回到原聊天，迟到结果不创建任何会话', () async {
     final original = chat.activeSessionId;
     final preview = await chat.previewTerminalConversation(agent.id, bridge);

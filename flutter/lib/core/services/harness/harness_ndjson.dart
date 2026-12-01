@@ -141,6 +141,9 @@ class OxHarnessEventStream {
   String _nativeSession = '';
   bool _finished = false;
   OxHarnessStreamOutcome? _outcome;
+  bool _terminalRetry = false;
+
+  bool get terminalRetry => _terminalRetry;
 
   /// 本轮结束方式；未结束时为 null。
   OxHarnessStreamOutcome? get outcome => _outcome;
@@ -237,6 +240,7 @@ class OxHarnessEventStream {
         callbacks.onSession?.call(_nativeSession);
         return;
       case 'text':
+      case 'delta':
         if (event.text.isNotEmpty) callbacks.onText?.call(event.text);
         return;
       case 'tool_call':
@@ -267,6 +271,7 @@ class OxHarnessEventStream {
       case 'error':
         _finished = true;
         _outcome = OxHarnessStreamOutcome.failed;
+        _terminalRetry = sequenced && event.raw['terminal_retry'] == true;
         callbacks.onError(
           event.message.isEmpty ? 'harness error' : event.message,
         );

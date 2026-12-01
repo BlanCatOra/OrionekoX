@@ -3536,6 +3536,34 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         self.assertEqual(json.loads(raw.splitlines()[-1])["native_session"], info["native_session"])
         self.assertEqual(self.request("GET", route)[1]["session"]["turn_count"], 2)
 
+    def test_terminal_retry_receipt_requires_a_final_error_before_results(self):
+        sid = self.create(terminal_sync=True)["session_id"]
+        route = f"/v1/sessions/{sid}"
+        self.turn(sid, "Initial message")
+        receipt = self.request("GET", route)[1]["session"]["terminal_settings"]["receipt"]
+
+        def rejected(_session, prompt, *_args):
+            if prompt == "Tool used":
+                yield {"type": "tool_call", "name": "write", "id": "fixture"}
+            if prompt == "Output sent":
+                yield {"type": "text", "text": "Partial response"}
+            if prompt == "Process lost":
+                raise OSError("Fixture disconnected")
+            yield {"type": "error", "message": "Provider unavailable"}
+
+        with mock.patch.dict(bridge.TURNERS, {"fake": rejected}):
+            for prompt, retry in (("Provider down", True), ("Tool used", False),
+                                  ("Output sent", False), ("Process lost", False)):
+                with self.subTest(prompt=prompt):
+                    code, raw = self.request(
+                        "POST", route + "/turns", {"text": prompt, "terminal_receipt": receipt},
+                        headers={"X-Ox-Turn-Request-Id": bridge.uuid.uuid4().hex}, raw=True,
+                    )
+                    self.assertEqual(code, 200)
+                    terminal = json.loads(raw.splitlines()[-1])
+                    self.assertEqual(terminal["type"], "error")
+                    self.assertIs(terminal.get("terminal_retry", False), retry)
+
     def test_only_explicit_terminal_continuations_enter_history(self):
         sid = self.create()["session_id"]
         other = self.create()["session_id"]

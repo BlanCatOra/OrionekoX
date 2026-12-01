@@ -79,6 +79,21 @@ void main() {
       expect(stream.outcome, OxHarnessStreamOutcome.done);
     });
 
+    test('通用 CLI 的 delta 在收到终态之前就显示', () {
+      final recorder = _Recorder();
+      final stream = OxHarnessEventStream(
+        sessionId: 'oxs_aaaaaaaaaaaaaaaa',
+        callbacks: recorder.callbacks,
+      );
+      stream.addString(_line({'type': 'delta', 'text': '正在读取'}));
+      expect(recorder.texts, ['正在读取']);
+      expect(recorder.dones, isEmpty);
+      stream.addString(_line({'type': 'delta', 'text': '工作区'}));
+      stream.addString(_line({'type': 'done', 'text': '正在读取工作区'}));
+      expect(recorder.texts, ['正在读取', '工作区']);
+      expect(recorder.dones, ['正在读取工作区|']);
+    });
+
     test('空行被忽略，不产生空事件', () {
       final recorder = _Recorder();
       final stream = OxHarnessEventStream(
