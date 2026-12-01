@@ -187,11 +187,14 @@ void main() {
     expect(image, findsNothing);
   });
 
-  testWidgets('窄屏两倍字号可滚动至文件选择', (tester) async {
+  testWidgets('窄屏两倍字号保留两列并可滚动至文件选择', (tester) async {
     await openChat(tester, size: const Size(320, 620), textScale: 2);
     await tester.tap(add());
     await tester.pumpAndSettle();
     final grid = find.byType(GridView);
+    final layout = tester.widget<GridView>(grid).gridDelegate
+        as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(layout.crossAxisCount, 2);
     final scrollable = find.descendant(
       of: grid,
       matching: find.byType(Scrollable),

@@ -4493,7 +4493,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   ) {
     final style = t.typography.label;
     final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize ?? 14);
-    final tileWidth = math.max(52.0, 5 * fontSize);
+    final tileWidth = math.max(52.0, 4 * fontSize + 12);
     final count = Theme.of(context).platform == TargetPlatform.android ? 4 : 3;
     final columns = ((width + _attachmentColumnGap) /
             (tileWidth + _attachmentColumnGap))
