@@ -621,6 +621,12 @@ def run():
 
       expect(find.text('复制回答'), findsOneWidget);
       expect(find.text('07:14 · gpt-4.1'), findsOneWidget);
+      final quoteSize = tester.getSize(find.ancestor(
+        of: find.text('引用'),
+        matching: find.byType(OxSpringPress),
+      ));
+      expect(quoteSize.width, greaterThanOrEqualTo(44));
+      expect(quoteSize.height, greaterThanOrEqualTo(44));
       await tester.tap(find.text('引用'));
       await tester.pumpAndSettle();
       expect(quoted, isTrue);

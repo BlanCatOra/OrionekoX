@@ -2630,7 +2630,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       m.timestampLabel,
                       style: t.typography.mono.copyWith(
                         fontSize: (metaSize * 0.92).clamp(10.0, 14.5),
-                        color: c.inkMuted,
+                        color: c.contentSecondary,
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -2693,7 +2693,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             if (m.attachments.isNotEmpty) ...[
                               if (content.text.isNotEmpty)
                                 SizedBox(height: t.spacing.sm),
-                              _buildAttachmentsWrap(t, m),
+                              _buildAttachmentsWrap(m),
                             ],
                           ],
                         ),
@@ -2887,7 +2887,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                               overflow: TextOverflow.ellipsis,
                               style: t.typography.mono.copyWith(
                                 fontSize: (metaSize * 0.84).clamp(9.5, 13.5),
-                                color: c.inkMuted,
+                                color: c.contentSecondary,
                               ),
                             ),
                           ),
@@ -2897,7 +2897,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                           m.timestampLabel,
                           style: t.typography.mono.copyWith(
                             fontSize: (metaSize * 0.90).clamp(10.0, 14.0),
-                            color: c.inkMuted,
+                            color: c.contentSecondary,
                           ),
                         ),
                     ],
@@ -3040,7 +3040,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               onPressed: () => _openMarkdownPreview(m),
             ),
           if (!m.isImageGenerationReply && m.attachments.isNotEmpty)
-            _buildAttachmentsWrap(t, m),
+            _buildAttachmentsWrap(m),
           if (m.cardGreeting != null &&
               !_runtime.multiSelect &&
               _pendingQuote == null)
@@ -3864,15 +3864,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
-  Widget _buildAttachmentsWrap(
-    OxThemeTokens t,
-    OxChatMessage message,
-  ) {
-    final attachments = message.attachments;
+  Widget _buildAttachmentsWrap(OxChatMessage message) {
     return Wrap(
       spacing: 6,
       runSpacing: 6,
-      children: attachments.map((att) {
+      children: message.attachments.map((att) {
         if (att.kind == OxAttachmentKind.image) {
           return OxExpandableImage(
             title: att.name,
@@ -3882,17 +3878,24 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             height: 82,
           );
         }
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => showChatAttachmentPreview(
-            context, att, runtime: _runtime,
-            messageId: message.id,
-            editorDraft: visibleDraft, onDraftChanged: refreshSharedDraft,
-          ),
-          child: OxBadge(
-            label: '${att.kind.name.toUpperCase()}: ${att.name}',
-            tone: OxBadgeTone.neutral,
-          ),
+        return OxButton(
+          label: att.name,
+          semanticLabel: '预览已发送附件 ${att.name}',
+          tone: OxButtonTone.secondary,
+          size: OxButtonSize.compact,
+          icon: att.kind == OxAttachmentKind.audio
+              ? Icons.audiotrack_outlined
+              : Icons.description_outlined,
+          onPressed: _runtime.multiSelect
+              ? null
+              : () => showChatAttachmentPreview(
+                  context,
+                  att,
+                  runtime: _runtime,
+                  messageId: message.id,
+                  editorDraft: visibleDraft,
+                  onDraftChanged: refreshSharedDraft,
+                ),
         );
       }).toList(),
     );

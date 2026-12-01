@@ -20,7 +20,7 @@ class OxMessageQuickAction {
 /// 助手消息底部微交互工具栏。
 ///
 /// 统一集成弹簧反馈剪贴板复制按钮、可选快捷动作（重生成、引用、详情等）与等宽时间戳，
-/// 所有控件遵循全局字号缩放并提供 ≥36dp 舒适触控热区。
+/// 所有控件遵循全局字号缩放并保留 44dp 的触控热区。
 class OxMessageActionBar extends StatelessWidget {
   const OxMessageActionBar({
     super.key,
@@ -61,16 +61,17 @@ class OxMessageActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const target = 44.0;
     final baseLabel = (labelStyle.fontSize ?? 12.0).clamp(11.0, 17.0);
     final actionFontSize = (baseLabel * 0.96).clamp(11.0, 16.5);
     final metaFontSize = ((monoStyle.fontSize ?? 12.0) * 0.88).clamp(
       10.5,
       15.0,
     );
-    final iconSize = (actionFontSize * 1.18).clamp(13.5, 18.0);
+    final iconSize = (actionFontSize * 1.18).clamp(15.5, 18.0);
 
     return Wrap(
-      spacing: 4,
+      spacing: 2,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
@@ -84,7 +85,7 @@ class OxMessageActionBar extends StatelessWidget {
             badgeBackgroundColor: badgeBackgroundColor,
             badgeTextColor: badgeTextColor,
             idleIcon: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 36),
+              constraints: const BoxConstraints(minHeight: target),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Row(
@@ -108,7 +109,7 @@ class OxMessageActionBar extends StatelessWidget {
               ),
             ),
             copiedIcon: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 36),
+              constraints: const BoxConstraints(minHeight: target),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Row(
@@ -141,7 +142,7 @@ class OxMessageActionBar extends StatelessWidget {
               enabled: action.onTap != null,
               label: action.label,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 36, minWidth: 36),
+                constraints: const BoxConstraints(minHeight: target, minWidth: target),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,

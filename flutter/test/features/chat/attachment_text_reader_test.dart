@@ -317,7 +317,7 @@ void main() {
         await press(find.text('已发送的附件'));
         await press(find.text('syslog').last);
       } else {
-        await press(find.text('FILE: syslog'));
+        await press(find.bySemanticsLabel('预览已发送附件 syslog'));
       }
       await waitFor(find.text('阅读全文'));
       expect(find.text('前 8 KiB 摘录'), findsOneWidget);
@@ -341,7 +341,7 @@ void main() {
         await back();
       }
     }
-    await press(find.text('FILE: syslog'));
+    await press(find.bySemanticsLabel('预览已发送附件 syslog'));
     await waitFor(find.text('阅读全文'));
     file.writeAsStringSync('已替换的记录。');
     await press(find.text('阅读全文'));
@@ -350,7 +350,7 @@ void main() {
     await back();
     await back();
     file.writeAsStringSync(text);
-    await press(find.text('FILE: syslog'));
+    await press(find.bySemanticsLabel('预览已发送附件 syslog'));
     await waitFor(find.text('阅读全文'));
     await press(find.text('阅读全文'));
     await waitFor(find.byType(OxExcerptReader));

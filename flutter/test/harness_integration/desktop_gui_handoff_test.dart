@@ -478,7 +478,7 @@ void main() {
     projectShared = false;
     published = false;
     await closeHandoff();
-    await pressAndWait('FILE: 校对笔记.txt', find.text(fileText));
+    await pressAndWait('校对笔记.txt', find.text(fileText));
     expect(find.text('附件预览 · 校对笔记.txt'), findsOneWidget);
     await closeHandoff();
     await openHandoff();
