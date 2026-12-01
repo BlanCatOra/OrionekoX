@@ -6703,6 +6703,7 @@ class Bridge:
         return {
             "ok": True, "bridge": "orionekox-harness-bridge",
             "version": BRIDGE_VERSION, "protocol": PROTOCOL_VERSION,
+            "host_platform": {"win32": "windows", "linux": "linux", "android": "android"}.get(sys.platform, ""),
             "memory_context": 1,
             "started": self.started, "uptime_seconds": int(time.time() - self.started),
             "sessions": self.registry.count(),

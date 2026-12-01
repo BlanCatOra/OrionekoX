@@ -224,6 +224,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
       '工具',
       '记忆',
       '应用',
+      '运行环境',
       '自定义',
       ?draft?.category,
     };
@@ -238,6 +239,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         ? const {'{{assistant_name}}': '助手', '{{user_nickname}}': '用户'}
         : widget.providers!.promptVariablesForAgent(agent);
     var category = draft?.category ?? (agentId == null ? '自定义' : '人设');
+    var environment = draft?.environment ?? OxPromptEnvironment.any;
     var saving = false, picking = false, enableOnSave = draft?.enabled ?? true;
     var showAdvanced = false;
     final draftId = switch (draft?.id) {
@@ -347,6 +349,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                     enableOnSave = tag.enabled;
                     categories.add(tag.category);
                     category = tag.category;
+                    environment = tag.environment;
                     titleCtrl.text = tag.title;
                     contentCtrl.text = tag.content;
                     descriptionCtrl.text = tag.description;
@@ -488,6 +491,20 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                   ),
                   if (showAdvanced) ...[
                     OxSelectField(
+                      label: '运行环境',
+                      options: {
+                        for (final item in OxPromptEnvironment.values)
+                          item.name: item.label,
+                      },
+                      value: environment.name,
+                      onChanged: picking || saving
+                          ? null
+                          : (value) => setSheetState(() {
+                              environment = OxPromptEnvironment.parse(value)!;
+                            }),
+                    ),
+                    SizedBox(height: sp.md),
+                    OxSelectField(
                       label: '插入变量',
                       options: {
                         for (final token in availableVariables) token: token,
@@ -592,6 +609,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                                         id: importedId ?? draftId,
                                         title: title,
                                         category: category,
+                                        environment: environment,
                                         content: contentCtrl.text,
                                         description: descriptionCtrl.text,
                                         enabled:
@@ -625,6 +643,10 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final saving = _pendingModuleSwitches.contains(switchKey);
     final protocol = module.isOxMd;
     final title = protocol ? 'OX.md' : module.title;
+    final detail = [
+      if (module.environment != OxPromptEnvironment.any) module.environment.label,
+      if (module.description.trim().isNotEmpty) module.description.trim(),
+    ].join(' · ');
     final toggle = OxSwitch(
       value: module.enabled,
       semanticLabel: '启用 $title',
@@ -652,9 +674,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     );
     return OxListTile(
       title: title,
-      subtitle: module.description.trim().isEmpty
-          ? null
-          : module.description.trim(),
+      subtitle: detail.isEmpty ? null : detail,
       subtitleMaxLines: 1,
       leading: Icon(
         protocol
@@ -663,6 +683,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                 '人设' => Icons.person_outline_rounded,
                 '工具' => Icons.build_outlined,
                 '记忆' => Icons.inventory_2_outlined,
+                '运行环境' => Icons.terminal_rounded,
                 _ => Icons.article_outlined,
               },
         size: 19,

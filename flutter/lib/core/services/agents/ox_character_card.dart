@@ -308,6 +308,7 @@ class OxCharacterCard {
           m.enabled &&
           !m.builtIn &&
           m.writingStyle == null &&
+          m.environment == OxPromptEnvironment.any &&
           m.content.trim().isNotEmpty,
     );
     if (modules.isNotEmpty) {

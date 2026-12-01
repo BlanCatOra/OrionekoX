@@ -441,6 +441,10 @@ class OxHarnessTransport {
           handshake,
           sessionApprovals: requested,
           memoryContext: memoryContext,
+          hostPlatform: switch (body['host_platform']) {
+            final String value when const {'windows', 'linux', 'android'}.contains(value) => value,
+            _ => '',
+          },
         ),
       );
     } on OxHarnessCancelledException {

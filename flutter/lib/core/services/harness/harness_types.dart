@@ -81,6 +81,7 @@ class OxHarnessCapability {
     this.resume = false,
     this.nonTextEvents = false,
     this.memoryContext = false,
+    this.hostPlatform = '',
     this.interactivePermissions = false,
     this.authentication = OxHarnessAuthentication.unknown,
     this.discoveryNote = '',
@@ -114,6 +115,7 @@ class OxHarnessCapability {
     Map<String, dynamic>? handshake, {
     bool memoryContext = false,
     bool sessionApprovals = false,
+    String hostPlatform = '',
   }) {
     var protocolVersion = '';
     var compact = 'none';
@@ -146,6 +148,7 @@ class OxHarnessCapability {
       resume: resume,
       nonTextEvents: nonTextEvents,
       memoryContext: memoryContext,
+      hostPlatform: hostPlatform,
       interactivePermissions: interactivePermissions,
     );
   }
@@ -168,6 +171,9 @@ class OxHarnessCapability {
 
   /// 连接支持有界的本地记忆上下文。
   final bool memoryContext;
+
+  /// 主机握手报告的运行平台。
+  final String hostPlatform;
 
   /// 当前配置请求的工具审批可由 Ox 接收。
   final bool interactivePermissions;

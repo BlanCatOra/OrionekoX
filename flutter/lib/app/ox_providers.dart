@@ -2999,11 +2999,13 @@ class OxAppProviders extends ChangeNotifier {
             reserveConstantBudget: usesLocalTools,
           )
         : null;
+    final environment = _promptEnvironment(agent);
     final modules = <({String text, List<String> notes, bool desktop})>[];
     for (final mod in [..._promptModules, ...agent.promptModules]) {
       if (mod.writingStyle != null ||
           mod.isLegacyDefaultPersona ||
           !mod.enabled ||
+          (mod.environment != OxPromptEnvironment.any && mod.environment != environment) ||
           mod.content.trim().isEmpty) {
         continue;
       }
@@ -4076,6 +4078,25 @@ class OxAppProviders extends ChangeNotifier {
     );
   }
 
+  OxPromptEnvironment? _promptEnvironment(OxAgentSummary agent) {
+    if (agentUsesHarness(agent)) {
+      if (agent.harnessEndpoint == oxContainerHarnessEndpoint) {
+        return OxPromptEnvironment.linux;
+      }
+      if (agent.harnessEndpoint != oxDesktopHarnessEndpoint) {
+        return OxPromptEnvironment.parse(
+          harnessService.capabilityOf(resolveHarnessConfig(agent)).hostPlatform,
+        );
+      }
+    }
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.windows => OxPromptEnvironment.windows,
+      TargetPlatform.linux => OxPromptEnvironment.linux,
+      TargetPlatform.android => OxPromptEnvironment.android,
+      _ => null,
+    };
+  }
+
   /// 解析 custom 鉴权的请求头。JSON 损坏时按空处理，由校验报出。
   static Map<String, String> _parseCustomHeaders(String raw) {
     final text = raw.trim();
@@ -4696,9 +4717,14 @@ class OxAppProviders extends ChangeNotifier {
           .where((module) => !module.isLegacyDefaultPersona)
           .toList();
       if (parsed.isNotEmpty) {
+        final moduleIds = parsed.map((module) => module.id).toSet();
         _promptModules
           ..clear()
-          ..addAll(parsed);
+          ..addAll([
+            for (final module in OxPromptModule.runtimeModules)
+              if (!moduleIds.contains(module.id)) module,
+            ...parsed,
+          ]);
       }
     }
     if (data['terminalShortcuts'] is List) {

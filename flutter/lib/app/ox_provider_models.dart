@@ -312,6 +312,20 @@ class OxCustomPermissionProfile {
 
 /// 插件化 Agent System Prompt 模块（人设与资料）。
 @immutable
+enum OxPromptEnvironment {
+  any('所有环境'),
+  windows('Windows'),
+  linux('Linux'),
+  android('Android');
+
+  const OxPromptEnvironment(this.label);
+
+  final String label;
+
+  static OxPromptEnvironment? parse(Object? value) =>
+      values.where((environment) => environment.name == value).firstOrNull;
+}
+
 class OxPromptModule {
   const OxPromptModule({
     required this.id,
@@ -322,6 +336,7 @@ class OxPromptModule {
     this.enabled = true,
     this.builtIn = false,
     this.tokenBudget = 0,
+    this.environment = OxPromptEnvironment.any,
     this.writingStyle,
     this.styleLevel = OxStyleLevel.off,
   });
@@ -334,6 +349,7 @@ class OxPromptModule {
   final bool enabled;
   final bool builtIn;
   final int tokenBudget;
+  final OxPromptEnvironment environment;
   final OxWritingStyle? writingStyle;
   final OxStyleLevel styleLevel;
 
@@ -377,6 +393,7 @@ class OxPromptModule {
     String? description,
     bool? enabled,
     int? tokenBudget,
+    OxPromptEnvironment? environment,
   }) {
     return OxPromptModule(
       id: id,
@@ -389,6 +406,7 @@ class OxPromptModule {
       writingStyle: writingStyle,
       styleLevel: styleLevel,
       tokenBudget: tokenBudget ?? this.tokenBudget,
+      environment: environment ?? this.environment,
     );
   }
 
@@ -401,6 +419,7 @@ class OxPromptModule {
         'enabled': enabled,
         'builtIn': builtIn,
         if (tokenBudget > 0) 'tokenBudget': tokenBudget,
+        if (environment != OxPromptEnvironment.any) 'environment': environment.name,
         if (writingStyle != null) ...{
           'writingStyle': writingStyle!.key,
           'styleLevel': styleLevel.name,
@@ -424,6 +443,8 @@ class OxPromptModule {
       description: json['description']?.toString() ?? '',
       enabled: json['enabled'] != false,
       builtIn: builtIn,
+      environment: OxPromptEnvironment.parse(json['environment']) ??
+          OxPromptEnvironment.any,
       writingStyle: OxWritingStyle.values
           .where((style) => style.key == json['writingStyle'])
           .firstOrNull,
@@ -491,6 +512,32 @@ class OxPromptModule {
     return modules;
   }
 
+  static const runtimeModules = <OxPromptModule>[
+    OxPromptModule(
+      id: 'mod_runtime_windows',
+      title: 'Windows · PowerShell 7',
+      category: '运行环境',
+      content: '在 Windows 主机上使用 PowerShell 7（pwsh）。用 Get-Command pwsh 与 '
+          r'$PSVersionTable.PSVersion 确认版本。缺少 pwsh 时，使用 WinGet 安装 Microsoft.PowerShell，'
+          '或使用 Microsoft 提供的对应架构安装包。后续命令使用 PowerShell 语法。'
+          r'用 $env:NAME 读写环境变量，用 Join-Path 组合路径，用 -LiteralPath 处理含空格或通配符的路径。'
+          '用 UTF-8 交换文本，核对原生程序的退出码。WSL 中的命令按 Linux 环境编写。',
+      builtIn: true,
+      environment: OxPromptEnvironment.windows,
+    ),
+    OxPromptModule(
+      id: 'mod_runtime_linux',
+      title: 'Linux · Shell',
+      category: '运行环境',
+      content: '在 Linux 主机上按实际 shell 编写命令。需要 Bash 特性时显式使用 bash。'
+          '用 /etc/os-release 确认发行版，按发行版选择软件包和安装方式。'
+          '保护带空格的路径，使用 UTF-8 处理文本。桌面操作先识别 Wayland 或 X11，'
+          '优先使用当前桌面会话提供的控件和运行接口。',
+      builtIn: true,
+      environment: OxPromptEnvironment.linux,
+    ),
+  ];
+
   static List<OxPromptModule> defaultModules() => const <OxPromptModule>[
         OxPromptModule(
           id: 'mod_tools',
@@ -516,6 +563,7 @@ class OxPromptModule {
           enabled: true,
           builtIn: true,
         ),
+        ...runtimeModules,
       ];
 }
 

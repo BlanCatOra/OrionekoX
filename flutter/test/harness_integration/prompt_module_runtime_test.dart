@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
@@ -77,6 +78,15 @@ void main() {
       }
       final response = request.response;
       switch (path) {
+        case '/v1/health':
+          response.headers.contentType = ContentType.json;
+          response.write(jsonEncode({
+            'ok': true,
+            'host_platform': 'windows',
+            'harnesses': {
+              'codex': {'found': true, 'startup': {'state': 'ready'}},
+            },
+          }));
         case '/v1/chat/completions':
           response.headers.contentType = ContentType(
             'text',
@@ -168,6 +178,38 @@ void main() {
     expect(system, preview);
     return system;
   }
+
+  test('运行环境模块按实际 Host 匹配并允许更改和停用', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final agent = providers.currentAgent;
+    final local = agent.copyWith(harness: 'codex', harnessEndpoint: 'ox-desktop://local');
+    final ubuntu = local.copyWith(harnessEndpoint: 'ox-container://local');
+    final remote = local.copyWith(
+      harnessEndpoint: 'http://127.0.0.1:${server.port}',
+      harnessAuthType: 'none',
+    );
+
+    expect(providers.composeModularSystemPrompt(local), contains('PowerShell 7'));
+    expect(providers.composeModularSystemPrompt(ubuntu), contains('Linux · Shell'));
+    expect(providers.composeModularSystemPrompt(ubuntu), isNot(contains('PowerShell 7')));
+    expect(providers.composeModularSystemPrompt(remote), isNot(contains('PowerShell 7')));
+    expect((await harness.health(providers.resolveHarnessConfig(remote))).ok, isTrue);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    expect(providers.composeModularSystemPrompt(remote), contains('PowerShell 7'));
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+
+    final windows = providers.promptModules.singleWhere(
+      (item) => item.environment == OxPromptEnvironment.windows,
+    );
+    final changed = windows.copyWith(content: '用 pwsh 读取资料。');
+    final restored = OxPromptModule.fromJson(changed.toJson());
+    expect(restored.environment, OxPromptEnvironment.windows);
+    expect(await providers.savePromptModule(restored), isTrue);
+    expect(providers.composeModularSystemPrompt(local), contains(restored.content));
+    expect(await providers.setPromptModuleEnabled(restored.id, false), isTrue);
+    expect(providers.composeModularSystemPrompt(local), isNot(contains(restored.content)));
+  });
 
   test('API 常驻记忆按会话所属 Agent 发送，并在每一轮核对来源与授权', () async {
     providers.upsertProvider(OxProviderConfig(
