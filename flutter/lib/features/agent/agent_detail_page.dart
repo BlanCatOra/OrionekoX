@@ -3,15 +3,12 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
-import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
 import 'package:orionekox/features/agent/agent_mcp_sheet.dart';
-import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
@@ -21,12 +18,12 @@ import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
+import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/workspace/agent_artifacts_page.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
-import 'package:ox_glass/ox_glass.dart';
 
 class AgentDetailPage extends StatefulWidget {
   const AgentDetailPage({
@@ -69,9 +66,15 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
         OxToast.show(context, '角色书资料已更改，请重新打开。');
         return;
       }
-      await manageStandaloneBook(context, app, current, stillHere: () =>
-          mounted && (widget.agentId ?? app.currentAgentId) == owner.id &&
-          app.activeAgentById(owner.id) != null);
+      await manageStandaloneBook(
+        context,
+        app,
+        current,
+        stillHere: () =>
+            mounted &&
+            (widget.agentId ?? app.currentAgentId) == owner.id &&
+            app.activeAgentById(owner.id) != null,
+      );
     } finally {
       _managingBook = false;
     }
@@ -120,37 +123,24 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
     final providers = widget.providers;
     if (providers == null) return -1;
     final id = widget.agentId ?? providers.currentAgentId;
-    return providers.memoryStore.recordsOf(id).length;
+    return providers.memoryStore
+        .recordsOf(id)
+        .where((record) => record.isLongTerm)
+        .length;
   }
 
-  /// 写回采样参数，其余字段保持不变。
-  void _updateSampling({
-    double? temperature,
-    int? maxTokens,
-    double? topP,
-    int? topK,
-    bool inheritTopP = false,
-    bool inheritTopK = false,
-    bool inheritTemperature = false,
-    bool inheritMaxTokens = false,
-    String? toolPolicy,
-  }) {
-    final p = providers;
-    final agent = p?.activeAgentById(agentId ?? p.currentAgentId);
-    if (p == null || agent == null) return;
-    p.upsertAgent(
-      agent.copyWith(
-        temperature: temperature,
-        maxTokens: maxTokens,
-        inheritTemperature: inheritTemperature,
-        topPOverride: topP,
-        topKOverride: topK,
-        inheritTopP: inheritTopP,
-        inheritTopK: inheritTopK,
-        inheritMaxTokens: inheritMaxTokens,
-        toolPolicy: toolPolicy,
-      ),
-    );
+  int get _imagesCount {
+    final runtime = widget.runtime;
+    final owner = agentId ?? providers?.currentAgentId;
+    if (runtime == null || owner == null) return -1;
+    return runtime.sessions
+        .where((session) => session.agentId == owner)
+        .expand((session) => runtime.messagesOf(session.id))
+        .where(
+          (message) =>
+              message.isImageGenerationReply && message.attachments.isNotEmpty,
+        )
+        .length;
   }
 
   Future<void> _pickAvatar(OxAgentSummary agent) async {
@@ -191,22 +181,25 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
     }
 
     final session = widget.runtime?.activeSession;
-    final modelOverride =
-        session?.agentId == targetAgentId ? session!.modelOverride.trim() : '';
-    final hasModel = targetAgent != null &&
+    final modelOverride = session?.agentId == targetAgentId
+        ? session!.modelOverride.trim()
+        : '';
+    final hasModel =
+        targetAgent != null &&
         (modelOverride.isNotEmpty ||
             targetAgent.model.trim().isNotEmpty ||
-            providers?.resolveProviderForAgent(targetAgent)?.isConfigured == true);
+            providers?.resolveProviderForAgent(targetAgent)?.isConfigured ==
+                true);
     final model = hasModel
         ? providers?.resolveEffectiveModel(
-            agentId: targetAgentId,
-            modelOverride: modelOverride,
-          ) ?? ''
+                agentId: targetAgentId,
+                modelOverride: modelOverride,
+              ) ??
+              ''
         : '';
     final modelLabel = targetAgent?.usesHarness == true
         ? targetAgent!.harnessModel
         : model;
-    final isDark = t.brightness == Brightness.dark;
     return OxPageScaffold(
       title: 'Agent 详情',
       trailing: targetAgent == null
@@ -218,20 +211,16 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
               size: OxButtonSize.compact,
               onPressed: () => Navigator.of(context).push(
                 OxPageRoute<void>(
-                  builder: (_) => AgentEditVariantsPage(
+                  builder: (_) => PaperInkAgentEditPage(
                     providers: providers,
-                    agentId: targetAgentId,
+                    agent: targetAgent,
                     sourceAvailable: widget.runtime?.memorySourceAvailable,
                   ),
                 ),
               ),
             ),
       children: [
-        OxMaterialBevelFrame(
-          backgroundColor: t.colors.surfaceElevated,
-          borderRadius: t.radius.lg,
-          isDark: isDark,
-          padding: EdgeInsets.all(sp.md),
+        OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -241,7 +230,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   OxAvatar(
                     name: targetAgent?.name ?? 'Agent',
                     avatarSpec: targetAgent?.avatar ?? '',
-                    size: 44,
+                    size: 48,
                     isAssistant: true,
                     onTap: targetAgent == null
                         ? null
@@ -252,68 +241,47 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                targetAgent?.name ?? 'Agent',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.typography.cardTitle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              flex: 0,
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 140),
-                                child: OxBadge(
-                                  label: modelLabel.isEmpty ? '未指定模型' : modelLabel,
-                                  tone: OxBadgeTone.accent,
-                                ),
-                              ),
-                            ),
-                          ],
+                        Text(
+                          targetAgent?.name ?? 'Agent',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.cardTitle,
                         ),
+                        if (modelLabel.isNotEmpty)
+                          Text(
+                            modelLabel,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.bodyMuted,
+                          ),
                       ],
                     ),
                   ),
                 ],
               ),
-              SizedBox(height: sp.sm),
-              Row(
+              SizedBox(height: sp.md),
+              Divider(height: 1, color: t.colors.borderSubtle),
+              SizedBox(height: sp.md),
+              Wrap(
+                spacing: sp.lg,
+                runSpacing: sp.sm,
                 children: [
-                  Expanded(
-                    child: OxGlassMetricTile(
-                      eyebrow: '对话会话',
-                      value: _sessionCount < 0 ? '—' : '$_sessionCount',
-                      caption: _sessionCount < 0
-                          ? '会话数未知'
-                          : '$_sessionCount 个会话',
-                      leadingIcon: Icons.chat_bubble_outline_rounded,
-                      backgroundColor: t.colors.surfaceSubtle,
-                      foregroundColor: t.colors.contentPrimary,
-                      mutedColor: t.colors.contentSecondary,
-                      accentColor: t.colors.brandPrimary,
-                      isDark: isDark,
+                  for (final (label, count) in [
+                    ('会话', _sessionCount),
+                    ('生成图片', _imagesCount),
+                    ('长期记忆', _memoryCount),
+                  ])
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          count < 0 ? '—' : '$count',
+                          style: t.typography.cardTitle,
+                        ),
+                        SizedBox(height: sp.xs),
+                        Text(label, style: t.typography.bodyMuted),
+                      ],
                     ),
-                  ),
-                  SizedBox(width: sp.sm),
-                  Expanded(
-                    child: OxGlassMetricTile(
-                      eyebrow: '长期记忆',
-                      value: _memoryCount < 0 ? '—' : '$_memoryCount',
-                      caption: _memoryCount < 0
-                          ? '记忆数未知'
-                          : '记忆 $_memoryCount 条',
-                      leadingIcon: Icons.auto_awesome_outlined,
-                      backgroundColor: t.colors.surfaceSubtle,
-                      foregroundColor: t.colors.contentPrimary,
-                      mutedColor: t.colors.contentSecondary,
-                      accentColor: t.colors.statusSuccess,
-                      isDark: isDark,
-                    ),
-                  ),
                 ],
               ),
             ],
@@ -336,52 +304,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 openChat: widget.openWorkflowChat,
                 diarySharing: widget.diarySharing?.call(targetAgent.id),
               ),
-            ),
-          ),
-          SizedBox(height: sp.md),
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('采样参数', style: t.typography.cardTitle),
-                SizedBox(height: sp.sm),
-                if (providers!.agentUsesHarness(targetAgent))
-                  Text(
-                    '采样由 ${oxHarnessLabel(targetAgent.harness)} 管理',
-                    style: t.typography.bodyMuted,
-                  )
-                else
-                  AgentSamplingFields(
-                    agent: targetAgent,
-                    provider: providers!.resolveProviderForAgent(targetAgent),
-                    model: model,
-                    onTemperature: (v) => _updateSampling(
-                      temperature: v,
-                      inheritTemperature: v == null,
-                    ),
-                    onTopP: (v) => _updateSampling(topP: v, inheritTopP: v == null),
-                    onTopK: (v) => _updateSampling(topK: v, inheritTopK: v == null),
-                    onMaxTokens: (v) => _updateSampling(
-                      maxTokens: v,
-                      inheritMaxTokens: v == null,
-                    ),
-                  ),
-                SizedBox(height: sp.md),
-                Text('工具调用策略', style: t.typography.label),
-                SizedBox(height: sp.xs),
-                OxSegmentedControl<String>(
-                  items: <String>['auto', 'always', 'never']
-                      .map(
-                        (policy) => OxSegmentItem<String>(
-                          value: policy,
-                          label: _toolPolicyLabel(policy),
-                        ),
-                      )
-                      .toList(),
-                  selectedValue: targetAgent.toolPolicy,
-                  onChanged: (policy) => _updateSampling(toolPolicy: policy),
-                ),
-              ],
             ),
           ),
         ],
@@ -415,9 +337,10 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                     size: 18,
                     color: t.colors.inkMuted,
                   ),
-                  title: 'MCP',
+                  title: 'MCP 授权',
                   showChevron: true,
-                  onTap: () => showOxAgentMcp(context, providers!, targetAgent.id),
+                  onTap: () =>
+                      showOxAgentMcp(context, providers!, targetAgent.id),
                 ),
               if (providers != null && targetAgent != null)
                 OxListTile(
@@ -513,7 +436,8 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                           agentName: targetAgent.name,
                           platform: sharing.platform,
                           loadSelection: () => sharing.selection(id),
-                          saveSelection: (apps) => sharing.saveSelection(id, apps),
+                          saveSelection: (apps) =>
+                              sharing.saveSelection(id, apps),
                           lastRead: () => sharing.lastRead(id),
                           clearReadHistory: () => sharing.clearReadHistory(id),
                         ),
@@ -566,7 +490,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                     color: t.colors.inkMuted,
                   ),
                   title: 'Harness 连接',
-                  subtitle: '宿主桥接地址、鉴权与后端能力',
                   showChevron: true,
                   onTap: () => Navigator.of(context).push(
                     OxPageRoute<void>(
@@ -601,17 +524,5 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
         ),
       ],
     );
-  }
-}
-
-/// 工具策略的可读名；未知值按自动处理。
-String _toolPolicyLabel(String policy) {
-  switch (policy) {
-    case 'always':
-      return '总是允许';
-    case 'never':
-      return '从不调用';
-    default:
-      return '自动';
   }
 }

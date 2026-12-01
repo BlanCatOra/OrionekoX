@@ -52,6 +52,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   late String _providerId;
   late final List<OxPromptModule> _plugins;
   late final Set<String> _disabledTools;
+  late String _toolPolicy;
   bool _saving = false;
 
   static const _pluginPresets = [
@@ -71,6 +72,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     _avatar = OxAvatarChoice(agent?.avatar ?? widget.initialAvatar);
     _selectedModel = agent?.model ?? widget.initialModel;
     _providerId = agent?.providerId ?? '';
+    _toolPolicy = agent?.toolPolicy ?? 'auto';
     final legacy = agent?.systemPrompt ?? widget.initialPrompt;
     _plugins = [
       if (legacy.trim().isNotEmpty)
@@ -287,6 +289,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       providerId: _providerId,
       promptModules: _plugins,
       disabledTools: _disabledTools,
+      toolPolicy: _toolPolicy,
     );
     showOxPromptPreview(
       context,
@@ -324,6 +327,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
               systemPrompt: '',
               promptModules: modules,
               disabledTools: disabledTools,
+              toolPolicy: _toolPolicy,
             ),
           );
         }
@@ -375,7 +379,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     final lockReason = switch ((tool.enabled, tool.policy)) {
       (false, _) => '全局已停用',
       (_, OxToolPolicy.deny) => '全局策略禁止使用',
-      _ when widget.agent?.allowsAppToolCalls == false => '此 Agent 已设为「从不调用」',
+      _ when _toolPolicy == 'never' => '此 Agent 的工具已关闭',
       (_, OxToolPolicy.ask) when harnessMemory => '全局要求逐次确认，无法自动共享记忆',
       _ => null,
     };
@@ -616,9 +620,22 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                     sp.cardPadding,
                     sp.xs,
                   ),
-                  child: Text(
-                    harness ? 'Harness 本机记忆工具' : '此 Agent 的工具',
-                    style: t.typography.sectionTitle,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          harness ? 'Harness 本机记忆工具' : '工具',
+                          style: t.typography.sectionTitle,
+                        ),
+                      ),
+                      OxSwitch(
+                        value: _toolPolicy != 'never',
+                        semanticLabel: '启用 Agent 工具',
+                        onChanged: (enabled) => setState(
+                          () => _toolPolicy = enabled ? 'auto' : 'never',
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 for (var i = 0; i < tools.length; i++)

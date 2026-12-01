@@ -88,12 +88,14 @@ void main() {
     });
     final items = next['skills'] as List;
     expect(items.map((m) => m['name']), [
+      'ox-tools.md',
+      'ox-memory.md',
       'ox-app.md',
       'ox-container.md',
       'ox-devices.md',
     ]);
     expect(items.every((item) => item['source'] == 'module'), isTrue);
-    expect(items.map((item) => item['version']), ['2', '1', '1']);
+    expect(items.map((item) => item['version']), ['1', '1', '2', '1', '2']);
     expect(next, isNot(contains('next_offset')));
 
     final existing = await output({'action': 'read', 'name': 'ox-app.md'});

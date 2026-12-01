@@ -199,11 +199,12 @@ class _TerminalBackgroundPageState extends State<TerminalBackgroundPage>
           SizedBox(height: theme.spacing.md),
         if (problem != null) Text(problem),
         if (status == null && _loaded)
-          OxButton(label: '重新读取', onPressed: _refresh),
+          OxButton(label: '重新读取', expanded: true, onPressed: _refresh),
         if (status != null && status.permission != 'allowed')
           OxButton(
             label: status.permission == 'request' ? '允许通知' : '打开系统通知设置',
             tone: OxButtonTone.secondary,
+            expanded: true,
             onPressed: _busy
                 ? null
                 : () => _act(
@@ -218,6 +219,7 @@ class _TerminalBackgroundPageState extends State<TerminalBackgroundPage>
           OxButton(
             label: '停止全部终端',
             tone: OxButtonTone.danger,
+            expanded: true,
             onPressed: _busy ? null : () => _act('stop'),
           ),
       ],

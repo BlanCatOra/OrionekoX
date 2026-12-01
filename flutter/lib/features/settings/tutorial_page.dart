@@ -290,7 +290,7 @@ const _lessons = <_Lesson>[
       (
         icon: Icons.person_outline_rounded,
         action: '个人资料',
-        detail: '点设置顶部的头像可修改昵称和头像，也可以打开「心理测评」作答。',
+        detail: '点设置顶部的头像修改昵称和头像。在「设置 → 系统 → 心理测评」打开量表。',
       ),
       (
         icon: Icons.psychology_outlined,

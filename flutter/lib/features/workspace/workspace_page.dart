@@ -286,7 +286,11 @@ class _WorkspacePageState extends State<WorkspacePage> {
       context,
       title: '新建文本文件',
       child: OxModalControllers(
-        create: () => [TextEditingController(), TextEditingController()],
+        create: () => [
+          TextEditingController(),
+          TextEditingController(text: 'md'),
+          TextEditingController(),
+        ],
         builder: (_, controllers) => StatefulBuilder(
           builder: (sheet, update) {
             final t = OxThemeScope.of(sheet);
@@ -298,8 +302,15 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 error = null;
               });
               try {
+                final stem = controllers.first.text.trim();
+                final suffix = controllers[1].text.trim().replaceFirst(RegExp(r'^\.'), '');
+                if (stem.isEmpty || !RegExp(r'^[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*$').hasMatch(suffix)) {
+                  throw const FormatException('请填写文件名和扩展名。');
+                }
                 final name = OxWorkspaceDocuments.filename(
-                  controllers.first.text.trim(),
+                  stem.toLowerCase().endsWith('.${suffix.toLowerCase()}')
+                      ? stem
+                      : '$stem.$suffix',
                 );
                 final content = controllers.last.text;
                 final kind = OxWorkspaceFileKind.fromPath(name);
@@ -341,17 +352,37 @@ class _WorkspacePageState extends State<WorkspacePage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                OxTextField(
-                  label: '文件名',
-                  hint: '笔记.md',
-                  controller: controllers.first,
-                  enabled: !saving,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: OxTextField(
+                        label: '文件名',
+                        hint: '笔记',
+                        controller: controllers.first,
+                        textInputAction: TextInputAction.next,
+                        enabled: !saving,
+                      ),
+                    ),
+                    SizedBox(width: t.spacing.sm),
+                    SizedBox(
+                      width: 106,
+                      child: OxTextField(
+                        label: '扩展名',
+                        controller: controllers[1],
+                        mono: true,
+                        textInputAction: TextInputAction.next,
+                        enabled: !saving,
+                      ),
+                    ),
+                  ],
                 ),
                 SizedBox(height: t.spacing.md),
                 OxTextField(
                   label: '正文',
                   controller: controllers.last,
-                  maxLines: 6,
+                  minLines: 8,
+                  maxLines: 12,
                   mono: true,
                   enabled: !saving,
                 ),
@@ -369,6 +400,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 OxButton(
                   label: '保存文件',
                   tone: OxButtonTone.tintedCapsule,
+                  expanded: true,
                   busy: saving,
                   onPressed: saving ? null : save,
                 ),
@@ -619,7 +651,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final importing = OxButton(
       label: '导入文件',
       icon: Icons.file_open_outlined,
-      tone: OxButtonTone.secondary,
+      tone: OxButtonTone.tintedCapsule,
       size: OxButtonSize.compact,
       onPressed: _busy || !_canPick ? null : _import,
     );

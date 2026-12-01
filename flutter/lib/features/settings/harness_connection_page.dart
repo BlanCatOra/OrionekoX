@@ -752,12 +752,6 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           SizedBox(height: sp.md),
           _buildRuntimeCard(t),
         ],
-        SizedBox(height: sp.lg),
-        OxButton(
-          label: '取消',
-          tone: OxButtonTone.secondary,
-          onPressed: _cancelAndDiscard,
-        ),
       ],
     );
   }
@@ -813,12 +807,11 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           ],
           if (choices.isNotEmpty) ...[
             SizedBox(height: sp.sm),
-            OxChoiceChipGroup<String>(
-              items: [
-                for (final id in choices)
-                  OxSegmentItem(value: id, label: _backendDisplayName(id)),
-              ],
-              selectedValue: _harness,
+            OxSelectField(
+              label: 'CLI',
+              options: {for (final id in choices) id: _backendDisplayName(id)},
+              value: _harness,
+              searchHint: choices.length > 6 ? '搜索 CLI' : null,
               onChanged: (id) => setState(() => _selectBackend(id)),
             ),
           ],
@@ -953,7 +946,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           ),
           SizedBox(height: sp.sm),
           if (widget.remoteEndpointDraft == null)
-            OxChoiceChipGroup<String>(
+            OxSegmentedControl<String>(
               items: [
                 OxSegmentItem(value: 'api', label: _backendDisplayName('api')),
                 if (!_editingHost && _harness != 'api')
@@ -1028,7 +1021,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               overflow: TextOverflow.ellipsis,
             ),
             SizedBox(height: sp.xs),
-            OxChoiceChipGroup<String>(
+            OxSegmentedControl<String>(
               items: _authModes
                   .map(
                     (mode) => OxSegmentItem<String>(

@@ -24,6 +24,7 @@ enum OxSearchSetting {
   backup('备份与导入导出', '数据、备份与隐私', OxSubRouteId.backup, 'backup 恢复 oxbak 迁移'),
   credentials('凭据保险箱', '数据、备份与隐私', OxSubRouteId.credentials, 'credentials 凭证 密钥'),
   notifications('通知与语言', '系统', OxSubRouteId.notifications, 'notifications language 语言'),
+  assessments('心理测评', '系统', OxSubRouteId.assessments, '量表 人格 自测 大五 IPIP'),
   systemAssistant('Android 助手', '系统', OxSubRouteId.systemAssistant, '默认数字助理 语音助手 assistant 快捷设置 磁贴'),
   accessibility('无障碍', '系统', OxSubRouteId.accessibility, 'accessibility 辅助功能'),
   diagnostics('开发者诊断', '系统', OxSubRouteId.diagnostics, 'diagnostics 调试 日志'),

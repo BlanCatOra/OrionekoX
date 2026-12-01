@@ -39,6 +39,7 @@ import io.github.blancatora.orionekox.runtime.OxVoiceAudio
 import io.github.blancatora.orionekox.runtime.OxVaultRuntime
 import io.github.blancatora.orionekox.runtime.OxWirelessPairingService
 import io.github.blancatora.orionekox.runtime.OxAndroidSettings
+import io.github.blancatora.orionekox.runtime.OxSharedStorage
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantLauncherShortcut
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
@@ -119,6 +120,7 @@ class MainActivity : FlutterActivity() {
         releaseGoogleWorkspaceAuthorization()
         googleWorkspaceAuthorization = OxGoogleWorkspaceAuthorization(this, flutterEngine.dartExecutor.binaryMessenger)
         systemAssistant.attach(flutterEngine.dartExecutor.binaryMessenger)
+        OxSharedStorage.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         voiceAudio = OxVoiceAudio(this, flutterEngine.dartExecutor.binaryMessenger)
         releaseLocalSpeech()
         localSpeech = OxLocalSpeechBridge(this, flutterEngine.dartExecutor.binaryMessenger)

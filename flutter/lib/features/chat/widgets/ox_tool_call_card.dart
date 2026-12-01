@@ -642,7 +642,7 @@ class OxToolCallCard extends StatelessWidget {
       duration: motion.scale(OxMotionSpec.microDuration),
       curve: OxMotionSpec.standardCurve,
       decoration: BoxDecoration(
-        color: expanded ? c.surfaceElevated : c.surface,
+        color: expanded ? c.surfaceElevated : c.surfaceSubtle,
         borderRadius: t.radius.cardBorderRadius,
         border: Border.all(
           color: highlighted

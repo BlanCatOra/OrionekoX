@@ -57,6 +57,7 @@ class OxAvatar extends StatelessWidget {
     this.size = 32.0,
     this.isAssistant = false,
     this.circular = false,
+    this.roundness,
     this.showActiveRing = false,
     this.onTap,
     this.semanticLabel,
@@ -68,6 +69,7 @@ class OxAvatar extends StatelessWidget {
   final double size;
   final bool isAssistant;
   final bool circular;
+  final double? roundness;
   final bool showActiveRing;
   final VoidCallback? onTap;
   final String? semanticLabel;
@@ -119,7 +121,9 @@ class OxAvatar extends StatelessWidget {
     final isDark = t.brightness == Brightness.dark;
     final spec = avatarSpec.trim();
 
-    final double cornerRadius = circular
+    final double cornerRadius = roundness != null
+        ? size * roundness!.clamp(0.0, 1.0) / 2
+        : circular
         ? size / 2
         : (t.id == 'terminal_mono'
               ? (size * 0.16).clamp(3.0, 8.0)

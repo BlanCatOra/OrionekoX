@@ -152,7 +152,7 @@ void main() {
       if (await dir.exists()) await dir.delete(recursive: true);
     });
 
-    test('注册全部 10 个内置工具并生成真实 OX.md 上下文', () {
+    test('注册内置工具并从 OX.md 指向按需工具文档', () {
       expect(providers.builtinToolsEnabled, isTrue);
       expect(
         providers.toolRegistry.tools.length,
@@ -164,9 +164,9 @@ void main() {
         deskAppCount: 0,
       );
       expect(oxMd, contains('OX.md'));
-      expect(oxMd, contains('memory_add'));
-      expect(oxMd, contains('desk_pet_set_svg'));
-      expect(oxMd, contains('shell_exec'));
+      expect(oxMd, contains('ox-tools.md'));
+      expect(oxMd, contains('ox-memory.md'));
+      expect(oxMd, isNot(contains('shell_exec')));
     });
 
     test('真实执行 memory_add / memory_search / desk_note_add / desk_todo_add / desk_pet_set_svg',

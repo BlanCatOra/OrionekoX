@@ -24,6 +24,7 @@ enum OxSubRouteId {
   agentToday,
   agentPersona,
   agentQuiz,
+  assessments,
   agentStats,
   lifeCollection,
   appearanceHub,
@@ -331,6 +332,8 @@ abstract final class OxDeepLinkParser {
         return OxSubRouteId.themePresets;
       case 'notifications':
         return OxSubRouteId.notifications;
+      case 'assessments':
+        return OxSubRouteId.assessments;
       case 'systemAssistant':
         return OxSubRouteId.systemAssistant;
       default:

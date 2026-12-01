@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:ui' as ui;
 
@@ -9,10 +10,10 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
+import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:ox_glass/ox_glass.dart' show OxFloatingDock, OxGlassScope;
@@ -122,6 +123,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         OxTerminalController(
           bridge: widget.bridge,
           defaultShell: widget.ubuntu ? 'ox-container' : '/system/bin/sh',
+          onSessionEnded: (entry) => unawaited(_rememberSession(entry)),
         );
     if (_ownsController) {
       widget.providers?.addListener(_syncSettings);
@@ -135,6 +137,14 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       } else {
         _openUbuntuCli(cli);
       }
+    }
+  }
+
+  Future<void> _rememberSession(OxTerminalHistoryEntry entry) async {
+    try {
+      await widget.providers?.rememberTerminalSessions([entry]);
+    } on Exception {
+      if (mounted) OxToast.show(context, '终端历史未保存。', tone: OxToastTone.error);
     }
   }
 
@@ -938,14 +948,6 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
               ],
             ),
           ),
-          if (widget.ubuntu && widget.providers != null)
-            IconButton(
-              tooltip: '容器文件',
-              icon: const Icon(Icons.folder_open_outlined),
-              onPressed: () => Navigator.of(context).push(
-                OxPageRoute<void>(builder: (_) => FileTransferPage(providers: widget.providers)),
-              ),
-            ),
           OxButton(
             label: '+ 新会话',
             tone: OxButtonTone.primary,

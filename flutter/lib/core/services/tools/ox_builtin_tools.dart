@@ -923,8 +923,9 @@ abstract final class OxBuiltinTools {
         '应用桌面 $deskAppCount 张卡片',
     ];
     final buf = StringBuffer()
-      ..writeln('# OX.md — OrionekoX 运行环境与可用工具')
-      ..writeln('你当前运行在 OrionekoX 本地客户端中。');
+      ..writeln('# OX.md')
+      ..writeln('你在 OrionekoX 本地客户端中运行。工具及其参数随当前请求提供，'
+          '实际结果以工具回执为准。');
     if (counts.isNotEmpty) buf.writeln('当前状态：${counts.join('，')}。');
     if (enabled.any(
       (tool) =>
@@ -940,13 +941,6 @@ abstract final class OxBuiltinTools {
       buf.writeln(
         '用 `skill_read` 的 `list` 查看目录。用 `read` 传入模块的 `name` 和 `source: "module"`。如有 `next_offset`，将其作为 `offset` 继续。',
       );
-    }
-    buf
-      ..writeln('')
-      ..writeln('## 已启用工具');
-    for (final t in enabled) {
-      final tag = t.displayPolicy == OxToolPolicy.ask ? ' [需确认]' : '';
-      buf.writeln('- `${t.name}`$tag');
     }
     return buf.toString().trim();
   }

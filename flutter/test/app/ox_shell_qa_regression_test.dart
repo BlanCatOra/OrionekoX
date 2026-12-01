@@ -446,8 +446,6 @@ void main() {
       await tester.tap(find.widgetWithText(OxButton, '添加 Provider'));
       await tester.pumpAndSettle();
       expect(tester.testTextInput.isVisible, isFalse);
-      await tester.tap(find.text('自定义'));
-      await tester.pumpAndSettle();
 
       Finder field(String label) => find.descendant(
         of: find.widgetWithText(OxTextField, label),
@@ -456,7 +454,6 @@ void main() {
       final name = field('名称');
       final endpoint = field('Base URL');
       final key = field('API Key');
-      final model = field('默认模型 (model)');
       final submit = find.widgetWithText(OxButton, '添加并启用');
 
       await tester.ensureVisible(name);
@@ -466,14 +463,12 @@ void main() {
       expect(tester.widget<EditableText>(endpoint).focusNode.hasFocus, isTrue);
 
       await tester.enterText(endpoint, 'ftp://example.com/v1');
-      await tester.ensureVisible(model);
-      await tester.enterText(model, 'chat-test');
       await tester.ensureVisible(submit);
       await tester.pumpAndSettle();
       await tester.tap(submit);
       await tester.pumpAndSettle();
       expect(
-        find.text('请输入有效的 http:// 或 https:// 地址。'),
+        find.text('请输入 http:// 或 https:// 地址。'),
         findsOneWidget,
       );
       expect(tester.widget<EditableText>(endpoint).focusNode.hasFocus, isTrue);
@@ -487,12 +482,17 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.next);
       await tester.pumpAndSettle();
       expect(tester.widget<EditableText>(key).focusNode.hasFocus, isTrue);
-      await tester.testTextInput.receiveAction(TextInputAction.next);
-      await tester.pumpAndSettle();
-      expect(tester.widget<EditableText>(model).focusNode.hasFocus, isTrue);
-      await tester.testTextInput.receiveAction(TextInputAction.done);
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
+
+      final addModel = find.widgetWithText(OxButton, '手动添加');
+      await tester.ensureVisible(addModel);
+      await tester.tap(addModel);
+      await tester.pumpAndSettle();
+      await tester.enterText(field('模型 ID'), 'chat-test');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(key).focusNode.hasFocus, isFalse);
 
       await tester.ensureVisible(submit);
       await tester.pumpAndSettle();

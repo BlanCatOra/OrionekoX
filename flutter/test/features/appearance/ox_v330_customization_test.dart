@@ -178,10 +178,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 超过 6 个模型时自动显示筛选框
-      final filterFinder = find.widgetWithText(TextField, '');
-      expect(filterFinder, findsWidgets);
+      final picker = find.bySemanticsLabel('默认模型');
+      await tester.ensureVisible(picker);
+      expect(find.text('x-ai/grok-4'), findsNothing);
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      final filter = find.descendant(
+        of: find.byType(OxModalControllers),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(filter, 'grok');
+      await tester.pumpAndSettle();
       expect(find.text('x-ai/grok-4'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('关闭面板'));
+      await tester.pumpAndSettle();
 
       // 展开高级参数验证统一英文专业术语
       final advFinder = find.text('协议与高级参数');
@@ -201,7 +211,7 @@ void main() {
       );
       expect(tempFinder, findsOneWidget);
       expect(find.text('Top P'), findsOneWidget);
-      expect(find.text('Top K'), findsOneWidget);
+      expect(find.text('Top K'), findsNothing);
       expect(find.text('核采样'), findsNothing);
     });
   });

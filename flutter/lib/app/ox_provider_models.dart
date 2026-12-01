@@ -320,7 +320,14 @@ class OxPromptModule {
   static const _oxMdId = 'mod_ox_md';
   static const _legacyPersonaText =
       '你是 {{assistant_name}}，运行在本地优先客户端中的 AI Agent，回答清晰、准确、诚实且直接。';
-  static const _oxMdContent = '按 OX.md 中列出的工具和权限处理应用操作。';
+  static const _oxMdContent = '使用 OX.md 查找环境说明，按当前请求提供的工具与参数执行。';
+  static const _previousOxMdReference = '按 OX.md 中列出的工具和权限处理应用操作。';
+  static const _priorMemoryContent =
+      '本机记忆按四层管理：L0（当轮即时上下文）、L1（会话短期摘要）、L2（跨会话长期事实记忆）、L3（用户固化偏好与规则）。仅在信息长期有效时写入 L2/L3，并及时纠正过期条目。';
+  static const _memoryContent =
+      'L0 是会话原文，L1 是可回溯的会话摘要。用户请你记住一件事时，检索已有记录后按意图选择层级。'
+      'L2 保存跨会话事实、偏好或有期限的事项，L3 保存需长期遵循的核心规则。写清对象、内容和适用范围，核对写入回执。'
+      '详细操作见 ox-memory.md。';
   static const _previousOxMdContent =
       '可通过内置桌面工具读取与更新应用桌面卡片（日历日程、倒数日、待办清单、随手便笺）。操作前核对条目 ID，避免覆盖用户未提及的数据。';
 
@@ -387,9 +394,12 @@ class OxPromptModule {
       id: id,
       title: json['title']?.toString() ?? '未命名片段',
       category: json['category']?.toString() ?? '自定义',
-      content: id == _oxMdId && builtIn && content == _previousOxMdContent
-          ? _oxMdContent
-          : content,
+      content: switch (id) {
+        _oxMdId when builtIn &&
+            (content == _previousOxMdContent || content == _previousOxMdReference) => _oxMdContent,
+        'mod_memory' when builtIn && content == _priorMemoryContent => _memoryContent,
+        _ => content,
+      },
       description: json['description']?.toString() ?? '',
       enabled: json['enabled'] != false,
       builtIn: builtIn,
@@ -473,8 +483,7 @@ class OxPromptModule {
           id: 'mod_memory',
           title: '记忆系统协议（L0–L3）',
           category: '记忆',
-          content:
-              '本机记忆按四层管理：L0（当轮即时上下文）、L1（会话短期摘要）、L2（跨会话长期事实记忆）、L3（用户固化偏好与规则）。仅在信息长期有效时写入 L2/L3，并及时纠正过期条目。',
+          content: _memoryContent,
           enabled: true,
           builtIn: true,
         ),

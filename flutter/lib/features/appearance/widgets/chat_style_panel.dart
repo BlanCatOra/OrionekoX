@@ -7,7 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 /// 外观中心「对话样式与布局」面板：实时预览气泡风格、消息密度、头像昵称与统计显示。
-class ChatStylePanel extends StatelessWidget {
+class ChatStylePanel extends StatefulWidget {
   const ChatStylePanel({
     super.key,
     required this.providers,
@@ -20,7 +20,15 @@ class ChatStylePanel extends StatelessWidget {
   final OxSkinDocument? document;
 
   @override
+  State<ChatStylePanel> createState() => _ChatStylePanelState();
+}
+
+class _ChatStylePanelState extends State<ChatStylePanel> {
+  double? _avatarSize, _roundness;
+
+  @override
   Widget build(BuildContext context) {
+    final providers = widget.providers;
     return AnimatedBuilder(
       animation: providers,
       builder: (context, _) {
@@ -36,11 +44,13 @@ class ChatStylePanel extends StatelessWidget {
           _ => 10.0,
         };
 
-        final avatarSize = providers.chatAvatarSize.toDouble();
-        final circular = providers.chatAvatarsCircular;
+        final avatarSize = _avatarSize ?? providers.chatAvatarSize.toDouble();
+        final roundness = _roundness ?? providers.chatAvatarRoundness;
         final appearance =
-            draft ?? providers.themeController.appearanceFor(t.brightness);
-        final skin = document ?? providers.themeController.committedDocument;
+            widget.draft ??
+            providers.themeController.appearanceFor(t.brightness);
+        final skin =
+            widget.document ?? providers.themeController.committedDocument;
         Widget bubble(String text, {required bool outgoing}) {
           final imported = OxSkinProjection.chatBubble(
             config: appearance,
@@ -48,24 +58,24 @@ class ChatStylePanel extends StatelessWidget {
             tokens: t,
             outgoing: outgoing,
           );
+          final decoration = OxSkinProjection.defaultChatBubble(
+            tokens: t,
+            style: style,
+            outgoing: outgoing,
+            skin: imported,
+          );
           final ink = OxSkinProjection.legacyBubbleInk(
             config: appearance,
             document: skin,
             tokens: t,
-            fill: imported?.color,
+            fill: decoration.color,
           );
           return Container(
             padding: EdgeInsets.symmetric(
               horizontal: sp.md,
               vertical: sp.sm + 2,
             ),
-            decoration:
-                imported ??
-                OxSkinProjection.defaultChatBubble(
-                  tokens: t,
-                  style: style,
-                  outgoing: outgoing,
-                ),
+            decoration: decoration,
             child: Text(
               text,
               style: t.typography.resolvedBodyReading.copyWith(
@@ -132,7 +142,7 @@ class ChatStylePanel extends StatelessWidget {
                                   name: providers.userNickname,
                                   avatarSpec: providers.userAvatar,
                                   size: avatarSize,
-                                  circular: circular,
+                                  roundness: roundness,
                                 ),
                               ],
                             ),
@@ -154,7 +164,7 @@ class ChatStylePanel extends StatelessWidget {
                                   name: providers.currentAgent.name,
                                   avatarSpec: providers.currentAgent.avatar,
                                   size: avatarSize,
-                                  circular: circular,
+                                  roundness: roundness,
                                   isAssistant: true,
                                 ),
                                 const SizedBox(width: 5),
@@ -241,30 +251,55 @@ class ChatStylePanel extends StatelessWidget {
               ),
               if (providers.showChatAvatars) ...[
                 SizedBox(height: sp.sm),
-                Text('头像大小', style: t.typography.label),
-                SizedBox(height: sp.sm),
-                OxSegmentedControl<int>(
-                  items: const [
-                    OxSegmentItem(value: 20, label: '小'),
-                    OxSegmentItem(value: 26, label: '中'),
-                    OxSegmentItem(value: 34, label: '大'),
-                  ],
-                  selectedValue: providers.chatAvatarSize,
-                  onChanged: providers.updateChatAvatarSize,
+                OxParameterSlider(
+                  label: '头像大小',
+                  value: avatarSize,
+                  min: 18,
+                  max: 48,
+                  divisions: 30,
+                  formatValue: (value) => '${value.round()} dp',
+                  onChanged: (value) => setState(() => _avatarSize = value),
+                  onChangeEnd: (value) {
+                    providers.updateChatAvatarSize(value.round());
+                    setState(() => _avatarSize = null);
+                  },
                 ),
                 SizedBox(height: sp.md),
-                Text('头像形状', style: t.typography.label),
-                SizedBox(height: sp.sm),
-                OxSegmentedControl<bool>(
-                  items: const [
-                    OxSegmentItem(value: false, label: '圆角'),
-                    OxSegmentItem(value: true, label: '圆形'),
-                  ],
-                  selectedValue: circular,
-                  onChanged: providers.updateChatAvatarsCircular,
+                OxParameterSlider(
+                  label: '头像圆角',
+                  value: roundness,
+                  min: 0,
+                  max: 1,
+                  divisions: 20,
+                  lowHint: '方形',
+                  highHint: '圆形',
+                  formatValue: (value) => '${(value * 100).round()}%',
+                  onChanged: (value) => setState(() => _roundness = value),
+                  onChangeEnd: (value) {
+                    providers.updateChatAvatarRoundness(value);
+                    setState(() => _roundness = null);
+                  },
                 ),
                 SizedBox(height: sp.md),
               ],
+              OxListTile(
+                title: '会话标题下显示模型',
+                horizontalPadding: 0,
+                trailing: OxSwitch(
+                  value: providers.showChatHeaderModel,
+                  semanticLabel: '会话标题下显示模型',
+                  onChanged: providers.updateShowChatHeaderModel,
+                ),
+              ),
+              OxListTile(
+                title: 'Agent 名字旁显示模型',
+                horizontalPadding: 0,
+                trailing: OxSwitch(
+                  value: providers.showChatAgentModel,
+                  semanticLabel: 'Agent 名字旁显示模型',
+                  onChanged: providers.updateShowChatAgentModel,
+                ),
+              ),
               OxListTile(
                 title: '显示消息时间戳',
                 horizontalPadding: 0,

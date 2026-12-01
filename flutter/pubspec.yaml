@@ -57,6 +57,9 @@ flutter:
     - assets/fonts/Noto-Serif-SC-OFL.txt
     - assets/tutorial/
     - assets/ox-guides/
+    - assets/skills/ox-document-review/
+    - assets/skills/ox-reading-notes/
+    - assets/skills/ox-day-plan/
   fonts:
     - family: Noto Serif SC
       fonts:

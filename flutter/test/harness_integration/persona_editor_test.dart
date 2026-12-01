@@ -53,30 +53,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
-  testWidgets('全局写作风格确认落盘才生效，失败保留选择可重试', (tester) async {
+  test('旧写作风格记录确认落盘才生效，失败可重试', () async {
     providers.dispose();
     final store = _StylePersistence(filePath: '${dir.path}/style.json');
     providers = OxAppProviders(persistence: store);
-    await pump(tester, PersonaEditorPage(providers: providers));
-    Future<void> tap(Finder f) async {
-      await tester.ensureVisible(f);
-      await tester.tap(f);
-      await tester.pumpAndSettle();
-    }
-
-    await tap(find.text('全局写作风格'));
-    await tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('deai')),
-        matching: find.text('中'),
-      ),
-    );
-    await tap(find.text('保存风格'));
-    expect(find.text('写作风格保存失败，请重试'), findsOneWidget);
+    const levels = {OxWritingStyle.deai: OxStyleLevel.medium};
+    expect(await providers.saveWritingStyles(levels), isFalse);
     expect(OxPromptModule.writingLevels(providers.promptModules), isEmpty);
     store.failSave = false;
-    await tap(find.text('保存风格'));
-    expect(find.text('保存风格'), findsNothing);
+    expect(await providers.saveWritingStyles(levels), isTrue);
     final fresh = OxAppProviders(persistence: store)..restoreFromDisk();
     addTearDown(fresh.dispose);
     expect(OxPromptModule.writingLevels(fresh.promptModules), {
@@ -117,6 +102,8 @@ void main() {
     testWidgets('开关模块实时写回 providers', (tester) async {
       await pump(tester, PersonaEditorPage(providers: providers));
       final before = providers.promptModules.first.enabled;
+      await tester.tap(find.text('共享资料'));
+      await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('启用 工具调用规范'));
       await tester.pump(const Duration(milliseconds: 200));
       expect(providers.promptModules.first.enabled, !before);
@@ -140,11 +127,11 @@ void main() {
       expect(providers.currentAgentId, 'main');
     });
 
-    testWidgets('从指定 Agent 打开时，专属模块和添加入口排在全局模块之前', (tester) async {
+    testWidgets('从指定 Agent 打开后编辑其专属模块', (tester) async {
       providers.upsertAgent(const OxAgentSummary(id: 'library', name: '资料助手'));
       await pump(tester, PersonaEditorPage(providers: providers, agentId: 'library'));
-      final own = find.text('资料助手 的模块');
-      expect(tester.getTopLeft(own).dy, lessThan(tester.getTopLeft(find.text('全局模块')).dy));
+      expect(find.text('资料助手'), findsWidgets);
+      expect(find.text('共享模块'), findsNothing);
       await tester.tap(find.text('添加模块'));
       await tester.pumpAndSettle();
       expect(find.text('新增模块 · 资料助手'), findsOneWidget);
@@ -271,7 +258,9 @@ void main() {
       providers.setAgent('a1');
       await pump(tester, PersonaEditorPage(providers: providers));
 
-      await tester.tap(find.text('新增'));
+      await tester.tap(find.text('共享资料'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('添加模块'));
       await tester.pumpAndSettle();
       final fields = find.byType(TextField);
       await tester.enterText(fields.at(0), '代码风格资料');

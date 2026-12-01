@@ -31,6 +31,51 @@ Matcher _failsWith(OxAssessmentError code) => throwsA(
 );
 
 void main() {
+  test('自测、理想 Agent 和各 Agent 的答卷独立保存', () async {
+    final dir = Directory.systemTemp.createTempSync('assessment_subjects_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/state.json';
+    const id = 'ipip-ipc-32';
+    final root = OxAssessmentStore(path);
+    final ideal = root.forPerspective(OxAssessmentPerspective.ideal);
+    final model = root.forPerspective(
+      OxAssessmentPerspective.agent,
+      agentId: 'a',
+    );
+    final run = await model.start(id);
+    final saved = await model.completeFromModel(
+      run,
+      modelLabel: 'fixture-model',
+      answers: {for (final item in run.definition.items) item.id: 3},
+      checkCurrent: () {},
+    );
+    final scores = saved.result!.domains;
+    expect(scores, hasLength(8));
+    expect(
+      scores.map((score) => (score.value, score.min, score.max)),
+      List.filled(8, (12, 4, 20)),
+    );
+    expect(await root.load(id), isNull);
+    expect(await ideal.load(id), isNull);
+    expect(
+      await root
+          .forPerspective(OxAssessmentPerspective.agent, agentId: 'b')
+          .load(id),
+      isNull,
+    );
+    final restored = OxAssessmentStore(path)
+        .forPerspective(OxAssessmentPerspective.agent, agentId: 'a');
+    expect((await restored.load(id))!.modelLabel, 'fixture-model');
+    final updated = await restored.answer(
+      id,
+      runId: saved.runId,
+      expectedRevision: saved.revision,
+      itemId: 1,
+      value: 4,
+    );
+    expect(updated.editedAfterModel, isTrue);
+  });
+
   test('聊天修订沿用原题，等用户提交后保存，工具回执仅含进度', () async {
     final store = OxAssessmentStore(null);
     final initial = await store.start(_instrumentId);
@@ -40,7 +85,9 @@ void main() {
     final cancelled = await OxAssessmentChat.ask(store, args, (form) async {
       expect(form.questions.single.question, _definition.findItem(1)!.text);
       expect(
-        form.questions.single.options.singleWhere((o) => o.id == '2').description,
+        form.questions.single.options
+            .singleWhere((o) => o.id == '2')
+            .description,
         '当前答案',
       );
       return const OxUserQuestionnaireResponse.cancelled();

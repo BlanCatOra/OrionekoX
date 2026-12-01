@@ -868,7 +868,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (author != null) return OxAgentSummary(id: '', name: author, archived: true);
     final source = message.cardGreeting;
     if (source == null) {
-      return widget.providers.resolveAgent(_runtime.activeSession.agentId);
+      final id = _runtime.activeSession.agentId;
+      return widget.providers.agentById(id) ??
+          OxAgentSummary(id: id, name: id, archived: true);
     }
     if (message.fromTranscript) {
       return OxAgentSummary(id: source.agentId, name: source.name, archived: true);
@@ -1452,7 +1454,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final c = t.colors;
     final showProviderSetup = !_runtime.activeAgentUsesHarness &&
         !widget.providers.hasConfiguredProvider;
-    final modelLabel = _runtime.activeModelLabel;
+    final modelLabel = widget.providers.showChatHeaderModel
+        ? _runtime.activeModelLabel
+        : '';
 
     Future<void> onTitleTap() async {
       if (!hasMessages) {
@@ -1699,7 +1703,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    '${_runtime.activeAgentLabel} · $modelLabel',
+                    widget.providers.showChatHeaderModel
+                        ? '${_runtime.activeAgentLabel} · $modelLabel'
+                        : _runtime.activeAgentLabel,
                     style: t.typography.topBarSubtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -2085,7 +2091,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final userNick = m.sourceAuthorLabel ?? widget.providers.userNickname;
     final userAvatar = m.transcriptAuthor == null ? widget.providers.userAvatar : '';
     final avatarSize = widget.providers.chatAvatarSize.toDouble();
-    final avatarCircular = widget.providers.chatAvatarsCircular;
+    final avatarRoundness = widget.providers.chatAvatarRoundness;
     final canPat = !_runtime.multiSelect && widget.chatVisible && !m.fromTranscript;
     final double bodySize = t.typography.body.fontSize ?? 15.0;
     final double metaSize = (bodySize * 0.78).clamp(11.0, 16.0);
@@ -2097,25 +2103,26 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       tokens: t,
       outgoing: m.isUser,
     );
+    final baseBubble = OxSkinProjection.defaultChatBubble(
+      tokens: t,
+      style: bubbleStyle,
+      outgoing: m.isUser,
+      skin: themeBubble,
+    );
     final bubbleInk = OxSkinProjection.legacyBubbleInk(
       config: themeAppearance,
       document: controller.committedDocument,
       tokens: t,
-      fill: themeBubble?.color,
+      fill: baseBubble.color,
     );
     final bubbleStyleFields = controller.committedDocument?.components['bubble'];
-    final baseBubble = themeBubble ?? OxSkinProjection.defaultChatBubble(
-      tokens: t,
-      style: bubbleStyle,
-      outgoing: m.isUser,
-    );
     Widget paintBubble(Widget child) {
       final surface = Container(
         padding: EdgeInsets.symmetric(
           horizontal: t.spacing.md,
           vertical: t.spacing.sm + 2,
         ),
-        decoration: selected || (isHighlighted && m.isUser)
+        decoration: selected || isHighlighted
             ? baseBubble.copyWith(
                 color: c.selectionBg,
                 border: Border.all(color: c.brandPrimary, width: 1.3),
@@ -2124,6 +2131,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         child: child,
       );
       if (themeBubble == null ||
+          bubbleStyle == 'minimal' ||
           selected ||
           isHighlighted ||
           bubbleStyleFields is! Map ||
@@ -2134,7 +2142,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       }
       final blur = t.glass.blurSigma;
       return ClipRRect(
-        borderRadius: themeBubble.borderRadius!,
+        borderRadius: baseBubble.borderRadius!.resolve(Directionality.of(context)),
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
           child: surface,
@@ -2182,7 +2190,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       name: userNick,
                       avatar: userAvatar,
                       size: avatarSize,
-                      circular: avatarCircular,
+                      roundness: avatarRoundness,
                       onPat: canPat ? () => _patMessageAvatar(m) : null,
                     ),
                   ],
@@ -2192,12 +2200,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             Align(
               alignment: Alignment.centerRight,
               child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: math.min(
-                    MediaQuery.sizeOf(context).width * 0.85,
-                    360,
-                  ),
-                ),
+                constraints: bubbleStyle == 'minimal'
+                    ? const BoxConstraints(minWidth: double.infinity)
+                    : BoxConstraints(
+                        maxWidth: math.min(MediaQuery.sizeOf(context).width * 0.85, 360),
+                      ),
                 child: paintBubble(
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2240,7 +2247,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final resendImplementation =
         failedInput?.inputSource == OxChatInputSource.planImplementation &&
         failedInput?.id == m.turnId;
-    final messageModel = m.modelLabel;
+    final messageModel = widget.providers.showChatAgentModel ? m.modelLabel : '';
     final hasThinking = m.thinkingText.trim().isNotEmpty;
     final isThinkingActive = hasThinking && m.receivingThought;
     final permissionBlocked = m.approvalStatus == OxApprovalStatus.approved &&
@@ -2265,15 +2272,38 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             onReject: () => approval.decide(OxApprovalStatus.rejected),
           )
         : null;
-    final showLeftBar = selected || (isHighlighted && !hasToolCard);
-    final replyInk = selected ? c.contentPrimary : bubbleInk ?? c.contentPrimary;
-    Widget replySurface(Widget body) => GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPress: isStreaming || _runtime.multiSelect
-          ? null
-          : () => _chooseMessageReaction(m),
-      child: paintBubble(body),
-    );
+    final replyInk = selected || isHighlighted
+        ? c.contentPrimary
+        : bubbleInk ?? c.contentPrimary;
+    Widget replySurface(Widget body, {bool last = true}) {
+      final sticker = last && !isStreaming ? m.reaction : null;
+      final surface = paintBubble(body);
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: isStreaming || _runtime.multiSelect
+            ? null
+            : () => _chooseMessageReaction(m),
+        child: sticker == null
+            ? surface
+            : Padding(
+                padding: EdgeInsets.only(bottom: t.spacing.xs),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    surface,
+                    PositionedDirectional(
+                      end: t.spacing.sm,
+                      bottom: -t.spacing.xs,
+                      child: Semantics(
+                        label: oxChatReactionChoices[sticker],
+                        child: OxBadge(label: sticker, tone: OxBadgeTone.accent),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+      );
+    }
 
     final versions = _runtime.versionsForReply(m);
     final artifacts = <String, (OxWorkspaceArtifactLink, bool)>{
@@ -2308,14 +2338,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       behavior: HitTestBehavior.translucent,
       onLongPress: () => _openMessageActionsSheet(m),
       onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
-      child: Container(
-        padding: showLeftBar ? EdgeInsetsDirectional.only(start: t.spacing.sm) : null,
-        decoration: showLeftBar
-            ? BoxDecoration(
-                border: BorderDirectional(start: BorderSide(color: c.accent, width: 2)),
-              )
-            : null,
-        child: Column(
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (showAvatars) ...[
@@ -2327,7 +2350,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       name: activeAgent.name,
                       avatar: activeAgent.avatar,
                       size: avatarSize,
-                      circular: avatarCircular,
+                      roundness: avatarRoundness,
                       isAssistant: true,
                       onPat: canPat && !activeAgent.archived
                           ? () => _patMessageAvatar(m)
@@ -2364,6 +2387,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                           ),
                           child: Text(
                             messageModel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(
                               fontSize: (metaSize * 0.84).clamp(9.5, 13.5),
                               color: c.inkMuted,
@@ -2483,6 +2508,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       buildSegment: (text, index) => replySurface(
                         _buildReply(t, m, text,
                             streaming: false, segmentIndex: index, bodyColor: replyInk),
+                        last: index + 1 == m.replySegments.length,
                       ),
                     )
                   : hasReply
@@ -2491,14 +2517,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     )
                   : _buildReplyStatus(t, m, parkedTerminalReply) ?? const SizedBox.shrink(),
             ),
-            if (m.reaction case final reaction? when hasReply && !isStreaming)
-              Padding(
-                padding: EdgeInsets.only(top: t.spacing.xs),
-                child: Semantics(
-                  label: oxChatReactionChoices[reaction],
-                  child: OxBadge(label: reaction, tone: OxBadgeTone.accent),
-                ),
-              ),
             if (hasReply && parkedTerminalReply != null) ...[
               SizedBox(height: t.spacing.sm),
               _buildReplyStatus(t, m, parkedTerminalReply)!,
@@ -2568,19 +2586,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 tone: OxButtonTone.ghost,
                 onPressed: () => _chooseGreeting(m),
               ),
-            if (versions.length > 1) ...[
-              const SizedBox(height: 8),
-              OxPressScale(
-                pressedScale: 0.95,
-                onTap: () => _openBranchesSheet(m),
-                child: OxBadge(
-                  label: '分支 ${versions.indexWhere((v) => v.selected) + 1}/${versions.length} · 对比',
-                  tone: OxBadgeTone.accent,
-                ),
-              ),
-            ],
             if (hasReply && !isStreaming) ...[
-              const SizedBox(height: 6),
+              SizedBox(height: t.spacing.xs),
               OxMessageActionBar(
                 textToCopy: '',
                 showCopyAction: false,
@@ -2619,6 +2626,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     onTap: _runtime.multiSelect ? null : () => _setPendingQuote(m),
                     iconOnly: true,
                   ),
+                  if (versions.length > 1)
+                    OxMessageQuickAction(
+                      icon: Icons.compare_arrows_rounded,
+                      label: '分支 ${versions.indexWhere((v) => v.selected) + 1}/${versions.length}',
+                      onTap: () => _openBranchesSheet(m),
+                      iconOnly: true,
+                    ),
                   OxMessageQuickAction(
                     icon: Icons.more_horiz_rounded,
                     label: '更多',
@@ -2629,7 +2643,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               ),
             ],
           ],
-        ),
       ),
     );
   }
@@ -5235,7 +5248,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final c = t.colors;
     await OxSheet.show<void>(
       context,
-      title: '消息分支对比（${versions.length} 个版本）',
+      title: '回复版本',
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 460),
         child: SingleChildScrollView(
@@ -5246,7 +5259,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               final active = version.selected;
               final text = version.text;
               return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
+                padding: EdgeInsets.only(bottom: t.spacing.sm),
                 child: OxCard(
                   highlighted: active,
                   onTap: () {
@@ -5310,8 +5323,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: c.surfaceSubtle,
-                          borderRadius: BorderRadius.circular(t.radius.sm),
-                          border: Border.all(color: c.borderSubtle),
+                          borderRadius: t.radius.controlBorderRadius,
                         ),
                         child: Text(
                           version.preview,
@@ -5377,9 +5389,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         Text(
                           [
                             if (m.isCardGreeting) '角色卡开场白',
-                            if (m.backend.isNotEmpty) m.backend,
+                            if (m.modelLabel.isNotEmpty) m.modelLabel
+                            else if (m.backend.isNotEmpty) m.backend,
                             if (m.timestampLabel.isNotEmpty) m.timestampLabel,
-                            m.id,
                           ].join(' · '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -5603,7 +5615,7 @@ class _ChatMessageAvatar extends StatefulWidget {
     required this.name,
     required this.avatar,
     required this.size,
-    required this.circular,
+    required this.roundness,
     required this.onPat,
     this.isAssistant = false,
   });
@@ -5611,7 +5623,7 @@ class _ChatMessageAvatar extends StatefulWidget {
   final String name;
   final String avatar;
   final double size;
-  final bool circular;
+  final double roundness;
   final bool isAssistant;
   final VoidCallback? onPat;
 
@@ -5649,7 +5661,7 @@ class _ChatMessageAvatarState extends State<_ChatMessageAvatar>
       name: widget.name,
       avatarSpec: widget.avatar,
       size: widget.size,
-      circular: widget.circular,
+      roundness: widget.roundness,
       isAssistant: widget.isAssistant,
     );
     if (widget.onPat == null) return avatar;

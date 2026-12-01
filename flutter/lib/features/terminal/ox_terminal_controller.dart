@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
+import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 
 enum OxModifierState { off, oneshot, locked }
 
@@ -54,6 +55,7 @@ class OxPtySessionEntry {
   int? exitCode;
   String? errorMessage;
   OxTerminalFrame? frame;
+  OxTerminalFrame? _historyFrame;
   int scrollOffset;
   int _frameScrollOffset;
   int lastScrollTotal = 0;
@@ -65,8 +67,28 @@ class OxPtySessionEntry {
 
   void _setFrame(OxTerminalFrame frame, {required int scroll}) {
     this.frame = frame;
+    if (scroll == 0 && !frame.alternate) _historyFrame = frame;
     _frameScrollOffset = scroll;
     lastScrollTotal = frame.scrollTotal;
+  }
+
+  OxTerminalHistoryEntry? historySnapshot() {
+    final live = _historyFrame ?? frame;
+    if (live == null || live.alternate) return null;
+    final text = live.extractPlainText().trimRight();
+    if (text.trim().isEmpty) return null;
+    var start = text.length > 24000 ? text.length - 24000 : 0;
+    final first = text.codeUnitAt(start);
+    if (first >= 0xdc00 && first <= 0xdfff) start++;
+    return OxTerminalHistoryEntry(
+      id: 'session_$id',
+      command: '',
+      sessionId: id,
+      screenTitle: name,
+      output: text.substring(start),
+      exitCode: exitCode ?? -1,
+      at: DateTime.now().toUtc().toIso8601String(),
+    );
   }
 }
 
@@ -75,6 +97,7 @@ class OxTerminalController extends ChangeNotifier {
     OxTerminalBridge? bridge,
     this.configuredSecret = '',
     this.defaultShell = '/system/bin/sh',
+    this.onSessionEnded,
   }) : _bridge =
            bridge ??
            MethodChannelOxTerminalBridge(
@@ -86,6 +109,7 @@ class OxTerminalController extends ChangeNotifier {
   final OxTerminalBridge _bridge;
   final String configuredSecret;
   final String defaultShell;
+  final void Function(OxTerminalHistoryEntry)? onSessionEnded;
   StreamSubscription<OxTerminalEvent>? _eventSub;
 
   final List<OxPtySessionEntry> _sessions = <OxPtySessionEntry>[];
@@ -300,6 +324,7 @@ class OxTerminalController extends ChangeNotifier {
     if (event is OxTerminalFrameEvent) {
       if (_displayPaused) return;
       final incoming = event.frame;
+      if (!incoming.alternate) session._historyFrame = incoming;
       if (incoming.alternate) session.scrollOffset = 0;
       if (session.scrollOffset > 0) {
         final delta = incoming.scrollTotal > session.lastScrollTotal
@@ -323,6 +348,7 @@ class OxTerminalController extends ChangeNotifier {
     } else if (event is OxTerminalExitEvent) {
       session.alive = false;
       session.exitCode = event.status;
+      _recordHistory(session);
       notifyListeners();
     } else if (event is OxTerminalErrorEvent) {
       session.errorMessage = event.message;
@@ -461,6 +487,7 @@ class OxTerminalController extends ChangeNotifier {
     final prevActiveId = activeSession?.id;
     final currentIdx = _sessions.indexWhere((s) => s.id == target.id);
     if (currentIdx < 0) return false;
+    _recordHistory(target);
     _sessions.removeAt(currentIdx);
     if (_sessions.isEmpty) {
       _activeIndex = -1;
@@ -487,8 +514,16 @@ class OxTerminalController extends ChangeNotifier {
     final stopped = await _bridge.stopSession(s.id);
     if (stopped && !_disposed && _sessions.contains(s) && s.alive) {
       s.alive = false;
+      _recordHistory(s);
       notifyListeners();
     }
+  }
+
+  void _recordHistory(OxPtySessionEntry session) {
+    final notify = onSessionEnded;
+    if (notify == null) return;
+    final snapshot = session.historySnapshot();
+    if (snapshot != null) notify(snapshot);
   }
 
   Future<void> updateViewportGrid(int rows, int columns) async {

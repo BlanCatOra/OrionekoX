@@ -6,7 +6,6 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/core/widgets/ox_avatar_crop.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:orionekox/features/assessments/ox_assessment_page.dart';
 
 abstract final class OxUserProfileSheet {
   static Future<void> show(
@@ -126,23 +125,6 @@ abstract final class OxUserProfileSheet {
                     label: saveLabel,
                     expanded: true,
                     onPressed: busy ? null : save,
-                  ),
-                  SizedBox(height: t.spacing.md),
-                  OxListTile(
-                    title: '心理测评',
-                    leading: Icon(
-                      Icons.fact_check_outlined,
-                      color: t.colors.accentInk,
-                    ),
-                    horizontalPadding: 0,
-                    showDivider: false,
-                    showChevron: true,
-                    onTap: busy
-                        ? null
-                        : () => oxPushPage<void>(
-                            ctx,
-                            OxAssessmentPage(store: providers.assessmentStore),
-                          ),
                   ),
                 ],
               );

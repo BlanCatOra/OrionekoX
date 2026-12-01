@@ -41,7 +41,7 @@ import 'package:orionekox/features/agent/agent_template_page.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
-import 'package:orionekox/features/agent/personality_quiz_page.dart';
+import 'package:orionekox/features/assessments/ox_assessment_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/appearance/appearance_center_page.dart';
 import 'package:orionekox/features/appearance/font_settings_page.dart';
@@ -108,7 +108,6 @@ import 'package:orionekox/features/settings/tutorial_page.dart';
 import 'package:orionekox/features/settings/system_assistant_page.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
-import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_background_page.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
@@ -237,7 +236,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       )..attach();
       _popGuardCtrl.addListener(_scheduleSystemShare);
     }
-    _terminalController = OxTerminalController();
+    _terminalController = OxTerminalController(
+      onSessionEnded: (entry) => unawaited(_rememberTerminalHistory([entry])),
+    );
     unawaited(_terminalController.restoreRunning());
     TerminalBackgroundPage.attach(() {
       if (mounted) unawaited(TerminalBackgroundPage.show(context));
@@ -1450,6 +1451,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
+  Future<void> _rememberTerminalHistory(List<OxTerminalHistoryEntry> entries) async {
+    try {
+      await widget.providers.rememberTerminalSessions(entries);
+    } on Exception {
+      if (mounted) OxToast.show(context, '终端历史未保存。', tone: OxToastTone.error);
+    }
+  }
+
   Future<void> _renameActiveTerminalSession() async {
     final active = _terminalController.activeSession;
     if (active == null) return;
@@ -1595,7 +1604,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 final isDarkTerminal =
                     activeSub?.subRoute == OxSubRouteId.terminal;
                 final overlaySecondary = _isOverlaySecondaryView;
-                final rootSubActive = activeSub != null && !overlaySecondary;
+                final baseSub = switch (activeSub) {
+                  final entry? when !overlaySecondary => entry,
+                  final entry? when entry.params['view'] == 'remoteChats' =>
+                    widget.router.stackFor(entry.tab).reversed
+                        .where((route) => route.params['v4'] == 'devices')
+                        .firstOrNull,
+                  _ => null,
+                };
+                final rootSubActive = baseSub != null;
                 final drawerMaxW = OxV4DrawerPanel.widthFor(media.size.width);
                 final screenW = media.size.width <= 0 ? 400.0 : media.size.width;
                 final shellCanPop = widget.router.hasSubRoute ||
@@ -1934,20 +1951,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                           final scale = isToolPortal
                                               ? (0.952 + 0.048 * v)
                                               : 1.0;
-                                          return Opacity(
-                                            opacity: isToolPortal
-                                                ? (0.72 + 0.28 * v)
-                                                : (0.86 + 0.14 * v),
-                                            child: Transform.translate(
-                                              offset: Offset(
-                                                0,
-                                                (isToolPortal ? 11.0 : 5.0) *
-                                                    (1.0 - v),
-                                              ),
-                                              child: Transform.scale(
-                                                scale: scale,
-                                                child: bodyChild,
-                                              ),
+                                          return Transform.translate(
+                                            offset: Offset(
+                                              0,
+                                              (isToolPortal ? 11.0 : 5.0) *
+                                                  (1.0 - v),
+                                            ),
+                                            child: Transform.scale(
+                                              scale: scale,
+                                              child: bodyChild,
                                             ),
                                           );
                                         },
@@ -2069,14 +2081,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                   ),
                                                 ),
                                               ),
-                                              if (rootSubActive)
+                                              if (baseSub != null)
                                                 KeyedSubtree(
                                                   key: ValueKey<String>(
-                                                    activeSub.toUri(),
+                                                    baseSub.toUri(),
                                                   ),
                                                   child: _buildSubRoutePage(
                                                     themedContext,
-                                                    activeSub,
+                                                    baseSub,
                                                   ),
                                                 ),
                                             ],
@@ -2967,9 +2979,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '终端历史', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.terminalHistory);
         }, icon: Icons.history_rounded),
-        _popoverMenuItem(t, '文件传输', '', itemFg, () {
-          widget.router.pushSubRoute(OxSubRouteId.fileTransfer);
-        }, icon: Icons.swap_horiz_rounded),
       ]);
     } else if (dest == OxV4NavDestination.devices) {
       items.addAll([
@@ -3633,6 +3642,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         showChevron: true,
                         onTap: () => widget.router.pushSubRoute(OxSubRouteId.guide),
                       ),
+                      OxListTile(
+                        leading: _settingsIcon(t, Icons.fact_check_outlined),
+                        title: OxSearchSetting.assessments.title,
+                        showChevron: true,
+                        onTap: () => widget.router.pushSubRoute(OxSubRouteId.assessments),
+                      ),
                       if (OxSystemAssistant.isAndroid)
                         OxListTile(
                           leading: _settingsIcon(t, Icons.assistant_outlined),
@@ -4159,7 +4174,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           sourceAvailable: _chatRuntime.memorySourceAvailable,
         );
       case OxSubRouteId.agentQuiz:
-        return PersonalityQuizPage(providers: widget.providers);
+      case OxSubRouteId.assessments:
+        return OxAssessmentPage(
+          store: widget.providers.assessmentStore,
+          providers: widget.providers,
+        );
       case OxSubRouteId.agentStats:
         return AgentStatsPage(
           providers: widget.providers,
@@ -4208,7 +4227,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         if (entry.params['view'] == 'remoteChats') {
           return OxPageScaffold(
             title: '远程会话',
-            onBack: widget.router.pop,
             children: [
               OxRemoteConversations(
                 runtime: _chatRuntime,
@@ -4229,6 +4247,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             initialPairEndpoint: entry.params['pairEndpoint'],
             onOpenRemoteChats: () => widget.router.pushSubRoute(
               OxSubRouteId.crossPlatform,
+              targetId: 'remote-sessions',
+              returnToResults: true,
               params: const {'view': 'remoteChats'},
             ),
             onPairModeChanged: (inPair) {
@@ -4295,15 +4315,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               _isTerminalFromToolCard ? _returnFromToolTerminal : null,
         );
       case OxSubRouteId.terminalSettings:
+      case OxSubRouteId.fileTransfer:
         return TerminalSettingsPage(
           providers: widget.providers,
           controller: _terminalController,
           onOpenHistory: () => widget.router.pushSubRoute(OxSubRouteId.terminalHistory, returnToResults: true),
         );
       case OxSubRouteId.terminalHistory:
-        return TerminalHistoryPage(providers: widget.providers, onShareScreen: _shareTerminalScreen);
-      case OxSubRouteId.fileTransfer:
-        return FileTransferPage(providers: widget.providers);
+        return TerminalHistoryPage(
+          providers: widget.providers,
+          controller: _terminalController,
+          onShareScreen: _shareTerminalScreen,
+        );
       case OxSubRouteId.accessibility:
         return AccessibilityPage(providers: widget.providers);
       case OxSubRouteId.shortcuts:

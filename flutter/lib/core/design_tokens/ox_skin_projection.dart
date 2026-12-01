@@ -44,42 +44,32 @@ abstract final class OxSkinProjection {
     required OxThemeTokens tokens,
     required String style,
     required bool outgoing,
+    BoxDecoration? skin,
   }) {
     final c = tokens.colors;
     final dark = tokens.brightness == Brightness.dark;
     if (style == 'minimal') {
-      final edge = BorderSide(
-        color: outgoing ? c.brandPrimary : c.borderStrong,
-        width: 2,
-      );
-      const radius = Radius.circular(12);
-      const corner = Radius.circular(5);
       return BoxDecoration(
-        color: c.surfaceSubtle,
-        border: BorderDirectional(start: outgoing ? BorderSide.none : edge,
-            end: outgoing ? edge : BorderSide.none),
-        borderRadius: BorderRadiusDirectional.only(
-          topStart: outgoing ? radius : corner,
-          bottomStart: outgoing ? radius : corner,
-          topEnd: outgoing ? corner : radius,
-          bottomEnd: outgoing ? corner : radius,
-        ),
+        color: skin?.color?.withValues(alpha: (skin.color?.a ?? 1) * 0.38),
+        borderRadius: tokens.radius.controlBorderRadius,
       );
     }
     final rounded = style == 'bubble';
     final radius = Radius.circular(rounded ? 22 : 17);
     const tail = Radius.circular(6);
     return BoxDecoration(
-      color: outgoing && rounded
+      color: skin?.color ?? (outgoing && rounded
           ? c.brandPrimary.withValues(alpha: dark ? 0.21 : 0.12)
-          : c.readingSurface,
-      borderRadius: BorderRadiusDirectional.only(
+          : c.readingSurface),
+      borderRadius: !rounded
+          ? skin?.borderRadius ?? tokens.radius.cardBorderRadius
+          : BorderRadiusDirectional.only(
         topStart: radius,
         topEnd: radius,
         bottomStart: outgoing ? radius : tail,
         bottomEnd: outgoing ? tail : radius,
       ),
-      border: Border.all(
+      border: skin?.border ?? Border.all(
         color: outgoing && rounded
             ? c.brandPrimary.withValues(alpha: dark ? 0.42 : 0.27)
             : c.borderSubtle,

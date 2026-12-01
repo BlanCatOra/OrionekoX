@@ -206,10 +206,10 @@ class _NotificationsPageState extends State<NotificationsPage>
           child: Column(
             children: [
               OxListTile(
-                title: '启用通知提醒',
+                title: '应用通知',
                 trailing: OxSwitch(
                   value: _enabled,
-                  semanticLabel: '启用通知提醒',
+                  semanticLabel: '应用通知',
                   onChanged: (v) => _updatePrefs(enabled: v),
                 ),
               ),
@@ -225,10 +225,10 @@ class _NotificationsPageState extends State<NotificationsPage>
                   ),
                 ),
               OxListTile(
-                title: '长任务完成提醒',
+                title: '长任务完成通知',
                 trailing: OxSwitch(
                   value: _enabled && _taskComplete,
-                  semanticLabel: '长任务完成提醒',
+                  semanticLabel: '长任务完成通知',
                   onChanged: _enabled
                       ? (v) => _updatePrefs(taskComplete: v)
                       : null,
@@ -249,10 +249,10 @@ class _NotificationsPageState extends State<NotificationsPage>
                   },
                 ),
               OxListTile(
-                title: '高危工具审批提醒',
+                title: '高危工具审批通知',
                 trailing: OxSwitch(
                   value: _enabled && _toolApproval,
-                  semanticLabel: '高危工具审批提醒',
+                  semanticLabel: '高危工具审批通知',
                   onChanged: _enabled
                       ? (v) => _updatePrefs(toolApproval: v)
                       : null,

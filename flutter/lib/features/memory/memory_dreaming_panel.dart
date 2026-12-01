@@ -358,6 +358,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
             Text('本次没有待处理建议。', style: t.typography.body),
           OxButton(
             label: phase == OxDreamingPhase.finished ? '重新查找' : '开始整理',
+            expanded: true,
             onPressed: _scan,
           ),
         ] else if (_review.paused ||
@@ -365,6 +366,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
           Text(_review.paused ? '整理已暂停' : '上次查找尚未完成', style: t.typography.body),
           OxButton(
             label: '继续整理',
+            expanded: true,
             onPressed: () {
               if (phase == OxDreamingPhase.scanning) {
                 _scan();
@@ -395,6 +397,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                 sources(pending),
                 OxButton(
                   label: '确认存为 L2',
+                  expanded: true,
                   onPressed: () => _write(() {
                     _store.decideDreaming(
                       widget.agent,
@@ -411,6 +414,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                   OxButton(
                     label: '更新已有记忆',
                     tone: OxButtonTone.secondary,
+                    expanded: true,
                     onPressed: _revising ? null : () => _revise(pending),
                   ),
                 ],
@@ -418,6 +422,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                 OxButton(
                   label: '忽略此建议',
                   tone: OxButtonTone.secondary,
+                  expanded: true,
                   onPressed: () => _write(
                     () => _store.decideDreaming(
                       widget.agent,

@@ -10,7 +10,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 ///
 /// - 流式思考中：展示思考状态、实时计时与最新两行推理预览。
 /// - 思考完成后：提供 ≥44dp 舒适触控热区的折叠胶囊（保留「思考过程 · 展开 / 收起」语义与字数计量），
-///   展开后以编辑感左侧细竖线呈现完整思考内容，并内置一键复制反馈按钮。
+///   展开后提供正文与复制操作。
 class OxThinkingCard extends StatefulWidget {
   const OxThinkingCard({
     super.key,
@@ -115,8 +115,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final highContrast = MediaQuery.highContrastOf(context);
 
     final bodySize = t.typography.body.fontSize ?? 15.0;
-    final labelFontSize = (bodySize * 0.84).clamp(11.5, 18.0);
-    final metaFontSize = (bodySize * 0.76).clamp(10.5, 16.0);
+    final metaFontSize = t.typography.resolvedTimestamp.fontSize;
     final reasoningFontSize = (bodySize * 0.88).clamp(12.0, 20.0);
 
     final charCount = widget.isStreamingThinking && !widget.expanded ? 0
@@ -133,10 +132,8 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     ];
     final borderColor = widget.isStreamingThinking
         ? c.brandPrimary.withValues(alpha: isDark ? 0.50 : 0.38)
-        : (widget.expanded ? c.borderStrong : c.borderDefault);
-    final surfaceBg = widget.isStreamingThinking
-        ? c.surfaceTinted.withValues(alpha: isDark ? 0.55 : 0.78)
-        : (widget.expanded ? c.surfaceElevated : c.surfaceSubtle);
+        : c.borderDefault;
+    final surfaceBg = widget.expanded ? c.surfaceElevated : c.surfaceSubtle;
     final statusColor = highContrast
         ? c.contentPrimary
         : (widget.isStreamingThinking || widget.expanded
@@ -146,10 +143,10 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     return AnimatedContainer(
       duration: motion.scale(OxMotionSpec.microDuration),
       curve: OxMotionSpec.microCurve,
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: EdgeInsets.only(bottom: t.spacing.sm),
       decoration: BoxDecoration(
         color: surfaceBg,
-        borderRadius: t.radius.controlBorderRadius,
+        borderRadius: t.radius.cardBorderRadius,
         border: Border.all(color: borderColor, width: t.components.borderThin),
       ),
       clipBehavior: Clip.antiAlias,
@@ -170,7 +167,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                 widget.onToggle();
               },
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 44.0),
+                constraints: BoxConstraints(minHeight: t.components.rowMinHeight),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -183,6 +180,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                             ? OxStatusPhase.thinking
                             : OxStatusPhase.idle,
                         color: statusColor,
+                        size: t.components.iconMd,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -191,9 +189,9 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                           children: [
                             Text(
                               headerText,
-                              style: t.typography.label.copyWith(
-                                fontSize: labelFontSize,
+                              style: t.typography.body.copyWith(
                                 fontWeight: FontWeight.w600,
+                                height: 1.25,
                                 color:
                                     widget.isStreamingThinking && !highContrast
                                     ? c.accentInk
@@ -262,9 +260,6 @@ class _OxThinkingCardState extends State<OxThinkingCard>
             child: Container(
               width: double.infinity,
               decoration: BoxDecoration(
-                color: isDark
-                    ? c.surface.withValues(alpha: 0.72)
-                    : c.canvas.withValues(alpha: 0.55),
                 border: Border(
                   top: BorderSide(
                     color: c.borderSubtle,
@@ -276,23 +271,12 @@ class _OxThinkingCardState extends State<OxThinkingCard>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Container(
-                    padding: const EdgeInsets.only(left: 10),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(
-                          color: c.brandPrimary.withValues(alpha: 0.45),
-                          width: 2.0,
-                        ),
-                      ),
-                    ),
-                    child: SelectableText(
-                      widget.thinkingText,
-                      style: t.typography.bodyMuted.copyWith(
-                        fontSize: reasoningFontSize,
-                        height: 1.62,
-                        color: c.contentSecondary,
-                      ),
+                  SelectableText(
+                    widget.thinkingText,
+                    style: t.typography.bodyMuted.copyWith(
+                      fontSize: reasoningFontSize,
+                      height: 1.62,
+                      color: c.contentSecondary,
                     ),
                   ),
                   const SizedBox(height: 8),

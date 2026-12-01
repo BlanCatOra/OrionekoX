@@ -6,7 +6,6 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
-import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_background_page.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
@@ -294,22 +293,10 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 onTap: widget.onOpenHistory ?? () => Navigator.of(context).push(
                   OxPageRoute<void>(
                     builder: (_) =>
-                        TerminalHistoryPage(providers: widget.providers),
-                  ),
-                ),
-              ),
-              OxListTile(
-                leading: Icon(
-                  Icons.swap_horiz_rounded,
-                  size: 20,
-                  color: c.contentSecondary,
-                ),
-                title: '文件传输',
-                showChevron: true,
-                onTap: () => Navigator.of(context).push(
-                  OxPageRoute<void>(
-                    builder: (_) =>
-                        FileTransferPage(providers: widget.providers),
+                        TerminalHistoryPage(
+                          providers: widget.providers,
+                          controller: widget.controller,
+                        ),
                   ),
                 ),
               ),
@@ -320,7 +307,6 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                   color: c.contentSecondary,
                 ),
                 title: '终端快捷键',
-                subtitle: '排序、主栏/展开栏切换与自定义键位',
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(
@@ -367,17 +353,9 @@ class _TerminalShortcutsEditorPageState
     setState(() {});
   }
 
-  void _move(int index, int delta) {
-    final target = index + delta;
-    if (target < 0 || target >= _items.length) return;
-    final item = _items.removeAt(index);
-    _items.insert(target, item);
-    _commit();
-  }
-
-  void _togglePrimary(int index) {
-    final cur = _items[index];
-    _items[index] = cur.copyWith(primary: !cur.primary);
+  void _move(int from, int to) {
+    if (from == to) return;
+    _items.insert(to, _items.removeAt(from));
     _commit();
   }
 
@@ -537,125 +515,81 @@ class _TerminalShortcutsEditorPageState
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
     final sp = t.spacing;
     return OxPageScaffold(
       title: '终端快捷键',
       trailing: OxButton(
-        label: '重置默认',
-        tone: OxButtonTone.ghost,
+        label: '添加',
+        icon: Icons.add_rounded,
+        tone: OxButtonTone.tintedCapsule,
         size: OxButtonSize.compact,
-        onPressed: () {
-          _items = List<OxTerminalShortcutItem>.of(
-            OxTerminalShortcutItem.defaults(),
-          );
-          _commit();
-        },
+        onPressed: () => _openEditorSheet(),
       ),
-      children: [
-        OxCard(
-          padding: EdgeInsets.all(sp.md),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '主栏默认显示 5 个高频键，点击展开后显示扩展键。点击箭头可调整顺序，点击分组标签可切换主栏/展开栏。',
-                  style: t.typography.bodyMuted,
-                ),
-              ),
-              SizedBox(width: sp.sm),
-              OxButton(
-                label: '+ 添加',
-                tone: OxButtonTone.primary,
-                size: OxButtonSize.compact,
-                onPressed: () => _openEditorSheet(),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: sp.md),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (var i = 0; i < _items.length; i++) ...[
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: sp.md,
-                    vertical: sp.sm,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _openEditorSheet(editIndex: i),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    _items[i].label,
-                                    style: t.typography.body.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  SizedBox(width: sp.xs),
-                                  GestureDetector(
-                                    onTap: () => _togglePrimary(i),
-                                    child: OxBadge(
-                                      label: _items[i].primary ? '主栏' : '展开栏',
-                                      tone: _items[i].primary
-                                          ? OxBadgeTone.accent
-                                          : OxBadgeTone.neutral,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                _formatSequenceForEdit(_items[i].sequence),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.typography.mono.copyWith(
-                                  fontSize: t.typography.sp(11, max: 14),
-                                  color: c.contentSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
+      slivers: [
+        SliverReorderableList(
+          itemCount: _items.length,
+          onReorderItem: _move,
+          itemBuilder: (context, index) {
+            final item = _items[index];
+            return Padding(
+              key: ValueKey(item.id),
+              padding: EdgeInsets.only(bottom: sp.xs),
+              child: OxCard(
+                padding: EdgeInsets.zero,
+                child: OxListTile(
+                  leading: ReorderableDragStartListener(
+                    index: index,
+                    child: Tooltip(
+                      message: '拖动排序',
+                      child: SizedBox.square(
+                        dimension: 44,
+                        child: Icon(
+                          Icons.drag_indicator_rounded,
+                          color: t.colors.contentSecondary,
                         ),
                       ),
-                      OxIconButton(
-                        icon: Icons.keyboard_arrow_up_rounded,
-                        semanticLabel: '上移 ${_items[i].label}',
-                        onPressed: i > 0 ? () => _move(i, -1) : null,
-                      ),
-                      OxIconButton(
-                        icon: Icons.keyboard_arrow_down_rounded,
-                        semanticLabel: '下移 ${_items[i].label}',
-                        onPressed:
-                            i < _items.length - 1 ? () => _move(i, 1) : null,
-                      ),
+                    ),
+                  ),
+                  title: item.label,
+                  subtitle: '${item.primary ? '主栏' : '展开栏'} · '
+                      '${_formatSequenceForEdit(item.sequence)}',
+                  showDivider: false,
+                  onTap: () => _openEditorSheet(editIndex: index),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       OxSwitch(
-                        value: _items[i].enabled,
-                        semanticLabel: '启用 ${_items[i].label}',
-                        onChanged: (v) => _toggleEnabled(i, v),
+                        value: item.enabled,
+                        semanticLabel: '启用 ${item.label}',
+                        onChanged: (value) => _toggleEnabled(index, value),
                       ),
-                      if (_items[i].id.startsWith('custom_'))
+                      if (item.id.startsWith('custom_'))
                         OxIconButton(
                           icon: Icons.delete_outline_rounded,
-                          semanticLabel: '删除 ${_items[i].label}',
-                          onPressed: () => _remove(i),
+                          semanticLabel: '删除 ${item.label}',
+                          onPressed: () => _remove(index),
                         ),
                     ],
                   ),
                 ),
-                if (i < _items.length - 1)
-                  Divider(height: 1, color: c.borderSubtle),
-              ],
-            ],
+              ),
+            );
+          },
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.only(top: sp.md),
+            child: OxButton(
+              label: '重置默认',
+              tone: OxButtonTone.secondary,
+              expanded: true,
+              onPressed: () {
+                _items = List<OxTerminalShortcutItem>.of(
+                  OxTerminalShortcutItem.defaults(),
+                );
+                _commit();
+              },
+            ),
           ),
         ),
       ],

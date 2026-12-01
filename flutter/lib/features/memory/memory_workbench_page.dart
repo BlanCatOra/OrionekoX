@@ -301,33 +301,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     );
   }
 
-  Future<void> _chooseAgent(OxAppProviders providers) async {
-    final choice = await OxSheet.show<String>(
-      context,
-      title: '选择记忆库',
-      bodyHandlesScroll: true,
-      child: ListenableBuilder(
-        listenable: providers,
-        builder: (context, _) => ListView(
-          shrinkWrap: true,
-          children: [
-            for (final agent in providers.agents)
-              OxListTile(
-                title: agent.name,
-                selected: agent.id == _agentId,
-                trailing: agent.id == _agentId ? const Icon(Icons.check_rounded) : null,
-                onTap: () => Navigator.of(context).pop(agent.id),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (mounted && identical(widget.providers, providers) && choice != null &&
-        providers.activeAgentById(choice) != null) {
-      widget.onAgentSelected?.call(choice);
-    }
-  }
-
   List<OxMemoryRecord> get _allRecords {
     final store = _store;
     if (store == null) return const <OxMemoryRecord>[];
@@ -569,15 +542,16 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       children: [
         if (widget.onAgentSelected != null && providers != null &&
             providers.agents.length > 1) ...[
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OxButton(
-              label: providers.activeAgentById(_agentId)?.name ?? _agentId,
-              icon: Icons.unfold_more_rounded,
-              size: OxButtonSize.compact,
-              tone: OxButtonTone.secondary,
-              onPressed: () => _chooseAgent(providers),
-            ),
+          OxSelectField(
+            label: '选择记忆库',
+            value: _agentId,
+            options: {for (final agent in providers.agents) agent.id: agent.name},
+            searchHint: providers.agents.length > 6 ? '搜索 Agent' : null,
+            onChanged: (id) {
+              if (providers.activeAgentById(id) != null) {
+                widget.onAgentSelected?.call(id);
+              }
+            },
           ),
           SizedBox(height: sp.sm),
         ],
@@ -964,20 +938,26 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         ),
         SizedBox(height: sp.md),
         OxCard(
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child: Text(_rebuildProgress ?? indexStatus, style: t.typography.body)),
-              if (OxBgePackage.isNeuralModel(_rebuildModel ?? ''))
+              Text('记忆索引', style: t.typography.cardTitle),
+              SizedBox(height: sp.xs),
+              Text(_rebuildProgress ?? indexStatus, style: t.typography.body),
+              SizedBox(height: sp.md),
+              if (OxBgePackage.isNeuralModel(_rebuildModel ?? '')) ...[
                 OxButton(
                   label: '暂停',
                   tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
+                  expanded: true,
                   onPressed: _pauseRebuild,
                 ),
+                SizedBox(height: sp.xs),
+              ],
               OxButton(
                 label: _rebuilding ? '同步中…' : '重建索引',
                 tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
+                expanded: true,
                 busy: _rebuilding,
                 onPressed: _rebuilding || _store == null ? null : _rebuildIndex,
               ),

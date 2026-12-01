@@ -316,9 +316,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
             children: [
               Text('工具权限策略', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
-              OxChoiceChipGroup<OxToolPermissionMode>(
-                scrollable: false,
-                compact: true,
+              OxSegmentedControl<OxToolPermissionMode>(
                 items: const <OxSegmentItem<OxToolPermissionMode>>[
                   OxSegmentItem(
                     value: OxToolPermissionMode.readOnly,
@@ -478,9 +476,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                         style: t.typography.bodyMuted,
                       ),
                       SizedBox(height: sp.sm),
-                      OxChoiceChipGroup<OxToolPolicy>(
-                        scrollable: false,
-                        compact: true,
+                      OxSegmentedControl<OxToolPolicy>(
                         items: <OxSegmentItem<OxToolPolicy>>[
                           if (spec.source != OxToolSource.mcp)
                             const OxSegmentItem(value: OxToolPolicy.auto, label: '自动允许'),

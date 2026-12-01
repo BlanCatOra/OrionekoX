@@ -1,6 +1,5 @@
 import 'dart:async' show unawaited;
 
-import 'package:orionekox/features/agent/writing_style_sheet.dart';
 import 'package:orionekox/features/agent/operit_tag_picker.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
@@ -29,6 +28,7 @@ class PersonaEditorPage extends StatefulWidget {
 class _PersonaEditorPageState extends State<PersonaEditorPage> {
   late List<OxPromptModule> _fallbackModules;
   final _pendingModuleSwitches = <(String?, String)>{};
+  bool _shared = false;
 
   @override
   void initState() {
@@ -522,11 +522,6 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         children: [Text('此 Agent 已归档或移除')],
       );
     }
-    final groups = <OxAgentSummary?>[
-      if (widget.agentId != null && agent != null) agent,
-      null,
-      if (widget.agentId == null && agent != null) agent,
-    ];
     final providers = widget.providers;
 
     Widget group(OxAgentSummary? owner) {
@@ -549,22 +544,6 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
               ),
             ),
           ),
-        if (providers != null)
-          OxListTile(
-            title: owner == null ? '全局写作风格' : '此 Agent 的写作风格',
-            leading: const Icon(Icons.edit_note_rounded, size: 19),
-            showDivider: entries.isNotEmpty,
-            showChevron: true,
-            onTap: () => showOxWritingStyles(
-              context,
-              globalModules: providers.promptModules,
-              agentModules: owner?.promptModules,
-              agentName: owner?.name,
-              save: (changes, texts) => providers.saveWritingStyles(
-                changes, agentId: owner?.id, texts: texts,
-              ),
-            ),
-          ),
         for (final (index, module) in entries.indexed)
           _moduleRow(
             context,
@@ -577,11 +556,11 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           OxSectionHeader(
-            title: owner == null ? '全局模块' : '${owner.name} 的模块',
+            title: owner == null ? '共享模块' : owner.name,
             trailing: OxButton(
-              label: owner == null ? '新增' : '添加模块',
+              label: '添加模块',
               icon: Icons.add_rounded,
-              tone: OxButtonTone.ghost,
+              tone: OxButtonTone.tintedCapsule,
               size: OxButtonSize.compact,
               onPressed: () => _openModuleEditor(agentId: owner?.id),
             ),
@@ -601,14 +580,22 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         onPressed: _openPreviewSheet,
       ),
       children: [
+        if (widget.agentId == null && agent != null) ...[
+          OxSegmentedControl<bool>(
+            items: const [
+              OxSegmentItem(value: false, label: '当前 Agent'),
+              OxSegmentItem(value: true, label: '共享资料'),
+            ],
+            selectedValue: _shared,
+            onChanged: (value) => setState(() => _shared = value),
+          ),
+          SizedBox(height: sp.md),
+        ],
         if (modules.where((module) => module.isOxMd).firstOrNull case final protocol?) ...[
           OxCard(padding: EdgeInsets.zero, child: _moduleRow(context, protocol, showDivider: false)),
           SizedBox(height: sp.md),
         ],
-        for (final (index, owner) in groups.indexed) ...[
-          if (index > 0) SizedBox(height: sp.lg),
-          group(owner),
-        ],
+        group(_shared ? null : agent),
       ],
     );
   }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
 import 'ox_assessment_catalog.dart';
@@ -28,7 +29,9 @@ class OxAssessmentException implements Exception {
 
 /// 每个量表保存一次本机作答。写入校验同一答卷和修订号，再原子替换文件。
 class OxAssessmentStore {
-  OxAssessmentStore(this._statePath);
+  OxAssessmentStore(this._statePath) : _scope = '';
+
+  OxAssessmentStore._scoped(this._statePath, this._scope);
 
   static const _storage = MethodChannel('orionekox/storage');
   static const _conflict = OxAssessmentException(
@@ -46,9 +49,28 @@ class OxAssessmentStore {
   static final _pendingWrites = <String, Future<void>>{};
 
   final String? _statePath;
+  final String _scope;
+  final _scopedStores = <String, OxAssessmentStore>{};
   Directory? _androidDirectory;
   final _memory = <String, OxAssessmentRun>{};
   Future<void> _memoryWrites = Future<void>.value();
+
+  OxAssessmentStore forPerspective(
+    OxAssessmentPerspective perspective, {
+    String agentId = '',
+  }) {
+    if (perspective == OxAssessmentPerspective.self) return this;
+    if (perspective == OxAssessmentPerspective.agent && agentId.isEmpty) {
+      throw ArgumentError.value(agentId, 'agentId', '请选择作答的 Agent。');
+    }
+    final key = perspective == OxAssessmentPerspective.ideal
+        ? 'ideal'
+        : 'agent-${sha256.convert(utf8.encode(agentId))}';
+    return _scopedStores.putIfAbsent(
+      key,
+      () => OxAssessmentStore._scoped(_statePath, key),
+    );
+  }
 
   Future<OxAssessmentRun?> load(String instrumentId) async {
     final definition = _definition(instrumentId);
@@ -102,6 +124,26 @@ class OxAssessmentStore {
       run,
       answers: {...run.answers, itemId: value},
       summaryShared: false,
+      editedAfterModel: run.modelLabel.isNotEmpty,
+    );
+  });
+
+  Future<OxAssessmentRun> completeFromModel(
+    OxAssessmentRun original, {
+    required String modelLabel,
+    required Map<int, int> answers,
+    required void Function() checkCurrent,
+  }) => _change(original.definition.id, (definition, current) {
+    checkCurrent();
+    final run = _expect(current, original.runId, original.revision);
+    definition.score(answers);
+    return _update(
+      run,
+      answers: answers,
+      completedAt: DateTime.now().toUtc(),
+      summaryShared: false,
+      modelLabel: modelLabel,
+      editedAfterModel: false,
     );
   });
 
@@ -208,6 +250,8 @@ class OxAssessmentStore {
     Map<int, int>? answers,
     DateTime? completedAt,
     bool? summaryShared,
+    String? modelLabel,
+    bool? editedAfterModel,
   }) => OxAssessmentRun(
     runId: run.runId,
     definition: run.definition,
@@ -217,6 +261,8 @@ class OxAssessmentStore {
     updatedAt: DateTime.now().toUtc(),
     completedAt: completedAt ?? run.completedAt,
     summaryShared: summaryShared ?? run.summaryShared,
+    modelLabel: modelLabel ?? run.modelLabel,
+    editedAfterModel: editedAfterModel ?? run.editedAfterModel,
   );
 
   Future<File?> _file(OxAssessmentDefinition definition) async {
@@ -225,7 +271,10 @@ class OxAssessmentStore {
     final directory = Platform.isAndroid
         ? (_androidDirectory ??= await _getAndroidDirectory())
         : Directory('$path.assessments');
-    return File.fromUri(directory.uri.resolve('${definition.id}.json'));
+    final name = _scope.isEmpty
+        ? '${definition.id}.json'
+        : '$_scope/${definition.id}.json';
+    return File.fromUri(directory.uri.resolve(name));
   }
 
   static Future<Directory> _getAndroidDirectory() async {
@@ -366,6 +415,10 @@ class OxAssessmentStore {
         updatedAt: updatedAt,
         completedAt: completedAt,
         summaryShared: summaryShared,
+        modelLabel: json['modelLabel'] is String
+            ? json['modelLabel'] as String
+            : '',
+        editedAfterModel: json['editedAfterModel'] == true,
       );
     }
     throw _invalidRecord;
@@ -390,6 +443,8 @@ class OxAssessmentStore {
           'updatedAt': run.updatedAt.toIso8601String(),
           'completedAt': run.completedAt?.toIso8601String(),
           'summaryShared': run.summaryShared,
+          if (run.modelLabel.isNotEmpty) 'modelLabel': run.modelLabel,
+          if (run.editedAfterModel) 'editedAfterModel': true,
           'answers': [
             for (final entry in run.answers.entries)
               {'itemId': entry.key, 'value': entry.value},

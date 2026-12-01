@@ -181,7 +181,7 @@ void main() {
       fresh.buildAgentOxMdContext(fresh.activeAgentById(a.id)!),
       isNot(contains('`memory_search`')),
     );
-    expect(fresh.buildAgentOxMdContext(b), contains('`memory_search`'));
+    expect(fresh.toolsForAgent(b).any((tool) => tool.name == 'memory_search'), isTrue);
     await open(tester);
     expect(tester.widget<OxSwitch>(toggle('memory_search')).value, isFalse);
     await tester.tap(toggle('memory_search'));
@@ -246,9 +246,9 @@ void main() {
     final saved = app.activeAgentById(a.id)!;
     expect(saved.disabledTools, {'memory_add'});
     app.upsertAgent(saved.copyWith(toolPolicy: 'auto'));
-    final available = app.buildAgentOxMdContext(app.activeAgentById(a.id)!);
-    expect(available, contains('`memory_search`'));
-    expect(available, isNot(contains('`memory_add`')));
+    final available = app.toolsForAgent(app.activeAgentById(a.id)!).map((tool) => tool.name);
+    expect(available, contains('memory_search'));
+    expect(available, isNot(contains('memory_add')));
   });
 
   test('两个编辑器逐工具合并并独立恢复，归档与已删除的 Agent 都不能重新保存', () async {
@@ -308,7 +308,8 @@ void main() {
     final prompt = app.composeModularSystemPrompt(limited);
     expect(prompt, isNot(contains('应用操控协议（OX.md）')));
     expect(prompt, isNot(contains('记忆库 0 条')));
-    expect(prompt, contains('`workspace_read`'));
+    expect(prompt, contains('ox-tools.md'));
+    expect(app.toolsForAgent(limited).map((tool) => tool.name), contains('workspace_read'));
     final empty = app.composeModularSystemPrompt(a.copyWith(disabledTools: names));
     expect(empty, isNot(contains('OX.md')));
     expect(empty, isNot(contains('`workspace_read`')));
@@ -356,7 +357,7 @@ void main() {
     app.upsertAgent(saved.copyWith(harness: 'api'));
     await tester.pumpAndSettle();
     await open(tester);
-    expect(find.text('此 Agent 的工具'), findsOneWidget);
+    expect(find.text('工具'), findsOneWidget);
     expect(tester.widget<OxSwitch>(toggle('workspace_read')).value, isFalse);
     await tester.tap(find.bySemanticsLabel('返回'));
     await tester.pumpAndSettle();

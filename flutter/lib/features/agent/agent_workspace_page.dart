@@ -5,6 +5,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
+import 'package:orionekox/core/services/assessments/ox_assessment_catalog.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -12,12 +13,12 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_mcp_sheet.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
-import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
+import 'package:orionekox/features/assessments/ox_assessment_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
@@ -173,11 +174,15 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     );
   }
 
-  void _openQuizForAgent(OxAgentSummary agent) {
+  void _openAssessment(OxAppProviders providers, OxAgentSummary agent) {
     Navigator.of(context).push(
       OxPageRoute<void>(
-        builder: (_) =>
-            PersonalityQuizPage(providers: widget.providers, agentId: agent.id),
+        builder: (_) => OxAssessmentPage(
+          store: providers.assessmentStore,
+          providers: providers,
+          initialPerspective: OxAssessmentPerspective.agent,
+          agentId: agent.id,
+        ),
       ),
     );
   }
@@ -204,13 +209,13 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
-                    row('编辑与人设', () => _openEditPage(agent)),
                     row(
-                      '互动偏好',
-                      () => _openQuizForAgent(agent),
+                      '编辑与人设',
+                      () => _openEditPage(agent),
                       divider: providers != null,
                     ),
                     if (providers != null) ...[
+                      row('心理测评', () => _openAssessment(providers, agent)),
                       row(
                         'MCP 授权',
                         () => showOxAgentMcp(context, providers, agent.id),

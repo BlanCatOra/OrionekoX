@@ -4,12 +4,11 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/assessments/ox_assessment_page.dart';
-import 'package:orionekox/features/settings/user_profile_sheet.dart';
 
 const _id = 'ipip-neo-120';
 
 void main() {
-  testWidgets('从个人资料开始答题，退出后续答并修改已保存题目', (tester) async {
+  testWidgets('从心理测评开始答题，退出后续答并修改已保存题目', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 820);
     addTearDown(tester.view.reset);
@@ -17,13 +16,9 @@ void main() {
     addTearDown(providers.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => OxUserProfileSheet.show(context, providers),
-              child: const Text('打开个人资料'),
-            ),
-          ),
+        home: OxAssessmentPage(
+          store: providers.assessmentStore,
+          providers: providers,
         ),
       ),
     );
@@ -34,8 +29,9 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap(find.text('打开个人资料'));
-    await tap(find.text('心理测评'));
+    expect(find.text('我的自测'), findsOneWidget);
+    expect(find.text('Agent 自测'), findsOneWidget);
+    expect(find.text('理想 Agent'), findsOneWidget);
     await tap(find.text('大五人格自测'));
     await tap(find.text('开始作答'));
     expect(find.text('为很多事情感到担心'), findsOneWidget);

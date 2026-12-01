@@ -250,7 +250,8 @@ void main() {
     expect(messages.map((m) => m['content']).join('\n'), contains('保留作者名。'));
     expect(wire['temperature'], 0.63);
     expect(wire['reasoning_effort'], 'xhigh');
-    expect(messages.first['content'], contains('`desk_list`'));
+    expect(messages.first['content'], contains('ox-tools.md'));
+    expect(jsonEncode(wire['tools']), contains('desk_list'));
     final agent = providers.resolveAgent('owner');
     final preview = providers.buildAgentOxMdContext(
       agent,

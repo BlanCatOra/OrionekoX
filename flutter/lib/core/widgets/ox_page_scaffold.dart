@@ -77,11 +77,7 @@ class OxTopBarBackAction extends StatefulWidget {
     VoidCallback? onBack,
   }) {
     if (onBack == null && !canPopContext(context)) return null;
-    return OxTopBarBackAction(
-      onBack: onBack,
-      color: color,
-      rightSpacing: 0.0,
-    );
+    return OxTopBarBackAction(onBack: onBack, color: color, rightSpacing: 0.0);
   }
 
   @override
@@ -161,12 +157,8 @@ class _OxTopBarBackActionState extends State<OxTopBarBackAction>
             type: MaterialType.transparency,
             child: InkWell(
               borderRadius: t.radius.controlBorderRadius,
-              splashColor: c.withValues(
-                alpha: isDark ? 0.10 : 0.06,
-              ),
-              highlightColor: c.withValues(
-                alpha: isDark ? 0.08 : 0.04,
-              ),
+              splashColor: c.withValues(alpha: isDark ? 0.10 : 0.06),
+              highlightColor: c.withValues(alpha: isDark ? 0.08 : 0.04),
               onTapDown: (_) => _pressDown(motion),
               onTapUp: (_) => _release(motion),
               onTapCancel: () => _release(motion),
@@ -225,6 +217,7 @@ class OxPageScaffold extends StatefulWidget {
     this.scrollController,
     this.children = const [],
     this.listDelegate,
+    this.slivers,
   });
 
   final String title;
@@ -240,6 +233,7 @@ class OxPageScaffold extends StatefulWidget {
 
   /// 长列表按可见范围构建行，沿用同一顶栏、内边距与下拉刷新。
   final SliverChildDelegate? listDelegate;
+  final List<Widget>? slivers;
 
   @override
   State<OxPageScaffold> createState() => _OxPageScaffoldState();
@@ -273,20 +267,34 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     final padding = EdgeInsets.all(sp.pageHorizontal);
     final keyboard = OxKeyboardGeometry.of(context);
     final safeBottom = keyboard.isKeyboardVisible ? 0.0 : keyboard.safeBottom;
-    final bottom = widget.bottom == null
-        ? sp.xl + safeBottom
-        : sp.sm;
+    final bottom = widget.bottom == null ? sp.xl + safeBottom : sp.sm;
     final physics = widget.onRefresh == null
         ? null
         : const AlwaysScrollableScrollPhysics();
     final delegate = widget.listDelegate;
-    assert(delegate == null || widget.children.isEmpty);
-    final listView = delegate == null
+    final slivers = widget.slivers;
+    assert((delegate == null && slivers == null) || widget.children.isEmpty);
+    assert(delegate == null || slivers == null);
+    final Widget listView = slivers != null
+        ? CustomScrollView(
+            controller: widget.scrollController,
+            physics: physics,
+            slivers: [
+              SliverPadding(
+                padding: padding.copyWith(bottom: padding.bottom + bottom),
+                sliver: SliverMainAxisGroup(slivers: slivers),
+              ),
+            ],
+          )
+        : delegate == null
         ? ListView(
             controller: widget.scrollController,
             physics: physics,
             padding: padding,
-            children: [...widget.children, SizedBox(height: bottom)],
+            children: [
+              ...widget.children,
+              SizedBox(height: bottom),
+            ],
           )
         : ListView.custom(
             controller: widget.scrollController,
@@ -339,26 +347,27 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
                       child: Stack(
                         children: <Widget>[
                           RepaintBoundary(child: scrollBody),
-                          if (widget.bottom == null) Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            height: safeBottom + 6,
-                            child: IgnorePointer(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: <Color>[
-                                      t.colors.canvas.withValues(alpha: 0.0),
-                                      t.colors.canvas,
-                                    ],
+                          if (widget.bottom == null)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: safeBottom + 6,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: <Color>[
+                                        t.colors.canvas.withValues(alpha: 0.0),
+                                        t.colors.canvas,
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -383,8 +392,8 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     final motion = OxMotionScope.of(context);
     final shellPop = OxShellPopScope.maybeOf(context);
     final navCanPop = Navigator.of(context).canPop();
-    final canPop = widget.showBack &&
-        (navCanPop || (shellPop != null && shellPop.canPop));
+    final canPop =
+        widget.showBack && (navCanPop || (shellPop != null && shellPop.canPop));
     final hasBack = canPop || widget.onBack != null;
     final topPad = MediaQuery.paddingOf(context).top;
     final isDark = t.brightness == Brightness.dark;

@@ -159,7 +159,7 @@ void main() {
     });
   });
 
-  group('详情页采样参数', () {
+  group('Agent 资料与模型参数', () {
     setUp(() {
       providers.upsertProvider(
         const OxProviderConfig(
@@ -174,7 +174,7 @@ void main() {
       );
       providers.setActiveProvider('studio');
     });
-    testWidgets('显示当前 Agent 的真实参数', (tester) async {
+    testWidgets('资料页显示模型，模型请求参数在 Provider 配置', (tester) async {
       providers.upsertAgent(
         const OxAgentSummary(
           id: 'a1',
@@ -186,88 +186,41 @@ void main() {
       );
       providers.setAgent('a1');
       await pump(tester, AgentDetailPage(providers: providers));
-      expect(find.text('采样温度 · 本 Agent 1.25'), findsOneWidget);
-      expect(find.text('最大输出 Token · 本 Agent 8192'), findsOneWidget);
-      expect(find.text('从不调用'), findsOneWidget);
+      expect(find.text('studio-text'), findsOneWidget);
+      expect(find.text('采样参数'), findsNothing);
+      expect(find.text('工具调用策略'), findsNothing);
+      expect(providers.currentAgent.maxTokensOverride, 8192);
     });
 
-    testWidgets('两个继承选项独立，切换模型后展示实际请求来源', (tester) async {
-      providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '校对'));
-      providers.setAgent('a1');
-      await pump(tester, AgentDetailPage(providers: providers));
-      Future<void> tap(Finder item) async {
-        await Scrollable.ensureVisible(tester.element(item), alignment: 0.5);
-        await tester.pumpAndSettle();
-        await tester.tap(item);
-        await tester.pumpAndSettle();
-      }
-
-      Finder inherit(String key) => find.descendant(
-        of: find.byKey(ValueKey(key)),
-        matching: find.text('继承'),
+    test('已配置的模型参数替换同模型的旧 Agent 偏好', () {
+      const agent = OxAgentSummary(
+        id: 'a1',
+        name: '校对',
+        temperature: 1.25,
+        topPOverride: 0.9,
+        topKOverride: 16,
+        maxTokens: 8192,
       );
-      expect(find.text('采样温度 · 继承服务商 0.90'), findsOneWidget);
-      await tap(find.text('均衡'));
-      await tap(find.text('4096'));
-      await tap(inherit('agent-temperature'));
-      expect(find.text('采样温度 · 继承服务商 0.90'), findsOneWidget);
-      expect(find.text('最大输出 Token · 本 Agent 4096'), findsOneWidget);
-      await tap(inherit('agent-output-limit'));
-      expect(find.text('最大输出 Token · 继承服务商 2048'), findsOneWidget);
-      await tap(find.text('精准严谨'));
-      providers.upsertAgent(providers.currentAgent.copyWith(model: 'o3-mini'));
-      await tester.pumpAndSettle();
-      expect(find.text('采样温度 · 当前模型请求省略温度'), findsOneWidget);
-      expect(find.text('精准严谨'), findsNothing);
-      await tap(inherit('agent-temperature'));
-      expect(providers.currentAgent.temperatureOverride, isNull);
-    });
-
-    testWidgets('候选词与概率可分别继承，切换模型后仍可清除原覆盖', (tester) async {
-      providers.upsertProvider(
-        const OxProviderConfig(
-          id: 'studio',
-          name: '校对',
-          endpoint: 'http://127.0.0.1/v1',
-          protocol: 'anthropic',
-          models: ['claude-sonnet-4-6'],
-          selectedModel: 'claude-sonnet-4-6',
-          temperature: .9,
-          topP: .88,
-          topK: 17,
-        ),
+      final config = providers.activeProvider!.copyWith(
+        modelSettings: const {
+          'studio-text': OxProviderModelSettings(
+            temperature: 0.4,
+            maxTokens: 4096,
+          ),
+        },
       );
-      providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '校对'));
-      providers.setAgent('a1');
-      await pump(tester, AgentDetailPage(providers: providers));
-      Finder toggle(String label) => find.byWidgetPredicate(
-        (widget) => widget is OxSwitch && widget.semanticLabel == '覆盖 $label',
+      final options = config.toRequestOptions(
+        agent: agent,
+        model: 'studio-text',
       );
-      Future<void> flip(String label) async {
-        final field = toggle(label);
-        await Scrollable.ensureVisible(tester.element(field), alignment: .5);
-        await tester.pumpAndSettle();
-        await tester.tap(field);
-        await tester.pumpAndSettle();
-      }
-
-      expect(find.text('Top P · 继承服务商 0.88 · 本轮省略'), findsOneWidget);
-      expect(find.text('Top K · 继承服务商 17'), findsOneWidget);
-      await flip('Top P');
-      expect(find.text('采样温度 · 当前请求使用本 Agent 的 Top P'), findsOneWidget);
-      await flip('Top K');
-      await flip('Top P');
-      expect(providers.currentAgent.topPOverride, isNull);
-      expect(providers.currentAgent.topKOverride, 17);
-      providers.upsertAgent(
-        providers.currentAgent.copyWith(model: 'claude-opus-4-7'),
+      expect(options.temperature, 0.4);
+      expect(options.maxTokens, 4096);
+      expect(options.topP, isNull);
+      expect(options.topK, isNull);
+      expect(
+        config.toRequestOptions(agent: agent, model: 'elsewhere').temperature,
+        1.25,
       );
-      await tester.pumpAndSettle();
-      expect(toggle('Top P'), findsNothing);
-      expect(find.textContaining('已存 17'), findsOneWidget);
-      await flip('Top K');
-      expect(toggle('Top K'), findsNothing);
-      expect(providers.currentAgent.topKOverride, isNull);
     });
 
     test('服务商指定新的 Anthropic 版本或由自定义请求体替换模型时继承', () {
@@ -294,27 +247,34 @@ void main() {
       }
     });
 
-    testWidgets('点击工具策略写回并持久化', (tester) async {
+    testWidgets('从资料进入 Agent 编辑，关闭工具后持久化', (tester) async {
+      providers.ensureBuiltinTools();
       providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '审阅者'));
       providers.setAgent('a1');
       await pump(tester, AgentDetailPage(providers: providers));
+      await tester.tap(find.bySemanticsLabel('编辑 Agent'));
+      await tester.pumpAndSettle();
 
-      await tester.tap(find.text('总是允许'));
-      await tester.pump(const Duration(milliseconds: 200));
+      final toggle = find.byWidgetPredicate(
+        (w) => w is OxSwitch && w.semanticLabel == '启用 Agent 工具',
+      );
+      await tester.scrollUntilVisible(
+        toggle,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(providers.currentAgent.toolPolicy, 'auto');
 
-      expect(providers.resolveAgent('a1').toolPolicy, 'always');
-      expect(providers.resolveAgent('a1').name, '审阅者');
-    });
-
-    testWidgets('点击 token 档位写回', (tester) async {
-      providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '审阅者'));
-      providers.setAgent('a1');
-      await pump(tester, AgentDetailPage(providers: providers));
-
-      await tester.tap(find.text('16384'));
-      await tester.pump(const Duration(milliseconds: 200));
-
-      expect(providers.resolveAgent('a1').maxTokens, 16384);
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(providers.currentAgent.toolPolicy, 'never');
+      expect(providers.currentAgent.name, '审阅者');
+      final fresh = OxAppProviders(persistence: providers.persistence)
+        ..restoreFromDisk();
+      addTearDown(fresh.dispose);
+      expect(fresh.resolveAgent('a1').toolPolicy, 'never');
     });
 
     testWidgets('未传 providers 时不显示采样参数卡', (tester) async {

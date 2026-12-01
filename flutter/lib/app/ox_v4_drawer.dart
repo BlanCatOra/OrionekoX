@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_avatar.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_card.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
@@ -219,7 +220,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             ),
           );
           final newChat = OxButton(
-            size: OxButtonSize.compact,
+            size: OxButtonSize.regular,
             expanded: true,
             label: '新建对话',
             icon: constraints.maxWidth >= 172 ? Icons.add_rounded : null,
@@ -374,29 +375,34 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           gap,
         ],
         terminalFirst ? terminalSection : chatSection,
-        if (widget.activeDestination == OxV4NavDestination.chat &&
-            q.isEmpty && widget.onOpenGroups != null)
+        if (q.isEmpty && widget.onOpenGroups != null) ...[
+          gap,
           SliverToBoxAdapter(
-            child: OxListTile(
-              title: '群聊',
-              leading: const Icon(Icons.groups_2_outlined),
-              showChevron: true,
-              showDivider: false,
-              onTap: widget.onOpenGroups,
+            child: OxCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  OxListTile(
+                    title: '群聊',
+                    leading: const Icon(Icons.groups_2_outlined),
+                    showChevron: true,
+                    showDivider: providers?.legacyGroupHistory.isNotEmpty == true &&
+                        widget.onOpenLegacyGroups != null,
+                    onTap: widget.onOpenGroups,
+                  ),
+                  if (providers?.legacyGroupHistory.isNotEmpty == true &&
+                      widget.onOpenLegacyGroups != null)
+                    OxListTile(
+                      title: '旧版群聊',
+                      showChevron: true,
+                      showDivider: false,
+                      onTap: () => widget.onOpenLegacyGroups?.call(''),
+                    ),
+                ],
+              ),
             ),
           ),
-        if (widget.activeDestination == OxV4NavDestination.chat &&
-            providers?.legacyGroupHistory.isNotEmpty == true &&
-            widget.onOpenLegacyGroups != null)
-          SliverToBoxAdapter(
-            child: OxListTile(
-              title: '旧版群聊',
-              leading: const Icon(Icons.groups_outlined),
-              showChevron: true,
-              showDivider: false,
-              onTap: () => widget.onOpenLegacyGroups?.call(_query.trim()),
-            ),
-          ),
+        ],
         gap,
         terminalFirst ? chatSection : terminalSection,
         if (newChat != null) ...[gap, SliverToBoxAdapter(child: newChat)],

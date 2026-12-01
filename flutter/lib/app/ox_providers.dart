@@ -9,7 +9,7 @@ import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, FileSystemException;
+import 'dart:io' show Directory, File, FileSystemException, Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
@@ -73,6 +73,7 @@ import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_capture_store.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
+import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
@@ -335,7 +336,9 @@ class OxProviderConfig {
     final ownModel = agent?.model.trim() ?? '';
     final selected = (model ?? (ownModel.isEmpty ? selectedModel : ownModel)).trim();
     final parameters = modelSettings[selected];
-    final preferredMax = agent?.maxTokensOverride ?? (parameters?.maxTokens ?? maxTokens);
+    final preferredMax = parameters == null
+        ? agent?.maxTokensOverride ?? maxTokens
+        : parameters.maxTokens ?? 0;
     final upstreamMax = modelCatalog[selected]?.outputTokens;
     final effectiveMax = preferredMax > 0
         ? (upstreamMax == null ? preferredMax : preferredMax.clamp(1, upstreamMax))
@@ -351,8 +354,9 @@ class OxProviderConfig {
       'always' => 'required',
       _ => 'auto',
     };
-    final p = agent?.topPOverride;
-    final k = agent?.topKOverride;
+    final legacyTemperature = parameters == null ? agent?.temperatureOverride : null;
+    final p = parameters == null ? agent?.topPOverride : null;
+    final k = parameters == null ? agent?.topKOverride : null;
     final hasOverride = p != null || k != null;
     final extra = hasOverride && extraBody.isNotEmpty
         ? OxProviderRequestOptions(extraBody: extraBody).decodeExtraBody()
@@ -368,7 +372,7 @@ class OxProviderConfig {
         : extra.containsKey('top_p');
     final customTemperature = extra.containsKey('temperature');
     final needsTemperature =
-        agent?.temperatureOverride != null || customTemperature;
+        legacyTemperature != null || customTemperature;
     final applyP = support.acceptsTopP(p) &&
         !lockedP && !(support.temperatureExcludesTopP && needsTemperature);
     // Claude 4 的温度和 Top P 只能选一项，自定义请求体仍具有最高优先级。
@@ -378,7 +382,7 @@ class OxProviderConfig {
     return OxProviderRequestOptions(
       temperature: suppressTemperature
           ? null
-          : agent?.temperatureOverride?.clamp(0.0, agentTemperatureMax) ??
+          : legacyTemperature?.clamp(0.0, agentTemperatureMax) ??
               (parameters == null ? temperature : parameters.temperature),
       topP: suppressP ? null : (applyP ? p : (parameters == null ? topP : parameters.topP)),
       topK: support.topK && k != null && k > 0
@@ -1849,6 +1853,11 @@ class OxAppProviders extends ChangeNotifier {
       }
       OxPhoneDisplayTools.bind(toolExecutor, captureStore: phoneDisplayCaptures);
     }
+    if (Platform.isAndroid) {
+      final files = OxPhoneFilesTool.spec;
+      if (toolRegistry.byName(files.name) == null) toolRegistry.upsert(files);
+      OxPhoneFilesTool.bind(toolExecutor);
+    }
     _builtinToolsEnabled = true;
   }
 
@@ -1910,7 +1919,9 @@ class OxAppProviders extends ChangeNotifier {
             t.source != OxToolSource.builtin || onScheduleReminder != null) &&
         (t.name != OxScheduleFollowUpTool.name ||
             t.source != OxToolSource.builtin || onScheduleFollowUp != null) &&
-        (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid));
+        (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid) &&
+        (t.name != OxPhoneFilesTool.spec.name ||
+            t.source != OxToolSource.builtin || Platform.isAndroid));
     return operitChatTools?.configured(tools) ?? tools;
   }
 
@@ -2438,6 +2449,24 @@ class OxAppProviders extends ChangeNotifier {
   Future<void> removeTerminalHistory(String id) =>
       _changeTerminalHistory((store) => store.remove(id));
 
+  Future<void> rememberTerminalSessions(Iterable<OxTerminalHistoryEntry> snapshots) {
+    final previous = {for (final item in terminalHistory.entries) item.id: item};
+    final changed = snapshots.where((item) {
+      final old = previous[item.id];
+      return old?.screenTitle != item.screenTitle ||
+          old?.output != item.output ||
+          old?.exitCode != item.exitCode;
+    }).toList();
+    if (changed.isEmpty) return Future<void>.value();
+    return _changeTerminalHistory((store) {
+      final latest = {for (final item in store.entries) item.id: item};
+      for (final item in changed) {
+        final prior = latest[item.id];
+        if (prior == null || prior.at.compareTo(item.at) <= 0) store.add(item);
+      }
+    });
+  }
+
   Future<void> _changeTerminalHistory(void Function(OxTerminalHistoryStore) change) =>
       _enqueueConfirmedMutation(() async {
         late Map<String, dynamic> next;
@@ -2574,7 +2603,9 @@ class OxAppProviders extends ChangeNotifier {
   String _userAvatar = '';
   bool _showChatAvatars = true;
   int _chatAvatarSize = 26;
-  bool _chatAvatarsCircular = false;
+  double _chatAvatarRoundness = 0.6;
+  bool _showChatHeaderModel = true;
+  bool _showChatAgentModel = true;
   bool _showChatTimestamps = true;
   bool _showChatTokenStats = true;
   String _chatBubbleStyle = 'paper';
@@ -3312,7 +3343,10 @@ class OxAppProviders extends ChangeNotifier {
 
   int get chatAvatarSize => _chatAvatarSize;
 
-  bool get chatAvatarsCircular => _chatAvatarsCircular;
+  bool get chatAvatarsCircular => _chatAvatarRoundness == 1;
+  double get chatAvatarRoundness => _chatAvatarRoundness;
+  bool get showChatHeaderModel => _showChatHeaderModel;
+  bool get showChatAgentModel => _showChatAgentModel;
 
   /// 对话流中是否显示消息时间戳。
   bool get showChatTimestamps => _showChatTimestamps;
@@ -3384,15 +3418,33 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void updateChatAvatarSize(int size) {
-    if (!const [20, 26, 34].contains(size) || _chatAvatarSize == size) return;
+    if (size < 18 || size > 48 || _chatAvatarSize == size) return;
     _chatAvatarSize = size;
     persistNow();
     notifyListeners();
   }
 
-  void updateChatAvatarsCircular(bool circular) {
-    if (_chatAvatarsCircular == circular) return;
-    _chatAvatarsCircular = circular;
+  void updateChatAvatarsCircular(bool circular) =>
+      updateChatAvatarRoundness(circular ? 1 : 0.6);
+
+  void updateChatAvatarRoundness(double fraction) {
+    if (!fraction.isFinite || fraction < 0 || fraction > 1 ||
+        _chatAvatarRoundness == fraction) return;
+    _chatAvatarRoundness = fraction;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateShowChatHeaderModel(bool value) {
+    if (_showChatHeaderModel == value) return;
+    _showChatHeaderModel = value;
+    persistNow();
+    notifyListeners();
+  }
+
+  void updateShowChatAgentModel(bool value) {
+    if (_showChatAgentModel == value) return;
+    _showChatAgentModel = value;
     persistNow();
     notifyListeners();
   }
@@ -4363,12 +4415,19 @@ class OxAppProviders extends ChangeNotifier {
     if (data['showChatAvatars'] is bool) {
       _showChatAvatars = data['showChatAvatars'] as bool;
     }
-    if (data['chatAvatarSize'] case final int size
-        when const [20, 26, 34].contains(size)) {
+    if (data['chatAvatarSize'] case final int size when size >= 18 && size <= 48) {
       _chatAvatarSize = size;
     }
-    if (data['chatAvatarsCircular'] case final bool circular) {
-      _chatAvatarsCircular = circular;
+    if (data['chatAvatarRoundness'] case final num amount when amount.isFinite) {
+      _chatAvatarRoundness = amount.toDouble().clamp(0.0, 1.0);
+    } else if (data['chatAvatarsCircular'] case final bool circular) {
+      _chatAvatarRoundness = circular ? 1.0 : 0.6;
+    }
+    if (data['showChatHeaderModel'] case final bool show) {
+      _showChatHeaderModel = show;
+    }
+    if (data['showChatAgentModel'] case final bool show) {
+      _showChatAgentModel = show;
     }
     if (data['showChatTimestamps'] is bool) {
       _showChatTimestamps = data['showChatTimestamps'] as bool;
@@ -4596,7 +4655,10 @@ class OxAppProviders extends ChangeNotifier {
       'chatSplitMode': _replyMode.name,
       'showChatAvatars': _showChatAvatars,
       'chatAvatarSize': _chatAvatarSize,
-      'chatAvatarsCircular': _chatAvatarsCircular,
+      'chatAvatarsCircular': chatAvatarsCircular,
+      'chatAvatarRoundness': _chatAvatarRoundness,
+      'showChatHeaderModel': _showChatHeaderModel,
+      'showChatAgentModel': _showChatAgentModel,
       'showChatTimestamps': _showChatTimestamps,
       'showChatTokenStats': _showChatTokenStats,
       'chatBubbleStyle': _chatBubbleStyle,
@@ -5316,6 +5378,7 @@ class OxAppProviders extends ChangeNotifier {
               : edited.systemPrompt,
           promptModules: modules,
           disabledTools: Set<String>.unmodifiable(disabledTools),
+          toolPolicy: edited.toolPolicy == original.toolPolicy ? null : edited.toolPolicy,
         );
       }),
     );

@@ -1,16 +1,16 @@
 import 'package:flutter/foundation.dart' show compute;
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/services.dart' show PlatformException, rootBundle;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/widgets/ox_document_comparison.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/tools/ox_skill_document.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 part 'skill_catalog.dart';
 part 'skill_update_preview.dart';
@@ -88,19 +88,21 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     }
   }
 
-  Future<void> _showCatalog() async {
-    final app = widget.providers;
-    final wantsImport = await OxSheet.show<bool>(
-      context,
-      title: '技能参考',
-      bodyHandlesScroll: true,
-      child: _SkillCatalogSheet(
-        canImport: app != null && OxWorkspaceDocuments.supported,
-      ),
-    );
-    if (wantsImport == true && mounted && app != null && _here(app)) {
-      await _perform(_import);
-    }
+  Future<void> _enableSkill(OxAppProviders app, _SkillCatalogEntry item) async {
+    final previous = app.skillStore.byName(item.name);
+    if (previous?.enabled == true && previous!.hasBody) return;
+    final skill = previous?.hasBody == true
+        ? previous!.copyWith(enabled: true)
+        : OxSkillDocument.parse(
+            OxWorkspaceFile(
+              path: 'SKILL.md',
+              kind: OxWorkspaceFileKind.code,
+              content: await rootBundle.loadString('assets/skills/${item.name}/SKILL.md'),
+            ),
+          ).copyWith(source: OxSkillSource.official);
+    if (!mounted || !_here(app)) return;
+    await app.replaceSkill(previous, skill);
+    if (mounted && _here(app)) OxToast.show(context, '已启用${item.title}');
   }
 
   Future<void> _details(OxAppProviders app, OxSkillEntry skill) async {
@@ -195,21 +197,6 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     return OxPageScaffold(
       title: 'Skills 管理',
       children: [
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: OxListTile(
-            title: '技能参考',
-            leading: Icon(
-              Icons.menu_book_outlined,
-              size: 20,
-              color: t.colors.accent,
-            ),
-            showDivider: false,
-            showChevron: true,
-            onTap: _busy ? null : _showCatalog,
-          ),
-        ),
-        SizedBox(height: t.spacing.md),
         if (documents.isEmpty)
           OxCard(
             child: Column(
@@ -270,6 +257,35 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
           ),
           _list(legacy),
         ],
+        if (store != null) ...[
+          OxSectionHeader(title: '技能库', topPadding: t.spacing.lg),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final (index, item) in _skillCatalog.indexed)
+                  OxListTile(
+                    title: item.title,
+                    subtitle: item.description,
+                    leading: const Icon(Icons.auto_stories_outlined),
+                    showDivider: index + 1 < _skillCatalog.length,
+                    trailing: store.byName(item.name)?.enabled == true &&
+                            store.byName(item.name)?.hasBody == true
+                        ? const Icon(Icons.check_rounded)
+                        : OxButton(
+                            label: '启用',
+                            semanticLabel: '启用${item.title}',
+                            size: OxButtonSize.compact,
+                            tone: OxButtonTone.tintedCapsule,
+                            onPressed: _busy
+                                ? null
+                                : () => _perform((app) => _enableSkill(app, item)),
+                          ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -312,12 +328,9 @@ class _SkillPreview extends StatelessWidget {
             shrinkWrap: true,
             children: [
               SelectableText(skill.name, style: t.typography.cardTitle),
-              if (skill.version.isNotEmpty || deleting)
+              if (skill.version.isNotEmpty)
                 Text(
-                  [
-                    skill.source.label,
-                    if (skill.version.isNotEmpty) skill.version,
-                  ].join(' · '),
+                  skill.version,
                   style: t.typography.label,
                 ),
               if (skill.description.isNotEmpty) ...[

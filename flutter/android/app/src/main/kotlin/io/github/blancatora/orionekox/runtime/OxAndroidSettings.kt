@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.plugin.common.MethodChannel
@@ -48,9 +47,7 @@ object OxAndroidSettings {
         "photos" to granted(activity, photoPermission),
         "selectedPhotos" to (Build.VERSION.SDK_INT >= 34 &&
             granted(activity, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)),
-        "sharedStorage" to if (Build.VERSION.SDK_INT >= 30)
-            Environment.isExternalStorageManager()
-        else granted(activity, Manifest.permission.READ_EXTERNAL_STORAGE),
+        "sharedStorage" to OxSharedStorage.canRead(activity),
     )
 
     fun permissionSetting(activity: Activity, target: String?): Boolean {

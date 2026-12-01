@@ -12,6 +12,8 @@ import 'package:orionekox/core/widgets/ox_search_highlight.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+import 'ox_terminal_controller.dart';
+
 typedef _HistoryHit = ({int index, String title, String? excerpt});
 
 List<_HistoryHit> _searchHistory(
@@ -36,9 +38,15 @@ List<_HistoryHit> _searchHistory(
 }
 
 class TerminalHistoryPage extends StatefulWidget {
-  const TerminalHistoryPage({super.key, this.providers, this.onShareScreen});
+  const TerminalHistoryPage({
+    super.key,
+    this.providers,
+    this.controller,
+    this.onShareScreen,
+  });
 
   final void Function(OxTerminalHistoryEntry entry, String text)? onShareScreen;
+  final OxTerminalController? controller;
 
   /// 全局状态容器；传入后显示真实终端历史。
   final OxAppProviders? providers;
@@ -55,12 +63,35 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
   String _query = '';
   int _limit = _batch;
   bool _scanning = false;
+  bool _openingHistory = false;
 
   @override
   void initState() {
     super.initState();
     _entries = widget.providers?.terminalHistory.entries ?? const [];
     widget.providers?.addListener(_onChanged);
+    _openingHistory = widget.controller != null && widget.providers != null;
+    if (_openingHistory) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _rememberRunning());
+    }
+  }
+
+  Future<void> _rememberRunning() async {
+    if (!mounted) return;
+    final controller = widget.controller;
+    final providers = widget.providers;
+    if (controller == null || providers == null) return;
+    try {
+      await controller.restoreRunning();
+      if (!mounted || widget.providers != providers) return;
+      await providers.rememberTerminalSessions(
+        controller.sessions.map((session) => session.historySnapshot()).nonNulls,
+      );
+    } on Exception {
+      if (mounted) OxToast.show(context, '无法读取当前终端。');
+    } finally {
+      if (mounted) setState(() => _openingHistory = false);
+    }
   }
 
   @override
@@ -291,7 +322,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
         children: [
           OxBadge(
             label: entry.isScreen
-                ? '画面'
+                ? entry.id == 'session_${entry.sessionId}' ? '会话' : '画面'
                 : !knownExit
                 ? '未知状态'
                 : entry.ok
@@ -390,11 +421,13 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               ],
             ),
           ),
-        ] else if (entries.isEmpty)
+        ] else if (_openingHistory && entries.isEmpty)
+          const OxLoadingTrack(label: '正在读取终端会话')
+        else if (entries.isEmpty)
           OxEmptyState(
             icon: Icons.history_rounded,
             title: '暂无终端历史',
-            actionHint: '在终端的更多操作中选择「保存当前画面」。',
+            actionHint: '有输出的终端会话将在这里显示。',
             actionLabel: '返回',
             actionTone: OxButtonTone.secondary,
             onAction: () => OxTopBarBackAction.popContext(context),

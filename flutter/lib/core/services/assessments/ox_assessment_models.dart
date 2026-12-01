@@ -1,3 +1,12 @@
+enum OxAssessmentPerspective {
+  self('我的自测'),
+  agent('Agent 自测'),
+  ideal('理想 Agent');
+
+  const OxAssessmentPerspective(this.label);
+  final String label;
+}
+
 class OxAssessmentOption {
   const OxAssessmentOption(this.value, this.label);
 
@@ -159,6 +168,8 @@ class OxAssessmentRun {
     required this.updatedAt,
     required this.completedAt,
     required this.summaryShared,
+    this.modelLabel = '',
+    this.editedAfterModel = false,
   }) : answers = Map.unmodifiable({
          for (final item in definition.items)
            if (answers.containsKey(item.id)) item.id: answers[item.id]!,
@@ -167,6 +178,8 @@ class OxAssessmentRun {
   final String runId;
   final OxAssessmentDefinition definition;
   final int revision;
+  final String modelLabel;
+  final bool editedAfterModel;
   final Map<int, int> answers;
   final DateTime createdAt;
   final DateTime updatedAt;

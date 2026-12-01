@@ -117,25 +117,32 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (providers != null) ...[
-              OxButton(
-                label: '从电脑聊天继续',
-                icon: Icons.chat_bubble_outline,
-                onPressed: () => _continueFromDesktop(providers),
-              ),
-              SizedBox(height: tokens.spacing.sm),
-              if (widget.onOpenSession != null) ...[
-                OxButton(
-                  label: '从电脑终端接入',
-                  icon: Icons.terminal_rounded,
-                  onPressed: () => _connectTerminal(providers, runtime),
+              OxCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    OxListTile(
+                      title: '从电脑聊天继续',
+                      leading: const Icon(Icons.chat_bubble_outline),
+                      showChevron: true,
+                      onTap: () => _continueFromDesktop(providers),
+                    ),
+                    if (widget.onOpenSession != null)
+                      OxListTile(
+                        title: '从电脑终端接入',
+                        leading: const Icon(Icons.terminal_rounded),
+                        showChevron: true,
+                        onTap: () => _connectTerminal(providers, runtime),
+                      ),
+                    OxListTile(
+                      title: '输入观看码',
+                      leading: const Icon(Icons.visibility_outlined),
+                      showChevron: true,
+                      showDivider: false,
+                      onTap: () => OxRemoteWatchSheet.show(context, providers),
+                    ),
+                  ],
                 ),
-                SizedBox(height: tokens.spacing.sm),
-              ],
-              OxButton(
-                label: '输入观看码',
-                icon: Icons.visibility_outlined,
-                tone: OxButtonTone.secondary,
-                onPressed: () => OxRemoteWatchSheet.show(context, providers),
               ),
               SizedBox(height: tokens.spacing.md),
             ],

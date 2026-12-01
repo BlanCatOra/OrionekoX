@@ -135,7 +135,7 @@ void main() {
     final registration = app.toolRegistry.byName('workspace_search')!;
     final properties = registration.toParametersSchema()['properties'] as Map;
     expect(properties.keys, containsAll(['query', 'scope', 'limit']));
-    expect(app.buildAgentOxMdContext(_first), contains('`workspace_search`'));
+    expect(app.toolsForAgent(_first).any((tool) => tool.name == 'workspace_search'), isTrue);
 
     final hits = _items(
       _json(

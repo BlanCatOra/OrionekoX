@@ -368,6 +368,12 @@ abstract final class OxDialog {
           ],
           builder: (ctx, ctrls) {
             final ctrl = ctrls.first;
+            void submit() {
+              if (ModalRoute.of(dialogContext)?.isCurrent == false) return;
+              Navigator.of(dialogContext).pop(
+                obscureText ? ctrl.text : ctrl.text.trim(),
+              );
+            }
             return Dialog(
               insetAnimationDuration: Duration.zero,
               backgroundColor: const Color(0x00000000),
@@ -389,7 +395,13 @@ abstract final class OxDialog {
                       children: <Widget>[
                         Text(title, style: t.typography.cardTitle),
                         SizedBox(height: sp.md),
-                        OxTextField(label: label, controller: ctrl, obscureText: obscureText),
+                        OxTextField(
+                          label: label,
+                          controller: ctrl,
+                          obscureText: obscureText,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => submit(),
+                        ),
                         SizedBox(height: sp.lg),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.end,
@@ -403,9 +415,7 @@ abstract final class OxDialog {
                             SizedBox(width: sp.sm),
                             OxButton(
                               label: confirmLabel,
-                              onPressed: () => Navigator.of(
-                                dialogContext,
-                              ).pop(obscureText ? ctrl.text : ctrl.text.trim()),
+                              onPressed: submit,
                             ),
                           ],
                         ),

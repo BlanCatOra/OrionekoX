@@ -63,10 +63,6 @@ class _SkillUpdatePreview extends StatelessWidget {
                   Text(
                     'UTF-8 BOM  ${_transition(oldBom, incoming.utf8Bom ? '有' : '无')}',
                   ),
-                  if (previous.source != incoming.source)
-                    Text(
-                      '来源  ${_transition(previous.source.label, incoming.source.label)}',
-                    ),
                   if (previous.description != incoming.description) ...[
                     if (previous.description.isNotEmpty)
                       Text('本机说明  ${previous.description}'),

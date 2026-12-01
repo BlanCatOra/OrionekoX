@@ -1,7 +1,10 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/assessments/ox_agent_assessment_run.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_catalog.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -11,16 +14,34 @@ import 'package:orionekox/features/settings/tutorial_page.dart'
 
 import 'ox_assessment_question_page.dart';
 
-class OxAssessmentPage extends StatelessWidget {
-  const OxAssessmentPage({super.key, required this.store, this.instrumentId});
+class OxAssessmentPage extends StatefulWidget {
+  const OxAssessmentPage({
+    super.key,
+    required this.store,
+    this.instrumentId,
+    this.providers,
+    this.initialPerspective = OxAssessmentPerspective.self,
+    this.agentId,
+  });
 
   final OxAssessmentStore store;
   final String? instrumentId;
+  final OxAppProviders? providers;
+  final OxAssessmentPerspective initialPerspective;
+  final String? agentId;
+
+  @override
+  State<OxAssessmentPage> createState() => _OxAssessmentPageState();
+}
+
+class _OxAssessmentPageState extends State<OxAssessmentPage> {
+  late var _perspective = widget.initialPerspective;
+  late var _agentId = widget.agentId ?? widget.providers?.currentAgentId;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final id = instrumentId;
+    final id = widget.instrumentId;
     if (id != null) {
       final definition = OxAssessmentCatalog.find(id);
       return definition == null
@@ -28,11 +49,50 @@ class OxAssessmentPage extends StatelessWidget {
               title: '心理测评',
               children: [OxStatusBanner(title: '未找到此量表。')],
             )
-          : _InstrumentPage(store: store, definition: definition);
+          : _InstrumentPage(store: widget.store, definition: definition);
     }
+    final app = widget.providers;
+    return ListenableBuilder(
+      listenable: app ?? const AlwaysStoppedAnimation<void>(null),
+      builder: (context, _) {
+        final agents = app?.agents ?? const <OxAgentSummary>[];
+        final agent = agents.where((item) => item.id == _agentId).firstOrNull;
+        return _catalog(context, t, agents, agent);
+      },
+    );
+  }
+
+  Widget _catalog(
+    BuildContext context,
+    OxThemeTokens t,
+    List<OxAgentSummary> agents,
+    OxAgentSummary? agent,
+  ) {
+    final agentTest = _perspective == OxAssessmentPerspective.agent;
     return OxPageScaffold(
       title: '心理测评',
       children: [
+        if (widget.providers != null) ...[
+          OxSegmentedControl<OxAssessmentPerspective>(
+            items: [
+              for (final item in OxAssessmentPerspective.values)
+                OxSegmentItem(value: item, label: item.label),
+            ],
+            selectedValue: _perspective,
+            onChanged: (value) => setState(() => _perspective = value),
+          ),
+          SizedBox(height: t.spacing.lg),
+        ],
+        if (agentTest) ...[
+          OxSelectField(
+            label: '作答的 Agent',
+            options: {for (final item in agents) item.id: item.name},
+            value: agent?.id,
+            searchHint: agents.length > 6 ? '搜索 Agent' : null,
+            onChanged: (id) => setState(() => _agentId = id),
+          ),
+          SizedBox(height: t.spacing.md),
+        ],
         OxCard(
           padding: EdgeInsets.zero,
           child: Column(
@@ -49,10 +109,21 @@ class OxAssessmentPage extends StatelessWidget {
                   showChevron: true,
                   showDivider:
                       index < OxAssessmentCatalog.definitions.length - 1,
-                  onTap: () => oxPushPage<void>(
-                    context,
-                    OxAssessmentPage(store: store, instrumentId: definition.id),
-                  ),
+                  onTap: agentTest && agent == null
+                      ? null
+                      : () => oxPushPage<void>(
+                          context,
+                          _InstrumentPage(
+                            definition: definition,
+                            store: widget.store.forPerspective(
+                              _perspective,
+                              agentId: agentTest ? agent!.id : '',
+                            ),
+                            perspective: _perspective,
+                            agent: agentTest ? agent : null,
+                            providers: widget.providers,
+                          ),
+                        ),
                 ),
             ],
           ),
@@ -63,10 +134,19 @@ class OxAssessmentPage extends StatelessWidget {
 }
 
 class _InstrumentPage extends StatefulWidget {
-  const _InstrumentPage({required this.store, required this.definition});
+  const _InstrumentPage({
+    required this.store,
+    required this.definition,
+    this.perspective = OxAssessmentPerspective.self,
+    this.agent,
+    this.providers,
+  });
 
   final OxAssessmentStore store;
   final OxAssessmentDefinition definition;
+  final OxAssessmentPerspective perspective;
+  final OxAgentSummary? agent;
+  final OxAppProviders? providers;
 
   @override
   State<_InstrumentPage> createState() => _InstrumentPageState();
@@ -76,6 +156,7 @@ class _InstrumentPageState extends State<_InstrumentPage> {
   OxAssessmentRun? _run;
   OxAssessmentException? _error;
   bool _busy = false;
+  OxAgentAssessmentRun? _modelRequest;
 
   OxAssessmentDefinition get _definition => widget.definition;
   OxAssessmentStore get _store => widget.store;
@@ -84,6 +165,12 @@ class _InstrumentPageState extends State<_InstrumentPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _modelRequest?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -139,6 +226,51 @@ class _InstrumentPageState extends State<_InstrumentPage> {
     if (mounted) await _load();
   }
 
+  Future<void> _askModel() async {
+    final app = widget.providers;
+    final agent = widget.agent;
+    if (_busy || app == null || agent == null) return;
+    final request = OxAgentAssessmentRun(app, agent.id);
+    setState(() {
+      _modelRequest = request;
+      _error = null;
+    });
+    try {
+      final next = await request.answer(_store, _definition.id);
+      if (mounted && identical(_modelRequest, request))
+        setState(() => _run = next);
+    } on FormatException catch (error) {
+      if (mounted && identical(_modelRequest, request)) {
+        setState(
+          () => _error = OxAssessmentException(
+            OxAssessmentError.unavailable,
+            error.message,
+          ),
+        );
+      }
+    } on Exception catch (error) {
+      if (mounted && identical(_modelRequest, request)) {
+        setState(
+          () => _error = error is OxAssessmentException
+              ? error
+              : const OxAssessmentException(
+                  OxAssessmentError.unavailable,
+                  '无法保存作答。',
+                ),
+        );
+      }
+    } finally {
+      if (mounted && identical(_modelRequest, request)) {
+        setState(() => _modelRequest = null);
+      }
+    }
+  }
+
+  void _stopModel() {
+    _modelRequest?.cancel();
+    setState(() => _modelRequest = null);
+  }
+
   Future<void> _review(OxAssessmentRun run) async {
     await oxPushPage<void>(
       context,
@@ -152,7 +284,7 @@ class _InstrumentPageState extends State<_InstrumentPage> {
       final confirmed = await OxDialog.confirm(
         context,
         title: '允许 Agent 读取结果摘要？',
-        message: '开启后，Agent 可通过测评工具读取五个维度的原始分，对话使用的模型可能收到这份摘要。逐题答案保存在本机。',
+        message: 'Agent 可在对话中读取各维度得分。逐题答案保存在本机。',
         confirmLabel: '允许读取',
       );
       if (!confirmed || !mounted) return;
@@ -192,6 +324,9 @@ class _InstrumentPageState extends State<_InstrumentPage> {
     final sp = t.spacing;
     final run = _run;
     final result = run?.result;
+    final agentTest = widget.perspective == OxAssessmentPerspective.agent;
+    final selfTest = widget.perspective == OxAssessmentPerspective.self;
+    final modelRunning = _modelRequest != null;
     final error = _error;
     final unreadable =
         error?.code == OxAssessmentError.invalidRecord ||
@@ -226,15 +361,13 @@ class _InstrumentPageState extends State<_InstrumentPage> {
                   style: t.typography.label,
                 ),
                 SizedBox(height: sp.md),
-                Text(
-                  _definition.instructions,
-                  style: t.typography.resolvedBodyReading,
-                ),
-                SizedBox(height: sp.sm),
-                Text(
-                  '用于了解自己的人格特质。作答和计分在本机完成，进度随每题保存。',
-                  style: t.typography.bodyMuted,
-                ),
+                Text(switch (widget.perspective) {
+                  OxAssessmentPerspective.self => _definition.instructions,
+                  OxAssessmentPerspective.agent =>
+                    '${widget.agent?.name ?? 'Agent'} 将根据自己的人设作答。',
+                  OxAssessmentPerspective.ideal =>
+                    '想象你希望相处的 Agent，按每句话符合这个角色的程度作答。',
+                }, style: t.typography.resolvedBodyReading),
               ],
             ),
           ),
@@ -246,43 +379,64 @@ class _InstrumentPageState extends State<_InstrumentPage> {
             ),
           ],
           SizedBox(height: sp.md),
-          OxButton(
-            label: run == null
-                ? '开始作答'
-                : run.nextUnanswered == null
-                ? '查看结果'
-                : '继续作答',
-            icon: Icons.arrow_forward_rounded,
-            expanded: true,
-            busy: _busy,
-            onPressed: _busy || unreadable ? null : _continue,
-          ),
-        ] else ...[
-          _DomainScores(result: result),
-          SizedBox(height: sp.md),
-          OxCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                OxListTile(
-                  title: '查看 ${result.facets.length} 个侧面',
-                  showChevron: true,
-                  onTap: () =>
-                      oxPushPage<void>(context, _FacetScores(result: result)),
-                ),
-                OxListTile(
-                  title: '允许 Agent 读取结果摘要',
-                  subtitle: '共享五个维度的原始分。修改答案后可重新授权。',
-                  trailing: OxSwitch(
-                    value: run!.summaryShared,
-                    semanticLabel: '允许 Agent 读取结果摘要',
-                    onChanged: _busy ? null : (enabled) => _share(run, enabled),
-                  ),
-                  showDivider: false,
-                ),
-              ],
+          if (modelRunning)
+            OxButton(label: '停止作答', expanded: true, onPressed: _stopModel)
+          else
+            OxButton(
+              label: agentTest
+                  ? '让 Agent 作答'
+                  : run == null
+                  ? '开始作答'
+                  : run.nextUnanswered == null
+                  ? '查看结果'
+                  : '继续作答',
+              icon: Icons.arrow_forward_rounded,
+              expanded: true,
+              busy: _busy,
+              onPressed: _busy || unreadable
+                  ? null
+                  : agentTest
+                  ? _askModel
+                  : _continue,
             ),
-          ),
+          if (modelRunning) ...[
+            SizedBox(height: sp.sm),
+            const OxLoadingTrack(label: 'Agent 正在作答'),
+          ],
+        ] else ...[
+          _DomainScores(result: result, run: run!),
+          if (result.facets.isNotEmpty || selfTest) ...[
+            SizedBox(height: sp.md),
+            OxCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  if (result.facets.isNotEmpty)
+                    OxListTile(
+                      title: '查看 ${result.facets.length} 个侧面',
+                      showChevron: true,
+                      showDivider: selfTest,
+                      onTap: () => oxPushPage<void>(
+                        context,
+                        _FacetScores(result: result),
+                      ),
+                    ),
+                  if (selfTest)
+                    OxListTile(
+                      title: '允许 Agent 读取结果摘要',
+                      trailing: OxSwitch(
+                        value: run.summaryShared,
+                        semanticLabel: '允许 Agent 读取结果摘要',
+                        onChanged: _busy
+                            ? null
+                            : (enabled) => _share(run, enabled),
+                      ),
+                      showDivider: false,
+                    ),
+                ],
+              ),
+            ),
+          ],
         ],
         SizedBox(height: sp.md),
         OxCard(
@@ -294,7 +448,13 @@ class _InstrumentPageState extends State<_InstrumentPage> {
                   title: '修改答案',
                   leading: Icon(Icons.edit_outlined, color: t.colors.accentInk),
                   showChevron: true,
-                  onTap: _busy ? null : () => _review(run),
+                  onTap: _busy || modelRunning ? null : () => _review(run),
+                ),
+              if (agentTest && result != null)
+                OxListTile(
+                  title: modelRunning ? '停止作答' : '请 Agent 重新作答',
+                  leading: const Icon(Icons.refresh_rounded),
+                  onTap: modelRunning ? _stopModel : _askModel,
                 ),
               OxListTile(
                 title: '量表来源与计分',
@@ -314,7 +474,7 @@ class _InstrumentPageState extends State<_InstrumentPage> {
                   title: '删除本机作答记录',
                   destructive: true,
                   showDivider: false,
-                  onTap: _busy ? null : () => _remove(run),
+                  onTap: _busy || modelRunning ? null : () => _remove(run),
                 ),
             ],
           ),
@@ -325,9 +485,10 @@ class _InstrumentPageState extends State<_InstrumentPage> {
 }
 
 class _DomainScores extends StatelessWidget {
-  const _DomainScores({required this.result});
+  const _DomainScores({required this.result, required this.run});
 
   final OxAssessmentResult result;
+  final OxAssessmentRun run;
 
   @override
   Widget build(BuildContext context) {
@@ -337,9 +498,14 @@ class _DomainScores extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('五大人格维度', style: t.typography.resolvedPageTitle),
-          SizedBox(height: sp.xs),
-          Text('原始分用于了解本次作答反映的人格倾向。', style: t.typography.bodyMuted),
+          Text('维度得分', style: t.typography.resolvedPageTitle),
+          if (run.modelLabel.isNotEmpty) ...[
+            SizedBox(height: sp.xs),
+            Text(
+              '${run.modelLabel} 作答${run.editedAfterModel ? ' · 已手动修改' : ''}',
+              style: t.typography.bodyMuted,
+            ),
+          ],
           for (final score in result.domains) ...[
             SizedBox(height: sp.md),
             _ScoreRow(score: score),
@@ -424,10 +590,11 @@ class _AssessmentSources extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final links = [
-      ('普通话题项与说明', definition.itemsSource),
-      ('Johnson 计分键', definition.scoringSource),
+      ('题库与说明', definition.itemsSource),
+      ('计分键', definition.scoringSource),
       ('原始研究论文', definition.paperSource),
-      ('普通话版信度与效度', definition.translationValidationSource),
+      if (definition.translationValidationSource.isNotEmpty)
+        ('普通话版信度与效度', definition.translationValidationSource),
       ('IPIP 公共领域声明', definition.licenseSource),
     ];
     return OxPageScaffold(
@@ -444,7 +611,9 @@ class _AssessmentSources extends StatelessWidget {
               Text('题库版本 ${definition.version}', style: t.typography.bodyMuted),
               SizedBox(height: t.spacing.md),
               Text(
-                '全部题目回答后计分。正向题取选项原值，反向题翻转分值。各侧面分别求和，同一维度的侧面分数相加。',
+                definition.facets.isEmpty
+                    ? '将同一维度的四道题相加，每个维度为 4–20 分。'
+                    : '正向题取选项原值，反向题翻转分值。各侧面分别求和，同一维度的侧面分数相加。',
                 style: t.typography.resolvedBodyReading,
               ),
             ],

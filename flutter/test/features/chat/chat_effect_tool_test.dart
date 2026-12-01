@@ -68,8 +68,8 @@ void main() {
     await tester.pump();
     expect(layer, findsNothing);
     expect(
-      providers.buildAgentOxMdContext(providers.currentAgent),
-      contains('chat_effect'),
+      providers.toolsForAgent(providers.currentAgent).map((tool) => tool.name),
+      contains(OxChatEffectTool.name),
     );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

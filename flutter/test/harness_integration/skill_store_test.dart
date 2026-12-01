@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride, TargetPlatform;
-import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException, rootBundle;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -325,22 +325,14 @@ void main() {
       expect(find.text('report-writing'), findsNothing);
     });
 
-    testWidgets('技能目录打开八个来源并接续本地预览导入', (tester) async {
+    testWidgets('技能库可一键启用，本机文件继续走预览导入', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(360, 720);
+      tester.view.physicalSize = const Size(360, 820);
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       addTearDown(tester.view.reset);
-      const urls = MethodChannel('plugins.flutter.io/url_launcher');
       const files = MethodChannel('orionekox/file_picker');
       final messenger = tester.binding.defaultBinaryMessenger;
-      final opened = <String>[];
-      messenger.setMockMethodCallHandler(urls, (call) async {
-        expect(call.method, 'launch');
-        expect(call.arguments['useWebView'], isFalse);
-        opened.add(call.arguments['url'] as String);
-        return true;
-      });
       messenger.setMockMethodCallHandler(files, (call) async {
         expect(call.method, 'openWorkspaceText');
         return {
@@ -350,50 +342,32 @@ void main() {
           ),
         };
       });
-      addTearDown(() => messenger.setMockMethodCallHandler(urls, null));
       addTearDown(() => messenger.setMockMethodCallHandler(files, null));
-
-      Finder button(String label) => find.byWidgetPredicate(
-        (widget) => widget is OxButton && widget.semanticLabel == label,
-      );
+      await tester.runAsync(() => rootBundle.loadString('assets/skills/ox-document-review/SKILL.md'));
       await pump(tester, SkillsManagePage(providers: providers));
-      await tester.tap(find.text('技能参考'));
-      await tester.pumpAndSettle();
-
-      const repositories = [
-        'alchaincyf/nuwa-skill',
-        'mvanhorn/last30days-skill',
-        'ScrapeCreators/social-media-research-skills',
-        'kgmkm/muse-grok-x-search',
-        'D4Vinci/Scrapling',
-        'jub0t/Concat',
-        'jasonbitsmith/muse-skills',
-        'win4r/MuseAI-Skills',
-      ];
-      final scrollable = find.descendant(
-        of: find.byKey(const ValueKey('skill-catalog-list')),
-        matching: find.byType(Scrollable),
-      );
-      for (final repository in repositories) {
-        final project = repository.split('/').last;
-        final source = find.text(project);
-        await tester.scrollUntilVisible(source, 100, scrollable: scrollable);
-        await tester.pumpAndSettle();
-        await tester.tap(source);
-        await tester.pumpAndSettle();
-      }
-      expect(opened, [
-        for (final path in repositories) 'https://github.com/$path',
-      ]);
       expect(providers.skillStore.skills, isEmpty);
+      final enable = find.byWidgetPredicate(
+        (widget) => widget is OxButton && widget.semanticLabel == '启用文档审阅',
+      );
+      await tester.ensureVisible(enable);
+      await tester.runAsync(() async {
+        await tester.tap(enable);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      });
+      await tester.pumpAndSettle();
+      final builtIn = providers.skillStore.byName('ox-document-review');
+      expect(builtIn?.enabled, isTrue);
+      expect(builtIn?.body, contains('workspace_search'));
 
-      await tester.tap(button('导入本地 SKILL.md'));
+      final import = find.text('导入 SKILL.md');
+      await tester.ensureVisible(import);
+      await tester.tap(import);
       await tester.pumpAndSettle();
       expect(
         find.textContaining('核对原始资料。', findRichText: true),
         findsOneWidget,
       );
-      expect(providers.skillStore.skills, isEmpty);
+      expect(providers.skillStore.byName('harbor-notes'), isNull);
       await tester.tap(find.text('确认添加'));
       await tester.pumpAndSettle();
       expect(providers.skillStore.byName('harbor-notes')?.body, '核对原始资料。\n');
