@@ -277,7 +277,7 @@ void main() {
       expect(find.text('Ox 助手'), findsOneWidget);
       expect(find.text('思考过程 · 展开'), findsOneWidget);
       expect(find.text('检索记忆'), findsOneWidget);
-      final approval = find.text('审批结果 · 已批准执行');
+      final approval = find.text('已批准执行');
       expect(approval, findsNothing);
       expect(
         tester.getTopLeft(find.text('思考过程 · 展开')).dx,
@@ -285,8 +285,18 @@ void main() {
       );
       await tester.tap(find.text('检索记忆'));
       await tester.pumpAndSettle();
-      expect(find.descendant(of: find.byType(OxToolCallCard), matching: approval), findsOneWidget);
-      expect(approval, findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(OxToolCallCard), matching: approval),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(approval).dy,
+        greaterThan(tester.getBottomLeft(find.text('执行结果')).dy),
+      );
+      expect(
+        tester.getTopLeft(approval).dx,
+        closeTo(tester.getTopLeft(find.text('memory_search')).dx, 0.01),
+      );
       await tester.tap(find.text('检索记忆').first);
       await tester.pumpAndSettle();
       expect(approval, findsNothing);
@@ -296,5 +306,54 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('查看消息详情'), findsOneWidget);
     });
+
+    for (final (status, label) in [
+      (OxApprovalStatus.approved, '已批准执行'),
+      (OxApprovalStatus.rejected, '已拒绝执行'),
+      (OxApprovalStatus.timeout, '审批已超时'),
+    ]) {
+      testWidgets('仅存审批状态的旧消息可在工具卡中查看：${status.name}', (tester) async {
+        final providers = OxAppProviders();
+        final runtime = OxChatRuntimeController(
+          appProviders: providers,
+          seedInitialDemo: false,
+        );
+        addTearDown(providers.dispose);
+        addTearDown(runtime.dispose);
+        runtime.messages.add(
+          OxChatMessage.fromJson({
+            'id': 'saved-approval',
+            'text': '文件操作已处理。',
+            'approvalStatus': status.name,
+          }),
+        );
+
+        await tester.pumpWidget(
+          _host(
+            ChatWorkbenchPage(
+              providers: providers,
+              runtime: runtime,
+              showTopBar: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final title = find.text('工具审批');
+        final receipt = find.text(label);
+        final card = find.byType(OxToolCallCard);
+        expect(title, findsOneWidget);
+        expect(receipt, findsNothing);
+        expect(find.text('文件操作已处理。'), findsOneWidget);
+        expect(find.text('已完成'), findsNothing);
+
+        await tester.tap(title);
+        await tester.pumpAndSettle();
+        expect(find.descendant(of: card, matching: receipt), findsOneWidget);
+        await tester.tap(title);
+        await tester.pumpAndSettle();
+        expect(receipt, findsNothing);
+      });
+    }
   });
 }

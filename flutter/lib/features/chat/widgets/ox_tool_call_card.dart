@@ -479,6 +479,10 @@ class OxToolCallCard extends StatelessWidget {
   final VoidCallback? onOpenToolChain;
   final VoidCallback? Function(String ruleId)? followUpDetailsAction;
 
+  static bool showsFor(OxChatMessage message) =>
+      message.approvalStatus != null ||
+      message.toolChain.any((trace) => trace.showsInToolCallCard);
+
   VoidCallback? _followUpAction(OxToolCallTrace step) {
     final id = step.followUpRuleId;
     if (!_isFollowUp(step) ||
@@ -501,7 +505,9 @@ class OxToolCallCard extends StatelessWidget {
     final steps = message.toolChain
         .where((trace) => trace.showsInToolCallCard)
         .toList(growable: false);
-    if (steps.isEmpty) return const SizedBox.shrink();
+    if (steps.isEmpty && message.approvalStatus == null) {
+      return const SizedBox.shrink();
+    }
 
     final t = OxThemeScope.of(context);
     final c = t.colors;
@@ -520,12 +526,13 @@ class OxToolCallCard extends StatelessWidget {
     final inProgress = running || waitingApproval
         ? steps.where((step) => !step.resolvedOutcome.isTerminal).firstOrNull
         : null;
-    final presentation = OxToolPresentation.forTrace(
-      pendingTool ?? inProgress ?? steps.first,
-    );
-    final title = steps.length == 1 || pendingTool != null
-        ? presentation.title
-        : '${presentation.title} 等 ${steps.length} 步';
+    final headingStep = pendingTool ?? inProgress ?? steps.firstOrNull;
+    final heading = headingStep == null
+        ? '工具审批'
+        : OxToolPresentation.forTrace(headingStep).title;
+    final title = steps.length > 1 && pendingTool == null
+        ? '$heading 等 ${steps.length} 步'
+        : heading;
     final settled = steps
         .where((step) => step.resolvedOutcome.isTerminal)
         .length;
@@ -535,9 +542,10 @@ class OxToolCallCard extends StatelessWidget {
       OxApprovalStatus.approved
           when outcomes.contains(OxToolCallOutcome.denied) =>
         '已批准，执行前权限检查未通过',
-      final OxApprovalStatus status =>
-        '审批结果 · ${oxApprovalStatusLabel(status)}',
+      final OxApprovalStatus status => oxApprovalStatusLabel(status),
     };
+    final canExpand = steps.isNotEmpty || approvalReceipt != null;
+    final detailsExpanded = expanded && canExpand;
     final failures = outcomes.where((outcome) => outcome.isFailure).toList();
     final failure =
         failures
@@ -549,6 +557,11 @@ class OxToolCallCard extends StatelessWidget {
       settled == steps.length,
     )) {
       (true, _) => (OxStatusPhase.waitingApproval, '等待审批', c.statusWarning),
+      (false, _) when steps.isEmpty => (
+        OxStatusPhase.idle,
+        '查看回执',
+        contrastInk,
+      ),
       (false, false) when running => (
         OxStatusPhase.running,
         '执行中',
@@ -604,7 +617,9 @@ class OxToolCallCard extends StatelessWidget {
       onToggle();
     }
 
-    final pendingIndex = expanded && steps.length > 1 && pendingTool != null
+    final toggleDetails = canExpand ? toggle : null;
+    final pendingIndex =
+        detailsExpanded && steps.length > 1 && pendingTool != null
         ? steps.indexWhere((step) => step.id == pendingTool.id)
         : -1;
     final reminder = _pendingReminder(pendingTool);
@@ -621,7 +636,7 @@ class OxToolCallCard extends StatelessWidget {
                 Semantics(
                   liveRegion: true,
                   child: Text(
-                    '第 ${pendingIndex + 1} 步等待审批 · ${presentation.title}',
+                    '第 ${pendingIndex + 1} 步等待审批 · $heading',
                     style: titleStyle,
                   ),
                 ),
@@ -687,7 +702,7 @@ class OxToolCallCard extends StatelessWidget {
       duration: motion.scale(OxMotionSpec.microDuration),
       curve: OxMotionSpec.standardCurve,
       decoration: BoxDecoration(
-        color: expanded ? c.surfaceElevated : c.surfaceSubtle,
+        color: detailsExpanded ? c.surfaceElevated : c.surfaceSubtle,
         borderRadius: t.radius.cardBorderRadius,
       ),
       foregroundDecoration: BoxDecoration(
@@ -711,16 +726,16 @@ class OxToolCallCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Semantics(
-                  button: true,
-                  expanded: expanded,
-                  onTap: toggle,
+                  button: canExpand,
+                  expanded: canExpand ? detailsExpanded : null,
+                  onTap: toggleDetails,
                   label: [title, label, ...metadata].join('，'),
                   excludeSemantics: true,
                   child: Material(
                     type: MaterialType.transparency,
                     child: InkWell(
                       borderRadius: t.radius.controlBorderRadius,
-                      onTap: toggle,
+                      onTap: toggleDetails,
                       splashFactory: motion.isReduced
                           ? NoSplash.splashFactory
                           : null,
@@ -749,7 +764,7 @@ class OxToolCallCard extends StatelessWidget {
                                     OxInlineTextMorph(
                                       text: title,
                                       style: titleStyle,
-                                      maxLines: expanded ? null : 2,
+                                      maxLines: detailsExpanded ? null : 2,
                                       animated: animate,
                                     ),
                                     SizedBox(height: sp.xxs),
@@ -780,17 +795,19 @@ class OxToolCallCard extends StatelessWidget {
                                   ],
                                 ),
                               ),
-                              SizedBox(width: sp.xs),
-                              AnimatedRotation(
-                                turns: expanded ? 0.25 : 0,
-                                duration: motion.expandDuration,
-                                curve: OxMotionSpec.expandCollapseCurve,
-                                child: Icon(
-                                  Icons.chevron_right_rounded,
-                                  size: t.components.iconSm,
-                                  color: contrastInk,
+                              if (canExpand) ...[
+                                SizedBox(width: sp.xs),
+                                AnimatedRotation(
+                                  turns: detailsExpanded ? 0.25 : 0,
+                                  duration: motion.expandDuration,
+                                  curve: OxMotionSpec.expandCollapseCurve,
+                                  child: Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: t.components.iconSm,
+                                    color: contrastInk,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
@@ -834,13 +851,13 @@ class OxToolCallCard extends StatelessWidget {
               ),
             ),
           OxCollapsible(
-            expanded: expanded,
+            expanded: detailsExpanded,
             child: IgnorePointer(
-              ignoring: !expanded,
+              ignoring: !detailsExpanded,
               child: ExcludeFocus(
-                excluding: !expanded,
+                excluding: !detailsExpanded,
                 child: ExcludeSemantics(
-                  excluding: !expanded,
+                  excluding: !detailsExpanded,
                   child: Container(
                     padding: EdgeInsetsDirectional.fromSTEB(
                       sp.md,
@@ -859,16 +876,6 @@ class OxToolCallCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (approvalReceipt != null)
-                          Padding(
-                            padding: EdgeInsets.only(bottom: sp.sm),
-                            child: Text(
-                              approvalReceipt,
-                              style: t.typography.label.copyWith(
-                                color: contrastInk,
-                              ),
-                            ),
-                          ),
                         ...steps.indexed.map((entry) {
                           final (index, step) = entry;
                           // 流式组装可能补发后端调用标识，本地记录 ID 保持稳定。
@@ -889,11 +896,23 @@ class OxToolCallCard extends StatelessWidget {
                               index: steps.length == 1 ? null : index + 1,
                               showConnector: index < steps.length - 1,
                               awaitingApproval: pendingTool?.id == step.id,
-                              animate: expanded && animate,
+                              animate: detailsExpanded && animate,
                             ),
                           );
                         }),
-                        if (onOpenToolChain != null)
+                        if (approvalReceipt != null)
+                          Padding(
+                            padding: EdgeInsetsDirectional.only(
+                              start:
+                                  sp.sm +
+                                  (steps.isEmpty
+                                      ? t.components.iconMd
+                                      : t.components.iconSm),
+                              top: steps.isEmpty ? 0 : sp.sm,
+                            ),
+                            child: Text(approvalReceipt, style: metaStyle),
+                          ),
+                        if (steps.isNotEmpty && onOpenToolChain != null)
                           Align(
                             alignment: AlignmentDirectional.centerEnd,
                             child: OxButton(

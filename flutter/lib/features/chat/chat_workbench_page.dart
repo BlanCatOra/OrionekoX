@@ -2370,11 +2370,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         : '';
     final hasThinking = m.thinkingText.trim().isNotEmpty;
     final isThinkingActive = hasThinking && m.receivingThought;
-    final permissionBlocked =
-        m.approvalStatus == OxApprovalStatus.approved &&
-        m.toolChain.any((t) => t.resolvedOutcome == OxToolCallOutcome.denied);
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
-    final hasToolCard = m.toolChain.any((trace) => trace.showsInToolCallCard);
+    final hasToolCard = OxToolCallCard.showsFor(m);
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final approval = approvalPending ? _runtime.approvalFor(m.id) : null;
     final hostApprovalPanel = approval != null && approval.tool == null
@@ -2382,7 +2379,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             key: ValueKey(harnessApproval?.id ?? m.id),
             title: harnessApproval?.title,
             detail: harnessApproval?.detail ?? '',
-            embedded: hasToolCard,
+            embedded: true,
             state: switch ((
               harnessApproval?.submitting,
               harnessApproval?.error,
@@ -2677,28 +2674,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ),
           if (!m.isImageGenerationReply && m.attachments.isNotEmpty)
             _buildAttachmentsWrap(t, m),
-          if (hostApprovalPanel != null && !hasToolCard)
-            hostApprovalPanel
-          else if (!hasToolCard && hostApprovalPanel == null &&
-              m.approvalStatus != null &&
-              approval?.tool == null)
-            Padding(
-              padding: contentInset,
-              child: Text(
-                approvalPending
-                    ? '正在等待审批信息'
-                    : permissionBlocked
-                    ? '你已允许，执行前权限检查未通过'
-                    : '审批结果 · ${oxApprovalStatusLabel(m.approvalStatus!)}',
-                style: t.typography.label.copyWith(
-                  color:
-                      m.approvalStatus == OxApprovalStatus.approved &&
-                          !permissionBlocked
-                      ? c.statusSuccess
-                      : c.statusWarning,
-                ),
-              ),
-            ),
           if (!_runtime.multiSelect &&
               _pendingQuote == null &&
               _runtime.cardGreetingChoices(m).isNotEmpty)

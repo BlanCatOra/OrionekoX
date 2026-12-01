@@ -598,7 +598,7 @@ class _OxGroupChatPageState extends State<OxGroupChatPage> {
             key: ValueKey(host.id),
             title: host.title,
             detail: host.detail,
-            embedded: message?.toolChain.isNotEmpty == true,
+            embedded: true,
             state: host.submitting
                 ? OxApprovalPanelState.submitting
                 : host.error != null
@@ -713,8 +713,7 @@ class _OxGroupChatPageState extends State<OxGroupChatPage> {
                 if (!_thinkingExpanded.remove(id)) _thinkingExpanded.add(id);
               }),
             ),
-          if (message != null &&
-              (message.toolChain.isNotEmpty || hostApproval != null))
+          if (message != null && OxToolCallCard.showsFor(message))
             OxToolCallCard(
               message: message,
               approval: approval?.tool == null ? null : approval,
