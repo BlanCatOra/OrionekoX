@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Scan Git content without printing credential values; fail closed on Git errors."""
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -25,16 +26,27 @@ EXAMPLE_ADDRESS_PATH = "TMessagesProj/src/main/java/org/telegram/ox/ui/onboardin
 DENIED_SUFFIXES = {".keystore", ".jks", ".p12", ".pfx"}
 DENIED_NAMES = {".env", "local.properties", "signing.local.properties", "google-services.json"}
 ARTIFACT_RULES = {
-    "home-path": re.compile(
-        rb"[/\\](?:home|Users)[/\\]"
-        rb"(?!(?:runner|runneradmin|user|example|gradle|source|fred)[/\\])"
-        rb"[A-Za-z0-9._-]+[/\\]",
-    ),
-    **{
-        kind: re.compile(RULES[kind].pattern.encode())
-        for kind in ("private-mail", "provider-key", "private-key", "personal-id")
-    },
+    kind: re.compile(RULES[kind].pattern.encode())
+    for kind in ("private-mail", "provider-key", "private-key")
 }
+ARTIFACT_RULES["personal-id"] = re.compile(
+    rb"\b(?:wxid_[A-Za-z0-9_]+|(?:oc|om)_[a-f0-9]{16,})\b",
+)
+
+
+def build_home_markers():
+    home = Path.home().resolve()
+    if home == home.parent or home.name.lower() in {"runner", "runneradmin"}:
+        return ()
+    paths = {str(home) + os.sep, home.as_posix() + "/"}
+    return tuple(
+        path.encode(encoding)
+        for path in paths
+        for encoding in ("utf-8", "utf-16le")
+    )
+
+
+BUILD_HOME_MARKERS = build_home_markers()
 
 
 def git(*args):
@@ -65,6 +77,9 @@ def scan_artifact(path, data):
     """Read private markers in release files, including compiled binaries."""
     kinds = {finding[3] for finding in scan(path, data, "artifact")}
     kinds.update(kind for kind, pattern in ARTIFACT_RULES.items() if pattern.search(data))
+    # SDK binaries can contain the upstream compiler's paths and API examples.
+    if any(marker in data for marker in BUILD_HOME_MARKERS):
+        kinds.add("home-path")
     return sorted(kinds)
 
 
