@@ -1454,9 +1454,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           math.max(44.0, room - 55),
         );
         final titleRoom = math.max(0.0, room - leadingWidth);
-        final canCollapse = pinNavigation && msgs.isNotEmpty && titleRoom >= 55;
+        final activityRoom = (titleRoom - 55).clamp(44.0, 76.0);
+        final canCollapse =
+            pinNavigation && msgs.isNotEmpty && titleRoom - activityRoom >= 55;
         final titleWidth = canCollapse
-            ? math.min(200.0, titleRoom - (titleRoom >= 116 ? 44 : 0))
+            ? math.min(200.0, titleRoom - activityRoom)
             : 0.0;
         final heading = canCollapse
             ? _measureScrollHeading(context, t, viewport.maxWidth, readingWidth)
@@ -1640,6 +1642,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   ),
                   if (pinNavigation && navigation != null)
                     Positioned.fill(
+                      key: const ValueKey('chat-navigation'),
                       child: ListenableBuilder(
                         listenable: _scrollCtrl,
                         child: navigation,
@@ -1941,20 +1944,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               : null,
           child: heading == null
               ? titleWidget
-              : Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: math.max(
-                      0.0,
-                      heading.left - t.spacing.pageHorizontal,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(height: heading.height),
-                      ?model,
-                    ],
-                  ),
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [SizedBox(height: heading.height), ?model],
                 ),
         ),
         OxAnimatedSize(
@@ -2293,7 +2285,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     Widget messageAt(BuildContext context, int index) {
       if (index == 0) {
         return RepaintBoundary(
-          child: _buildThreadHeader(tokens, hasMessages: true, heading: heading),
+          child: _onReadingAxis(
+            readingWidth,
+            _buildThreadHeader(tokens, hasMessages: true, heading: heading),
+          ),
         );
       }
       final message = messages[index - 1];
@@ -3016,15 +3011,20 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
           if (!m.isImageGenerationReply && m.attachments.isNotEmpty)
             _buildAttachmentsWrap(t, m),
-          if (!_runtime.multiSelect &&
-              _pendingQuote == null &&
-              _runtime.cardGreetingChoices(m).isNotEmpty)
-            OxButton(
-              label: '更换开场白',
-              icon: Icons.swap_horiz_rounded,
-              size: OxButtonSize.compact,
-              tone: OxButtonTone.ghost,
-              onPressed: () => _chooseGreeting(m),
+          if (m.cardGreeting != null &&
+              !_runtime.multiSelect &&
+              _pendingQuote == null)
+            ListenableBuilder(
+              listenable: _inputCtrl,
+              builder: (context, _) => _runtime.cardGreetingChoices(m).isEmpty
+                  ? const SizedBox.shrink()
+                  : OxButton(
+                      label: '更换开场白',
+                      icon: Icons.swap_horiz_rounded,
+                      size: OxButtonSize.compact,
+                      tone: OxButtonTone.ghost,
+                      onPressed: () => _chooseGreeting(m),
+                    ),
             ),
           if (hasReply && !isStreaming)
             OxMessageActionBar(
@@ -4495,10 +4495,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize ?? 14);
     final tileWidth = math.max(52.0, 4 * fontSize + 12);
     final count = Theme.of(context).platform == TargetPlatform.android ? 4 : 3;
-    final columns = ((width + _attachmentColumnGap) /
+    final fit = ((width + _attachmentColumnGap) /
             (tileWidth + _attachmentColumnGap))
         .floor()
         .clamp(1, count);
+    final columns = count == 4 && fit == 3 ? 2 : fit;
     return (
       columns: columns,
       rows: (count + columns - 1) ~/ columns,

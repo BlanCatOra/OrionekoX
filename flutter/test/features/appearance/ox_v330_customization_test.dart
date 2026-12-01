@@ -184,7 +184,9 @@ void main() {
       await tester.tap(picker);
       await tester.pumpAndSettle();
       final filter = find.descendant(
-        of: find.byType(OxModalControllers),
+        of: find.byWidgetPredicate(
+          (widget) => widget is OxTextField && widget.hint == '搜索模型',
+        ),
         matching: find.byType(EditableText),
       );
       await tester.enterText(filter, 'grok');

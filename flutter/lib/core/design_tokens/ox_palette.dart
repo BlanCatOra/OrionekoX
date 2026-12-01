@@ -69,9 +69,9 @@ abstract final class OxPalette {
   static const Color paperDarkInfo = Color(0xFF66A0C8);
 
   // ── 深色玻璃（Obsidian Glass）色板 ─────────────────────────────────────
-  static const Color obsidianCanvasTop = Color(0xFF100F0F);
-  static const Color obsidianCanvas = Color(0xFF100F0F);
-  static const Color obsidianCanvasEnd = Color(0xFF100F0F);
+  static const Color obsidianCanvas = Color(0xFF1C1B1A);
+  static const Color obsidianCanvasTop = obsidianCanvas;
+  static const Color obsidianCanvasEnd = obsidianCanvas;
   static const Color obsidianSurface = Color(0xE61C1B1A);
   static const Color obsidianSurfaceElevated = Color(0xF2282726);
   static const Color obsidianSurfaceSubtle = Color(0xCC1C1B1A);
@@ -108,10 +108,10 @@ abstract final class OxPalette {
   static const Color obsidianShadow = Color(0x38000000);
 
   // ── 深色终端（Terminal Mono）色板 ──────────────────────────────────────
-  static const Color terminalCanvasTop = Color(0xFF100F0F);
-  static const Color terminalCanvas = Color(0xFF100F0F);
-  static const Color terminalCanvasMid = Color(0xFF100F0F);
-  static const Color terminalCanvasEnd = Color(0xFF100F0F);
+  static const Color terminalCanvas = Color(0xFF282726);
+  static const Color terminalCanvasTop = terminalCanvas;
+  static const Color terminalCanvasMid = terminalCanvas;
+  static const Color terminalCanvasEnd = terminalCanvas;
   static const Color terminalSurface = Color(0xE61C1B1A);
   static const Color terminalSurfaceElevated = Color(0xF2282726);
   static const Color terminalSurfaceSubtle = Color(0xCC1C1B1A);
@@ -131,7 +131,7 @@ abstract final class OxPalette {
   static const Color terminalSelectionBg = Color(0x2ED0A215);
   static const Color terminalBorder = Color(0xFF403E3C);
   static const Color terminalBorderSubtle = Color(0xFF282726);
-  static const Color terminalBorderStrong = Color(0xFF6F6E69);
+  static const Color terminalBorderStrong = Color(0xFF878580);
   static const Color terminalDanger = Color(0xFFE8705F);
   static const Color terminalSuccess = Color(0xFFA0AF54);
   static const Color terminalWarning = Color(0xFFDFB431);
@@ -146,9 +146,9 @@ abstract final class OxPalette {
   static const Color terminalShadow = Color(0x28000000);
 
   // ── 灰阶浅色色板：美术馆素白纸 × 碳墨衬线 × 极细银灰分割 ──
-  static const Color orreryCanvasTop = Color(0xFFF2F0E5);
-  static const Color orreryCanvas = Color(0xFFF2F0E5);
-  static const Color orreryCanvasEnd = Color(0xFFF2F0E5);
+  static const Color orreryCanvas = Color(0xFFDAD8CE);
+  static const Color orreryCanvasTop = orreryCanvas;
+  static const Color orreryCanvasEnd = orreryCanvas;
   static const Color orrerySurface = Color(0xFFFFFCF0);
   static const Color orrerySurfaceElevated = Color(0xFFFFFCF0);
   static const Color orrerySurfaceSubtle = Color(0xFFF2F1EC);
@@ -264,7 +264,7 @@ abstract final class OxPalette {
   static const Color obsidianDayRailDivider = Color(0xFFC9D7E8);
 
   // 终端浅色
-  static const Color terminalDayCanvas = Color(0xFFF2F0E5);
+  static const Color terminalDayCanvas = Color(0xFFE6E4D9);
   static const Color terminalDaySurface = Color(0xFFF7F8F2);
   static const Color terminalDaySurfaceElevated = Color(0xFFFFFCF0);
   static const Color terminalDaySurfaceSubtle = Color(0xFFE9ECE2);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -43,6 +44,11 @@ class _OxCompanionPageState extends State<OxCompanionPage>
   String? _availableArt;
   int _fileRevision = 0;
   bool _touchDown = false;
+  Alignment _reactionAnchor = Alignment.center;
+  ({Offset direction, double scale}) _reaction = (
+    direction: Offset.zero,
+    scale: .02,
+  );
 
   OxHomeApp? get _app => widget.providers.homeAppsStore.apps
       .where((a) => a.id == widget.appId)
@@ -90,6 +96,16 @@ class _OxCompanionPageState extends State<OxCompanionPage>
     );
     final motion = OxMotionScope.of(context);
     if (motion.physicsEnabled && !MediaQuery.disableAnimationsOf(context)) {
+      _reactionAnchor = Alignment(2 * from.dx - 1, 2 * from.dy - 1);
+      final movement = to - from;
+      _reaction = switch (type) {
+        OxPetEventType.tap => (
+          direction: Offset((.5 - from.dx) * 7, -4),
+          scale: .032,
+        ),
+        OxPetEventType.hold => (direction: const Offset(0, 2), scale: .019),
+        OxPetEventType.dragEnd => (direction: movement * 20, scale: .026),
+      };
       _pulse.duration = motion.scale(const Duration(milliseconds: 360));
       _pulse.forward(from: 0);
     }
@@ -154,11 +170,22 @@ class _OxCompanionPageState extends State<OxCompanionPage>
     openReply(id);
   }
 
+  Future<void> _showReply(BuildContext context, String text) =>
+      OxSheet.show<void>(
+        context,
+        title: '互动回复',
+        child: SelectableText(
+          text,
+          style: OxThemeScope.of(context).typography.resolvedBodyReading,
+        ),
+      );
+
   Widget _stage(
     BuildContext context,
     OxHomeApp app, {
     required bool showHint,
     required String? reply,
+    required String? feedback,
   }) {
     final t = OxThemeScope.of(context);
     final motion = OxMotionScope.of(context);
@@ -177,44 +204,72 @@ class _OxCompanionPageState extends State<OxCompanionPage>
           twoLines + t.spacing.sm * 3,
         );
         final replyFits = captionHeight >= twoLines / 2 + t.spacing.xs;
-        final caption = showHint
+        final caption = reply != null && replyFits
+            ? Tooltip(
+                message: '展开回复',
+                child: Material(
+                  color: t.colors.surfaceElevated,
+                  shape: RoundedRectangleBorder(
+                    side: BorderSide(color: t.colors.borderDefault),
+                    borderRadius: t.radius.controlBorderRadius,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => _showReply(context, reply),
+                    child: Padding(
+                      padding: EdgeInsetsDirectional.symmetric(
+                        horizontal: t.spacing.md,
+                        vertical: captionHeight >= twoLines + t.spacing.sm * 3
+                            ? t.spacing.sm
+                            : 0,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              reply,
+                              maxLines: captionHeight >= twoLines + t.spacing.sm
+                                  ? 2
+                                  : 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: reading,
+                            ),
+                          ),
+                          SizedBox(width: t.spacing.xs),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: t.components.iconSm,
+                            color: t.colors.contentSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : showHint || feedback != null
             ? Text(
-                '轻触、长按或轻抚',
+                showHint ? '轻触、长按或轻抚' : feedback!,
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: t.typography.bodyMuted,
               )
-            : reply == null || !replyFits
-            ? null
-            : Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: t.spacing.md,
-                  vertical: captionHeight >= twoLines + t.spacing.sm * 3
-                      ? t.spacing.sm
-                      : 0,
-                ),
-                decoration: BoxDecoration(
-                  color: t.colors.surfaceElevated,
-                  border: Border.all(color: t.colors.borderDefault),
-                  borderRadius: t.radius.controlBorderRadius,
-                ),
-                child: Text(
-                  reply,
-                  maxLines: captionHeight >= twoLines + t.spacing.sm ? 2 : 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: reading,
-                ),
-              );
+            : null;
         final art = AnimatedBuilder(
           animation: _pulse,
-          builder: (_, child) => Transform.scale(
-            scale:
-                1 +
-                .021 * math.sin(math.pi * _pulse.value) * (1 - _pulse.value),
-            child: child,
-          ),
+          builder: (_, child) {
+            final phase = math.sin(math.pi * _pulse.value) * (1 - _pulse.value);
+            return Transform.translate(
+              offset: _reaction.direction * phase,
+              child: Transform.scale(
+                alignment: _reactionAnchor,
+                scale: 1 + _reaction.scale * phase,
+                child: child,
+              ),
+            );
+          },
           child: AnimatedScale(
             scale: _touchDown && motion.physicsEnabled ? .985 : 1,
             duration: motion.microDuration,
@@ -265,11 +320,7 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                     switchOutCurve: OxMotionSpec.exitCurve,
                     child: Align(
                       key: ValueKey(
-                        reply != null
-                            ? 'reply'
-                            : showHint
-                            ? 'hint'
-                            : '',
+                        reply != null ? 'reply' : (showHint, feedback),
                       ),
                       alignment: Alignment.topCenter,
                       child: caption == null
@@ -294,13 +345,14 @@ class _OxCompanionPageState extends State<OxCompanionPage>
     required OxHomeApp app,
     required OxPetEvent? event,
     required bool hasEventMood,
+    required bool showEventAction,
     required OxChatSessionMeta? current,
     required List<OxChatSessionMeta> history,
   }) {
     final t = OxThemeScope.of(context);
     final status = switch (event) {
       final value? => [
-        value.action,
+        if (showEventAction) value.action,
         value.deliveryStatus == OxPetDeliveryStatus.pendingNoAgent
             ? '仅本地记录'
             : value.deliveryStatus.label,
@@ -312,6 +364,16 @@ class _OxCompanionPageState extends State<OxCompanionPage>
 
     final hasConversations =
         widget.openReply != null && (current != null || history.isNotEmpty);
+    final statusMeasure = TextPainter(
+      text: TextSpan(text: '我\n我', style: t.typography.bodyMuted),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final footerHeight = math.max(
+      math.max(48.0, t.components.rowMinHeight),
+      statusMeasure.height + t.spacing.xs * 2,
+    );
+    statusMeasure.dispose();
     return Align(
       alignment: Alignment.bottomCenter,
       child: ConstrainedBox(
@@ -320,8 +382,8 @@ class _OxCompanionPageState extends State<OxCompanionPage>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
-              height: math.max(48, t.components.rowMinHeight),
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: footerHeight),
               child: Row(
                 children: [
                   Expanded(
@@ -388,15 +450,26 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                       .toList() ??
                   const <OxChatSessionMeta>[];
               final events = providers.homeAppsStore.eventsFor(widget.appId);
-              final current = events
+              final currentEvents = events.where(
+                (event) =>
+                    event.agentId == app?.linkedAgentId &&
+                    event.portraitVersion == app?.portraitVersion,
+              );
+              final current = currentEvents.firstOrNull;
+              final latestDelivery = currentEvents
                   .where(
-                    (e) =>
-                        e.agentId == app?.linkedAgentId &&
-                        e.portraitVersion == app?.portraitVersion,
+                    (event) => switch (event.deliveryStatus) {
+                      OxPetDeliveryStatus.recorded ||
+                      OxPetDeliveryStatus.localOnly ||
+                      OxPetDeliveryStatus.pendingNoAgent => false,
+                      _ => true,
+                    },
                   )
                   .firstOrNull;
-
-              final reply = session == null || current == null
+              final reply =
+                  session == null ||
+                      app?.deliverToAgent != true ||
+                      latestDelivery == null
                   ? null
                   : chat!.hasPendingApproval(session.id)
                   ? '有一项操作等待审批'
@@ -404,13 +477,15 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                         .messagesOf(session.id)
                         .where(
                           (m) =>
-                              m.id == 'pet_reply_${current.eventId}' &&
+                              m.id == 'pet_reply_${latestDelivery.eventId}' &&
                               m.text.trim().isNotEmpty,
                         )
                         .firstOrNull
                         ?.text;
+              final waiting =
+                  latestDelivery?.deliveryStatus == OxPetDeliveryStatus.sending;
 
-              return Scaffold(
+              final page = Scaffold(
                 backgroundColor: t.colors.canvas,
                 body: SafeArea(
                   child: Center(
@@ -464,12 +539,14 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                                       (app.petInteractionCount ?? 0) == 0 &&
                                       events.isEmpty,
                                   reply: reply,
+                                  feedback: waiting ? '等待回复' : current?.action,
                                 ),
                               ),
                               _footer(
                                 context,
                                 app: app,
                                 event: current,
+                                showEventAction: reply != null || waiting,
                                 hasEventMood: events.any(
                                   (e) => e.action == app.mood,
                                 ),
@@ -483,6 +560,16 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                     ),
                   ),
                 ),
+              );
+              return CallbackShortcuts(
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.escape): () {
+                    if (ModalRoute.of(context)?.isCurrent == true) {
+                      unawaited(Navigator.of(context).maybePop());
+                    }
+                  },
+                },
+                child: Focus(autofocus: true, child: page),
               );
             },
           ),

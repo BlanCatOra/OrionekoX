@@ -6,13 +6,14 @@ import 'package:orionekox/features/agent_edit/variants/obsidian_glass/agent_edit
 import 'package:orionekox/features/agent_edit/variants/terminal_mono/agent_edit_page.dart';
 
 void main() {
-  final variants = <String, Widget Function()>{
-    '纸张与墨': () => const PaperInkAgentEditPage(),
-    '黑曜玻璃': () => const ObsidianGlassAgentEditPage(),
-    '终端等宽': () => const TerminalMonoAgentEditPage(),
+  final variants = <String, (Widget, String)>{
+    '纸张与墨': (const PaperInkAgentEditPage(), '保存'),
+    '黑曜玻璃': (const ObsidianGlassAgentEditPage(), '保存'),
+    '终端等宽': (const TerminalMonoAgentEditPage(), 'COMMIT'),
   };
 
-  variants.forEach((name, build) {
+  variants.forEach((name, variant) {
+    final (page, saveLabel) = variant;
     testWidgets('$name Agent 编辑页可渲染', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 3.0;
@@ -20,14 +21,14 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
-        home: build(),
+        home: page,
       ));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$name 不应抛异常');
-      final n = tester.widgetList<Text>(find.byType(Text)).length;
-      // ignore: avoid_print
-      print('$name: Text=$n');
-      expect(n, greaterThan(8));
+      expect(find.byType(TextField).first.hitTestable(), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, '记录员');
+      expect(find.text('记录员'), findsWidgets);
+      expect(find.text(saveLabel).hitTestable(), findsOneWidget);
     });
   });
 }

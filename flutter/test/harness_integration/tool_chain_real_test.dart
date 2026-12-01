@@ -61,7 +61,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('MCP 分类展示当前 Agent 的实际清单，手工登记同服务器标识不能伪造工具', (tester) async {
+  testWidgets('从工具页进入 MCP 服务器只展示实际清单', (tester) async {
     final cfg = OxMcpServerConfig(
       id: 'calendar',
       name: '公历',
@@ -88,9 +88,16 @@ void main() {
     );
     await pump(tester, ToolExecutionChainPage(providers: providers));
     await tester.tap(find.text('MCP 与技能'));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('公历 · weekday'), findsOneWidget);
-    expect(find.text('公历 · edition'), findsOneWidget);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MCP 服务器'));
+    await tester.pumpAndSettle();
+    final tools = find.text('查看工具');
+    await tester.ensureVisible(tools);
+    await tester.tap(tools);
+    await tester.pumpAndSettle();
+    expect(find.text('公历'), findsWidgets);
+    expect(find.text('weekday'), findsOneWidget);
+    expect(find.text('edition'), findsOneWidget);
     expect(find.textContaining('invented_weekday'), findsNothing);
   });
 

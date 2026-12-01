@@ -1032,6 +1032,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
           SizedBox(height: sp.lg),
           OxSelectField(
+            key: ValueKey(_current.id),
             label: '默认模型',
             value: _draftModel,
             options: {

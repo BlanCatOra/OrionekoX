@@ -1,45 +1,40 @@
-# OrionekoX
+<p align="center"><img src="flutter/assets/orionekox.png" width="76" height="76" alt="OrionekoX"></p>
+<h1 align="center">OrionekoX</h1>
+<p align="center">把对话、终端和工作区放在一起的本地优先 Agent 应用。</p>
+<p align="center"><a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.0">Android 5.1.0</a> · <a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.0">桌面 0.9.0</a> · <a href="docs/getting-started.md">使用教程</a> · <a href="README.en.md">English</a></p>
 
-[English](README.en.md) · [下载安装](https://github.com/BlanCatOra/OrionekoX/releases/latest) · [版本记录](CHANGELOG.md)
+![OrionekoX 桌面版并排显示对话与浏览器](docs/media/orionekox-desktop.webp)
 
-OrionekoX 是一款本地优先的 AI Agent 客户端，提供 Android 安装包，也可从源码构建 Linux 桌面应用。在同一个聊天界面，你可以连接自己的模型服务，或使用手机 Ubuntu、电脑上已安装的 CLI 助手。对话、文件与记忆在设备上管理。
+## 下载
 
-## 开始使用
-
-下列入口对应当前源码。已发布 APK 的功能见[版本记录](CHANGELOG.md)。
-
-首次启动可按引导配置。之后可从「设置 → 使用教程」查阅图文说明。 [入门教程](docs/getting-started.md)
-
-1. 打开 [Releases](https://github.com/BlanCatOra/OrionekoX/releases/latest)，为大多数 Android 手机选择文件名以 `arm64-v8a.apk` 结尾的正式包。x86_64 模拟器使用双架构包。
-2. 选择 Agent 的连接方式。使用 API 时，在「Provider」填写地址和 API Key，选择模型。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini。使用 CLI 时，在「Harness 连接」选择运行位置：Linux 桌面选「本机 Linux」，Android 容器选「本机 Ubuntu」，连接另一台电脑选「远端主机」。选择工作目录，读取已安装的 CLI，测试并保存。[连接 CLI 助手](docs/HARNESS.md)
-3. 新建对话，发送第一条消息。回复中的工具卡可以展开查看输入和结果。
-
-## 你可以用它做什么
-
-- **和 Agent 协作。** 为不同用途建立 Agent，分别设置模型、[提示词配置](docs/prompt-profiles.md)和工作区，也可以[导入或导出角色卡](docs/character-cards.md)。在对话中查看工具的执行过程、引用消息或将整段对话、选中的消息保存为 Markdown 或 JSON。从会话列表导入 Ox、SillyTavern、Operit、OpenCode、Claude Code、Codex 或 Pi 对话，选择 Agent 后继续聊天。[导入 SillyTavern 对话](docs/sillytavern-chat-import.md) · [导入 Operit 聊天](docs/operit-import.md#导入聊天记录) · [导入 OpenCode 会话](docs/opencode-import.md) · [导入 Codex 会话](docs/codex-import.md) · [导入 Pi 会话](docs/pi-import.md) · [导入 Claude Code 会话](docs/claude-code-import.md)
-- **整理本地资料。** 对话、设置与记忆保存在设备上。记忆以 Markdown 存储，可在应用里搜索。在全局搜索中输入文件名或正文片段，可直接打开工作区里的匹配段落。工作区支持编辑 UTF-8 文本，以及查看、导出当前或上一版。向模型发送的内容会交给你配置的服务，工具也可能访问你连接的服务。
-- **使用终端和工具。** 在 Linux 桌面端可打开多个独立的本机终端，切回聊天后 shell 会继续运行。在手机的 Ubuntu 中运行命令、安装软件，通过文件选择器传入文件，或把 Ubuntu 生成的文件加入指定聊天的草稿。在聊天输入区点加号可查看会话附件和原消息。对话可以调用当前 Agent 的 MCP 工具，把提示词模板或选中的资源原文加入草稿。[配置 MCP 服务器](docs/MCP.md)
-- **布置自己的界面。** 更换主题、壁纸和字号，把日历、倒数日、待办或便笺放到应用桌面。桌宠可以绑定使用 API 的 Agent，开启互动同步后，从「查看回复」进入它的专属对话。
-
-在使用 API 的聊天里，打开「更多操作 → 上下文压缩」可将早期消息收拢成摘要。「查看压缩前原文」可逐条查看并恢复，压缩后新增的消息和草稿会保留。会话导出使用当前可见的摘要与正文，选择「全部数据」备份时也会保存可恢复的原文。
-
-### 在手机和电脑之间接续对话
-
-| 对话从哪里开始 | 在 Ox 中怎样继续 |
+| 平台 | 发行文件 |
 | --- | --- |
-| Ox Linux 桌面聊天 | 在桌面点「在手机上继续」，手机从「设备 → 远程会话」选择共享对话，可随正文发送附件。[桌面聊天接续](docs/HARNESS.md#从手机继续桌面聊天) |
-| 手机里的远端聊天 | 在「更多操作 → 在电脑上继续」复制终端命令。回到手机后刷新，接收电脑上的新问答。 |
-| 电脑上的 Codex、AGY、Claude Code 或 OpenCode | 打开「设备 → 远程会话 → 从电脑终端接入」，选中已配对的 Agent、工作目录里的原对话，再点「接入并打开」。Claude Code 需要运行 Host 的 Python 环境安装 `claude-agent-sdk`。 |
-| 电脑上的 Pi 或 Grok Build | 在同一入口浏览原对话，点「导入聊天副本」选定 Agent。要从电脑开始一段两端共用的对话，可用 Ox Host 的 `--sync`。 |
+| Android | [ARM64 正式包](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.0/OrionekoX-5.1.0-arm64-v8a.apk) · [ARM64 + x86_64 正式包](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.0/OrionekoX-5.1.0-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-x64.zip) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-arm64.zip) |
+| Linux | [x86_64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-x86_64.tar.gz) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-arm64.tar.gz) |
 
-用观看码可以在连接同一台 Host 的另一台设备上实时查看回复和工具进度。[终端续聊](docs/HARNESS.md#把桌面回复接回手机) · [接续原生会话](docs/HARNESS.md#接续在电脑终端直接创建的原生会话) · [使用观看码](docs/HARNESS.md#在另一台设备观看当前回复)
+**建议使用 Android 5.1.0 或更新版本，5.1.0 以前的任何版本均不建议安装。**
 
-## 文档
+Windows 解压后打开 `orionekox.exe`，使用终端前安装 PowerShell 7。Linux 解压后运行 `./orionekox`，或用 `./install-desktop.sh` 添加到应用菜单。 [桌面安装](docs/desktop.md) · [版本记录](CHANGELOG.md)
 
-[连接 CLI 助手](docs/HARNESS.md) · [语音对话](docs/VOICE.md) · [会话工作流](docs/workflows.md) · [整理与核对记忆](docs/memory.md) · [从源码构建](docs/DEVELOPMENT.md) · [调试包](docs/debug-build.md) · [发布流程](docs/RELEASING.md)
+## 用你已有的模型和工具
 
-## 第三方技能
+- **模型 API。** 在「Provider」填入地址和密钥，测试连接并从上游选择模型。支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 接口。各模型的输入能力、Thinking Effort 和输出限制可分别调整。 [首次配置](docs/getting-started.md#3-连接模型)
+- **电脑或手机上的 CLI。** 选择本机 Windows、Linux、Android 上的 Ubuntu 或已配对的主机。Ox 将 Codex、Claude Code、OpenCode 等 CLI 的回复和工具事件接到对话里。已配对的手机可以继续电脑上的 CLI 对话。 [连接 CLI 与接续对话](docs/HARNESS.md)
+- **Agent 与个人资料。** 自定义人设、提示词模块、技能和 MCP 授权。可以在聊天里回应工具调用、完成问卷、查看作品，也可以在 Agent 的「今天」追踪进行中的事项。 [提示词](docs/prompt-profiles.md) · [MCP](docs/MCP.md) · [测评](docs/assessments.md)
 
-「设置 → Skills 管理 → 技能目录」可查看第三方项目的来源和使用要求。技能文件由各项目提供，可在 Ox 预览并导入。原作者可通过 [GitHub Issues](https://github.com/BlanCatOra/OrionekoX/issues/new) 联系维护者，请求更正来源或撤下目录条目。
+## 在一处读、写和整理
 
-OrionekoX 采用 [AGPL-3.0-or-later](LICENSE)。第三方组件见 [NOTICE](NOTICE) 和[许可说明](docs/LICENSING.md)。
+桌面聊天旁边可以打开浏览器。把网页或选定的应用窗口交给 Agent，随时接管。终端保留原会话和滚动历史。 [桌面浏览器与窗口共享](docs/desktop.md)
+
+工作区可预览和编辑文档，在全局搜索中查找正文、图片文字、音视频字幕及归档内容。记忆使用本地 Markdown，可检索、校订并追溯来源。对话可保存为 Markdown 或 JSON。 [文档检索](docs/getting-started.md#找工作区文件) · [记忆](docs/memory.md) · [迁移与备份](docs/getting-started.md#从备份迁入)
+
+在 Android 上，可将 Ox 设为系统助手，并为绑定的 Agent 预设系统操作的审批方式。应用页提供日历、倒数日、待办和「陪伴」。也可以更换壁纸、字号和明暗配色。 [Android 语音助手](docs/VOICE.md) · [手机副屏](docs/phone-display.md)
+
+<p align="center"><img src="docs/media/orionekox-android.webp" width="265" alt="Android 对话与输入区">&nbsp;&nbsp;&nbsp;<img src="docs/media/orionekox-companion.webp" width="265" alt="应用页中的全屏陪伴"></p>
+
+## 项目信息
+
+[从源码构建](docs/DEVELOPMENT.md) · [发行与校验](docs/RELEASING.md) · [报告问题](https://github.com/BlanCatOra/OrionekoX/issues)
+
+OrionekoX 采用 AGPL-3.0-or-later。对话、设置和记忆保存在设备上，发送请求时由你配置的模型服务或 Host 处理所选输入和上下文。 [许可](LICENSE) · [第三方声明](NOTICE)

@@ -1551,13 +1551,13 @@ void main() {
             {
               'name': 'ox-tools.md',
               'description': '工具目录、确认与回执',
-              'version': '1',
+              'version': '2',
               'source': 'module',
             },
             {
               'name': 'ox-memory.md',
               'description': '记忆分层、检索、写入与来源',
-              'version': '1',
+              'version': '2',
               'source': 'module',
             },
             {
@@ -1574,7 +1574,13 @@ void main() {
             },
             {
               'name': 'ox-devices.md',
-              'description': '已配对电脑、手机副屏与共享文件',
+              'description': '已配对电脑、Android 系统操作、手机副屏与共享文件',
+              'version': '5',
+              'source': 'module',
+            },
+            {
+              'name': 'netease-cloud-music.md',
+              'description': '网易云音乐播放进度、歌词与队列',
               'version': '2',
               'source': 'module',
             },

@@ -148,14 +148,11 @@ void main() {
     tester.view.padding = const FakeViewPadding(top: 48);
     await open(tester, catalog: true);
     await tap(tester, getModelField());
-    final list = find.descendant(
-      of: find.byType(OxModalControllers),
-      matching: find.byType(ListView),
-    );
     final first = find.ancestor(
       of: find.text(followDefault),
       matching: find.byType(OxListTile),
     );
+    final list = find.ancestor(of: first, matching: find.byType(ListView));
     expect(tester.getTopLeft(first).dy, closeTo(tester.getTopLeft(list).dy, 1));
   });
 
@@ -195,12 +192,8 @@ void main() {
     );
     expect(checked.flagsCollection.isSelected, Tristate.isTrue);
     expect(find.text(alternative), findsNothing);
-    final choices = find.descendant(
-      of: find.byType(OxModalControllers),
-      matching: find.byType(ListView),
-    );
     final scroller = find.descendant(
-      of: choices,
+      of: find.byType(ListView),
       matching: find.byType(Scrollable),
     );
     final middle = find.text('press/Catalog-Complete-18');

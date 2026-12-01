@@ -144,11 +144,8 @@ void main() {
     final composer = tester.getRect(_composer);
     final pane = tester.getRect(find.byKey(_pane));
     final pageInset = OxThemes.paperInk.spacing.pageHorizontal;
-    expect(tester.getTopLeft(find.text('阅读样本')).dx, pane.left + pageInset);
-    expect(
-      tester.getSize(find.byKey(_notice)).width,
-      pane.width - 2 * pageInset,
-    );
+    expect(tester.getTopLeft(find.text('阅读样本')).dx, composer.left);
+    expect(tester.getSize(find.byKey(_notice)).width, pane.width - 2 * pageInset);
     final completed = _reply('已完成正文');
     final streaming = _reply('流式正文');
     for (final target in [completed, streaming]) {

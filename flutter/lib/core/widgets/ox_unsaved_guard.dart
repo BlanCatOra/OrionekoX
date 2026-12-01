@@ -140,18 +140,16 @@ class _OxUnsavedChangesGuardState extends State<OxUnsavedChangesGuard> {
 
   @override
   Widget build(BuildContext context) {
-    final navCanPop = Navigator.maybeOf(context)?.canPop() ?? false;
-    // 在独立 Navigator 路由中也拦住系统返回键；在 OxShell 内则由 OxPopGuardScope 统一协调。
-    if (!navCanPop) {
-      return widget.child;
-    }
+    final route = ModalRoute.of(context);
+    final guardRoute = _attachedController == null && route?.isFirst == false;
+    // 面板进出时，表单保留同一棵子树及其焦点和待提交的选择。
     return PopScope(
-      canPop: !widget.hasUnsavedChanges,
+      canPop: !guardRoute || !widget.hasUnsavedChanges,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
+        if (didPop || !guardRoute || route?.isCurrent != true) return;
         final allowed = await _guardCallback();
-        if (allowed && context.mounted) {
-          Navigator.of(context).pop();
+        if (allowed && context.mounted && route?.isCurrent == true) {
+          route!.navigator?.pop();
         }
       },
       child: widget.child,

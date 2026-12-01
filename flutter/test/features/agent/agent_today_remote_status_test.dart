@@ -84,7 +84,7 @@ void main() {
     addTearDown(providers.dispose);
     addTearDown(router.dispose);
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 840);
+    tester.view.physicalSize = const Size(360, 840);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -199,6 +199,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(running), findsOneWidget);
     expect(tester.state(transition), same(animation));
+    tester.view.physicalSize = const Size(320, 840);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(running).hitTestable(), findsOneWidget);
+    expect(tester.widget<AgentActivityStatus>(find.byType(AgentActivityStatus)).compact, isTrue);
     chat.switchSession(otherTask.session);
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(running), findsNothing);

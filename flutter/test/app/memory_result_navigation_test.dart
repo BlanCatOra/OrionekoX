@@ -283,11 +283,11 @@ void main() {
     final november = MaterialLocalizations.of(tester.element(calendar)).formatMonthYear(DateTime(2026, 11));
     await tester.tap(find.text(november));
     await tester.pumpAndSettle();
-    final rows = tester.widget<ListView>(find.descendant(
-      of: find.byType(MemoryTimelinePage), matching: find.byType(ListView),
+    final rows = tester.widget<SliverList>(find.descendant(
+      of: find.byType(MemoryTimelinePage), matching: find.byType(SliverList),
     ));
-    expect(rows.childrenDelegate, isA<SliverChildBuilderDelegate>());
-    expect(rows.childrenDelegate.estimatedChildCount, 24);
+    expect(rows.delegate, isA<SliverChildBuilderDelegate>());
+    expect(rows.delegate.estimatedChildCount, 24);
     final note = find.text('库房日记第 5 天');
     final scroll = find.descendant(
       of: find.byType(MemoryTimelinePage), matching: find.byType(Scrollable),

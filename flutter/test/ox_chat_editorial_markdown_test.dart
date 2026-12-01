@@ -499,14 +499,15 @@ print(tokens.length);
       await tester.pump();
 
       expect(find.textContaining('LOCAL PTY'), findsOneWidget);
-      expect(find.text('···'), findsOneWidget);
+      final expand = find.bySemanticsLabel('展开扩展快捷键');
+      expect(expand.hitTestable(), findsOneWidget);
       expect(find.text('Ctrl+C'), findsNothing);
 
-      await tester.tap(find.text('···'));
-      await tester.pump();
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
 
       expect(find.text('Ctrl+C'), findsOneWidget);
-      expect(find.text('收起'), findsOneWidget);
+      expect(find.bySemanticsLabel('收起扩展快捷键'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

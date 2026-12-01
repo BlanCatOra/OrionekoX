@@ -1,4 +1,4 @@
-# 发布 APK
+# 发布 OrionekoX
 
 从准备发布的提交构建 APK。版本号和基础 versionCode 取自 `flutter/pubspec.yaml`，并同步更新 `flutter/lib/core/services/settings/ox_app_version.dart` 的显示版本。新发布的 versionCode 应高于对应的旧包。
 
@@ -41,3 +41,11 @@ bash tools/release.sh "$OX_VERSION" --publish
 ## 检查 APK 内容
 
 检查正式包与调试包的 ZIP 条目、资源和编译产物。路径、构建参数、凭据与测试数据有可能由工具链写入二进制。仅检查 Git 文件不足以确认 APK 的内容。清理构建环境后重新构建并检查，再生成校验文件。
+
+## 发布桌面版
+
+桌面版本号取自 `oxDesktopVersion`，使用 `desktop-v<version>` 标签。Android 使用 `v<version>` 标签。两份发布可指向同一源码提交，附件按平台分别发布。
+
+在准备发布的 `main` 提交运行 [Desktop packages](../.github/workflows/desktop.yml)。构建包括 Linux x86_64、Linux ARM64、Windows x64 和 Windows ARM64。Linux 包使用 `.tar.gz`，Windows 包使用 `.zip`。下载各架构产物后，对照同包 JSON 回执核对提交、架构、版本和 SHA-256。核对四个附件后生成 `SHA256SUMS.txt`，与归档一起上传到桌面 Release。
+
+Linux 任务验证应用启动与窗口共享。Windows 任务验证应用启动、PowerShell 7 PTY 和 UI Automation。发布说明提供该版本的下载、运行与使用入口。 [桌面安装和使用](desktop.md)

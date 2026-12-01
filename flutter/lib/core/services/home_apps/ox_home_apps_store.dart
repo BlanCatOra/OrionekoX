@@ -602,7 +602,12 @@ class OxHomeAppsStore {
     final previous = eventsFor(appId).firstOrNull;
     _petEvents.insert(0, evt);
     while (_petEvents.length > maxPetEvents) {
-      _petEvents.removeLast();
+      final oldestFinished = _petEvents.lastIndexWhere(
+        (event) =>
+            event.deliveryStatus != OxPetDeliveryStatus.sending &&
+            event.deliveryStatus != OxPetDeliveryStatus.awaitingApproval,
+      );
+      _petEvents.removeAt(oldestFinished < 0 ? _petEvents.length - 1 : oldestFinished);
     }
 
     if (i >= 0) {

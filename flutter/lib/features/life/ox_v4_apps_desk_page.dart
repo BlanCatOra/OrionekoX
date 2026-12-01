@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/home_apps/ox_companion_art.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -352,22 +353,26 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
   }
 
   void _addPresetApp(OxHomeAppType type) {
+    final isCompanion = type == OxHomeAppType.desktopPet;
     final int defaultSpan = switch (type) {
       OxHomeAppType.calendar ||
       OxHomeAppType.note ||
       OxHomeAppType.desktopPet => 2,
       _ => 1,
     };
-    _store.add(
-      OxHomeApp.create(
-        type: type,
-        title: type == OxHomeAppType.note ? '便笺' : type.label,
-        span: defaultSpan,
-      ),
+    final app = OxHomeApp.create(
+      type: type,
+      title: type == OxHomeAppType.note ? '便笺' : type.label,
+      span: defaultSpan,
+      content: isCompanion ? OxCompanionArt.templates.values.first : '',
     );
+    _store.add(app);
     _addTrayOpen = false;
     if (!_store.isEditing) {
       _persistAndRefresh();
+      if (isCompanion) {
+        unawaited(_openCompanion(context, app));
+      }
     } else if (mounted) {
       setState(() {});
     }
@@ -2022,27 +2027,29 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
       button: true,
       label: '打开陪伴',
       child: OxPressScale(
-        onTap: () async {
-          await oxPushPage<void>(
-            context,
-            OxCompanionPage(
-              appId: app.id,
-              providers: widget.providers,
-              chat: widget.chat,
-              configure: _configurePetSheet,
-              openReply: widget.onOpenChat == null || widget.chat == null
-                  ? null
-                  : (id) {
-                      widget.chat!.switchSession(id);
-                      widget.onOpenChat?.call();
-                    },
-            ),
-          );
-          if (mounted) setState(() {});
-        },
+        onTap: () => _openCompanion(context, app),
         child: card,
       ),
     );
+  }
+
+  Future<void> _openCompanion(BuildContext context, OxHomeApp app) async {
+    await oxPushPage<void>(
+      context,
+      OxCompanionPage(
+        appId: app.id,
+        providers: widget.providers,
+        chat: widget.chat,
+        configure: _configurePetSheet,
+        openReply: widget.onOpenChat == null || widget.chat == null
+            ? null
+            : (id) {
+                widget.chat!.switchSession(id);
+                widget.onOpenChat?.call();
+              },
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   Widget _buildWeatherBody(

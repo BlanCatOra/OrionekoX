@@ -1,54 +1,40 @@
-# OrionekoX
+<p align="center"><img src="flutter/assets/orionekox.png" width="76" height="76" alt="OrionekoX"></p>
+<h1 align="center">OrionekoX</h1>
+<p align="center">A local-first agent app for conversations, terminals, and files.</p>
+<p align="center"><a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.0">Android 5.1.0</a> · <a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.0">Desktop 0.9.0</a> · <a href="README.md">简体中文</a></p>
 
-[简体中文](README.md) · [Download](https://github.com/BlanCatOra/OrionekoX/releases/latest) · [Changelog](CHANGELOG.md)
+![OrionekoX desktop showing a conversation next to the browser](docs/media/orionekox-desktop.webp)
 
-OrionekoX is a local-first AI agent app. Install the Android APK or build the Linux desktop app from source. Use your model provider or chat with a CLI running on your computer or in Ubuntu on your phone. Manage conversations, files, and memories on your device.
+## Download
 
-## Get started
-
-These steps describe the current source build. For changes in published APKs, see the [changelog](CHANGELOG.md).
-
-1. Download the release APK ending in `arm64-v8a.apk` for most Android phones. Use the dual-architecture package for an x86_64 emulator. [Latest release](https://github.com/BlanCatOra/OrionekoX/releases/latest)
-2. Choose how your agent connects. For an API, open **Provider**, enter the endpoint and API key, and select a model. Supported protocols include OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini. For a CLI, open **Harness** and choose where it runs. Select local Linux on the Linux desktop, local Ubuntu on Android, or a remote host for another computer. Choose a working directory, load the installed CLIs, test the connection, and save. [CLI setup](docs/HARNESS.md)
-3. Start a chat and send a message. Expand a tool call to inspect its inputs and result.
-
-## What you can do
-
-- **Work with agents.** Configure a model, prompts, and a workspace for each agent, or [import one from a character card](docs/character-cards.md). Inspect tool calls, quote messages, and save a conversation or selected messages as Markdown or JSON. Import an Ox, SillyTavern, Operit, OpenCode, Claude Code, Codex, or Pi chat from the session list, choose an agent, and continue the conversation. [Import SillyTavern chats](docs/sillytavern-chat-import.md) · [Import Operit chats](docs/operit-import.md#导入聊天记录) · [Import OpenCode sessions](docs/opencode-import.md) · [Import Claude Code sessions](docs/claude-code-import.md) · [Import Codex sessions](docs/codex-import.md) · [Import Pi sessions](docs/pi-import.md)
-- **Keep your records on-device.** Conversations, settings, and memories are stored locally. Search Markdown memories in the app. Search workspace files by name or text and open a matching passage. Edit UTF-8 files and export the current or previous version. Model requests go to your configured provider, and tools may contact services you connect.
-- **Use a terminal and tools.** Open independent shell sessions on Linux desktop and keep them running while you chat. On your phone, run commands and install software in Ubuntu. Use the system file picker to move files into Ubuntu, or attach a file from Ubuntu to a chat draft. Open the attachment menu in a chat to preview its files and locate the original messages. Call MCP tools in chat, or add a prompt template or a passage from an MCP resource to your draft. [MCP setup](docs/MCP.md)
-- **Make the workspace yours.** Adjust themes, wallpapers, and text size, and add a calendar, countdown, to-do list, or note to the apps desk. You can also bind a desktop pet to an API-backed agent. Turn on interaction sharing to see the agent’s replies in a dedicated conversation.
-
-In an API chat, open context compression from the chat menu to summarize earlier messages. You can read or restore the originals and keep later messages and drafts. A full backup includes the recoverable originals.
-
-### Continue a conversation across devices
-
-| Where you started | How to continue |
+| Platform | Release files |
 | --- | --- |
-| A remote chat in Ox | Copy the terminal command from the chat menu. After working on your computer, refresh the chat in Ox to receive those turns. |
-| Codex, AGY, or OpenCode on your computer | Open remote conversations under Devices, select the paired agent, and browse sessions in its working directory. Open a session to continue with its original CLI and model. |
-| Pi, Claude Code, or Grok Build on your computer | Browse the conversation under Devices and import a copy into the agent you choose. Pi opens the saved branch. Claude Code requires `claude-agent-sdk` on the host. To start a conversation you can continue on both devices, use Ox Host with `--sync`. |
+| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.0/OrionekoX-5.1.0-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.0/OrionekoX-5.1.0-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-x64.zip) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-arm64.zip) |
+| Linux | [x86_64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-x86_64.tar.gz) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-arm64.tar.gz) |
 
-A viewing code lets another device connected to the same host follow a live reply, reasoning summaries, and tool activity. [Terminal handoff](docs/HARNESS.md#把桌面回复接回手机) · [Native sessions](docs/HARNESS.md#接续在电脑终端直接创建的原生会话) · [Viewing codes](docs/HARNESS.md#在另一台设备观看当前回复)
+**Use Android 5.1.0 or later. We recommend against installing any version older than 5.1.0.**
 
-### Run Ox Host from a Linux desktop bundle
+On Windows, extract the entire archive and open `orionekox.exe`. Install PowerShell 7 to use the terminal. On Linux, run `./orionekox` after extracting the archive, or run `./install-desktop.sh` to add it to the application menu. [Desktop setup](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
-With Python 3 installed, open a terminal in the extracted bundle and run `./orionekox-host --help`. To start a host for a project, run `./orionekox-host --workdir "/path/to/project" --allow-root "/path/to/project"`. The default address is `127.0.0.1:8765`. Open a second terminal in the bundle to run the client commands.
+## Connect your models and tools
 
-```sh
-./orionekox-host --pair-device
-./orionekox-host --list-models http://127.0.0.1:8765 --harness opencode
-./orionekox-host --chat http://127.0.0.1:8765 --resume oxs_SESSION_ID --sync
-```
+- **Model APIs.** Add a base URL and key, then test the connection to discover models. Configure input capabilities, reasoning effort, and output limits for each model. Supports OpenAI Responses, Chat Completions, Anthropic Messages, and Gemini. [Getting started](docs/getting-started.md)
+- **CLI agents.** Connect Codex, Claude Code, OpenCode, and other supported CLIs running on your computer, an Android Ubuntu container, or a paired host. Follow streamed replies and tool events in the chat. A paired phone can continue an existing desktop CLI conversation. [CLI and device setup](docs/HARNESS.md)
+- **Agent profiles.** Give agents their own prompt modules, tools, skills, and MCP access. Respond to tool requests, answer questionnaires, and open documents shared by the agent inside the conversation. [Prompt modules](docs/prompt-profiles.md) · [MCP setup](docs/MCP.md)
 
-Use the session ID from the chat menu for `--resume`. If you used the desktop installer, the same launcher is available at `$XDG_DATA_HOME/orionekox-desktop/bundle/orionekox-host`, under `~/.local/share` by default. [Phone pairing and network setup](docs/HARNESS.md#远端主机)
+## Read and work in one place
 
-## Documentation
+Open a browser beside the desktop chat. Share a page or a selected application window with the agent, and take over when you need to. The terminal keeps each session's scrollback. [Desktop browser and window sharing](docs/desktop.md)
 
-[Connect a CLI agent](docs/HARNESS.md) · [Review memories](docs/memory.md) · [Build from source](docs/DEVELOPMENT.md) · [Debug packages](docs/debug-build.md) · [Releasing](docs/RELEASING.md) (Chinese)
+Search document text, text detected in images, audio transcripts, subtitles, and archived files. Open a matching passage in the workspace or use the timeline to review local Markdown memories and their sources. [File search](docs/getting-started.md#找工作区文件) · [Memory](docs/memory.md)
 
-## Third-party skills
+On Android, set Ox as the system assistant and choose approval rules for the agent's system actions. The Apps page has a calendar, countdowns, to-dos, and a full-screen companion. Adjust the wallpaper, type, and colors from Appearance. [Android voice assistant](docs/VOICE.md) · [Secondary display](docs/phone-display.md)
 
-The catalog in Skills Management lists upstream projects and their requirements. Get skill files from their projects and preview them before importing into Ox. Authors can contact the maintainers through [GitHub Issues](https://github.com/BlanCatOra/OrionekoX/issues/new) to request a correction or removal from the catalog.
+<p align="center"><img src="docs/media/orionekox-android.webp" width="265" alt="Chat and message composer on Android">&nbsp;&nbsp;&nbsp;<img src="docs/media/orionekox-companion.webp" width="265" alt="Full-screen companion on Android"></p>
 
-OrionekoX is licensed under [AGPL-3.0-or-later](LICENSE). See [NOTICE](NOTICE) and [Licensing](docs/LICENSING.md) for third-party components.
+## Project
+
+[Build from source](docs/DEVELOPMENT.md) · [Releases and checksums](docs/RELEASING.md) · [Report an issue](https://github.com/BlanCatOra/OrionekoX/issues)
+
+OrionekoX is licensed under AGPL-3.0-or-later. Conversations, settings, and memories are stored on your device. The model provider or host you configure receives the selected inputs and context when you send a request. [License](LICENSE) · [Third-party notices](NOTICE)

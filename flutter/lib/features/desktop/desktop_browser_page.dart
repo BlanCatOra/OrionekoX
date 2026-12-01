@@ -62,6 +62,9 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
       await _browser.setVisible(true);
       if (!mounted) return;
       setState(() => _error = null);
+      if (_browser.activeTab?.url == 'about:blank' && !_browser.agentControls) {
+        _addressFocus.requestFocus();
+      }
     } on OxBrowserException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Exception {
@@ -381,7 +384,14 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
           OxIconButton(
             icon: Icons.add_rounded,
             semanticLabel: '新建标签',
-            onPressed: manual ? () => _perform(_browser.newTab) : null,
+            onPressed: manual
+                ? () => _perform(() async {
+                    await _browser.newTab();
+                    if (mounted && !_browser.agentControls) {
+                      _addressFocus.requestFocus();
+                    }
+                  })
+                : null,
           ),
         ],
       ),
@@ -421,6 +431,9 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
             unawaited(_browser.resize(size).catchError((Object _) {}));
           }
         });
+      }
+      if (_browser.activeTab?.url == 'about:blank') {
+        return ColoredBox(color: t.colors.surface);
       }
       Offset mapPoint(Offset p) => Offset(
         p.dx * _browser.viewport.width / size.width,

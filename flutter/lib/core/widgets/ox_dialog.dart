@@ -1057,8 +1057,10 @@ class _OxSheetPanelState extends State<_OxSheetPanel> {
                                 child: Text(
                                   route.title,
                                   style: t.typography.sectionTitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: route.bodyHandlesScroll ? 2 : null,
+                                  overflow: route.bodyHandlesScroll
+                                      ? TextOverflow.ellipsis
+                                      : TextOverflow.visible,
                                 ),
                               ),
                               OxIconButton(

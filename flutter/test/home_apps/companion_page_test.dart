@@ -27,6 +27,7 @@ import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
 
 class _ReplyStream extends OxChatStreamService {
   final endpoints = <Uri>[];
+  Completer<void>? replyGate;
 
   @override
   Future<void> streamWithProtocol({
@@ -52,6 +53,7 @@ class _ReplyStream extends OxChatStreamService {
     await beforeRequestWrite?.call();
     endpoints.add(endpoint);
     onRequestSent?.call(null);
+    await replyGate?.future;
     onDelta(sessionId, '收到你的互动。');
     onProtocolEnd?.call(OxStreamCompletion.completed);
     await onDone(sessionId);
@@ -357,7 +359,8 @@ void main() {
         deliverToAgent: true,
       ),
     );
-    final stream = _ReplyStream();
+    final gate = Completer<void>();
+    final stream = _ReplyStream()..replyGate = gate;
     final chat = OxChatRuntimeController(
       appProviders: providers,
       streamService: stream,
@@ -400,6 +403,15 @@ void main() {
       '互动状态 ${recorded.first.deliveryStatus} ${recorded.first.deliveryNote}',
     );
     expect(stream.endpoints.single.host, 'first.example.test');
+    await tester.tapAt(before.center);
+    await tester.pumpAndSettle();
+    expect(
+      providers.homeAppsStore.eventsFor(_appId).first.deliveryStatus,
+      OxPetDeliveryStatus.recorded,
+    );
+    expect(find.text('收到你的互动。'), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
     expect(find.text('收到你的互动。'), findsOneWidget);
     expect(tester.getRect(portrait), before);
     final reply = tester.getRect(find.text('收到你的互动。'));
@@ -407,6 +419,12 @@ void main() {
     expect(find.text('轻触、长按或轻抚'), findsNothing);
     expect(chat.activeSessionId, original);
     final previous = chat.desktopPetSession(_appId, 'first')!;
+    await tester.tap(find.byTooltip('展开回复'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SelectableText, '收到你的互动。'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(portrait), before);
 
     await tester.tap(find.bySemanticsLabel('陪伴设置'));
     await tester.pumpAndSettle();

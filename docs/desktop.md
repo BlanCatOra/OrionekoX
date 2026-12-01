@@ -1,0 +1,34 @@
+# OrionekoX 桌面版
+
+桌面版把对话、终端和资料放在同一个应用窗口。可以连接模型 API，也可以从电脑上已登录的 CLI 接续对话。 [桌面版下载](https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.0)
+
+## 安装
+
+| 系统 | 发行文件 | 打开应用 |
+| --- | --- | --- |
+| Windows 11 x64 | `windows-x64.zip` | 完整解压后打开 `orionekox.exe` |
+| Windows 11 ARM64 | `windows-arm64.zip` | 完整解压后打开 `orionekox.exe` |
+| Linux x86_64 | `linux-x86_64.tar.gz` | 解压后运行 `./orionekox`，或运行 `./install-desktop.sh` 添加到应用菜单 |
+| Linux ARM64 | `linux-arm64.tar.gz` | 解压后运行 `./orionekox`，或运行 `./install-desktop.sh` 添加到应用菜单 |
+
+Windows 上的终端使用 PowerShell 7。安装后重新打开 OrionekoX，再从左上角字标进入「终端」。在 Windows 11 上可使用 `winget install --id Microsoft.PowerShell --source winget` 安装，ARM64 也可选择对应的官方安装包。 [Microsoft PowerShell 7 安装说明](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows)
+
+Linux 应用使用 GTK 3、OpenSSL、zlib 与 Secret Service。在 Arch Linux 上可用 `gtk3`、`openssl`、`zlib`、`libsecret` 安装运行库，在可解锁的系统钥匙环中保存凭据。使用窗口共享时需要桌面会话能够提供 AT-SPI，例如安装 `at-spi2-core`。从 niri 的应用菜单或当前桌面终端启动 Ox，可以连接同一会话内的应用。 [构建环境](DEVELOPMENT.md#环境)
+
+Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环境模块。Windows 模块使用 `pwsh` 和 PowerShell 语法，Linux 模块沿用所连接环境的 shell。配置远端 Harness 时，模块以目标主机提供的环境为准。 [提示词模块](prompt-profiles.md)
+
+## 对话旁的浏览器
+
+1. 在对话中打开「更多操作 → 浏览器」。在窗口右侧输入网址并回车。Windows 使用已安装的 Edge 或 Chrome，Linux 使用 Chromium 或 Chrome。
+2. 在支持工具调用的 API 对话中，打开待处理的网页，再点「交给 Agent」。Agent 可以读取页面、点选控件、填写文字，并把结果带回当前对话。
+3. 点「我来接管」即可继续手动操作。关闭侧栏或切换会话会结束本次交接。浏览器使用独立会话，访问需要登录的网站时可以在侧栏里登录。
+
+## 把一个应用窗口交给 Agent
+
+使用允许工具调用的 API Agent，在「更多操作 → 共享窗口」选中一个已打开的窗口。Agent 可以查询该窗口的可访问控件，按控件执行点选、编辑和滚动。共享期间，对话旁会显示目标窗口，可随时停止共享。
+
+Windows 使用 UI Automation，Linux 使用 AT-SPI。窗口列表及可执行操作随目标应用提供的控件变化。对话中的工具回执会记录本次操作。Android 使用独立的手机副屏入口。 [手机副屏](phone-display.md)
+
+## 在手机上继续
+
+在桌面 Agent 的「Harness 连接」选定已登录的 CLI 和项目目录。在「设备 → 从手机连接」生成配对邀请。使用该 Agent 对话时，可以从聊天的「更多操作 → 在手机上继续」开启共享，手机在「设备 → 远程会话」接回问答和工具进度。 [配对和续聊](HARNESS.md#从手机连接桌面项目)

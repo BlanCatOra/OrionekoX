@@ -15,6 +15,8 @@ sdkmanager "platforms;android-37.0" "platforms;android-36" \
 
 Linux 桌面构建需要 CMake 3.20 或以上版本，以及 GTK 3、libsecret-1、OpenSSL libcrypto（1.1.1 或以上版本）和 zlib 的开发文件。在 `flutter/` 运行 `flutter build linux` 可生成桌面应用。文件、文件夹、图片和归档使用 GTK 系统窗口。在缺少原生选择器的旧版桌面构建中，模型和旧版记忆的导入可使用 Zenity。保存凭据时，桌面会话需要提供 Secret Service，并在系统钥匙环中设置已解锁的持久化默认集合。
 
+Windows 构建使用 Visual Studio 的「使用 C++ 的桌面开发」、Windows SDK 和对应的 x64 或 ARM64 C++ 工具链。在 Windows 终端用 `pwsh` 执行 `flutter build windows --release`。Android、Windows 与 Linux 使用同一 Flutter 入口，各平台凭据由系统密钥库保存。 [桌面安装和使用](desktop.md)
+
 编译 Linux 工作区视频播放器需要可由 `pkg-config` 找到的 libmpv 开发文件。播放时加载系统的 `libmpv.so`。字幕和音轨索引使用 `ffmpeg` 与 `ffprobe`。
 
 工作区归档读取库随 Android 和 Linux 应用从固定源码构建。CMake 校验并解包仓库中的源码归档，解码依赖在本地编译。Android 构建沿用应用选择的 arm64-v8a 或 x86_64，Linux 将库安装到桌面包的 `lib/`。 [源码版本与重建命令](../flutter/native/workspace_archive/vendor/SOURCES.md)
