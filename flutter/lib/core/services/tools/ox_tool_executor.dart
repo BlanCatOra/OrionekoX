@@ -25,6 +25,7 @@ import 'ox_skill_read_tool.dart';
 import 'ox_skill_store.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
+import 'ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -223,6 +224,7 @@ class OxToolExecutor {
     OxOperitToolHandler? operitHandler,
     this.agentDenyReason,
     this.agentPresence,
+    this.phoneSystemApproval,
   })  : _registry = registry,
         _mcp = mcpTools,
         _operit = operitHandler;
@@ -230,6 +232,8 @@ class OxToolExecutor {
   final OxToolRegistry _registry;
   final OxAgentPresence? agentPresence;
   final String? Function(String toolName, OxToolContext? context)? agentDenyReason;
+  final OxToolPolicy Function(String agentId, OxPhoneSystemApproval approval)?
+  phoneSystemApproval;
   final OxMcpChatTools? _mcp;
   final OxOperitToolHandler? _operit;
 
@@ -367,7 +371,19 @@ class OxToolExecutor {
     if (interactive != null && (context == null || requestUserAnswers == null)) {
       return denied('当前入口无法接收结构化答复。');
     }
-    if ((spec.source == OxToolSource.mcp || _registry.needsConfirmation(toolName)) && !confirmed) {
+    final actionApproval = spec.source == OxToolSource.builtin &&
+            spec.name == OxPhoneSystemTool.name && chatInvocation?.workflow != true
+        ? OxPhoneSystemApproval.forAction(arguments['action'])
+        : null;
+    OxToolPolicy? readActionPolicy() => actionApproval == null || context == null
+        ? null
+        : phoneSystemApproval?.call(context.agentId, actionApproval);
+    final actionPolicy = readActionPolicy();
+    if (actionPolicy == OxToolPolicy.deny) {
+      return denied('此系统操作已设为「禁止」。');
+    }
+    if (!confirmed && actionPolicy != OxToolPolicy.auto &&
+        _registry.needsConfirmation(toolName)) {
       return OxToolExecutionResult(
         callId: callId,
         toolName: toolName,
@@ -389,13 +405,15 @@ class OxToolExecutor {
     void checkCurrent({bool allowMissingTool = false}) {
       final live = _registry.byName(toolName);
       final removedAfterSend = live == null && allowMissingTool;
+      final actionPolicy = readActionPolicy();
       final reason = changedAuthorization() ??
           (!removedAfterSend && live?.registration != spec.registration
               ? '本轮请求中的工具已移除或更改'
               : null) ??
           (removedAfterSend ? null : _registry.denyReason(toolName)) ??
           agentDenyReason?.call(toolName, context) ??
-          (!confirmed && _registry.needsConfirmation(toolName)
+          (actionPolicy == OxToolPolicy.deny ? '此系统操作已设为「禁止」。' : null) ??
+          (!confirmed && actionPolicy != OxToolPolicy.auto && _registry.needsConfirmation(toolName)
               ? '工具授权已改为需要确认'
               : null);
       if (reason != null) throw _ToolAuthorizationChanged(reason);

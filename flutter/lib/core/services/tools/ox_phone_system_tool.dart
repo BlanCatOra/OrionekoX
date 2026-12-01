@@ -5,6 +5,31 @@ import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'ox_tool_executor.dart';
 import 'ox_tool_registry.dart';
 
+enum OxPhoneSystemApproval {
+  mediaVolume('媒体音量'),
+  brightness('屏幕亮度'),
+  flashlight('手电筒'),
+  appLaunch('打开应用'),
+  settings('打开系统设置'),
+  navigation('系统导航'),
+  lookup('查询状态和应用');
+
+  const OxPhoneSystemApproval(this.label);
+
+  final String label;
+
+  static OxPhoneSystemApproval? forAction(Object? action) => switch (action) {
+    'set_media_volume' => mediaVolume,
+    'set_brightness' || 'set_auto_brightness' => brightness,
+    'set_flashlight' => flashlight,
+    'open_app' => appLaunch,
+    'internet' || 'bluetooth' || 'display' || 'volume' || 'battery' => settings,
+    'home' || 'back' || 'recents' || 'quick_settings' => navigation,
+    'status' || 'find_app' => lookup,
+    _ => null,
+  };
+}
+
 abstract final class OxPhoneSystemTool {
   static const name = 'phone_system';
   static const operations = [

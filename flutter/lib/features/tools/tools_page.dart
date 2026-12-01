@@ -5,7 +5,10 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart' show OxPageScaffold;
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
+import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/features/settings/phone_system_approval_sheet.dart';
 
 class _ToolEntry {
   _ToolEntry({
@@ -336,6 +339,9 @@ class _ToolsPageState extends State<ToolsPage> {
 
   Widget _buildTool(OxThemeTokens t, OxToolSpec tool) {
     final sp = t.spacing;
+    final providers = widget.providers;
+    final phoneSystem = tool.source == OxToolSource.builtin &&
+        tool.name == OxPhoneSystemTool.name && OxSystemAssistant.isAndroid;
     return Padding(
       padding: EdgeInsets.only(bottom: sp.sm),
       child: OxCard(
@@ -384,18 +390,31 @@ class _ToolsPageState extends State<ToolsPage> {
               runSpacing: sp.xs,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                OxButton(
-                  label: '策略：${tool.displayPolicy.label}',
-                  tone: tool.policy == OxToolPolicy.deny
-                      ? OxButtonTone.secondary
-                      : OxButtonTone.ghost,
-                  onPressed: _savingOperitTools.contains(tool.name)
-                      ? null
-                      : () => _setTool(
-                          tool,
-                          policy: _nextPolicy(tool.displayPolicy),
-                        ),
-                ),
+                if (!phoneSystem || tool.policy == OxToolPolicy.deny)
+                  OxButton(
+                    label: phoneSystem
+                        ? '解除全局禁止'
+                        : '策略：${tool.displayPolicy.label}',
+                    tone: tool.policy == OxToolPolicy.deny
+                        ? OxButtonTone.secondary
+                        : OxButtonTone.ghost,
+                    onPressed: _savingOperitTools.contains(tool.name)
+                        ? null
+                        : () => _setTool(
+                            tool,
+                            policy: phoneSystem
+                                ? OxToolPolicy.ask
+                                : _nextPolicy(tool.displayPolicy),
+                          ),
+                  ),
+                if (phoneSystem && providers != null)
+                  OxButton(
+                    label: '系统操作审批',
+                    tone: OxButtonTone.ghost,
+                    onPressed: () => showPhoneSystemApprovals(
+                      context, providers, providers.currentAgentId,
+                    ),
+                  ),
                 if (tool.source == OxToolSource.operit ||
                     tool.mcpLabel.isNotEmpty)
                   OxButton(

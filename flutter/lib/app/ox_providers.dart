@@ -1914,6 +1914,7 @@ class OxAppProviders extends ChangeNotifier {
     mcpTools: mcpChatTools,
     operitHandler: operitChatTools?.execute,
     agentPresence: agentPresence,
+    phoneSystemApproval: phoneSystemApprovalFor,
     agentDenyReason: (name, context) {
       final id = context?.agentId ?? currentAgentId;
       final agent = _agents.where((a) => a.id == id).firstOrNull;
@@ -2639,6 +2640,8 @@ class OxAppProviders extends ChangeNotifier {
   String _currentSessionId = 's_main';
   static const _systemAssistantBindingKey = 'systemAssistantBinding';
   OxSystemAssistantBinding? _systemAssistantBinding;
+  static const _phoneSystemApprovalsKey = 'phoneSystemApprovals';
+  Map<String, Map<OxPhoneSystemApproval, OxToolPolicy>> _phoneSystemApprovals = {};
   String _defaultStartupRoot = 'chat';
   String _activeProviderId = 'openai_compatible';
   OxConnectionSummary _connections = const OxConnectionSummary();
@@ -4417,6 +4420,21 @@ class OxAppProviders extends ChangeNotifier {
           when agent.isNotEmpty => (agent: agent, session: session),
       _ => null,
     };
+    _phoneSystemApprovals.clear();
+    if (data[_phoneSystemApprovalsKey] case final Map approvals) {
+      for (final agent in _agents) {
+        if (approvals[agent.id] case final Map groups) {
+          final rules = <OxPhoneSystemApproval, OxToolPolicy>{
+            for (final group in OxPhoneSystemApproval.values)
+              if (groups[group.name] case final String key)
+                if (OxToolPolicy.fromKey(key) case final policy
+                    when policy != OxToolPolicy.ask)
+                  group: policy,
+          };
+          if (rules.isNotEmpty) _phoneSystemApprovals[agent.id] = rules;
+        }
+      }
+    }
     if (data['fontScale'] is num) {
       _fontScale = (data['fontScale'] as num).toDouble().clamp(0.85, 1.35);
     }
@@ -5040,6 +5058,49 @@ class OxAppProviders extends ChangeNotifier {
       store.saveSync(state);
     }
     _systemAssistantBinding = binding;
+    notifyListeners();
+  }
+
+  OxToolPolicy phoneSystemApprovalFor(String agentId, OxPhoneSystemApproval group) =>
+      _phoneSystemApprovals[agentId]?[group] ?? OxToolPolicy.ask;
+
+  void setPhoneSystemApproval(
+    String agentId,
+    OxPhoneSystemApproval group,
+    OxToolPolicy policy,
+  ) {
+    if (activeAgentById(agentId) == null) {
+      throw const FormatException('此 Agent 已不可用。');
+    }
+    if (phoneSystemApprovalFor(agentId, group) == policy) return;
+    final next = Map.of(_phoneSystemApprovals);
+    final rules = {...?next[agentId]};
+    if (policy == OxToolPolicy.ask) {
+      rules.remove(group);
+    } else {
+      rules[group] = policy;
+    }
+    if (rules.isEmpty) {
+      next.remove(agentId);
+    } else {
+      next[agentId] = rules;
+    }
+    if (persistence case final store?) {
+      final state = store.loadSync();
+      if (next.isEmpty) {
+        state.remove(_phoneSystemApprovalsKey);
+      } else {
+        state[_phoneSystemApprovalsKey] = {
+          for (final entry in next.entries)
+            entry.key: {
+              for (final rule in entry.value.entries)
+                rule.key.name: rule.value.key,
+            },
+        };
+      }
+      store.saveSync(state);
+    }
+    _phoneSystemApprovals = next;
     notifyListeners();
   }
 

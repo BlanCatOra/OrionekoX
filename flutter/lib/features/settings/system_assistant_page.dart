@@ -9,6 +9,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/voice_profile_sheet.dart';
 import 'package:orionekox/features/settings/assistant_wake_controls.dart';
+import 'package:orionekox/features/settings/phone_system_approval_sheet.dart';
 
 class SystemAssistantPage extends StatefulWidget {
   const SystemAssistantPage({
@@ -333,7 +334,6 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                       subtitle: agent?.name,
                       horizontalPadding: 0,
                       showChevron: agent != null,
-                      showDivider: false,
                       onTap: agent == null
                           ? null
                           : () => showOxVoiceProfile(
@@ -341,6 +341,19 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                               providers,
                               agent.id,
                             ),
+                    ),
+                    Builder(
+                      builder: (context) => OxListTile(
+                        title: '系统操作审批',
+                        horizontalPadding: 0,
+                        showChevron: agent != null,
+                        showDivider: false,
+                        onTap: agent == null
+                            ? null
+                            : () => showPhoneSystemApprovals(
+                                  context, providers, agent.id,
+                                ),
+                      ),
                     ),
                   ],
                 ),

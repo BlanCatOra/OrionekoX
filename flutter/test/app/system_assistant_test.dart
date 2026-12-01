@@ -8,6 +8,9 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
+import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -124,6 +127,122 @@ void main() {
     await tester.tap(control);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('在 Android 助手中为绑定 Agent 设置并保存操作审批', (tester) async {
+    await launch(tester);
+    providers.setSystemAssistantBinding((
+      agent: 'research',
+      session: 'reading',
+    ));
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    await tapVisible(tester, label('系统操作审批'));
+    expect(label('研究 Agent · 系统操作审批'), findsOneWidget);
+    await tapVisible(tester, label('媒体音量'));
+    await tapVisible(tester, label('自动执行'));
+
+    final restored = OxAppProviders(persistence: storage)..restoreFromDisk();
+    addTearDown(restored.dispose);
+    expect(
+      restored.phoneSystemApprovalFor(
+        'research',
+        OxPhoneSystemApproval.mediaVolume,
+      ),
+      OxToolPolicy.auto,
+    );
+    expect(
+      restored.phoneSystemApprovalFor(
+        'research',
+        OxPhoneSystemApproval.flashlight,
+      ),
+      OxToolPolicy.ask,
+    );
+    expect(
+      restored.phoneSystemApprovalFor(
+        'writer',
+        OxPhoneSystemApproval.mediaVolume,
+      ),
+      OxToolPolicy.ask,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('系统操作按发起 Agent 取授权，撤销后结束尚未执行的操作', () async {
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(OxSystemAssistant.replyChannel, (
+      call,
+    ) async {
+      calls.add(call);
+      return {'status': 'applied'};
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        OxSystemAssistant.replyChannel,
+        null,
+      ),
+    );
+    providers
+      ..restoreFromDisk()
+      ..ensureBuiltinTools();
+    const volume = OxPhoneSystemApproval.mediaVolume;
+    const invocation = OxChatToolInvocation(
+      turnId: 'turn',
+      messageId: 'reply',
+      callId: 'adjust',
+      sourceMessageDigest: '',
+      replayId: null,
+      previousWrites: [],
+      workflow: false,
+      assistantRequestId: 'voice-turn',
+    );
+    Future<OxToolExecutionResult> adjust({
+      String agent = 'research',
+      bool confirmed = false,
+      VoidCallback? onStarted,
+    }) => providers.toolExecutor.execute(
+      callId: 'adjust',
+      toolName: OxPhoneSystemTool.name,
+      arguments: const {'action': 'set_media_volume', 'value': 40},
+      context: (
+        agentId: agent,
+        sessionId: agent == 'research' ? 'reading' : 'notes',
+      ),
+      chatInvocation: invocation,
+      confirmed: confirmed,
+      onStarted: onStarted,
+    );
+
+    expect((await adjust()).needsConfirmation, isTrue);
+    providers.setPhoneSystemApproval('research', volume, OxToolPolicy.auto);
+    expect((await adjust(agent: 'writer')).needsConfirmation, isTrue);
+    expect(calls, isEmpty);
+    expect((await adjust()).ok, isTrue);
+    expect(calls.single.method, 'phoneSystem');
+    expect(calls.single.arguments, {
+      'id': 'voice-turn',
+      'action': 'set_media_volume',
+      'value': 40,
+    });
+
+    final revoked = await adjust(
+      onStarted: () => providers.setPhoneSystemApproval(
+        'research',
+        volume,
+        OxToolPolicy.ask,
+      ),
+    );
+    expect(revoked.denied, isTrue);
+    expect(calls, hasLength(1));
+
+    providers.setPhoneSystemApproval('research', volume, OxToolPolicy.deny);
+    expect((await adjust(confirmed: true)).denied, isTrue);
+    providers.setPhoneSystemApproval('research', volume, OxToolPolicy.auto);
+    providers.toolRegistry.setEnabled(OxPhoneSystemTool.name, false);
+    expect((await adjust()).denied, isTrue);
+    expect(calls, hasLength(1));
+  });
 
   Future<void> openWakeEditor(WidgetTester tester) =>
       tapVisible(tester, label('编辑称呼'));
