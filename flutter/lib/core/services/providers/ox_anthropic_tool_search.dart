@@ -10,43 +10,21 @@ abstract final class OxAnthropicToolSearch {
     'type': 'tool_search_tool_bm25_20251119',
     'name': name,
   };
-
-  // https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool#model-compatibility
-  static const _supportedModels = {
-    'claude-fable-5-2',
-    'claude-mythos-5-2',
-    'claude-fable-5-1',
-    'claude-mythos-5-1',
-    'claude-fable-5',
-    'claude-mythos-5',
-    'claude-opus-5-5',
-    'claude-opus-5',
-    'claude-sonnet-5-5',
-    'claude-sonnet-5',
-    'claude-haiku-5-5',
-    'claude-opus-4-8',
-    'claude-opus-4-7',
-    'claude-opus-4-6',
-    'claude-sonnet-4-6',
-    'claude-opus-4-5-20251101',
-    'claude-sonnet-4-5-20250929',
-    'claude-haiku-4-5-20251001',
-    'claude-opus-4-5',
-    'claude-sonnet-4-5',
-    'claude-haiku-4-5',
-  };
+  static final _officialModel = RegExp(
+    r'^claude-(?:(?:opus|sonnet|haiku|fable|mythos)-)?(\d+)(?:-(\d)(?:-|$))?',
+  );
 
   static OxAnthropicToolSearchPlan? plan(
     String model,
     List<Map<String, dynamic>> tools,
     OxProviderRequestOptions? options,
   ) {
-    if (options == null ||
-        !options.nativeToolSearch ||
-        !_supportedModels.contains(
-          model.trim().toLowerCase().split('/').last,
-        )) {
-      return null;
+    if (options == null || !options.nativeToolSearch) return null;
+    if (_officialModel.firstMatch(model.trim().toLowerCase().split('/').last)
+        case final match?) {
+      final major = int.parse(match[1]!);
+      final minor = int.tryParse(match[2] ?? '') ?? 0;
+      if (major < 4 || (major == 4 && minor < 5)) return null;
     }
     final choice = options.toolChoice.trim().toLowerCase();
     if (choice == 'none' || choice == 'any' || choice == 'required') {

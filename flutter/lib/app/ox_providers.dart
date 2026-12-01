@@ -104,6 +104,7 @@ import 'package:orionekox/core/services/ox_first_setup_progress.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/services/providers/ox_anthropic_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_provider_model_info.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -161,6 +162,8 @@ class OxProviderConfig {
     this.isCustom = false,
     this.userAdded = false,
     this.modelCapabilities = const <String, OxModelCapabilities>{},
+    this.modelCatalog = const <String, OxProviderModelInfo>{},
+    this.modelSettings = const <String, OxProviderModelSettings>{},
     this.thinkingLevel = 'auto',
     this.reasoningEffort = 'auto',
     this.reasoningBudget = 0,
@@ -198,14 +201,36 @@ class OxProviderConfig {
   final bool isCustom;
   final bool userAdded;
   final Map<String, OxModelCapabilities> modelCapabilities;
+  final Map<String, OxProviderModelInfo> modelCatalog;
+  final Map<String, OxProviderModelSettings> modelSettings;
   final String thinkingLevel;
 
-  /// 解析指定模型 ID 的真实能力配置（优先读取逐模型覆盖，否则按模型名自动推断）。
-  OxModelCapabilities capabilitiesForModel([String? modelId]) {
+  OxModelCapabilities capabilitiesForModel([String? modelId, bool useOverrides = true]) {
     final target = (modelId ?? selectedModel).trim();
     final explicit = modelCapabilities[target];
-    if (explicit != null) return explicit;
+    if (useOverrides && explicit != null) return explicit;
     final inferred = OxModelCapabilities.inferForModel(target);
+    final info = modelCatalog[target];
+    if (info != null) {
+      final thinking = info.thinking ?? inferred.supportsThinking;
+      return inferred.copyWith(
+        supportsTools: info.tools,
+        supportsVision: info.vision ?? (target == selectedModel ? supportsVision : null),
+        supportsThinking: thinking,
+        supportsLongContext: info.contextTokens == null ? null : info.contextTokens! >= 32768,
+        supportedThinkingLevels: [
+          'auto',
+          if (thinking)
+            ...{
+              ...(info.thinkingLevels ?? (
+                inferred.supportsThinking
+                    ? inferred.supportedThinkingLevels
+                    : const ['none', 'low', 'medium', 'high']
+              )).where((level) => level != 'auto'),
+            },
+        ],
+      );
+    }
     if (modelCapabilities.isEmpty && target.isNotEmpty && target == selectedModel.trim()) {
       // 早期配置把当前模型的视觉开关存放在 Provider 上，自定义模型名可能无法推断。
       return inferred.copyWith(supportsVision: supportsVision);
@@ -295,12 +320,26 @@ class OxProviderConfig {
     return 'auto';
   }
 
+  String _reasoningEffortFor(String model) {
+    final level = modelSettings[model]?.thinkingLevel;
+    if (level == null) return effectiveReasoningEffort;
+    return capabilitiesForModel(model).supportsThinking ? level : 'auto';
+  }
+
   /// 将当前配置映射为协议层请求参数。
   OxProviderRequestOptions toRequestOptions({
     String agentToolPolicy = 'auto',
     OxAgentSummary? agent,
     String? model,
   }) {
+    final ownModel = agent?.model.trim() ?? '';
+    final selected = (model ?? (ownModel.isEmpty ? selectedModel : ownModel)).trim();
+    final parameters = modelSettings[selected];
+    final preferredMax = agent?.maxTokensOverride ?? (parameters?.maxTokens ?? maxTokens);
+    final upstreamMax = modelCatalog[selected]?.outputTokens;
+    final effectiveMax = preferredMax > 0
+        ? (upstreamMax == null ? preferredMax : preferredMax.clamp(1, upstreamMax))
+        : null;
     final stopList = <String>[
       for (final part in stop.split(','))
         if (part.trim().isNotEmpty) part.trim(),
@@ -318,7 +357,6 @@ class OxProviderConfig {
     final extra = hasOverride && extraBody.isNotEmpty
         ? OxProviderRequestOptions(extraBody: extraBody).decodeExtraBody()
         : const <String, dynamic>{};
-    final ownModel = agent?.model.trim() ?? '';
     final support = hasOverride
         ? agentSamplingSupport(
             model ?? (ownModel.isEmpty ? selectedModel : ownModel),
@@ -340,15 +378,22 @@ class OxProviderConfig {
     return OxProviderRequestOptions(
       temperature: suppressTemperature
           ? null
-          : agent?.temperatureOverride?.clamp(0.0, agentTemperatureMax) ?? temperature,
-      topP: suppressP ? null : (applyP ? p : topP),
-      topK: support.topK && k != null && k > 0 ? k : (topK > 0 ? topK : null),
-      maxTokens: agent?.maxTokensOverride ?? (maxTokens > 0 ? maxTokens : null),
-      presencePenalty: presencePenalty != 0 ? presencePenalty : null,
-      frequencyPenalty: frequencyPenalty != 0 ? frequencyPenalty : null,
+          : agent?.temperatureOverride?.clamp(0.0, agentTemperatureMax) ??
+              (parameters == null ? temperature : parameters.temperature),
+      topP: suppressP ? null : (applyP ? p : (parameters == null ? topP : parameters.topP)),
+      topK: support.topK && k != null && k > 0
+          ? k
+          : (parameters == null ? (topK > 0 ? topK : null) : parameters.topK),
+      maxTokens: effectiveMax,
+      presencePenalty: parameters == null
+          ? (presencePenalty != 0 ? presencePenalty : null)
+          : parameters.presencePenalty,
+      frequencyPenalty: parameters == null
+          ? (frequencyPenalty != 0 ? frequencyPenalty : null)
+          : parameters.frequencyPenalty,
       seed: seed >= 0 ? seed : null,
       stop: stopList,
-      reasoningEffort: effectiveReasoningEffort,
+      reasoningEffort: _reasoningEffortFor(selected),
       reasoningBudget: reasoningBudget > 0 ? reasoningBudget : null,
       toolChoice: resolvedToolChoice,
       parallelToolCalls: parallelToolCalls,
@@ -381,7 +426,7 @@ class OxProviderConfig {
     return OxProviderRegistry.resolve(protocol).agentSamplingSupport(
       model,
       OxProviderRequestOptions(
-        reasoningEffort: effectiveReasoningEffort,
+        reasoningEffort: _reasoningEffortFor(model),
         reasoningBudget: reasoningBudget > 0 ? reasoningBudget : null,
       ),
     );
@@ -404,6 +449,8 @@ class OxProviderConfig {
     bool? isCustom,
     bool? userAdded,
     Map<String, OxModelCapabilities>? modelCapabilities,
+    Map<String, OxProviderModelInfo>? modelCatalog,
+    Map<String, OxProviderModelSettings>? modelSettings,
     String? thinkingLevel,
     String? reasoningEffort,
     int? reasoningBudget,
@@ -444,6 +491,8 @@ class OxProviderConfig {
       isCustom: isCustom ?? this.isCustom,
       userAdded: userAdded ?? this.userAdded,
       modelCapabilities: modelCapabilities ?? this.modelCapabilities,
+      modelCatalog: modelCatalog ?? this.modelCatalog,
+      modelSettings: modelSettings ?? this.modelSettings,
       thinkingLevel: thinkingLevel ?? this.thinkingLevel,
       reasoningEffort: reasoningEffort ?? this.reasoningEffort,
       reasoningBudget: reasoningBudget ?? this.reasoningBudget,
@@ -486,6 +535,14 @@ class OxProviderConfig {
       'modelCapabilities': <String, dynamic>{
         for (final entry in modelCapabilities.entries)
           entry.key: entry.value.toJson(),
+      },
+    if (modelCatalog.isNotEmpty)
+      'modelCatalog': {
+        for (final entry in modelCatalog.entries) entry.key: entry.value.toJson(),
+      },
+    if (modelSettings.isNotEmpty)
+      'modelSettings': {
+        for (final entry in modelSettings.entries) entry.key: entry.value.toJson(),
       },
     'thinkingLevel': thinkingLevel,
     'reasoningEffort': reasoningEffort,
@@ -593,6 +650,8 @@ class OxProviderConfig {
       isCustom: isCustom,
       userAdded: json['userAdded'] == true,
       modelCapabilities: parsedModelCaps,
+      modelCatalog: _readModelMap(json['modelCatalog'], OxProviderModelInfo.fromJson),
+      modelSettings: _readModelMap(json['modelSettings'], OxProviderModelSettings.fromJson),
       thinkingLevel: json['thinkingLevel'] as String? ?? 'auto',
       reasoningEffort: rawEffort is String ? rawEffort : 'auto',
       reasoningBudget: (rawBudget as num?)?.toInt() ?? 0,
@@ -612,6 +671,16 @@ class OxProviderConfig {
       timeoutSec: (json['timeoutSec'] as num?)?.toInt() ?? 30,
       maxRetries: (json['maxRetries'] as num?)?.toInt() ?? 2,
     );
+  }
+
+  static Map<String, T> _readModelMap<T>(Object? data, T Function(Map) decode) {
+    return data is Map
+        ? {
+            for (final entry in data.entries)
+              if (entry.key is String && entry.value is Map)
+                entry.key as String: decode(entry.value as Map),
+          }
+        : {};
   }
 }
 
@@ -3857,13 +3926,8 @@ class OxAppProviders extends ChangeNotifier {
           id: 'openai_compatible',
           name: 'OpenAI 兼容接口',
           endpoint: 'https://api.openai.com/v1',
-          models: <String>[
-            'gpt-6.2-sol',
-            'gpt-6.2-astra',
-            'gpt-6.1-terra',
-            'gpt-6-luna',
-          ],
-          selectedModel: 'gpt-6.2-sol',
+          models: [],
+          selectedModel: '',
           protocol: 'openai',
           supportsTools: true,
           supportsVision: true,
@@ -3874,8 +3938,8 @@ class OxAppProviders extends ChangeNotifier {
           id: 'openai_responses',
           name: 'OpenAI Responses',
           endpoint: 'https://api.openai.com/v1',
-          models: <String>['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'],
-          selectedModel: 'gpt-6.2-astra',
+          models: [],
+          selectedModel: '',
           protocol: 'openai-responses',
           supportsTools: true,
           supportsVision: true,
@@ -3886,13 +3950,8 @@ class OxAppProviders extends ChangeNotifier {
           id: 'anthropic',
           name: 'Anthropic Claude',
           endpoint: 'https://api.anthropic.com/v1',
-          models: <String>[
-            'claude-sonnet-5-5',
-            'claude-opus-5-5',
-            'claude-haiku-5-5',
-            'claude-fable-5-2',
-          ],
-          selectedModel: 'claude-sonnet-5-5',
+          models: [],
+          selectedModel: '',
           protocol: 'anthropic',
           supportsTools: true,
           supportsVision: true,
@@ -3903,14 +3962,8 @@ class OxAppProviders extends ChangeNotifier {
           id: 'gemini',
           name: 'Google Gemini',
           endpoint: 'https://generativelanguage.googleapis.com/v1beta',
-          models: <String>[
-            'gemini-4-neon',
-            'gemini-4-carbon',
-            'gemini-4-argon',
-            'gemini-4-hydrogen',
-            'gemini-3.8-flash',
-          ],
-          selectedModel: 'gemini-4-neon',
+          models: [],
+          selectedModel: '',
           protocol: 'gemini',
           supportsTools: true,
           supportsVision: true,
@@ -3921,8 +3974,8 @@ class OxAppProviders extends ChangeNotifier {
           id: 'deepseek',
           name: 'DeepSeek',
           endpoint: 'https://api.deepseek.com/v1',
-          models: <String>['deepseek-flash', 'deepseek-v4-pro'],
-          selectedModel: 'deepseek-flash',
+          models: [],
+          selectedModel: '',
           protocol: 'openai',
           supportsTools: true,
           supportsVision: true,
@@ -3933,13 +3986,8 @@ class OxAppProviders extends ChangeNotifier {
           id: 'openrouter',
           name: 'OpenRouter',
           endpoint: 'https://openrouter.ai/api/v1',
-          models: <String>[
-            'openai/gpt-6.2-sol',
-            'anthropic/claude-sonnet-5.5',
-            'google/gemini-4-neon',
-            'deepseek/deepseek-v4-flash-latest',
-          ],
-          selectedModel: 'openai/gpt-6.2-sol',
+          models: [],
+          selectedModel: '',
           protocol: 'openai',
           supportsTools: true,
           supportsVision: true,
@@ -3950,12 +3998,8 @@ class OxAppProviders extends ChangeNotifier {
           id: 'ollama_local',
           name: '本地 Ollama',
           endpoint: 'http://127.0.0.1:11434/v1',
-          models: <String>[
-            'qwen3-coder:30b',
-            'qwen3.5:4b',
-            'qwen2.5-coder:14b',
-          ],
-          selectedModel: 'qwen3-coder:30b',
+          models: [],
+          selectedModel: '',
           protocol: 'openai',
           supportsTools: true,
           supportsVision: false,
@@ -4906,7 +4950,22 @@ class OxAppProviders extends ChangeNotifier {
     );
   }
 
-  Future<bool> _saveProviderLocked(OxProviderConfig config) async {
+  Future<bool> setProviderToolSearch(String id, bool enabled) {
+    return _enqueueConfirmedMutation<bool>(() async {
+      final provider = _providers.where((entry) => entry.id == id).firstOrNull;
+      final update = switch (provider?.protocol) {
+        'anthropic' => provider!.copyWith(nativeToolSearch: enabled),
+        'openai-responses' => provider!.copyWith(responsesToolSearch: enabled),
+        _ => null,
+      };
+      return update != null && await _saveProviderLocked(update, activate: false);
+    });
+  }
+
+  Future<bool> _saveProviderLocked(
+    OxProviderConfig config, {
+    bool activate = true,
+  }) async {
     final idx = _providers.indexWhere((p) => p.id == config.id);
     final old = idx >= 0 ? _providers[idx] : null;
     final deleted = _deletedProviderSlots(old, config);
@@ -4923,7 +4982,7 @@ class OxAppProviders extends ChangeNotifier {
         await svc.saveConfirmed(
           _composeStateMap(
             providersOverride: nextProviders,
-            activeProviderOverride: config.id,
+            activeProviderOverride: activate ? config.id : _activeProviderId,
           ),
           deletedSlots: deleted,
         );
@@ -4940,7 +4999,7 @@ class OxAppProviders extends ChangeNotifier {
     } else {
       _providers.add(config);
     }
-    _activeProviderId = config.id;
+    if (activate) _activeProviderId = config.id;
     _lastCredentialError = persistence?.lastVaultError;
     if (!_disposed) notifyListeners();
     return true;

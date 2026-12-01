@@ -37,7 +37,6 @@ final class OxResponsesToolSearchPlan {
     },
   };
 
-  static final _model = RegExp(r'^gpt-(\d+)(?:\.(\d+))?(?:-[a-z0-9.-]+)?$');
   static final _word = RegExp(
     r'[\p{Script=Han}]+|[\p{L}\p{N}]+',
     unicode: true,
@@ -72,16 +71,17 @@ final class OxResponsesToolSearchPlan {
 
   final Map<String, _Tool> _tools;
 
+  static final _officialModel = RegExp(r'^gpt-(\d+)(?:\.(\d+))?(?:-[a-z0-9.-]+)?$');
+
   static bool enabledFor(String model, OxProviderRequestOptions? options) {
     if (options == null || !options.responsesToolSearch) return false;
     final name = model.trim().toLowerCase().split('/').last;
-    if (name == 'gpt-5.4-nano' || name.startsWith('gpt-5.4-nano-')) {
-      return false;
+    if (name == 'gpt-5.4-nano' || name.startsWith('gpt-5.4-nano-')) return false;
+    if (_officialModel.firstMatch(name) case final match?) {
+      final major = int.parse(match[1]!);
+      final minor = int.tryParse(match[2] ?? '') ?? 0;
+      if (major < 5 || (major == 5 && minor < 4)) return false;
     }
-    final match = _model.firstMatch(name);
-    final major = int.tryParse(match?.group(1) ?? '') ?? 0;
-    final minor = int.tryParse(match?.group(2) ?? '') ?? 0;
-    if (major < 5 || (major == 5 && minor < 4)) return false;
     if (!const {'', 'auto'}.contains(options.toolChoice.trim())) return false;
     final extra = options.decodeExtraBody();
     // HTTP 的 previous_response_id 需要上游保留响应。显式关闭存储时沿用常规请求。

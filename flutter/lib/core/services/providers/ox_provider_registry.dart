@@ -9,6 +9,7 @@ class OxProviderRegistry {
   const OxProviderRegistry._();
 
   static const String defaultProtocolId = 'openai';
+  static const String newProviderProtocolId = 'openai-responses';
 
   static const OxOpenAiProtocol openAi = OxOpenAiProtocol();
   static const OxOpenAiResponsesProtocol openAiResponses =

@@ -110,6 +110,19 @@ void main() {
     });
   });
 
+  Future<void> choosePreset(WidgetTester tester, String name) async {
+    final current = find.widgetWithText(OxListTile, 'OpenAI').last;
+    await tester.ensureVisible(current);
+    await tester.tap(current);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(OxTextField, '搜索 Provider'), name);
+    await tester.pumpAndSettle();
+    final option = find.widgetWithText(OxListTile, name).last;
+    await tester.ensureVisible(option);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+  }
+
   group('正常路径', () {
     testWidgets('首次添加失败后保留表单，重试成功后才启用 Provider', (tester) async {
       final retryStore = _RetryProviderStore();
@@ -127,7 +140,13 @@ void main() {
       await tester.tap(find.widgetWithText(OxButton, '添加 Provider'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Ollama'));
+      await choosePreset(tester, 'Ollama');
+      final manual = find.widgetWithText(OxButton, '手动添加');
+      await tester.ensureVisible(manual);
+      await tester.tap(manual);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(OxTextField, '模型 ID'), 'fixture-model');
+      await tester.tap(find.text('保存').last);
       await tester.pumpAndSettle();
       final name = find.widgetWithText(OxTextField, '名称');
       await tester.ensureVisible(name);
@@ -165,7 +184,10 @@ void main() {
       const fixtureKey = 'fixture-token';
       final saved = store.providers
           .firstWhere((p) => p.id == 'deepseek')
-          .copyWith(apiKey: fixtureKey, userAdded: true);
+          .copyWith(
+              apiKey: fixtureKey, userAdded: true,
+              models: const ['fixture-model'], selectedModel: 'fixture-model',
+          );
       store.upsertProvider(saved);
       await pump(tester);
 
@@ -180,17 +202,19 @@ void main() {
 
       await tester.tap(add);
       await tester.pumpAndSettle();
-      expect(find.text('留空会保留已保存的密钥'), findsOneWidget);
+      await choosePreset(tester, 'DeepSeek');
+      expect(find.text('已加密保存'), findsOneWidget);
       await submit();
       expect(store.visibleProviders.single.apiKey, fixtureKey);
 
       await tester.tap(add);
       await tester.pumpAndSettle();
+      await choosePreset(tester, 'DeepSeek');
       final endpoint = find.widgetWithText(OxTextField, 'Base URL').last;
       await tester.ensureVisible(endpoint);
       await tester.enterText(endpoint, 'https://example.com/v1');
       await tester.pumpAndSettle();
-      expect(find.text('留空会保留已保存的密钥'), findsNothing);
+      expect(find.text('已加密保存'), findsNothing);
       await submit();
       expect(store.visibleProviders.single.endpoint, 'https://example.com/v1');
       expect(store.visibleProviders.single.apiKey, isEmpty);

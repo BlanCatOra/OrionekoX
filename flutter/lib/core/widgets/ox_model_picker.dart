@@ -24,13 +24,16 @@ Future<String?> showOxSearchPicker(
   required String title,
   required Map<String, String> choices,
   required String selectedId,
-  required String searchHint,
+  required String? searchHint,
   required String emptyLabel,
   bool showIdentifiers = true,
+  BuildContext? trigger,
 }) {
   return OxSheet.show<String>(
     context,
     title: title,
+    trigger: trigger,
+    bodyHandlesScroll: true,
     child: OxModalControllers(
       create: () => [TextEditingController()],
       builder: (ctx, controllers) {
@@ -40,43 +43,39 @@ Future<String?> showOxSearchPicker(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            OxTextField(
-              hint: searchHint,
-              controller: search,
-              prefixIcon: Icons.search_rounded,
-              showClearButton: true,
-              textInputAction: TextInputAction.search,
-            ),
-            SizedBox(height: t.spacing.sm),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: search,
-              builder: (context, value, _) {
-                final query = value.text.trim().toLowerCase();
-                final matches = choices.entries
-                    .where(
-                      (entry) =>
-                          (showIdentifiers &&
-                              entry.key.toLowerCase().contains(query)) ||
-                          entry.value.toLowerCase().contains(query),
-                    )
-                    .toList();
-                if (matches.isEmpty) {
-                  return Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: t.spacing.md),
-                      child: Text(emptyLabel, style: t.typography.bodyMuted),
-                    ),
-                  );
-                }
-                return ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: (MediaQuery.sizeOf(context).height * .42).clamp(
-                      96.0,
-                      360.0,
-                    ),
-                  ),
-                  child: ListView.builder(
+            if (searchHint != null) ...[
+              OxTextField(
+                hint: searchHint,
+                controller: search,
+                prefixIcon: Icons.search_rounded,
+                showClearButton: true,
+                textInputAction: TextInputAction.search,
+              ),
+              SizedBox(height: t.spacing.sm),
+            ],
+            Flexible(
+              child: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: search,
+                builder: (context, value, _) {
+                  final query = value.text.trim().toLowerCase();
+                  final matches = choices.entries
+                      .where(
+                        (entry) =>
+                            (showIdentifiers &&
+                                entry.key.toLowerCase().contains(query)) ||
+                            entry.value.toLowerCase().contains(query),
+                      )
+                      .toList();
+                  if (matches.isEmpty) {
+                    return Semantics(
+                      liveRegion: true,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: t.spacing.md),
+                        child: Text(emptyLabel, style: t.typography.bodyMuted),
+                      ),
+                    );
+                  }
+                  return ListView.builder(
                     key: ValueKey(query),
                     padding: EdgeInsets.zero,
                     shrinkWrap: true,
@@ -106,13 +105,91 @@ Future<String?> showOxSearchPicker(
                         onTap: () => Navigator.of(context).pop(item.key),
                       );
                     },
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ],
         );
       },
     ),
   );
+}
+
+/// 单选字段。选项较多时，在同一面板内搜索。
+class OxSelectField extends StatelessWidget {
+  const OxSelectField({
+    super.key,
+    required this.label,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    this.placeholder = '请选择',
+    this.searchHint,
+    this.showIdentifiers = false,
+  });
+
+  final String label;
+  final Map<String, String> options;
+  final String? value;
+  final ValueChanged<String>? onChanged;
+  final String placeholder;
+  final String? searchHint;
+  final bool showIdentifiers;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final enabled = onChanged != null && options.isNotEmpty;
+    final selected = options[value] ?? value;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(label, style: t.typography.label),
+        SizedBox(height: t.spacing.xs),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: t.colors.surfaceSubtle,
+            borderRadius: t.radius.controlBorderRadius,
+            border: Border.all(
+              color: t.colors.borderDefault,
+              width: t.components.borderThin,
+            ),
+          ),
+          child: OxListTile(
+            title: selected == null || selected.isEmpty
+                ? placeholder
+                : selected,
+            horizontalPadding: t.spacing.md,
+            showDivider: false,
+            trailing: Icon(
+              Icons.unfold_more_rounded,
+              size: t.components.iconSm,
+              color: enabled ? t.colors.contentSecondary : t.colors.disabledInk,
+            ),
+            onTap: enabled
+                ? () async {
+                    final owner = ModalRoute.of(context);
+                    final next = await showOxSearchPicker(
+                      context,
+                      title: label,
+                      choices: options,
+                      selectedId: value ?? '',
+                      searchHint: searchHint,
+                      emptyLabel: '没有匹配的选项',
+                      showIdentifiers: showIdentifiers,
+                      trigger: context,
+                    );
+                    if (next != null && next != value &&
+                        (owner?.isCurrent ?? context.mounted)) {
+                      onChanged?.call(next);
+                    }
+                  }
+                : null,
+          ),
+        ),
+      ],
+    );
+  }
 }

@@ -5,8 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
-import 'package:orionekox/core/widgets/ox_switch.dart';
-import 'package:orionekox/core/widgets/ox_text_field.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 
 void main() {
@@ -66,12 +65,14 @@ void main() {
     store.setActiveProvider('Beta');
     await tester.pump();
     expect(currentUrl(), 'https://alpha-draft.example/v1');
+    await press('Alpha');
     await press('Beta');
     await press('继续编辑');
     expect(currentUrl(), 'https://alpha-draft.example/v1');
     await press('添加');
     await press('继续编辑');
     expect(currentUrl(), 'https://alpha-draft.example/v1');
+    await press('Alpha');
     await press('Beta');
     await press('放弃更改');
     expect(currentUrl(), 'https://beta.example/v1');
@@ -79,6 +80,7 @@ void main() {
         'https://alpha.example/v1');
 
     await edit('https://beta-edited.example/v1');
+    await press('Beta');
     await press('Alpha');
     await press('保存并继续');
     expect(currentUrl(), 'https://alpha.example/v1');
@@ -114,62 +116,28 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
 
-    final advancedToggle = find.text('协议与高级参数');
-    await tester.ensureVisible(advancedToggle);
-    await tester.tap(advancedToggle);
-    await tester.pumpAndSettle();
-    final toolSearch = find.byWidgetPredicate(
-      (widget) => widget is OxSwitch && widget.semanticLabel == '工具搜索',
-    );
-    expect(toolSearch, findsNothing);
-    expect(store.activeProvider!.nativeToolSearch, isFalse);
+    Future<void> press(String label) async {
+      final row = find.text(label).last;
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
 
-    final anthropicChip = find.text('Anthropic');
-    await tester.ensureVisible(anthropicChip);
-    await tester.pump(const Duration(milliseconds: 50));
-
-    expect(find.text('OpenAI Chat'), findsOneWidget);
-    expect(find.text('OpenAI Responses'), findsWidgets);
-    expect(anthropicChip, findsOneWidget);
-    expect(find.text('Gemini'), findsOneWidget);
-
-    await tester.tap(anthropicChip);
-    await tester.pump(const Duration(milliseconds: 100));
+    await press('OpenAI Chat');
+    expect(find.widgetWithText(OxListTile, 'OpenAI Responses'), findsOneWidget);
+    expect(find.widgetWithText(OxListTile, 'Anthropic'), findsOneWidget);
+    expect(find.widgetWithText(OxListTile, 'Gemini'), findsOneWidget);
+    await press('Anthropic');
     expect(store.activeProvider!.protocol, 'openai');
-    final save = find.text('保存');
-    await tester.ensureVisible(save);
-    await tester.tap(save);
-    await tester.pumpAndSettle();
+    await press('保存');
     expect(store.activeProvider!.protocol, 'anthropic');
-    expect(tester.widget<OxSwitch>(toolSearch).value, isFalse);
-    await tester.ensureVisible(toolSearch);
-    await tester.tap(toolSearch);
-    await tester.pumpAndSettle();
-    expect(store.activeProvider!.nativeToolSearch, isTrue);
+    expect(find.text('工具搜索'), findsNothing);
 
-    final rawSaved = persistence.loadSync();
-    final rawProviders = rawSaved['providers'] as List<dynamic>;
-    final savedCustom = rawProviders
-        .whereType<Map<String, dynamic>>()
-        .singleWhere((p) => p['id'] == 'custom_gw');
-    expect(savedCustom['protocol'], 'anthropic');
-    expect(savedCustom['nativeToolSearch'], isTrue);
-    expect(savedCustom.containsKey('responsesToolSearch'), isFalse);
-
-    final responsesChip = find.text('OpenAI Responses').first;
-    await tester.ensureVisible(responsesChip);
-    await tester.tap(responsesChip);
-    await tester.pumpAndSettle();
-    expect(tester.widget<OxSwitch>(toolSearch).value, isFalse);
-    await tester.ensureVisible(save);
-    await tester.tap(save);
-    await tester.pumpAndSettle();
+    await press('Anthropic');
+    await press('OpenAI Responses');
+    expect(store.activeProvider!.protocol, 'anthropic');
+    await press('保存');
     expect(store.activeProvider!.protocol, 'openai-responses');
-    await tester.ensureVisible(toolSearch);
-    await tester.tap(toolSearch);
-    await tester.pumpAndSettle();
-    expect(store.activeProvider!.responsesToolSearch, isTrue);
-    expect(store.activeProvider!.nativeToolSearch, isTrue);
 
     final restoredStore = OxAppProviders(persistence: persistence);
     addTearDown(restoredStore.dispose);
@@ -178,8 +146,6 @@ void main() {
       (p) => p.id == 'custom_gw',
     );
     expect(restoredCustom.protocol, 'openai-responses');
-    expect(restoredCustom.nativeToolSearch, isTrue);
-    expect(restoredCustom.responsesToolSearch, isTrue);
     expect(
       restoredStore.providers.singleWhere((p) => p.id == 'anthropic').protocol,
       'anthropic',

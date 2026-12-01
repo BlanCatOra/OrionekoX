@@ -1,7 +1,60 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/services/agents/ox_writing_style.dart';
+import 'package:orionekox/core/services/providers/ox_provider_model_info.dart';
 
 typedef OxSystemAssistantBinding = ({String agent, String? session});
+
+@immutable
+class OxProviderModelSettings {
+  const OxProviderModelSettings({
+    this.contextTokens,
+    this.maxTokens = 0,
+    this.thinkingLevel = 'auto',
+    this.temperature,
+    this.topP,
+    this.topK,
+    this.presencePenalty,
+    this.frequencyPenalty,
+  });
+
+  final int? contextTokens;
+  final int maxTokens;
+  final String thinkingLevel;
+  final double? temperature;
+  final double? topP;
+  final int? topK;
+  final double? presencePenalty;
+  final double? frequencyPenalty;
+
+  Map<String, Object> toJson() => {
+    'contextTokens': ?contextTokens,
+    if (maxTokens > 0) 'maxTokens': maxTokens,
+    if (thinkingLevel != 'auto') 'thinkingLevel': thinkingLevel,
+    'temperature': ?temperature,
+    'topP': ?topP,
+    'topK': ?topK,
+    'presencePenalty': ?presencePenalty,
+    'frequencyPenalty': ?frequencyPenalty,
+  };
+
+  factory OxProviderModelSettings.fromJson(Map json) {
+    double? number(String key) {
+      final raw = json[key];
+      return raw is num && raw.isFinite ? raw.toDouble() : null;
+    }
+
+    return OxProviderModelSettings(
+      contextTokens: OxProviderModelInfo.positiveInteger(json['contextTokens']),
+      maxTokens: OxProviderModelInfo.positiveInteger(json['maxTokens']) ?? 0,
+      thinkingLevel: json['thinkingLevel'] is String ? json['thinkingLevel'] : 'auto',
+      temperature: number('temperature'),
+      topP: number('topP'),
+      topK: OxProviderModelInfo.positiveInteger(json['topK']),
+      presencePenalty: number('presencePenalty'),
+      frequencyPenalty: number('frequencyPenalty'),
+    );
+  }
+}
 
 @immutable
 class OxAgentVoiceProfile {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
+import 'package:orionekox/core/services/providers/ox_provider_model_info.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 
 /// 上游端点探测与模型列表拉取结果。
@@ -13,6 +14,7 @@ class OxProviderProbeResult {
     this.models = const <String>[],
     this.maxOutputTokens,
     this.outputTokenLimits = const {},
+    this.modelInfo = const {},
     this.statusCode,
     this.latencyMs = 0,
   });
@@ -22,6 +24,7 @@ class OxProviderProbeResult {
   final List<String> models;
   final int? maxOutputTokens;
   final Map<String, int> outputTokenLimits;
+  final Map<String, OxProviderModelInfo> modelInfo;
   final int? statusCode;
   final int latencyMs;
 }
@@ -48,22 +51,23 @@ class _ModelCatalog {
   final seen = <String>{};
   final limits = <String, int>{};
   final ambiguous = <String>{};
+  final entries = <String, Map>{};
   int? maxOut;
 
-  void addId(String raw, [Iterable<Object?> candidates = const []]) {
+  void addId(
+    String raw, {
+    Map? record,
+    Iterable<Object?> candidates = const [],
+  }) {
     var id = raw.trim();
     if (id.startsWith('models/')) id = id.substring('models/'.length);
     if (id.isEmpty) return;
     if (seen.add(id)) found.add(id);
+    if (record != null) entries.putIfAbsent(id, () => record);
     int? selected;
     for (final value in candidates) {
-      if (value is! num ||
-          !value.isFinite ||
-          value <= 0 ||
-          value.toInt() != value) {
-        continue;
-      }
-      final count = value.toInt();
+      final count = OxProviderModelInfo.positiveInteger(value);
+      if (count == null) continue;
       if (maxOut == null || count > maxOut!) maxOut = count;
       selected ??= count;
     }
@@ -75,6 +79,96 @@ class _ModelCatalog {
     } else {
       limits[id] = selected;
     }
+  }
+
+  Map<String, OxProviderModelInfo> get modelInfo => {
+    for (final entry in entries.entries)
+      entry.key: _readInfo(entry.value, limits[entry.key]),
+  };
+
+  static OxProviderModelInfo _readInfo(Map row, int? outputTokens) {
+    final caps = row['capabilities'];
+    final capabilities = caps is Map ? caps : const {};
+    final architecture = row['architecture'];
+    final arch = architecture is Map ? architecture : const {};
+    final inputs = OxProviderModelInfo.stringList(
+      arch['input_modalities'] ?? row['input_modalities'],
+    );
+    final outputs = OxProviderModelInfo.stringList(
+      arch['output_modalities'] ?? row['output_modalities'],
+    );
+    final params = OxProviderModelInfo.stringList(row['supported_parameters']);
+    final effort = capabilities['effort'];
+    final thinkingData = capabilities['thinking'];
+    final modes = thinkingData is Map ? thinkingData['types'] : null;
+    final thinking =
+        _supports(thinkingData) ??
+        _supports(row['thinking']) ??
+        _supports(row['supports_thinking']) ??
+        (params == null
+            ? null
+            : params.any(
+                const {
+                  'reasoning',
+                  'reasoning_effort',
+                  'include_reasoning',
+                }.contains,
+              ));
+    final declaredLevels = OxProviderModelInfo.stringList(
+      row['supported_reasoning_efforts'] ?? row['reasoning_efforts'],
+    );
+    final levels =
+        declaredLevels ??
+        (effort is Map
+            ? [
+                if (modes is Map && _supports(modes['disabled']) == true)
+                  'none',
+                for (final level in const [
+                  'minimal',
+                  'low',
+                  'medium',
+                  'high',
+                  'xhigh',
+                  'max',
+                ])
+                  if (_supports(effort[level]) == true) level,
+              ]
+            : null);
+    final name =
+        row['display_name'] ??
+        row['displayName'] ??
+        (row['id'] is String ? row['name'] : null);
+    final top = row['top_provider'];
+    return OxProviderModelInfo(
+      name: name is String && name.trim().isNotEmpty ? name.trim() : null,
+      contextTokens: OxProviderModelInfo.positiveInteger(
+        row['context_length'] ??
+            row['context_window'] ??
+            row['inputTokenLimit'] ??
+            row['max_input_tokens'] ??
+            (top is Map ? top['context_length'] : null),
+      ),
+      outputTokens: outputTokens,
+      tools:
+          _supports(capabilities['tools']) ??
+          _supports(capabilities['tool_calling']) ??
+          _supports(row['supports_tools']) ??
+          (params == null ? null : params.contains('tools')),
+      vision:
+          _supports(capabilities['image_input']) ??
+          _supports(capabilities['vision']) ??
+          _supports(row['supports_vision']) ??
+          (inputs == null ? null : inputs.contains('image')),
+      thinking: thinking,
+      thinkingLevels: levels,
+      inputModalities: inputs,
+      outputModalities: outputs,
+    );
+  }
+
+  static bool? _supports(Object? value) {
+    if (value is Map) value = value['supported'];
+    return value is bool ? value : null;
   }
 
   Map addPage(Object? decoded, String protocolId) {
@@ -92,11 +186,16 @@ class _ModelCatalog {
           final id = item['id'];
           final provider = item['top_provider'];
           if (id is String) {
-            addId(id, [
-              if (provider is Map) provider['max_completion_tokens'],
-              item['max_output_tokens'],
-              item['max_completion_tokens'],
-            ]);
+            addId(
+              id,
+              record: item,
+              candidates: [
+                if (provider is Map) provider['max_completion_tokens'],
+                item['max_output_tokens'],
+                item['max_completion_tokens'],
+                if (protocolId == 'anthropic') item['max_tokens'],
+              ],
+            );
           }
         } else if (item is String) {
           addId(item);
@@ -118,7 +217,11 @@ class _ModelCatalog {
           }
           final name = item['name'] ?? item['id'];
           if (name is String) {
-            addId(name, [item['outputTokenLimit'], item['max_output_tokens']]);
+            addId(
+              name,
+              record: item,
+              candidates: [item['outputTokenLimit'], item['max_output_tokens']],
+            );
           }
         } else if (item is String) {
           addId(item);
@@ -238,6 +341,7 @@ class OxProviderProbe {
           models: List.unmodifiable(catalog.found),
           maxOutputTokens: catalog.maxOut,
           outputTokenLimits: Map.unmodifiable(catalog.limits),
+          modelInfo: Map.unmodifiable(catalog.modelInfo),
           statusCode: status,
           latencyMs: ms,
         );

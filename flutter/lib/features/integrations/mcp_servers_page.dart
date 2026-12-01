@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -9,7 +8,6 @@ import 'package:orionekox/core/services/tools/ox_mcp_connector_presets.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
-import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 import 'mcp_connection_card.dart';
@@ -24,6 +22,54 @@ class McpServersPage extends StatefulWidget {
 
 class _McpServersPageState extends State<McpServersPage> {
   final _busy = <String>{};
+
+  Future<void> _toolSearch(OxAppProviders app, List<OxProviderConfig> providers) {
+    var selected = providers.first.id;
+    var saving = false;
+    return OxSheet.show<void>(
+      context,
+      title: '工具搜索',
+      child: StatefulBuilder(
+        builder: (sheet, update) {
+          final t = OxThemeScope.of(sheet);
+          final provider = app.visibleProviders
+              .where((entry) => entry.id == selected)
+              .firstOrNull;
+          final enabled = provider?.protocol == 'anthropic'
+              ? provider!.nativeToolSearch
+              : provider?.responsesToolSearch ?? false;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OxSelectField(
+                label: 'Provider',
+                options: {for (final entry in providers) entry.id: entry.name},
+                value: selected,
+                onChanged: saving ? null : (id) => update(() => selected = id),
+              ),
+              SizedBox(height: t.spacing.sm),
+              OxListTile(
+                title: '按需加载工具',
+                horizontalPadding: 0,
+                showDivider: false,
+                trailing: OxSwitch(
+                  value: enabled,
+                  semanticLabel: '按需加载工具',
+                  onChanged: saving || provider == null ? null : (next) async {
+                    update(() => saving = true);
+                    final saved = await app.setProviderToolSearch(provider.id, next);
+                    if (!sheet.mounted) return;
+                    update(() => saving = false);
+                    if (!saved) OxToast.show(sheet, '工具搜索设置未保存。');
+                  },
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
   Future<void> _edit(OxAppProviders app, [OxMcpServerConfig? initial]) =>
       OxSheet.show<void>(
         context,
@@ -250,6 +296,9 @@ class _McpServersPageState extends State<McpServersPage> {
   Widget _content(OxAppProviders? app) {
     final t = OxThemeScope.of(context);
     final agentId = app?.currentAgentId;
+    final searchProviders = app?.visibleProviders
+        .where((entry) => entry.protocol == 'anthropic' || entry.protocol == 'openai-responses')
+        .toList() ?? const <OxProviderConfig>[];
     final configs =
         app?.mcpServers.where(
           (cfg) =>
@@ -277,18 +326,21 @@ class _McpServersPageState extends State<McpServersPage> {
                 tone: OxButtonTone.secondary,
                 onPressed: () => _addRemote(app),
               ),
-              if (Platform.isAndroid)
-                OxButton(
-                  label: '管理 Ubuntu',
-                  tone: OxButtonTone.secondary,
-                  onPressed: () => Navigator.of(context).push(
-                    OxPageRoute<void>(
-                      builder: (_) => ContainerManagePage(providers: app),
-                    ),
-                  ),
-                ),
             ],
           ),
+        if (app != null && searchProviders.isNotEmpty) ...[
+          SizedBox(height: t.spacing.md),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: '工具搜索',
+              leading: const Icon(Icons.search_rounded, size: 20),
+              showChevron: true,
+              showDivider: false,
+              onTap: () => _toolSearch(app, searchProviders),
+            ),
+          ),
+        ],
         if (configs.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 22),

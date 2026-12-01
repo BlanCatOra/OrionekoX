@@ -227,8 +227,10 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     final used = hasTokens ? tokenCount : charCount;
     final budget = hasTokens ? tokenLimit : charLimit;
     final unit = hasTokens ? 'tok' : '字符';
+    final localUsed = _estimateResult?.tokens ?? historyTokens;
+    final localBudget = rt?.activeContextCapacity;
     final tokenSummary = !_usesHarness
-        ? '~${_estimateResult?.tokens ?? historyTokens} tok'
+        ? (localBudget == null ? '~$localUsed tok' : '~$localUsed / $localBudget tok')
         : switch ((used, budget)) {
             (final int u, final int b) => '$u / $b $unit',
             (final int u, null) => '$u $unit',

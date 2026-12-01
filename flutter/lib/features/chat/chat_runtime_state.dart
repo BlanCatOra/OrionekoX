@@ -3109,6 +3109,18 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   String get activeEffectiveModel => _activeExecutionIdentity.model;
 
+  int? get activeContextCapacity {
+    if (activeSession.usesDesktopSettings || activeAgentUsesHarness) return null;
+    final providers = _appProviders;
+    if (providers == null) return null;
+    final provider = providers.resolveProviderForAgent(
+      providers.resolveAgent(activeSession.agentId),
+    );
+    final model = activeEffectiveModel;
+    return provider?.modelSettings[model]?.contextTokens ??
+        provider?.modelCatalog[model]?.contextTokens;
+  }
+
   String get activeModelLabel {
     final execution = _activeExecutionIdentity;
     if (execution.model.isNotEmpty) return execution.model;

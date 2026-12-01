@@ -565,29 +565,26 @@ void main() {
       expect(g4Think.containsKey('thinkingBudget'), isFalse);
     });
 
-    test('内置预设 Provider 具备真实官方 Base URL、2026 现役模型 ID 且默认思考强度为 auto', () {
+    test('连接模板只预填端点和协议', () {
       final store = OxAppProviders();
       addTearDown(store.dispose);
       final byId = <String, OxProviderConfig>{
         for (final p in store.providers) p.id: p,
       };
       expect(byId['openai_compatible']!.endpoint, 'https://api.openai.com/v1');
-      expect(byId['openai_compatible']!.selectedModel, 'gpt-6.2-sol');
       expect(byId['openai_compatible']!.thinkingLevel, 'auto');
-      expect(byId['openai_responses']!.selectedModel, 'gpt-6.2-astra');
       expect(byId['anthropic']!.endpoint, 'https://api.anthropic.com/v1');
-      expect(byId['anthropic']!.selectedModel, 'claude-sonnet-5-5');
       expect(
         byId['gemini']!.endpoint,
         'https://generativelanguage.googleapis.com/v1beta',
       );
-      expect(byId['gemini']!.selectedModel, 'gemini-4-neon');
       expect(byId['deepseek']!.endpoint, 'https://api.deepseek.com/v1');
-      expect(byId['deepseek']!.selectedModel, 'deepseek-flash');
       expect(byId['openrouter']!.endpoint, 'https://openrouter.ai/api/v1');
-      expect(byId['openrouter']!.selectedModel, 'openai/gpt-6.2-sol');
       expect(byId['ollama_local']!.endpoint, 'http://127.0.0.1:11434/v1');
-      expect(byId['ollama_local']!.selectedModel, 'qwen3-coder:30b');
+      for (final provider in byId.values) {
+        expect(provider.selectedModel, isEmpty);
+        expect(provider.models, isEmpty);
+      }
     });
   });
 }

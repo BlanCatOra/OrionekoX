@@ -1,9 +1,11 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/providers/ox_provider_model_info.dart';
 import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
@@ -16,12 +18,20 @@ typedef _ProviderPreset = ({
   String label,
   String name,
   String endpoint,
-  String model,
   String protocol,
 });
 
+Map<String, String> get _protocolOptions => {
+  for (final id in OxProviderRegistry.selectableProtocolIds)
+    id: OxProviderRegistry.shortDisplayNameOf(id),
+};
+
 class ProvidersPage extends StatefulWidget {
-  const ProvidersPage({super.key, this.providersState, this.preferCustomEndpoint = false});
+  const ProvidersPage({
+    super.key,
+    this.providersState,
+    this.preferCustomEndpoint = false,
+  });
 
   final OxAppProviders? providersState;
   final bool preferCustomEndpoint;
@@ -49,27 +59,18 @@ class _ProvidersPageState extends State<ProvidersPage> {
   bool? _lastTestOk;
   String _lastTestDetail = '';
   String _thinkingLevel = 'auto';
-  List<String> _supportedThinkingLevels = const <String>[
-    'auto',
-    'none',
-    'minimal',
-    'low',
-    'medium',
-    'high',
-    'xhigh',
-    'max',
-  ];
-  bool _customMaxTokens = false;
-  bool _nativeToolSearch = false;
-  bool _responsesToolSearch = false;
   int _maxTokens = 0;
+  int? _contextTokens;
   double? _temperature;
   double? _topP;
   int? _topK;
   double? _presencePenalty;
   double? _frequencyPenalty;
-  Map<String, int> _modelOutputLimits = const {};
-  int? get _detectedMaxOutput => _modelOutputLimits[_draftModel.trim()];
+  Map<String, OxProviderModelInfo> _modelCatalog = const {};
+  final _capabilityDraft = <String, OxModelCapabilities>{};
+  final _modelSettingsDraft = <String, OxProviderModelSettings>{};
+  List<String>? _fetchedModels;
+
   void _cancelProbe() {
     _probe?.cancel();
     _probe = null;
@@ -77,28 +78,24 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   void _clearCatalog() {
     _cancelProbe();
-    _shownModels = _modelPageSize;
-    _fetchedModels = const [];
-    _modelOutputLimits = const {};
+    _fetchedModels = null;
+    _modelCatalog = const {};
     _lastTestOk = null;
     _lastTestDetail = '';
   }
-  List<String> _fetchedModels = const <String>[];
-  static const _modelPageSize = 24;
-  int _shownModels = _modelPageSize;
-  String _modelFilter = '';
+
   late int _timeoutSec;
   late int _maxRetries;
   bool _advancedOpen = false;
-  int _endpointErrorEpoch = 0;
   String? _endpointErrorText;
   OxModelCapabilities _modelCaps = const OxModelCapabilities();
 
   final TextEditingController _endpointCtrl = TextEditingController();
   final TextEditingController _apiKeyCtrl = TextEditingController();
-  final TextEditingController _modelCtrl = TextEditingController();
-  final TextEditingController _modelFilterCtrl = TextEditingController();
   final TextEditingController _maxTokensCtrl = TextEditingController();
+  final TextEditingController _contextTokensCtrl = TextEditingController();
+  final TextEditingController _timeoutCtrl = TextEditingController();
+  final TextEditingController _retriesCtrl = TextEditingController();
   final ScrollController _formScroll = ScrollController();
 
   static const _providerPresets = <_ProviderPreset>[
@@ -107,7 +104,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'DeepSeek',
       name: 'DeepSeek',
       endpoint: 'https://api.deepseek.com/v1',
-      model: 'deepseek-chat',
       protocol: 'openai',
     ),
     (
@@ -115,7 +111,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'OpenRouter',
       name: 'OpenRouter',
       endpoint: 'https://openrouter.ai/api/v1',
-      model: 'openai/gpt-5',
       protocol: 'openai',
     ),
     (
@@ -123,7 +118,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'OpenCode Zen',
       name: 'OpenCode Zen',
       endpoint: 'https://opencode.ai/zen/v1',
-      model: 'claude-sonnet-4-5',
       protocol: 'openai',
     ),
     (
@@ -131,7 +125,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'xAI',
       name: 'xAI',
       endpoint: 'https://api.x.ai/v1',
-      model: 'grok-4',
       protocol: 'openai',
     ),
     (
@@ -139,7 +132,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'Kimi Code',
       name: 'Kimi Code',
       endpoint: 'https://api.kimi.com/coding/v1',
-      model: 'kimi-for-coding',
       protocol: 'openai',
     ),
     (
@@ -147,7 +139,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'Z.ai (GLM)',
       name: 'Z.ai (GLM)',
       endpoint: 'https://api.z.ai/api/paas/v4',
-      model: 'glm-4.5',
       protocol: 'openai',
     ),
     (
@@ -155,7 +146,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'OpenAI',
       name: 'OpenAI',
       endpoint: 'https://api.openai.com/v1',
-      model: 'gpt-5',
       protocol: 'openai-responses',
     ),
     (
@@ -163,7 +153,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'Anthropic',
       name: 'Anthropic',
       endpoint: 'https://api.anthropic.com/v1',
-      model: 'claude-sonnet-4-5',
       protocol: 'anthropic',
     ),
     (
@@ -171,7 +160,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'Gemini',
       name: 'Gemini',
       endpoint: 'https://generativelanguage.googleapis.com/v1beta',
-      model: 'gemini-2.5-pro',
       protocol: 'gemini',
     ),
     (
@@ -179,7 +167,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: 'Ollama',
       name: 'Ollama',
       endpoint: 'http://127.0.0.1:11434/v1',
-      model: 'qwen3-coder:30b',
       protocol: 'openai',
     ),
     (
@@ -187,20 +174,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
       label: '自定义',
       name: '',
       endpoint: '',
-      model: '',
-      protocol: 'openai',
+      protocol: OxProviderRegistry.newProviderProtocolId,
     ),
-  ];
-
-  static const List<String> _allThinkingLevels = <String>[
-    'auto',
-    'none',
-    'minimal',
-    'low',
-    'medium',
-    'high',
-    'xhigh',
-    'max',
   ];
 
   List<OxProviderConfig> get _visibleProviders => _store.visibleProviders;
@@ -259,9 +234,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _store.removeListener(_onExternalStoreChanged);
     _endpointCtrl.dispose();
     _apiKeyCtrl.dispose();
-    _modelCtrl.dispose();
-    _modelFilterCtrl.dispose();
     _maxTokensCtrl.dispose();
+    _contextTokensCtrl.dispose();
+    _timeoutCtrl.dispose();
+    _retriesCtrl.dispose();
     _formScroll.dispose();
     if (_ownsStore) {
       _store.dispose();
@@ -278,107 +254,149 @@ class _ProvidersPageState extends State<ProvidersPage> {
     return list[idx];
   }
 
-  bool get _hasUnsavedDraft {
-    final p = _draftBase;
-    if (p == null) return false;
-    final capabilities = p.capabilitiesForModel(_draftModel);
+  OxProviderModelSettings get _modelDraft => OxProviderModelSettings(
+    contextTokens: _contextTokens,
+    maxTokens: _maxTokens,
+    thinkingLevel: _thinkingLevel,
+    temperature: _temperature,
+    topP: _topP,
+    topK: _topK,
+    presencePenalty: _presencePenalty,
+    frequencyPenalty: _frequencyPenalty,
+  );
 
-    return _draftProtocol != p.protocol ||
-        _draftEndpoint.trim() != p.endpoint.trim() ||
-        _draftApiKey.trim() != p.apiKey.trim() ||
-        _draftModel.trim() != p.selectedModel.trim() ||
-        _modelCaps.supportsTools != capabilities.supportsTools ||
-        _modelCaps.supportsVision != capabilities.supportsVision ||
-        _modelCaps.supportsThinking != capabilities.supportsThinking ||
-        _modelCaps.supportsLongContext != capabilities.supportsLongContext ||
-        _thinkingLevel != p.thinkingLevel ||
-        _nativeToolSearch != p.nativeToolSearch ||
-        _responsesToolSearch != p.responsesToolSearch ||
-        _maxTokens != p.maxTokens ||
-        _temperature != p.temperature ||
-        _topP != p.topP ||
-        (_topK ?? 0) != p.topK ||
-        ((_presencePenalty ?? 0.0) - p.presencePenalty).abs() > 0.005 ||
-        ((_frequencyPenalty ?? 0.0) - p.frequencyPenalty).abs() > 0.005 ||
-        _timeoutSec != p.timeoutSec ||
-        _maxRetries != p.maxRetries;
+  bool get _hasUnsavedDraft {
+    final base = _draftBase;
+    if (base == null) return false;
+    return _draftProtocol != base.protocol ||
+        _draftEndpoint.trim() != base.endpoint.trim() ||
+        _draftApiKey.trim() != base.apiKey.trim() ||
+        _draftModel != base.selectedModel ||
+        _timeoutSec != base.timeoutSec ||
+        _maxRetries != base.maxRetries ||
+        _fetchedModels != null ||
+        !mapEquals(_capabilityDraft, base.modelCapabilities) ||
+        _modelSettingsDraft.entries.any((entry) => !mapEquals(
+          entry.value.toJson(),
+          _settingsFor(base, entry.key, base.modelSettings).toJson(),
+        )) ||
+        !mapEquals(
+          _modelDraft.toJson(),
+          _settingsFor(base, _draftModel, base.modelSettings).toJson(),
+        );
+  }
+
+  OxProviderModelSettings _settingsFor(
+    OxProviderConfig base,
+    String model,
+    Map<String, OxProviderModelSettings> settings,
+  ) {
+    return settings[model] ??
+        (model != base.selectedModel
+            ? const OxProviderModelSettings()
+            : OxProviderModelSettings(
+                maxTokens: base.maxTokens,
+                thinkingLevel: base.effectiveReasoningEffort,
+                temperature: base.temperature,
+                topP: base.topP,
+                topK: base.topK > 0 ? base.topK : null,
+                presencePenalty: base.presencePenalty == 0
+                    ? null
+                    : base.presencePenalty,
+                frequencyPenalty: base.frequencyPenalty == 0
+                    ? null
+                    : base.frequencyPenalty,
+              ));
   }
 
   void _syncDraftFromSelected() {
     if (_visibleProviders.isEmpty) return;
-    final p = _current;
-    _draftBase = p;
+    final base = _draftBase = _current;
     _endpointErrorText = null;
-    _draftProtocol = p.protocol;
-    _draftEndpoint = p.endpoint;
-    _draftApiKey = p.apiKey;
-    _draftModel = p.selectedModel;
-    _thinkingLevel = p.thinkingLevel;
-    _nativeToolSearch = p.nativeToolSearch;
-    _responsesToolSearch = p.responsesToolSearch;
-    _maxTokens = p.maxTokens;
-    _customMaxTokens = p.maxTokens > 0;
-    _temperature = p.temperature;
-    _topP = p.topP;
-    _topK = p.topK > 0 ? p.topK : null;
-    _presencePenalty = p.presencePenalty != 0.0 ? p.presencePenalty : null;
-    _frequencyPenalty = p.frequencyPenalty != 0.0 ? p.frequencyPenalty : null;
+    _draftProtocol = base.protocol;
+    _draftEndpoint = base.endpoint;
+    _draftApiKey = base.apiKey;
+    _draftModel = base.selectedModel;
     _clearCatalog();
-    _modelFilter = '';
-    _modelFilterCtrl.clear();
-    _timeoutSec = p.timeoutSec;
-    _maxRetries = p.maxRetries;
-    _modelCaps = p.capabilitiesForModel(_draftModel);
-    _supportedThinkingLevels = _modelCaps.supportedThinkingLevels.isNotEmpty
-        ? _modelCaps.supportedThinkingLevels
-        : _allThinkingLevels;
+    _modelCatalog = base.modelCatalog;
+    _capabilityDraft
+      ..clear()
+      ..addAll(base.modelCapabilities);
+    _modelSettingsDraft
+      ..clear()
+      ..addAll(base.modelSettings);
+    _timeoutSec = base.timeoutSec;
+    _maxRetries = base.maxRetries;
     _endpointCtrl.text = _draftEndpoint;
     _apiKeyCtrl.text = _draftApiKey;
-    _modelCtrl.text = _draftModel;
-    _maxTokensCtrl.text = _maxTokens > 0 ? '$_maxTokens' : '';
+    _timeoutCtrl.text = '$_timeoutSec';
+    _retriesCtrl.text = '$_maxRetries';
+    _readModelDraft();
   }
 
-  void _syncModelCapabilitiesFor(String modelId) {
-    if (_visibleProviders.isEmpty) return;
-    _modelCaps = _current.capabilitiesForModel(modelId);
-    _supportedThinkingLevels = _modelCaps.supportedThinkingLevels.isNotEmpty
-        ? _modelCaps.supportedThinkingLevels
-        : _allThinkingLevels;
-    if (!_supportedThinkingLevels.contains(_thinkingLevel)) {
-      _thinkingLevel = 'auto';
-    }
+  void _syncModelCapabilities() {
+    _modelCaps = _current
+        .copyWith(
+          modelCatalog: _modelCatalog,
+          modelCapabilities: _capabilityDraft,
+        )
+        .capabilitiesForModel(_draftModel);
   }
+
+  void _readModelDraft() {
+    final settings = _settingsFor(_current, _draftModel, _modelSettingsDraft);
+    _syncModelCapabilities();
+    _thinkingLevel = settings.thinkingLevel;
+    _maxTokens = settings.maxTokens;
+    _contextTokens = settings.contextTokens;
+    _temperature = settings.temperature;
+    _topP = settings.topP;
+    _topK = settings.topK;
+    _presencePenalty = settings.presencePenalty;
+    _frequencyPenalty = settings.frequencyPenalty;
+    _maxTokensCtrl.text = _maxTokens == 0 ? '' : '$_maxTokens';
+    _contextTokensCtrl.text = _contextTokens?.toString() ?? '';
+  }
+
+  void _chooseModel(String model) {
+    if (model == _draftModel) return;
+    setState(() {
+      if (_draftModel.isNotEmpty)
+        _modelSettingsDraft[_draftModel] = _modelDraft;
+      _draftModel = model;
+      _readModelDraft();
+    });
+  }
+
+  bool get _sameEndpoint =>
+      _current.endpoint.trim() == _draftEndpoint.trim() &&
+      _current.protocol == _draftProtocol &&
+      _current.apiKey.trim() == _draftApiKey.trim();
+
+  List<String> get _selectableModels => <String>{
+    if (_draftModel.isNotEmpty) _draftModel,
+    ...?_fetchedModels,
+    if (_fetchedModels == null && _sameEndpoint) ..._current.models,
+  }.toList();
 
   OxProviderConfig _draftProvider() {
-    final trimmedModel = _draftModel.trim();
-    final updatedModels = <String>{
-      if (trimmedModel.isNotEmpty) trimmedModel,
-      ..._fetchedModels,
-      ..._current.models,
-    }.toList();
-    final withCaps = _current.withModelCapabilities(
-      trimmedModel,
-      _modelCaps.copyWith(supportedThinkingLevels: _supportedThinkingLevels),
-    );
-    return withCaps.copyWith(
+    return _current.copyWith(
       protocol: _draftProtocol,
       endpoint: _draftEndpoint.trim(),
       apiKey: _draftApiKey.trim(),
-      selectedModel: trimmedModel,
-      models: updatedModels,
+      selectedModel: _draftModel,
+      models: _selectableModels,
       userAdded: true,
-      thinkingLevel: _thinkingLevel,
-      nativeToolSearch: _nativeToolSearch,
-      responsesToolSearch: _responsesToolSearch,
-      maxTokens: _customMaxTokens ? _maxTokens : 0,
-      temperature: _temperature,
-      clearTemperature: _temperature == null,
-      topP: _topP,
-      clearTopP: _topP == null,
-      topK: _topK,
-      clearTopK: _topK == null,
-      presencePenalty: _presencePenalty ?? 0.0,
-      frequencyPenalty: _frequencyPenalty ?? 0.0,
+      supportsTools: _modelCaps.supportsTools,
+      supportsVision: _modelCaps.supportsVision,
+      supportsThinking: _modelCaps.supportsThinking,
+      supportsLongContext: _modelCaps.supportsLongContext,
+      modelCatalog: _modelCatalog,
+      modelCapabilities: Map.of(_capabilityDraft),
+      modelSettings: {
+        ..._modelSettingsDraft,
+        if (_draftModel.isNotEmpty) _draftModel: _modelDraft,
+      },
       timeoutSec: _timeoutSec,
       maxRetries: _maxRetries,
     );
@@ -401,6 +419,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _lastSaveOk = ok;
       if (ok) {
         _draftBase = _current;
+        _timeoutCtrl.text = '$_timeoutSec';
+        _retriesCtrl.text = '$_maxRetries';
+        _fetchedModels = null;
         _lastTestOk = null;
         _lastSaveDetail = updated.apiKey.isNotEmpty ? '凭据已加密保存' : '配置已保存';
       } else {
@@ -417,10 +438,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final target = _draftProvider();
     final trimmedEp = target.endpoint.trim();
     if (trimmedEp.isEmpty ||
-        (!trimmedEp.startsWith('http://') && !trimmedEp.startsWith('https://'))) {
+        (!trimmedEp.startsWith('http://') &&
+            !trimmedEp.startsWith('https://'))) {
       setState(() {
         _endpointErrorText = '请填写以 https:// 或 http:// 开头的有效 Base URL';
-        _endpointErrorEpoch += 1;
       });
       return;
     }
@@ -448,28 +469,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _lastTestOk = result.ok;
       _lastTestDetail = result.detail;
       if (result.ok) {
-        _modelOutputLimits = result.outputTokenLimits;
+        _modelCatalog = result.modelInfo;
         _fetchedModels = result.models;
-        _shownModels = _modelPageSize;
-        if (_draftModel.trim().isEmpty && result.models.isNotEmpty) {
-          _draftModel = result.models.first;
-          _modelCtrl.text = _draftModel;
-          _syncModelCapabilitiesFor(_draftModel);
-        }
+        _syncModelCapabilities();
       }
     });
-  }
-
-  Future<void> _restoreThinkingPreset() async {
-    if (_saving || _visibleProviders.isEmpty || _draftModel.trim().isEmpty) return;
-    final defaults = OxModelCapabilities.inferForModel(_draftModel);
-    setState(() {
-      _supportedThinkingLevels = defaults.supportedThinkingLevels;
-      _modelCaps = _modelCaps.copyWith(supportsThinking: defaults.supportsThinking,
-          supportedThinkingLevels: _supportedThinkingLevels);
-      if (!_supportedThinkingLevels.contains(_thinkingLevel)) _thinkingLevel = 'auto';
-    });
-    await _saveCurrentProvider();
   }
 
   Future<void> _deleteCurrentProvider() async {
@@ -491,8 +495,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
       if (remaining.isEmpty) {
         _selectedProviderIndex = 0;
       } else {
-        _selectedProviderIndex =
-            _selectedProviderIndex.clamp(0, remaining.length - 1);
+        _selectedProviderIndex = _selectedProviderIndex.clamp(
+          0,
+          remaining.length - 1,
+        );
         _syncDraftFromSelected();
       }
     });
@@ -532,7 +538,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
         ),
       );
-      if (!mounted || save == null || _draftProviderId != original) return false;
+      if (!mounted || save == null || _draftProviderId != original)
+        return false;
       if (save && !await _saveCurrentProvider()) return false;
       return mounted && _draftProviderId == original;
     } finally {
@@ -747,10 +754,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 ? Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: OxCard(
-                      highlighted: _lastSaveOk!,
-                      leftAccentColor: _lastSaveOk!
-                          ? c.statusSuccess
-                          : c.statusError,
                       padding: EdgeInsets.symmetric(
                         horizontal: sp.md,
                         vertical: sp.sm,
@@ -788,8 +791,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: (_lastTestOk!
                         ? OxCard(
-                            highlighted: true,
-                            leftAccentColor: c.statusSuccess,
                             padding: EdgeInsets.symmetric(
                               horizontal: sp.md,
                               vertical: sp.sm,
@@ -851,15 +852,14 @@ class _ProvidersPageState extends State<ProvidersPage> {
             ],
           ),
           const SizedBox(height: 8),
-          OxChoiceChipGroup<int>(
-            scrollable: false,
-            compact: true,
-            items: List<OxSegmentItem<int>>.generate(
-              providers.length,
-              (i) => OxSegmentItem<int>(value: i, label: providers[i].name),
-            ),
-            selectedValue: _selectedProviderIndex,
-            onChanged: (i) => _selectProvider(providers[i].id),
+          OxSelectField(
+            label: 'Provider',
+            options: {
+              for (final provider in providers) provider.id: provider.name,
+            },
+            value: _current.id,
+            searchHint: providers.length > 6 ? '搜索 Provider' : null,
+            onChanged: _saving ? null : _selectProvider,
           ),
           const SizedBox(height: 16),
           _buildEndpointCard(t),
@@ -896,27 +896,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Widget _buildEditActions() {
-    return Row(
-      children: [
-        Expanded(
-          child: OxButton(
-            label: _probe == null ? '测试连接' : '取消测试',
-            tone: OxButtonTone.secondary,
-            expanded: true,
-            onPressed: _saving ? null : _probe == null ? _runTest : () => setState(_cancelProbe),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: OxButton(
-            label: '保存',
-            tone: OxButtonTone.primary,
-            expanded: true,
-            busy: _saving,
-            onPressed: _saving ? null : _saveCurrentProvider,
-          ),
-        ),
-      ],
+    return OxButton(
+      label: '保存',
+      expanded: true,
+      busy: _saving,
+      onPressed: _saving ? null : _saveCurrentProvider,
     );
   }
 
@@ -993,460 +977,217 @@ class _ProvidersPageState extends State<ProvidersPage> {
     return bar;
   }
 
-  Widget _buildPerModelCapabilityStrip(OxThemeTokens t) {
-    final c = t.colors;
-    final isDark = t.brightness == Brightness.dark;
-    final items = <({
-      String key,
-      String label,
-      IconData icon,
-      bool active,
-      VoidCallback onToggle,
-    })>[
-      (
-        key: 'tools',
-        label: 'Tools',
-        icon: Icons.build_outlined,
-        active: _modelCaps.supportsTools,
-        onToggle: () {
-          setState(
-            () => _modelCaps = _modelCaps.copyWith(
-              supportsTools: !_modelCaps.supportsTools,
-            ),
-          );
-          _saveCurrentProvider();
-        },
-      ),
-      (
-        key: 'vision',
-        label: 'Vision',
-        icon: Icons.visibility_outlined,
-        active: _modelCaps.supportsVision,
-        onToggle: () {
-          setState(
-            () => _modelCaps = _modelCaps.copyWith(
-              supportsVision: !_modelCaps.supportsVision,
-            ),
-          );
-          _saveCurrentProvider();
-        },
-      ),
-      (
-        key: 'thinking',
-        label: 'Thinking',
-        icon: Icons.psychology_outlined,
-        active: _modelCaps.supportsThinking,
-        onToggle: () {
-          setState(
-            () => _modelCaps = _modelCaps.copyWith(
-              supportsThinking: !_modelCaps.supportsThinking,
-            ),
-          );
-          _saveCurrentProvider();
-        },
-      ),
-      (
-        key: 'long_ctx',
-        label: 'Long Context',
-        icon: Icons.article_outlined,
-        active: _modelCaps.supportsLongContext,
-        onToggle: () {
-          setState(
-            () => _modelCaps = _modelCaps.copyWith(
-              supportsLongContext: !_modelCaps.supportsLongContext,
-            ),
-          );
-          _saveCurrentProvider();
-        },
-      ),
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          _draftModel.trim().isEmpty
-              ? '模型能力（按模型独立配置）'
-              : '模型能力 · ${_draftModel.trim()}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: t.typography.label.copyWith(
-            fontWeight: FontWeight.w600,
-            color: c.contentSecondary,
-          ),
-        ),
-        const SizedBox(height: 7),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final item in items)
-              OxPressScale(
-                pressedScale: 0.96,
-                onTap: item.onToggle,
-                child: AnimatedContainer(
-                  duration: OxMotionScope.of(context).microDuration,
-                  constraints: const BoxConstraints(minHeight: 30),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: item.active
-                        ? c.brandPrimary.withValues(alpha: isDark ? 0.20 : 0.11)
-                        : c.surfaceMuted,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: item.active
-                          ? c.brandPrimary.withValues(alpha: 0.50)
-                          : c.borderSubtle,
-                      width: 0.9,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        item.icon,
-                        size: 13.5,
-                        color: item.active ? c.accentInk : c.contentSecondary,
-                      ),
-                      const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(
-                          item.label,
-                          style: t.typography.label.copyWith(
-                            fontSize: t.typography.sp(11.5, max: 15.5),
-                            fontWeight:
-                                item.active ? FontWeight.w600 : FontWeight.w500,
-                            color: item.active ? c.accentInk : c.contentSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-
   Widget _buildEndpointCard(OxThemeTokens t) {
     final sp = t.spacing;
-    final provider = _current;
     final testing = _probe != null;
     return OxCard(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          OxErrorShake(
-            shakeEpoch: _endpointErrorEpoch,
-            child: OxTextField(
-              label: 'Base URL',
-              hint: 'https://api.deepseek.com/v1',
-              controller: _endpointCtrl,
-              mono: true,
-              showClearButton: true,
-              errorText: _endpointErrorText,
-              onChanged: (v) {
-                setState(() {
-                  if (_draftEndpoint.trim() != v.trim()) _clearCatalog();
-                  _draftEndpoint = v;
-                  if (_endpointErrorText != null) _endpointErrorText = null;
-                });
-              },
-            ),
-          ),
-          SizedBox(height: sp.md),
           OxTextField(
-            label: 'API Key',
-            hint: provider.isLocalEndpoint
-                ? '本地服务可留空'
-                : '输入密钥，本地安全加密保存',
-            controller: _apiKeyCtrl,
+            label: 'Base URL',
+            hint: 'https://api.example.com/v1',
+            controller: _endpointCtrl,
             mono: true,
-            obscureText: true,
-            onChanged: (v) => setState(() {
-              if (_draftApiKey.trim() != v.trim()) _clearCatalog();
-              _draftApiKey = v;
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
+            showClearButton: true,
+            errorText: _endpointErrorText,
+            onChanged: (value) => setState(() {
+              if (_draftEndpoint.trim() != value.trim()) _clearCatalog();
+              _draftEndpoint = value;
+              _endpointErrorText = null;
             }),
           ),
           SizedBox(height: sp.md),
           OxTextField(
-            label: 'Model',
-            hint: '输入模型 ID 或从下方列表选择',
-            controller: _modelCtrl,
+            label: 'API Key',
+            controller: _apiKeyCtrl,
             mono: true,
-            showClearButton: true,
-            onChanged: (v) {
-              setState(() {
-                _draftModel = v;
-                _syncModelCapabilitiesFor(v);
-              });
-            },
+            obscureText: true,
+            onChanged: (value) => setState(() {
+              if (_draftApiKey.trim() != value.trim()) _clearCatalog();
+              _draftApiKey = value;
+            }),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: sp.md),
+          OxSelectField(
+            label: '协议',
+            options: _protocolOptions,
+            value: _draftProtocol,
+            onChanged: _saving
+                ? null
+                : (value) => setState(() {
+                    _clearCatalog();
+                    _draftProtocol = value;
+                    _syncModelCapabilities();
+                  }),
+          ),
+          SizedBox(height: sp.lg),
+          OxSelectField(
+            label: '默认模型',
+            value: _draftModel,
+            options: {
+              for (final model in _selectableModels)
+                model: _modelCatalog[model]?.name ?? model,
+            },
+            searchHint: '搜索模型',
+            showIdentifiers: true,
+            onChanged: _saving ? null : _chooseModel,
+          ),
+          SizedBox(height: sp.sm),
           Row(
             children: [
               Expanded(
-                child: Text(
-                  _fetchedModels.isNotEmpty
-                      ? '上游模型 (${_fetchedModels.length})'
-                      : '可用模型',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.label.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: t.colors.contentSecondary,
-                  ),
+                child: OxButton(
+                  label: testing ? '取消测试' : '测试连接',
+                  tone: OxButtonTone.secondary,
+                  onPressed: _saving
+                      ? null
+                      : testing
+                      ? () => setState(_cancelProbe)
+                      : _runTest,
                 ),
               ),
-              const SizedBox(width: 8),
-              OxButton(
-                label: testing ? '取消拉取' : '拉取上游模型',
-                icon: Icons.cloud_download_outlined,
-                tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed: _saving ? null : testing ? () => setState(_cancelProbe) : _runTest,
+              SizedBox(width: sp.sm),
+              Expanded(
+                child: OxButton(
+                  label: '手动添加',
+                  tone: OxButtonTone.ghost,
+                  onPressed: _saving
+                      ? null
+                      : () async {
+                          final id = await OxDialog.prompt(
+                            context,
+                            title: '添加模型',
+                            label: '模型 ID',
+                          );
+                          if (mounted && id != null && id.isNotEmpty)
+                            _chooseModel(id);
+                        },
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Builder(
-            builder: (_) {
-              final allModels = <String>{
-                ..._fetchedModels,
-                ...provider.models,
-              }.toList();
-              final q = _modelFilter.trim().toLowerCase();
-              final filtered = q.isEmpty
-                  ? allModels
-                  : allModels
-                      .where((m) => m.toLowerCase().contains(q))
-                      .toList();
-              final shown = filtered.take(_shownModels).toList();
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (allModels.length > 6) ...[
-                    OxTextField(
-                      hint: '筛选模型（共 ${allModels.length} 个）',
-                      controller: _modelFilterCtrl,
-                      prefixIcon: Icons.search_rounded,
-                      showClearButton: true,
-                      onChanged: (v) => setState(() {
-                        _modelFilter = v;
-                        _shownModels = _modelPageSize;
-                      }),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  if (shown.isEmpty)
-                    Text(
-                      '未找到匹配「$_modelFilter」的模型，可直接在上方输入框填写任意模型 ID',
-                      style: t.typography.topBarSubtitle,
-                    )
-                  else
-                    OxChoiceChipGroup<String>(
-                      compact: true,
-                      items: shown
-                          .map((m) => OxSegmentItem<String>(value: m, label: m))
-                          .toList(),
-                      selectedValue: _draftModel,
-                      onChanged: (m) {
-                        setState(() {
-                          _draftModel = m;
-                          _modelCtrl.text = m;
-                          _syncModelCapabilitiesFor(m);
-                        });
-                        _saveCurrentProvider();
-                      },
-                    ),
-                  if (shown.length < filtered.length)
-                    OxButton(
-                      label: '显示更多模型（${shown.length}/${filtered.length}）',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () => setState(() => _shownModels += _modelPageSize),
-                    ),
-                ],
-              );
-            },
-          ),
-          SizedBox(height: sp.md),
-          Divider(height: 1, color: t.colors.borderSubtle),
-          SizedBox(height: sp.sm + 2),
-          _buildPerModelCapabilityStrip(t),
         ],
-      ),
-    );
-  }
-
-  Widget _buildProtocolGrid(OxThemeTokens t) {
-    final c = t.colors;
-    final ids = OxProviderRegistry.selectableProtocolIds;
-    final rows = <Widget>[];
-    for (var i = 0; i < ids.length; i += 2) {
-      if (i > 0) rows.add(const SizedBox(height: 8));
-      final leftId = ids[i];
-      final rightId = i + 1 < ids.length ? ids[i + 1] : null;
-      rows.add(
-        Row(
-          children: <Widget>[
-            Expanded(child: _buildProtocolTile(t, c, leftId)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: rightId != null
-                  ? _buildProtocolTile(t, c, rightId)
-                  : const SizedBox.shrink(),
-            ),
-          ],
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: rows,
-    );
-  }
-
-  Widget _buildProtocolTile(
-    OxThemeTokens t,
-    OxColorTokens c,
-    String protoId,
-  ) {
-    final selected = _draftProtocol == protoId;
-    final isDark = t.brightness == Brightness.dark;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() {
-        if (_draftProtocol != protoId) _clearCatalog();
-        _draftProtocol = protoId;
-      }),
-      child: AnimatedContainer(
-        duration: OxMotionScope.of(context).microDuration,
-        constraints: const BoxConstraints(minHeight: 40),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected
-              ? c.brandPrimary.withValues(alpha: isDark ? 0.18 : 0.10)
-              : c.surface,
-          borderRadius: t.radius.controlBorderRadius,
-          border: Border.all(
-            color: selected
-                ? c.brandPrimary.withValues(alpha: isDark ? 0.72 : 0.65)
-                : c.borderDefault,
-            width: selected ? 1.2 : 0.9,
-          ),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          OxProviderRegistry.shortDisplayNameOf(protoId),
-          maxLines: 1,
-          softWrap: false,
-          textAlign: TextAlign.center,
-          style: t.typography.label.copyWith(
-            fontSize: t.typography.sp(12.0, max: 15.0),
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? c.accentInk : c.contentPrimary,
-          ),
-        ),
       ),
     );
   }
 
   Widget _buildToggleSliderParam({
-    required OxThemeTokens t,
-    required String title,
-    required String subtitle,
-    required bool enabled,
-    required ValueChanged<bool> onToggle,
-    required double value,
+    required String label,
+    required double? value,
+    required double initial,
     required double min,
     required double max,
-    required int divisions,
-    required double defaultValue,
-    required String Function(double) formatValue,
-    required String lowHint,
-    required String highHint,
-    required ValueChanged<double> onChanged,
+    required ValueChanged<double?> onChanged,
+    String Function(double)? format,
   }) {
+    final t = OxThemeScope.of(context);
+    final header = OxListTile(
+      title: label,
+      horizontalPadding: 0,
+      showDivider: false,
+      trailing: OxSwitch(
+        value: value != null,
+        semanticLabel: '自定义 $label',
+        onChanged: _saving
+            ? null
+            : (enabled) => onChanged(enabled ? initial : null),
+      ),
+    );
+    if (value == null) return header;
+    var preview = value;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.cardTitle,
-                  ),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.topBarSubtitle,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            OxSwitch(
-              value: enabled,
-              semanticLabel: '自定义 $title',
-              onChanged: onToggle,
-            ),
-          ],
-        ),
-        if (enabled) ...[
-          const SizedBox(height: 6),
-          OxParameterSlider(
-            label: title,
-            value: value.clamp(min, max),
+        header,
+        StatefulBuilder(
+          builder: (_, update) => OxParameterSlider(
+            label: label,
+            value: preview,
             min: min,
             max: max,
-            divisions: divisions,
-            defaultValue: defaultValue,
-            formatValue: formatValue,
-            lowHint: lowHint,
-            highHint: highHint,
-            onChanged: onChanged,
-            onChangeEnd: (_) => _saveCurrentProvider(),
+            formatValue: format ?? (n) => n.toStringAsFixed(2),
+            onChanged: (next) => update(() => preview = next),
+            onChangeEnd: (next) {
+              if (!_saving) onChanged(next);
+            },
           ),
-        ],
+        ),
+        SizedBox(height: t.spacing.xs),
       ],
     );
   }
 
   Widget _buildProtocolAndAdvancedCard(OxThemeTokens t) {
-    final c = t.colors;
     final sp = t.spacing;
-    final protoLabel = OxProviderRegistry.shortDisplayNameOf(_draftProtocol);
-    final responses = _draftProtocol == 'openai-responses';
-    final thinkingLevels = _supportedThinkingLevels;
-    final thinkingIndex = thinkingLevels.indexOf(_thinkingLevel);
-    final maxTokensLabel = !_customMaxTokens
-        ? (_detectedMaxOutput != null ? '上游 ($_detectedMaxOutput)' : '上游')
-        : (_maxTokens > 0 ? '$_maxTokens' : '待填写');
+    final c = t.colors;
+    final catalog = _modelCatalog[_draftModel];
+    final levelOptions = <String, String>{
+      'auto': '上游默认',
+      if (_modelCaps.supportsThinking)
+        for (final level in _modelCaps.supportedThinkingLevels)
+          if (level != 'auto') level: level,
+      if (_thinkingLevel != 'auto') _thinkingLevel: _thinkingLevel,
+    };
+
+    Widget limit(
+      String label,
+      String hint,
+      TextEditingController controller,
+      ValueChanged<String> update,
+    ) {
+      return OxTextField(
+        label: label,
+        hint: hint,
+        controller: controller,
+        mono: true,
+        showClearButton: true,
+        keyboardType: TextInputType.number,
+        onChanged: (value) => setState(() => update(value)),
+      );
+    }
+
+    Widget pair(Widget first, Widget second) => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: first),
+        SizedBox(width: sp.sm),
+        Expanded(child: second),
+      ],
+    );
+
+    Widget capability(String label, bool active, OxModelCapabilities next) {
+      return OxListTile(
+        title: label,
+        horizontalPadding: 0,
+        showDivider: false,
+        trailing: OxSwitch(
+          value: active,
+          semanticLabel: label,
+          onChanged: _saving || _draftModel.isEmpty
+              ? null
+              : (_) => setState(() {
+                  _capabilityDraft[_draftModel] = next;
+                  _modelCaps = next;
+                }),
+        ),
+      );
+    }
 
     return OxCard(
       padding: EdgeInsets.zero,
       child: OxElasticAccordion(
         title: '协议与高级参数',
-        subtitle: '$protoLabel · Thinking: $_thinkingLevel · 超时 ${_timeoutSec}s',
         expanded: _advancedOpen,
         titleStyle: t.typography.cardTitle,
-        subtitleStyle: t.typography.topBarSubtitle,
         chevronColor: c.contentSecondary,
         dividerColor: c.borderSubtle,
-        headerPadding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+        headerPadding: EdgeInsets.symmetric(
+          horizontal: sp.cardPadding,
+          vertical: sp.md,
+        ),
         bodyPadding: EdgeInsets.fromLTRB(
           sp.cardPadding,
           sp.sm,
@@ -1455,347 +1196,133 @@ class _ProvidersPageState extends State<ProvidersPage> {
         ),
         onToggle: () => setState(() => _advancedOpen = !_advancedOpen),
         body: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('协议', style: t.typography.label),
-            SizedBox(height: sp.xs + 2),
-            _buildProtocolGrid(t),
-            if (_draftProtocol == 'anthropic' || responses) ...[
-              SizedBox(height: sp.sm),
+            pair(
+              limit(
+                '上下文容量',
+                catalog?.contextTokens?.toString() ?? '未提供',
+                _contextTokensCtrl,
+                (value) {
+                  final count = int.tryParse(value);
+                  _contextTokens = count != null && count > 0 ? count : null;
+                },
+              ),
+              limit(
+                '最大输出',
+                catalog?.outputTokens?.toString() ?? '上游默认',
+                _maxTokensCtrl,
+                (value) {
+                  final count = int.tryParse(value);
+                  _maxTokens = count != null && count > 0 ? count : 0;
+                },
+              ),
+            ),
+            SizedBox(height: sp.lg),
+            Text('模型能力', style: t.typography.label),
+            capability(
+              'Tools',
+              _modelCaps.supportsTools,
+              _modelCaps.copyWith(supportsTools: !_modelCaps.supportsTools),
+            ),
+            capability(
+              'Vision',
+              _modelCaps.supportsVision,
+              _modelCaps.copyWith(supportsVision: !_modelCaps.supportsVision),
+            ),
+            capability(
+              'Thinking',
+              _modelCaps.supportsThinking,
+              _modelCaps.copyWith(
+                supportsThinking: !_modelCaps.supportsThinking,
+                supportedThinkingLevels:
+                    _modelCaps.supportedThinkingLevels.length > 1
+                    ? _modelCaps.supportedThinkingLevels
+                    : const ['auto', 'none', 'low', 'medium', 'high'],
+              ),
+            ),
+            if (_capabilityDraft.containsKey(_draftModel))
               OxListTile(
-                title: '工具搜索',
-                subtitle: responses
-                    ? '按需加载工具定义，续轮使用服务商保存的响应'
-                    : '在支持的 Claude 模型上按需加载工具定义',
+                title: '恢复自动识别',
+                horizontalPadding: 0,
                 showDivider: false,
-                trailing: OxSwitch(
-                  value: responses ? _responsesToolSearch : _nativeToolSearch,
-                  semanticLabel: '工具搜索',
-                  onChanged: _saving
-                      ? null
-                      : (enabled) {
-                          setState(() {
-                            if (responses) {
-                              _responsesToolSearch = enabled;
-                            } else {
-                              _nativeToolSearch = enabled;
-                            }
-                          });
-                          _saveCurrentProvider();
-                        },
+                trailing: Icon(
+                  Icons.restart_alt_rounded,
+                  color: c.contentSecondary,
                 ),
+                onTap: _saving
+                    ? null
+                    : () => setState(() {
+                        _capabilityDraft.remove(_draftModel);
+                        _syncModelCapabilities();
+                      }),
+              ),
+            if (_modelCaps.supportsThinking) ...[
+              SizedBox(height: sp.sm),
+              OxSelectField(
+                label: 'Thinking Effort',
+                value: _thinkingLevel,
+                options: levelOptions,
+                onChanged: _saving
+                    ? null
+                    : (level) => setState(() => _thinkingLevel = level),
               ),
             ],
-            SizedBox(height: sp.md),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: Text(
-                    'Max Output Tokens',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.label,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    maxTokensLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: t.typography.mono.copyWith(
-                      color: c.contentSecondary,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            SizedBox(height: sp.lg),
+            Divider(height: 1, color: c.borderSubtle),
+            SizedBox(height: sp.sm),
+            _buildToggleSliderParam(
+              label: 'Temperature',
+              value: _temperature,
+              initial: 0.7,
+              min: 0,
+              max: _draftProtocol == 'anthropic' ? 1 : 2,
+              onChanged: (value) => setState(() => _temperature = value),
             ),
-            SizedBox(height: sp.xs + 2),
-            OxSegmentedControl<bool>(
-              items: const <OxSegmentItem<bool>>[
-                OxSegmentItem(value: false, label: '上游'),
-                OxSegmentItem(value: true, label: '自定义'),
-              ],
-              selectedValue: _customMaxTokens,
-              onChanged: (custom) {
-                setState(() {
-                  _customMaxTokens = custom;
-                  if (!custom) {
-                    _maxTokens = 0;
-                    _maxTokensCtrl.clear();
-                  } else if (_maxTokens <= 0) {
-                    _maxTokens = _detectedMaxOutput ?? 0;
-                    _maxTokensCtrl.text = _maxTokens > 0 ? '$_maxTokens' : '';
-                  }
-                });
-                if (!custom || _maxTokens > 0) _saveCurrentProvider();
-              },
+            _buildToggleSliderParam(
+              label: 'Top P',
+              value: _topP,
+              initial: 0.95,
+              min: 0,
+              max: 1,
+              onChanged: (value) => setState(() => _topP = value),
             ),
-            if (_customMaxTokens) ...[
-              const SizedBox(height: 8),
-              OxTextField(
-                hint: '输入自定义上限（如 16384）',
-                controller: _maxTokensCtrl,
-                mono: true,
-                keyboardType: TextInputType.number,
-                onChanged: (v) {
-                  final parsed = int.tryParse(v.trim());
-                  setState(() {
-                    _maxTokens = (parsed != null && parsed > 0) ? parsed : 0;
-                  });
-                },
+            if (_draftProtocol == 'anthropic' || _draftProtocol == 'gemini')
+              _buildToggleSliderParam(
+                label: 'Top K',
+                value: _topK?.toDouble(),
+                initial: 40,
+                min: 1,
+                max: 200,
+                format: (value) => '${value.round()}',
+                onChanged: (value) => setState(() => _topK = value?.round()),
+              ),
+            if (_draftProtocol == 'openai') ...[
+              _buildToggleSliderParam(
+                label: 'Presence Penalty',
+                value: _presencePenalty,
+                initial: 0,
+                min: -2,
+                max: 2,
+                onChanged: (value) => setState(() => _presencePenalty = value),
+              ),
+              _buildToggleSliderParam(
+                label: 'Frequency Penalty',
+                value: _frequencyPenalty,
+                initial: 0,
+                min: -2,
+                max: 2,
+                onChanged: (value) => setState(() => _frequencyPenalty = value),
               ),
             ],
-            SizedBox(height: sp.md),
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Thinking Effort', style: t.typography.label),
-                ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _saving || _draftModel.trim().isEmpty ? null : _restoreThinkingPreset,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 4,
-                    ),
-                    child: Text(
-                      '恢复模型预设',
-                      style: t.typography.topBarSubtitle.copyWith(
-                        color: c.accentInk,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: sp.xs + 2),
-            if (thinkingLevels.length > 1)
-              OxTactileDetentBar(
-                key: ValueKey((_draftProviderId, _draftModel)),
-                steps: thinkingLevels,
-                selectedIndex: thinkingIndex < 0 ? 0 : thinkingIndex,
-                semanticLabel: 'Thinking Effort',
-                activeColor: c.brandPrimary,
-                trackColor: c.surfaceMuted,
-                tickColor: c.inkMuted,
-                activeLabelStyle: t.typography.label.copyWith(color: c.accentInk),
-                commitOnRelease: true,
-                showStepLabels: false,
-                onChanged: (index) {
-                  if (_saving) return;
-                  setState(() => _thinkingLevel = thinkingLevels[index]);
-                  _saveCurrentProvider(unfocus: false);
-                },
-              )
-            else if (thinkingLevels.isNotEmpty)
-              Text(thinkingLevels.first, style: t.typography.label),
-            SizedBox(height: sp.md),
-            Divider(height: 1, color: c.borderSubtle),
-            const SizedBox(height: 12),
-            _buildToggleSliderParam(
-              t: t,
-              title: 'Temperature',
-              subtitle: _temperature == null ? '跟随上游默认' : '默认值 0.70',
-              enabled: _temperature != null,
-              onToggle: (on) {
-                setState(() => _temperature = on ? 0.7 : null);
-                _saveCurrentProvider();
-              },
-              value: _temperature ?? 0.7,
-              min: 0.0,
-              max: 2.0,
-              divisions: 40,
-              defaultValue: 0.7,
-              formatValue: (v) => v.toStringAsFixed(2),
-              lowHint: '0.00',
-              highHint: '2.00',
-              onChanged: (v) => setState(() => _temperature = v),
-            ),
-            const SizedBox(height: 12),
-            _buildToggleSliderParam(
-              t: t,
-              title: 'Top P',
-              subtitle: _topP == null ? '跟随上游默认' : '默认值 0.95',
-              enabled: _topP != null,
-              onToggle: (on) {
-                setState(() => _topP = on ? 0.95 : null);
-                _saveCurrentProvider();
-              },
-              value: _topP ?? 0.95,
-              min: 0.05,
-              max: 1.0,
-              divisions: 19,
-              defaultValue: 0.95,
-              formatValue: (v) => v.toStringAsFixed(2),
-              lowHint: '0.05',
-              highHint: '1.00',
-              onChanged: (v) => setState(() => _topP = v),
-            ),
-            const SizedBox(height: 12),
-            _buildToggleSliderParam(
-              t: t,
-              title: 'Top K',
-              subtitle: _topK == null ? '跟随上游默认' : '默认值 40',
-              enabled: _topK != null,
-              onToggle: (on) {
-                setState(() => _topK = on ? 40 : null);
-                _saveCurrentProvider();
-              },
-              value: (_topK ?? 40).toDouble(),
-              min: 1.0,
-              max: 200.0,
-              divisions: 199,
-              defaultValue: 40.0,
-              formatValue: (v) => v.round().toString(),
-              lowHint: '1',
-              highHint: '200',
-              onChanged: (v) => setState(() => _topK = v.round()),
-            ),
-            const SizedBox(height: 12),
-            _buildToggleSliderParam(
-              t: t,
-              title: 'Presence Penalty',
-              subtitle: _presencePenalty == null ? '跟随上游默认' : '默认值 0.00',
-              enabled: _presencePenalty != null,
-              onToggle: (on) {
-                setState(() => _presencePenalty = on ? 0.0 : null);
-                _saveCurrentProvider();
-              },
-              value: _presencePenalty ?? 0.0,
-              min: -2.0,
-              max: 2.0,
-              divisions: 40,
-              defaultValue: 0.0,
-              formatValue: (v) => v.toStringAsFixed(2),
-              lowHint: '-2.00',
-              highHint: '+2.00',
-              onChanged: (v) => setState(() => _presencePenalty = v),
-            ),
-            const SizedBox(height: 12),
-            _buildToggleSliderParam(
-              t: t,
-              title: 'Frequency Penalty',
-              subtitle: _frequencyPenalty == null ? '跟随上游默认' : '默认值 0.00',
-              enabled: _frequencyPenalty != null,
-              onToggle: (on) {
-                setState(() => _frequencyPenalty = on ? 0.0 : null);
-                _saveCurrentProvider();
-              },
-              value: _frequencyPenalty ?? 0.0,
-              min: -2.0,
-              max: 2.0,
-              divisions: 40,
-              defaultValue: 0.0,
-              formatValue: (v) => v.toStringAsFixed(2),
-              lowHint: '-2.00',
-              highHint: '+2.00',
-              onChanged: (v) => setState(() => _frequencyPenalty = v),
-            ),
-            SizedBox(height: sp.md),
-            Divider(height: 1, color: c.borderSubtle),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text('请求超时', style: t.typography.cardTitle),
-                ),
-                const SizedBox(width: 10),
-                OxSpringStepper(
-                  value: _timeoutSec.clamp(5, 600),
-                  min: 5,
-                  max: 600,
-                  step: 5,
-                  formatValue: (v) => '${v}s',
-                  surfaceColor: c.surfaceSubtle,
-                  buttonColor: c.surface,
-                  borderColor: c.borderDefault,
-                  foregroundColor: c.contentPrimary,
-                  accentColor: c.brandPrimary,
-                  disabledColor: c.contentSecondary.withValues(alpha: 0.35),
-                  valueStyle: t.typography.mono.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                  minValueWidth: 58,
-                  semanticLabel: '请求超时时间',
-                  decrementSemanticLabel: '减少超时时间',
-                  incrementSemanticLabel: '增加超时时间',
-                  onValueTap: () async {
-                    final edited = await OxDialog.promptInt(
-                      context,
-                      title: '自定义请求超时',
-                      initialValue: _timeoutSec,
-                      min: 5,
-                      max: 600,
-                      unit: '秒',
-                    );
-                    if (edited != null && mounted) {
-                      setState(() => _timeoutSec = edited);
-                      _saveCurrentProvider();
-                    }
-                  },
-                  onChanged: (next) {
-                    setState(() => _timeoutSec = next);
-                    _saveCurrentProvider();
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Divider(height: 1, color: c.borderSubtle),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text('失败重试次数', style: t.typography.cardTitle),
-                ),
-                const SizedBox(width: 10),
-                OxSpringStepper(
-                  value: _maxRetries.clamp(0, 20),
-                  min: 0,
-                  max: 20,
-                  step: 1,
-                  formatValue: (v) => '$v 次',
-                  surfaceColor: c.surfaceSubtle,
-                  buttonColor: c.surface,
-                  borderColor: c.borderDefault,
-                  foregroundColor: c.contentPrimary,
-                  accentColor: c.brandPrimary,
-                  disabledColor: c.contentSecondary.withValues(alpha: 0.35),
-                  valueStyle: t.typography.mono.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                  minValueWidth: 58,
-                  semanticLabel: '失败重试次数',
-                  decrementSemanticLabel: '减少重试次数',
-                  incrementSemanticLabel: '增加重试次数',
-                  onValueTap: () async {
-                    final edited = await OxDialog.promptInt(
-                      context,
-                      title: '自定义失败重试次数',
-                      initialValue: _maxRetries,
-                      min: 0,
-                      max: 20,
-                      unit: '次',
-                    );
-                    if (edited != null && mounted) {
-                      setState(() => _maxRetries = edited);
-                      _saveCurrentProvider();
-                    }
-                  },
-                  onChanged: (next) {
-                    setState(() => _maxRetries = next);
-                    _saveCurrentProvider();
-                  },
-                ),
-              ],
+            SizedBox(height: sp.lg),
+            pair(
+              limit('请求超时（秒）', '30', _timeoutCtrl, (value) {
+                _timeoutSec = int.tryParse(value)?.clamp(5, 600) ?? 30;
+              }),
+              limit('失败重试次数', '2', _retriesCtrl, (value) {
+                _maxRetries = int.tryParse(value)?.clamp(0, 20) ?? 2;
+              }),
             ),
           ],
         ),
@@ -1819,189 +1346,221 @@ class _AddProviderForm extends StatefulWidget {
   State<_AddProviderForm> createState() => _AddProviderFormState();
 }
 
-class _AddProviderFormState extends State<_AddProviderForm>
-    with WidgetsBindingObserver {
+class _AddProviderFormState extends State<_AddProviderForm> {
   late _ProviderPreset _preset;
-  late final TextEditingController _name;
-  late final TextEditingController _endpoint;
-  late final TextEditingController _model;
+  late String _protocol;
+  final _name = TextEditingController();
+  final _endpoint = TextEditingController();
   final _key = TextEditingController();
   final _nameFocus = FocusNode();
   final _endpointFocus = FocusNode();
-  final _keyFocus = FocusNode();
-  final _modelFocus = FocusNode();
+  String _model = '';
   String? _nameError;
   String? _endpointError;
   String? _modelError;
   String? _saveError;
   bool _saving = false;
-  double _bottomInset = 0;
+  OxProviderProbe? _probe;
+  OxProviderProbeResult? _catalog;
 
-  OxProviderConfig? get _presetConfig =>
-      widget.store.providers.where((p) => p.id == _preset.id).firstOrNull;
+  OxProviderConfig? get _presetConfig => widget.store.visibleProviders
+      .where((configuration) => configuration.id == _preset.id)
+      .firstOrNull;
 
-  String get _savedKey {
+  OxProviderConfig? get _savedConnection {
     final current = _presetConfig;
-    if (current == null || current.endpoint.trim() != _endpoint.text.trim()) {
-      return '';
-    }
-    return current.apiKey;
+    return current != null &&
+            current.endpoint.trim() == _endpoint.text.trim() &&
+            current.protocol == _protocol
+        ? current
+        : null;
   }
+
+  String get _apiKey => _key.text.trim().isNotEmpty
+      ? _key.text.trim()
+      : (_savedConnection?.apiKey ?? '');
+
+  List<String> get _models => <String>{
+    if (_model.isNotEmpty) _model,
+    if (_catalog?.ok == true)
+      ..._catalog!.models
+    else
+      ...?_savedConnection?.models,
+  }.toList();
 
   @override
   void initState() {
     super.initState();
-    _preset = widget.preferCustomEndpoint
-        ? widget.presets.firstWhere((preset) => preset.id.isEmpty)
-        : widget.presets.first;
-    _name = TextEditingController(text: _preset.name);
-    _endpoint = TextEditingController(text: _preset.endpoint);
-    _model = TextEditingController(text: _preset.model);
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _bottomInset = View.of(context).viewInsets.bottom;
-  }
-
-  @override
-  void didChangeMetrics() {
-    final nextInset = View.of(context).viewInsets.bottom;
-    final keyboardRising = nextInset > _bottomInset;
-    _bottomInset = nextInset;
-    if (!keyboardRising) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      for (final node in [_nameFocus, _endpointFocus, _keyFocus, _modelFocus]) {
-        final field = node.context;
-        if (node.hasFocus && field != null && field.mounted) {
-          Scrollable.ensureVisible(
-            field,
-            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-          );
-          return;
-        }
-      }
-    });
+    _applyPreset(
+      widget.presets.firstWhere(
+        (preset) =>
+            preset.id ==
+            (widget.preferCustomEndpoint ? '' : 'openai_responses'),
+      ),
+    );
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    _probe?.cancel();
     _name.dispose();
     _endpoint.dispose();
     _key.dispose();
-    _model.dispose();
     _nameFocus.dispose();
     _endpointFocus.dispose();
-    _keyFocus.dispose();
-    _modelFocus.dispose();
     super.dispose();
   }
 
+  void _clearCatalog() {
+    _probe?.cancel();
+    _probe = null;
+    _catalog = null;
+    _saveError = null;
+  }
+
+  void _applyPreset(_ProviderPreset next) {
+    _preset = next;
+    final saved = _presetConfig;
+    _name.text = saved?.name ?? next.name;
+    _endpoint.text = saved?.endpoint ?? next.endpoint;
+    _protocol = saved?.protocol ?? next.protocol;
+    _model = saved?.selectedModel ?? '';
+    _key.clear();
+    _nameError = null;
+    _endpointError = null;
+    _modelError = null;
+    _clearCatalog();
+  }
+
   void _selectPreset(String id) {
-    if (_saving || id == _preset.id) return;
-    final selected = widget.presets.firstWhere((preset) => preset.id == id);
     FocusScope.of(context).unfocus();
+    setState(
+      () =>
+          _applyPreset(widget.presets.firstWhere((preset) => preset.id == id)),
+    );
+  }
+
+  bool _validEndpoint() {
+    final endpoint = _endpoint.text.trim();
+    try {
+      OxProviderProtocol.parseHttpUri(endpoint, endpoint);
+      return true;
+    } on FormatException {
+      setState(() => _endpointError = '请输入 http:// 或 https:// 地址。');
+      _endpointFocus.requestFocus();
+      return false;
+    }
+  }
+
+  Future<void> _loadModels() async {
+    if (_saving || _probe != null || !_validEndpoint()) return;
+    FocusScope.of(context).unfocus();
+    final saved = _savedConnection;
+    final probe = OxProviderProbe();
     setState(() {
-      _preset = selected;
-      _name.text = selected.name;
-      _endpoint.text = selected.endpoint;
-      _model.text = selected.model;
-      _key.clear();
-      _nameError = null;
+      _probe = probe;
+      _catalog = null;
       _endpointError = null;
-      _modelError = null;
-      _saveError = null;
     });
+    final result = await probe.run(
+      protocolId: _protocol,
+      endpoint: _endpoint.text.trim(),
+      apiKey: _apiKey,
+      authType: saved?.authType ?? '',
+      authHeaderName: saved?.authHeaderName ?? '',
+      customHeaders: saved?.customHeaders ?? const {},
+      timeout: Duration(seconds: saved?.timeoutSec ?? 30),
+    );
+    if (!mounted || !identical(_probe, probe)) return;
+    setState(() {
+      _probe = null;
+      _catalog = result;
+    });
+  }
+
+  Future<void> _addModelId() async {
+    final value = await OxDialog.prompt(context, title: '添加模型', label: '模型 ID');
+    if (mounted && value != null && value.isNotEmpty) {
+      setState(() {
+        _model = value;
+        _modelError = null;
+      });
+    }
   }
 
   Future<void> _submit() async {
     if (_saving) return;
     final name = _name.text.trim();
-    final endpoint = _endpoint.text.trim();
-    final model = _model.text.trim();
-
-    String? endpointError;
-    try {
-      OxProviderProtocol.parseHttpUri(endpoint, endpoint);
-    } on FormatException {
-      endpointError = '请输入有效的 http:// 或 https:// 地址。';
-    }
-
-    setState(() {
-      _nameError = name.isEmpty ? '请填写名称。' : null;
-      _endpointError = endpointError;
-      _modelError = model.isEmpty ? '请填写默认模型。' : null;
-      _saveError = null;
-    });
-    if (_nameError != null) {
+    if (name.isEmpty) {
+      setState(() => _nameError = '请填写名称。');
       _nameFocus.requestFocus();
       return;
     }
-    if (_endpointError != null) {
-      _endpointFocus.requestFocus();
-      return;
-    }
-    if (_modelError != null) {
-      _modelFocus.requestFocus();
+    if (!_validEndpoint()) return;
+    if (_model.isEmpty) {
+      setState(() => _modelError = '请选择或填写模型。');
       return;
     }
 
     final id = _preset.id.isNotEmpty
         ? _preset.id
         : 'custom_${DateTime.now().microsecondsSinceEpoch}';
-    final existing = _presetConfig;
-    final models = <String>{model, ...?existing?.models}.toList();
-    final capabilities = OxModelCapabilities.inferForModel(model);
-    final enteredKey = _key.text.trim();
+    final saved = _savedConnection;
+    final models = _models;
+    final endpoint = _endpoint.text.trim();
+    final catalog = _catalog;
+    final modelInfo = catalog?.ok == true
+        ? catalog!.modelInfo
+        : saved?.modelCatalog;
     final config =
-        (existing ??
+        (saved ??
                 OxProviderConfig(
                   id: id,
                   name: name,
                   endpoint: endpoint,
                   models: models,
-                  selectedModel: model,
-                  isCustom: true,
+                  selectedModel: _model,
+                  isCustom: _preset.id.isEmpty || _preset.id == 'ollama_local',
+                  supportsVision: OxModelCapabilities.inferForModel(_model)
+                      .supportsVision,
                 ))
             .copyWith(
               name: name,
               endpoint: endpoint,
               models: models,
-              selectedModel: model,
-              protocol: _preset.protocol,
-              apiKey: enteredKey.isEmpty ? _savedKey : enteredKey,
+              selectedModel: _model,
+              protocol: _protocol,
+              apiKey: _apiKey,
+              modelCatalog: modelInfo,
               userAdded: true,
-              supportsTools: capabilities.supportsTools,
-              supportsVision: capabilities.supportsVision,
-              supportsThinking: capabilities.supportsThinking,
-              supportsLongContext: capabilities.supportsLongContext,
             );
 
     FocusScope.of(context).unfocus();
-    setState(() => _saving = true);
-    final saved = await widget.store.saveProvider(config);
-    if (!mounted) return;
-    if (saved) {
-      Navigator.of(context).pop(id);
-      return;
-    }
+    _probe?.cancel();
     setState(() {
-      _saving = false;
-      _saveError = widget.store.lastCredentialError ?? '保存失败，请重试。';
+      _probe = null;
+      _saving = true;
+      _saveError = null;
     });
+    final ok = await widget.store.saveProvider(config);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop(id);
+    } else {
+      setState(() {
+        _saving = false;
+        _saveError = widget.store.lastCredentialError ?? '保存失败，请重试。';
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final updating = widget.store.visibleProviders.any(
-      (p) => p.id == _preset.id,
-    );
+    final catalog = _catalog;
+    final modelInfo =
+        catalog?.modelInfo ?? _savedConnection?.modelCatalog ?? const {};
     return PopScope(
       canPop: !_saving,
       child: FocusTraversalGroup(
@@ -2010,17 +1569,14 @@ class _AddProviderFormState extends State<_AddProviderForm>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            IgnorePointer(
-              ignoring: _saving,
-              child: OxChoiceChipGroup<String>(
-                compact: true,
-                selectedValue: _preset.id,
-                items: [
-                  for (final preset in widget.presets)
-                    OxSegmentItem(value: preset.id, label: preset.label),
-                ],
-                onChanged: _selectPreset,
-              ),
+            OxSelectField(
+              label: 'Provider',
+              options: {
+                for (final preset in widget.presets) preset.id: preset.label,
+              },
+              value: _preset.id,
+              searchHint: '搜索 Provider',
+              onChanged: _saving ? null : _selectPreset,
             ),
             SizedBox(height: sp.md),
             OxTextField(
@@ -2028,7 +1584,6 @@ class _AddProviderFormState extends State<_AddProviderForm>
               controller: _name,
               focusNode: _nameFocus,
               enabled: !_saving,
-              showClearButton: true,
               textInputAction: TextInputAction.next,
               errorText: _nameError,
               onChanged: (_) {
@@ -2043,42 +1598,80 @@ class _AddProviderFormState extends State<_AddProviderForm>
               focusNode: _endpointFocus,
               enabled: !_saving,
               mono: true,
-              showClearButton: true,
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.next,
               errorText: _endpointError,
-              onChanged: (_) {
-                if (_endpointError != null ||
-                    (_presetConfig?.apiKey.isNotEmpty ?? false)) {
-                  setState(() => _endpointError = null);
-                }
-              },
+              onChanged: (_) => setState(() {
+                _clearCatalog();
+                _endpointError = null;
+              }),
             ),
             SizedBox(height: sp.sm),
             OxTextField(
               label: 'API Key',
-              helperText: _savedKey.isEmpty ? '本地免鉴权服务可留空' : '留空会保留已保存的密钥',
+              hint: _savedConnection?.apiKey.isNotEmpty == true
+                  ? '已加密保存'
+                  : null,
               controller: _key,
-              focusNode: _keyFocus,
               enabled: !_saving,
               obscureText: true,
-              textInputAction: TextInputAction.next,
+              onChanged: (_) => setState(_clearCatalog),
             ),
-            SizedBox(height: sp.sm),
-            OxTextField(
-              label: '默认模型 (model)',
-              controller: _model,
-              focusNode: _modelFocus,
-              enabled: !_saving,
-              mono: true,
-              showClearButton: true,
-              textInputAction: TextInputAction.done,
-              errorText: _modelError,
-              onChanged: (_) {
-                if (_modelError != null) setState(() => _modelError = null);
+            SizedBox(height: sp.md),
+            OxSelectField(
+              label: '协议',
+              options: _protocolOptions,
+              value: _protocol,
+              onChanged: _saving
+                  ? null
+                  : (protocol) => setState(() {
+                      _clearCatalog();
+                      _protocol = protocol;
+                    }),
+            ),
+            SizedBox(height: sp.md),
+            OxButton(
+              label: _probe == null ? '测试连接' : '取消测试',
+              tone: OxButtonTone.secondary,
+              expanded: true,
+              onPressed: _saving
+                  ? null
+                  : _probe == null
+                  ? _loadModels
+                  : () => setState(_clearCatalog),
+            ),
+            if (catalog != null) ...[
+              SizedBox(height: sp.sm),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  catalog.detail,
+                  style: t.typography.bodyMuted.copyWith(
+                    color: catalog.ok
+                        ? t.colors.contentSecondary
+                        : t.colors.statusError,
+                  ),
+                ),
+              ),
+            ],
+            SizedBox(height: sp.md),
+            OxSelectField(
+              label: '默认模型',
+              value: _model,
+              options: {
+                for (final id in _models) id: modelInfo[id]?.name ?? id,
               },
+              placeholder: '选择模型',
+              showIdentifiers: true,
+              searchHint: '搜索模型',
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() {
+                      _model = value;
+                      _modelError = null;
+                    }),
             ),
-            if (_saveError case final error?) ...[
+            if ((_modelError ?? _saveError) case final error?) ...[
               SizedBox(height: sp.sm),
               Semantics(
                 liveRegion: true,
@@ -2090,12 +1683,25 @@ class _AddProviderFormState extends State<_AddProviderForm>
                 ),
               ),
             ],
-            SizedBox(height: sp.md),
-            OxButton(
-              label: updating ? '更新并启用' : '添加并启用',
-              expanded: true,
-              busy: _saving,
-              onPressed: _saving ? null : _submit,
+            SizedBox(height: sp.lg),
+            Row(
+              children: [
+                Expanded(
+                  child: OxButton(
+                    label: '手动添加',
+                    tone: OxButtonTone.secondary,
+                    onPressed: _saving ? null : _addModelId,
+                  ),
+                ),
+                SizedBox(width: sp.sm),
+                Expanded(
+                  child: OxButton(
+                    label: _presetConfig == null ? '添加并启用' : '更新并启用',
+                    busy: _saving,
+                    onPressed: _saving ? null : _submit,
+                  ),
+                ),
+              ],
             ),
           ],
         ),
