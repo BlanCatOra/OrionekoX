@@ -43,7 +43,7 @@ class SearchResultHit {
     this.messageId = '',
     this.agentId = '',
     this.memory,
-    this.memoryQuery = '',
+    this.query = '',
     this.setting,
     this.workspace,
     this.tool,
@@ -59,7 +59,7 @@ class SearchResultHit {
   final String messageId;
   final String agentId;
   final OxMemoryRecord? memory;
-  final String memoryQuery;
+  final String query;
   final OxSearchSetting? setting;
   final OxWorkspaceSearchHit? workspace;
   final OxToolSpec? tool;
@@ -454,10 +454,11 @@ class _SearchPageState extends State<SearchPage> {
               _scope == SearchScope.memory ||
               _scope == SearchScope.tool)) {
         final now = DateTime.now().millisecondsSinceEpoch;
+        final sessions = runtime?.sessions ?? const <OxChatSessionMeta>[];
+        final owners = {for (final session in sessions) session.id: session.agentId};
         final service = OxSearchService(
           sessions: () =>
-              runtime?.sessions.map((s) => (id: s.id, title: s.title)).toList() ??
-              const [],
+              sessions.map((s) => (id: s.id, title: s.title)).toList(),
           messagesOf: (sessionId) =>
               runtime?.messagesOf(sessionId)
                   .map((m) => (id: m.id, isUser: m.isUser, text: m.visibleTextAt(now)))
@@ -490,8 +491,9 @@ class _SearchPageState extends State<SearchPage> {
               score: hit.score,
               sessionId: hit.sessionId,
               messageId: hit.messageId,
+              agentId: owners[hit.sessionId] ?? '',
               memory: hit.memory,
-              memoryQuery: hit.memory == null ? '' : q,
+              query: q,
               tool: hit.tool,
             ),
           );

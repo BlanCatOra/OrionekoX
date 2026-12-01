@@ -215,8 +215,7 @@ void main() {
     await tester.ensureVisible(provider);
     await tester.tap(provider);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('添加 Provider'));
-    await tester.pumpAndSettle();
+    expect(find.text('添加 Provider'), findsOneWidget);
     expect(find.text('自定义'), findsOneWidget);
     final input = find.descendant(
       of: find.byWidgetPredicate((w) => w is OxTextField && w.label == '名称'),
@@ -233,8 +232,7 @@ void main() {
     await tester.pump();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    expect(title, findsOneWidget);
     expect(providers.firstSetupProgress!.lanModelApi, isTrue);
     await tester.timedDragFrom(
       const Offset(3, 250),

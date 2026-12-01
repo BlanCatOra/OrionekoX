@@ -19,6 +19,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/features/about/about_page.dart';
 import 'package:orionekox/features/about/accessibility_page.dart';
+import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -283,6 +284,71 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(router.activeSubEntry?.subRoute, OxSubRouteId.about);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('从搜索查看消息或 Agent 后，返回恢复同一查询和原会话草稿', (tester) async {
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      providers.upsertAgent(const OxAgentSummary(id: 'guide', name: '山野向导'));
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      final chat = tester.widget<ChatWorkbenchPage>(
+        find.byType(ChatWorkbenchPage),
+      ).runtime!;
+      final original = chat.activeSession;
+      final target = chat.createSession('走访记录', agentId: original.agentId);
+      chat.messages.add(OxChatMessage(
+        id: 'market-note',
+        isUser: true,
+        text: '市集明天八点开放。',
+      ));
+      chat.switchSession(original.id);
+      chat.saveDraft('继续写旅行计划');
+      router.pushSubRoute(OxSubRouteId.about);
+      router.pushSubRoute(OxSubRouteId.search);
+      await tester.pumpAndSettle();
+      final search = find.descendant(
+        of: find.byType(OxSearchField),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(search, '市集');
+      await tester.pumpAndSettle();
+      final hit = find.text('走访记录 > 第 1 条消息', findRichText: true);
+      expect(hit, findsOneWidget);
+      await tester.tap(hit);
+      await tester.pumpAndSettle();
+      expect(chat.activeSessionId, target.id);
+      expect(chat.highlightedMessageId, 'market-note');
+      expect(find.bySemanticsLabel('返回搜索结果'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.search);
+      expect(tester.widget<EditableText>(search).controller.text, '市集');
+      expect(hit, findsOneWidget);
+      expect(chat.activeSessionId, original.id);
+      expect(chat.currentDraft, '继续写旅行计划');
+
+      await tester.enterText(search, '山野向导');
+      await tester.pumpAndSettle();
+      final agentHit = find.text('智能体 · 跟随默认', findRichText: true);
+      await tester.tap(agentHit);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AgentDetailPage>(find.byType(AgentDetailPage)).agentId,
+        'guide',
+      );
+      expect(providers.currentAgentId, original.agentId);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(search).controller.text, '山野向导');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.about);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

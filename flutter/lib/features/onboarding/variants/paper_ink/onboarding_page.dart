@@ -87,12 +87,16 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     }
   }
 
-  Future<void> _openSettings(Widget page) async {
+  Future<void> _openSettings(Widget page) => _openConfiguration(
+    () => Navigator.of(context)
+        .push<Object?>(OxSwipeBackRoute<Object?>(builder: (_) => page)),
+  );
+
+  Future<void> _openConfiguration(Future<Object?> Function() open) async {
     if (_opening) return;
     _opening = true;
     try {
-      await Navigator.of(context)
-          .push(OxSwipeBackRoute<Object?>(builder: (_) => page));
+      await open();
     } finally {
       _opening = false;
       if (mounted) setState(() {});
@@ -640,6 +644,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
   ) {
     final sp = t.spacing;
     final current = providers.activeProvider;
+    final preferCustomEndpoint = draft.connectionMode == ConnectionMode.lanService;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -653,13 +658,16 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                   : '添加服务地址并选择模型',
               showChevron: true,
               showDivider: false,
-              onTap: () => _openSettings(
-                ProvidersPage(
-                  providersState: providers,
-                  preferCustomEndpoint:
-                      draft.connectionMode == ConnectionMode.lanService,
-                ),
-              ),
+              onTap: () => providers.hasConfiguredProvider
+                  ? _openSettings(ProvidersPage(
+                      providersState: providers,
+                      preferCustomEndpoint: preferCustomEndpoint,
+                    ))
+                  : _openConfiguration(() => ProvidersPage.showAddProvider(
+                      context,
+                      providers: providers,
+                      preferCustomEndpoint: preferCustomEndpoint,
+                    )),
             ),
           ),
           if (providers.agentUsesHarness(providers.currentAgent)) ...[

@@ -37,6 +37,22 @@ class ProvidersPage extends StatefulWidget {
   final OxAppProviders? providersState;
   final bool preferCustomEndpoint;
 
+  static Future<String?> showAddProvider(
+    BuildContext context, {
+    required OxAppProviders providers,
+    bool preferCustomEndpoint = false,
+  }) {
+    return OxSheet.show<String>(
+      context,
+      title: '添加 Provider',
+      bodyHandlesScroll: true,
+      child: _AddProviderForm(
+        store: providers,
+        preferCustomEndpoint: preferCustomEndpoint,
+      ),
+    );
+  }
+
   @override
   State<ProvidersPage> createState() => _ProvidersPageState();
 }
@@ -99,86 +115,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
   final TextEditingController _timeoutCtrl = TextEditingController();
   final TextEditingController _retriesCtrl = TextEditingController();
   final ScrollController _formScroll = ScrollController();
-
-  static const _providerPresets = <_ProviderPreset>[
-    (
-      id: 'deepseek',
-      label: 'DeepSeek',
-      name: 'DeepSeek',
-      endpoint: 'https://api.deepseek.com/v1',
-      protocol: 'openai',
-    ),
-    (
-      id: 'openrouter',
-      label: 'OpenRouter',
-      name: 'OpenRouter',
-      endpoint: 'https://openrouter.ai/api/v1',
-      protocol: 'openai',
-    ),
-    (
-      id: 'opencode_zen',
-      label: 'OpenCode Zen',
-      name: 'OpenCode Zen',
-      endpoint: 'https://opencode.ai/zen/v1',
-      protocol: 'openai',
-    ),
-    (
-      id: 'xai',
-      label: 'xAI',
-      name: 'xAI',
-      endpoint: 'https://api.x.ai/v1',
-      protocol: 'openai',
-    ),
-    (
-      id: 'kimi_code',
-      label: 'Kimi Code',
-      name: 'Kimi Code',
-      endpoint: 'https://api.kimi.com/coding/v1',
-      protocol: 'openai',
-    ),
-    (
-      id: 'zcode_glm',
-      label: 'Z.ai (GLM)',
-      name: 'Z.ai (GLM)',
-      endpoint: 'https://api.z.ai/api/paas/v4',
-      protocol: 'openai',
-    ),
-    (
-      id: 'openai_responses',
-      label: 'OpenAI',
-      name: 'OpenAI',
-      endpoint: 'https://api.openai.com/v1',
-      protocol: 'openai-responses',
-    ),
-    (
-      id: 'anthropic',
-      label: 'Anthropic',
-      name: 'Anthropic',
-      endpoint: 'https://api.anthropic.com/v1',
-      protocol: 'anthropic',
-    ),
-    (
-      id: 'gemini',
-      label: 'Gemini',
-      name: 'Gemini',
-      endpoint: 'https://generativelanguage.googleapis.com/v1beta',
-      protocol: 'gemini',
-    ),
-    (
-      id: 'ollama_local',
-      label: 'Ollama',
-      name: 'Ollama',
-      endpoint: 'http://127.0.0.1:11434/v1',
-      protocol: 'openai',
-    ),
-    (
-      id: '',
-      label: '自定义',
-      name: '',
-      endpoint: '',
-      protocol: OxProviderRegistry.newProviderProtocolId,
-    ),
-  ];
 
   List<OxProviderConfig> get _visibleProviders => _store.visibleProviders;
 
@@ -576,15 +512,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<void> _openAddProviderSheet() async {
     if (!await _finishDraftBeforeSwitch() || !mounted) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    final providerId = await OxSheet.show<String>(
+    final providerId = await ProvidersPage.showAddProvider(
       context,
-      title: '添加 Provider',
-      bodyHandlesScroll: true,
-      child: _AddProviderForm(
-        store: _store,
-        presets: _providerPresets,
-        preferCustomEndpoint: widget.preferCustomEndpoint,
-      ),
+      providers: _store,
+      preferCustomEndpoint: widget.preferCustomEndpoint,
     );
     if (providerId == null || !mounted) return;
     setState(() {
@@ -1375,12 +1306,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
 class _AddProviderForm extends StatefulWidget {
   const _AddProviderForm({
     required this.store,
-    required this.presets,
     required this.preferCustomEndpoint,
   });
 
   final OxAppProviders store;
-  final List<_ProviderPreset> presets;
   final bool preferCustomEndpoint;
 
   @override
@@ -1388,6 +1317,86 @@ class _AddProviderForm extends StatefulWidget {
 }
 
 class _AddProviderFormState extends State<_AddProviderForm> {
+  static const _presets = <_ProviderPreset>[
+    (
+      id: 'deepseek',
+      label: 'DeepSeek',
+      name: 'DeepSeek',
+      endpoint: 'https://api.deepseek.com/v1',
+      protocol: 'openai',
+    ),
+    (
+      id: 'openrouter',
+      label: 'OpenRouter',
+      name: 'OpenRouter',
+      endpoint: 'https://openrouter.ai/api/v1',
+      protocol: 'openai',
+    ),
+    (
+      id: 'opencode_zen',
+      label: 'OpenCode Zen',
+      name: 'OpenCode Zen',
+      endpoint: 'https://opencode.ai/zen/v1',
+      protocol: 'openai',
+    ),
+    (
+      id: 'xai',
+      label: 'xAI',
+      name: 'xAI',
+      endpoint: 'https://api.x.ai/v1',
+      protocol: 'openai',
+    ),
+    (
+      id: 'kimi_code',
+      label: 'Kimi Code',
+      name: 'Kimi Code',
+      endpoint: 'https://api.kimi.com/coding/v1',
+      protocol: 'openai',
+    ),
+    (
+      id: 'zcode_glm',
+      label: 'Z.ai (GLM)',
+      name: 'Z.ai (GLM)',
+      endpoint: 'https://api.z.ai/api/paas/v4',
+      protocol: 'openai',
+    ),
+    (
+      id: 'openai_responses',
+      label: 'OpenAI',
+      name: 'OpenAI',
+      endpoint: 'https://api.openai.com/v1',
+      protocol: 'openai-responses',
+    ),
+    (
+      id: 'anthropic',
+      label: 'Anthropic',
+      name: 'Anthropic',
+      endpoint: 'https://api.anthropic.com/v1',
+      protocol: 'anthropic',
+    ),
+    (
+      id: 'gemini',
+      label: 'Gemini',
+      name: 'Gemini',
+      endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+      protocol: 'gemini',
+    ),
+    (
+      id: 'ollama_local',
+      label: 'Ollama',
+      name: 'Ollama',
+      endpoint: 'http://127.0.0.1:11434/v1',
+      protocol: 'openai',
+    ),
+    (
+      id: '',
+      label: '自定义',
+      name: '',
+      endpoint: '',
+      protocol: OxProviderRegistry.newProviderProtocolId,
+    ),
+  ];
+
   late _ProviderPreset _preset;
   late String _protocol;
   final _name = TextEditingController();
@@ -1435,7 +1444,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   void initState() {
     super.initState();
     _applyPreset(
-      widget.presets.firstWhere(
+      _presets.firstWhere(
         (preset) =>
             preset.id ==
             (widget.preferCustomEndpoint ? '' : 'openai_responses'),
@@ -1480,7 +1489,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(
       () =>
-          _applyPreset(widget.presets.firstWhere((preset) => preset.id == id)),
+          _applyPreset(_presets.firstWhere((preset) => preset.id == id)),
     );
   }
 
@@ -1630,6 +1639,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     final catalog = _catalog;
     final modelInfo =
         catalog?.modelInfo ?? _savedConnection?.modelCatalog ?? const {};
+    final modelOptions = {for (final id in _models) id: modelInfo[id]?.name ?? id};
     final error = _modelError ?? _saveError;
     final feedback =
         error ?? catalog?.detail ?? (_probe == null ? null : '正在读取模型');
@@ -1652,7 +1662,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
                     OxSelectField(
                       label: 'Provider',
                       options: {
-                        for (final preset in widget.presets)
+                        for (final preset in _presets)
                           preset.id: preset.label,
                       },
                       value: _preset.id,
@@ -1724,23 +1734,23 @@ class _AddProviderFormState extends State<_AddProviderForm> {
                           ? _loadModels
                           : () => setState(_clearCatalog),
                     ),
-                    SizedBox(height: sp.md),
-                    OxSelectField(
-                      label: '默认模型',
-                      value: _model,
-                      options: {
-                        for (final id in _models) id: modelInfo[id]?.name ?? id,
-                      },
-                      placeholder: '选择模型',
-                      showIdentifiers: true,
-                      searchHint: '搜索模型',
-                      onChanged: _saving
-                          ? null
-                          : (value) => setState(() {
-                              _model = value;
-                              _modelError = null;
-                            }),
-                    ),
+                    if (modelOptions.isNotEmpty) ...[
+                      SizedBox(height: sp.md),
+                      OxSelectField(
+                        label: '默认模型',
+                        value: _model,
+                        options: modelOptions,
+                        placeholder: '选择模型',
+                        showIdentifiers: true,
+                        searchHint: '搜索模型',
+                        onChanged: _saving
+                            ? null
+                            : (value) => setState(() {
+                                _model = value;
+                                _modelError = null;
+                              }),
+                      ),
+                    ],
                     Align(
                       key: _modelControls,
                       alignment: AlignmentDirectional.centerStart,

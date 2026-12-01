@@ -441,15 +441,13 @@ void main() {
       isNull,
     );
     await tapText(tester, 'Provider');
-    expect(find.byType(ProvidersPage), findsOneWidget);
-    await tester.timedDragFrom(
-      const Offset(4, 301),
-      const Offset(52, 0),
-      const Duration(milliseconds: 520),
-    );
+    expect(find.byType(ProvidersPage), findsNothing);
+    expect(find.text('添加并启用'), findsOneWidget);
+    expect(find.text('默认模型'), findsNothing);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.byType(ProvidersPage), findsOneWidget);
-    await tapText(tester, '添加 Provider');
+    expect(providers.visibleProviders, isEmpty);
+    await tapText(tester, 'Provider');
     final servicePicker = find.descendant(
       of: find.byWidgetPredicate((w) => w is OxSelectField && w.label == 'Provider').last,
       matching: find.byType(OxListTile),
@@ -486,6 +484,19 @@ void main() {
     await tapText(tester, '保存');
     await tapText(tester, '添加并启用');
     expect(providers.activeProvider!.selectedModel, 'local-paper');
+    expect(find.text('本机模型 · local-paper'), findsOneWidget);
+    expect(find.byType(ProvidersPage), findsNothing);
+    expect(find.text('添加并启用'), findsNothing);
+
+    await tapText(tester, 'Provider');
+    expect(find.byType(ProvidersPage), findsOneWidget);
+    await tester.timedDragFrom(
+      const Offset(4, 301),
+      const Offset(52, 0),
+      const Duration(milliseconds: 520),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ProvidersPage), findsOneWidget);
     await tester.timedDragFrom(
       const Offset(4, 300),
       const Offset(292, 0),

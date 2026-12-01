@@ -4134,10 +4134,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     });
   }
 
-  void _openHistoryResult(OxSessionHistoryTarget hit) {
+  void _openChatResult(
+    OxSessionHistoryTarget hit, {
+    required OxSubRouteId originRoute,
+    required String returnLabel,
+  }) {
     final router = widget.router;
     if (router.memoryVisit != null ||
-        router.activeSubEntry?.subRoute != OxSubRouteId.chatSessions) {
+        router.activeSubEntry?.subRoute != originRoute) {
       return;
     }
     if (widget.providers.activeAgentById(hit.agentId) == null ||
@@ -4148,11 +4152,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final origin = _chatRuntime.activeSession;
     final originAgent = origin.agentId;
     final restoreReading = _chatPageKey.currentState?.rememberReadingPosition();
+    FocusManager.instance.primaryFocus?.unfocus();
     _chatRuntime.switchSession(hit.sessionId);
     final visit = router.visitMemoryChat(
       agentId: hit.agentId,
       sessionId: hit.sessionId,
-      returnLabel: '会话历史',
+      returnLabel: returnLabel,
       onReturn: () {
         if (!mounted ||
             _chatRuntime.activeSessionId != hit.sessionId ||
@@ -4229,7 +4234,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return SessionListPage(
           runtime: _chatRuntime,
           providers: widget.providers,
-          onOpenSearchResult: _openHistoryResult,
+          onOpenSearchResult: (hit) => _openChatResult(
+            hit,
+            originRoute: OxSubRouteId.chatSessions,
+            returnLabel: '会话历史',
+          ),
           onOpenSession: (id) {
             _chatRuntime.switchSession(id);
             widget.router.switchTab(OxMainTab.chat);
@@ -4591,24 +4600,31 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             }
           },
           onNavigateHit: (hit) {
+            if (!identical(widget.router.activeSubEntry, entry)) return;
             switch (hit.scope) {
               case SearchScope.session:
-                if (hit.sessionId.isNotEmpty) {
-                  _chatRuntime.switchSession(hit.sessionId);
-                  if (hit.messageId.isNotEmpty) {
-                    _chatRuntime.revealMessage(hit.messageId);
-                  }
-                }
-                widget.router.switchTab(OxMainTab.chat);
-                widget.router.popToRootOfTab();
+                _openChatResult(
+                  (
+                    agentId: hit.agentId,
+                    sessionId: hit.sessionId,
+                    messageId: hit.messageId,
+                    query: hit.query,
+                  ),
+                  originRoute: OxSubRouteId.search,
+                  returnLabel: '搜索结果',
+                );
               case SearchScope.agent:
-                if (hit.agentId.isNotEmpty) {
-                  widget.providers.setAgent(hit.agentId);
+                if (widget.providers.activeAgentById(hit.agentId) != null) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  widget.router.pushSubRoute(
+                    OxSubRouteId.agentDetail,
+                    targetId: hit.agentId,
+                    returnToResults: true,
+                  );
                 }
-                widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
               case SearchScope.memory:
                 final record = hit.memory;
-                if (record != null) _openMemorySource(record, query: hit.memoryQuery, fromResults: true);
+                if (record != null) _openMemorySource(record, query: hit.query, fromResults: true);
               case SearchScope.file:
                 final file = hit.workspace;
                 if (file != null) {

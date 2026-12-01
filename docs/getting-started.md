@@ -37,7 +37,7 @@ Android 可在引导里申请通知权限，用于接收后台回复完成和待
 
 | 入口 | 操作顺序 |
 | --- | --- |
-| API Key | Provider → 添加服务 → 协议、Base URL 和 API Key → 测试连接 → 选择模型 → 保存 |
+| API Key | 点「Provider」打开添加面板，填写协议、Base URL 和 API Key。测试连接并选择模型后，点「添加并启用」回到引导。 |
 | Ox Linux | 本机 Linux 或 Android Ubuntu → 安装并登录 CLI → Agent 的 Harness 连接 → 选用 CLI 和模型 → 保存 |
 | 设备 | 另一台设备启动 Ox Host → 生成配对码 → Harness 连接选择远端主机 → 选择工作目录和模型 → 保存 |
 
