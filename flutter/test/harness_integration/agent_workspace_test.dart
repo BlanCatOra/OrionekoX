@@ -59,23 +59,55 @@ void main() {
       expect(find.textContaining('架构审阅者'), findsNothing);
     });
 
+    testWidgets('归档唯一的默认 Agent 时可以先新建接替者，取消和恢复均保留旧资料', (tester) async {
+      await pump(tester, AgentWorkspacePage(providers: providers));
+      Future<void> tap(String label) async {
+        final target = find.text(label);
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('配置');
+      await tap('归档');
+      expect(find.text('创建并归档'), findsOneWidget);
+      expect(providers.currentAgentId, 'ox');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(providers.archivedAgents, isEmpty);
+
+      await tap('配置');
+      await tap('归档');
+      await tester.enterText(find.byType(EditableText), '书库助手');
+      await tap('创建并归档');
+      final replacement = providers.agents.single;
+      expect(replacement.name, '书库助手');
+      expect(providers.currentAgentId, replacement.id);
+      expect(providers.archivedAgents.single.id, 'ox');
+      final cold = OxAppProviders(persistence: providers.persistence)
+        ..restoreFromDisk();
+      addTearDown(cold.dispose);
+      expect(cold.currentAgentId, replacement.id);
+      expect(cold.archivedAgents.single.id, 'ox');
+
+      await tap('已归档');
+      await tap('恢复');
+      expect(providers.archivedAgents, isEmpty);
+      expect(providers.activeAgentById('ox')!.name, 'Ox 助手');
+      expect(providers.currentAgentId, replacement.id);
+    });
+
     testWidgets('选中下标越界时回退到有效 Agent', (tester) async {
       // 只有一个 Agent 时，页面不应越界。
-      providers.upsertAgent(
-        const OxAgentSummary(id: 'only', name: '唯一 Agent'),
-      );
+      providers.upsertAgent(const OxAgentSummary(id: 'only', name: '唯一 Agent'));
       await pump(tester, AgentWorkspacePage(providers: providers));
       expect(tester.takeException(), isNull);
       expect(find.textContaining('唯一 Agent'), findsWidgets);
     });
 
     testWidgets('多个 Agent 都能显示', (tester) async {
-      providers.upsertAgent(
-        const OxAgentSummary(id: 'a1', name: '第一个'),
-      );
-      providers.upsertAgent(
-        const OxAgentSummary(id: 'a2', name: '第二个'),
-      );
+      providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '第一个'));
+      providers.upsertAgent(const OxAgentSummary(id: 'a2', name: '第二个'));
       await pump(tester, AgentWorkspacePage(providers: providers));
       expect(find.textContaining('第一个'), findsWidgets);
       expect(find.textContaining('第二个'), findsWidgets);
@@ -85,9 +117,7 @@ void main() {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      providers.upsertAgent(
-        const OxAgentSummary(id: 'a1', name: '窄屏 Agent'),
-      );
+      providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '窄屏 Agent'));
       await pump(tester, AgentWorkspacePage(providers: providers));
       expect(tester.takeException(), isNull);
     });

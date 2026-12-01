@@ -150,7 +150,6 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
           onTap: () => _open(
             (_) => PaperInkAgentEditPage(
               agent: agent,
-              sourceAvailable: widget.sourceAvailable,
               providers: _providers,
               initialName: name,
               initialRole: role,

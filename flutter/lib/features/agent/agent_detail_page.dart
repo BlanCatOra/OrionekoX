@@ -9,6 +9,7 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_mcp_sheet.dart';
+import 'package:orionekox/features/agent/agent_tools_page.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
@@ -214,7 +215,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   builder: (_) => PaperInkAgentEditPage(
                     providers: providers,
                     agent: targetAgent,
-                    sourceAvailable: widget.runtime?.memorySourceAvailable,
                   ),
                 ),
               ),
@@ -335,6 +335,23 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   ),
                 ),
               ),
+              if (providers != null && targetAgent != null)
+                OxListTile(
+                  leading: Icon(
+                    Icons.build_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
+                  title: '本机工具',
+                  showChevron: true,
+                  onTap: () => oxPushPage<void>(
+                    context,
+                    AgentToolsPage(
+                      providers: providers!,
+                      agentId: targetAgent.id,
+                    ),
+                  ),
+                ),
               if (providers != null && targetAgent != null)
                 OxListTile(
                   leading: Icon(

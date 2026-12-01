@@ -301,6 +301,7 @@ abstract final class OxAvatarPickerSheet {
     bool isAssistant = false,
   }) async {
     if (ModalRoute.of(context)?.isCurrent == false) return null;
+    FocusManager.instance.primaryFocus?.unfocus();
     var draft = current;
     bool picking = false;
     return OxSheet.show<OxAvatarChoice>(

@@ -254,7 +254,12 @@ exports.lookup = () => 'found';
       (w) => w is OxSwitch && w.semanticLabel == 'catalog_tools · lookup',
     );
     Future<void> openEditor() async {
-      await tester.tap(find.text('编辑'));
+      final card = find.widgetWithText(OxCard, agentA.name).first;
+      final configuration = find.descendant(of: card, matching: find.text('配置'));
+      await tester.ensureVisible(configuration);
+      await tester.tap(configuration);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('本机工具'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         toggle,

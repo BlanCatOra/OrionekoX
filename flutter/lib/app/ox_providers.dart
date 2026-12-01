@@ -3045,7 +3045,7 @@ class OxAppProviders extends ChangeNotifier {
       localTexts: OxPromptModule.writingTexts(agent.promptModules),
     );
     final agentPrompt = OxPromptBlock.expand(
-      title: '基础系统提示词',
+      title: '人物设定',
       source: agent.systemPrompt,
       values: variables,
       keepDate: keepDateVariable,
@@ -5085,6 +5085,14 @@ class OxAppProviders extends ChangeNotifier {
         () => _saveAgentLocked(agent.id, (existing) => existing == null ? agent : null),
       );
 
+  Future<bool> createAgent(OxAgentSummary agent, {String? archiveAfterCreation}) =>
+      _enqueueConfirmedMutation(() => _saveAgentLocked(
+        agent.id,
+        (existing) => existing == null && !agent.archived ? agent : null,
+        selectAfterSave: true,
+        archiveAfterCreation: archiveAfterCreation,
+      ));
+
   bool hasStoredAgent(String id) => _agents.any((a) => a.id == id);
 
   /// 追加角色卡并跳过已存在的 Agent，一次提交整批新增记录。
@@ -5335,6 +5343,17 @@ class OxAppProviders extends ChangeNotifier {
         if (current == null || current.archived == archived) return null;
         return current.copyWith(archived: archived);
       }));
+
+  Future<bool> saveAgentPersonaText(
+    String id,
+    String text, {
+    required String previous,
+  }) => _enqueueConfirmedMutation(() => _saveAgentLocked(id, (current) {
+    if (current == null || current.archived || current.systemPrompt != previous) {
+      return null;
+    }
+    return current.copyWith(systemPrompt: text);
+  }));
 
   Future<bool> saveAgentVoiceProfile(
     String agentId,
@@ -5587,6 +5606,8 @@ class OxAppProviders extends ChangeNotifier {
     String id,
     OxAgentSummary? Function(OxAgentSummary? current) update, {
     Set<String> Function(OxAgentSummary?, OxAgentSummary)? deletedCredentials,
+    bool selectAfterSave = false,
+    String? archiveAfterCreation,
   }) async {
     while (true) {
       final original = List<OxAgentSummary>.of(_agents);
@@ -5602,11 +5623,18 @@ class OxAppProviders extends ChangeNotifier {
       } else {
         next[idx] = agent;
       }
+      if (archiveAfterCreation != null) {
+        final replaced = original.indexWhere(
+          (profile) => profile.id == archiveAfterCreation && !profile.archived,
+        );
+        if (idx >= 0 || replaced < 0) return false;
+        next[replaced] = original[replaced].copyWith(archived: true);
+      }
       final remaining = next.where((profile) => !profile.archived).firstOrNull;
       if (agent.archived && remaining == null) return false;
-      final nextSelected = agent.archived && selectedId == id
-          ? remaining!.id
-          : selectedId;
+      final nextSelected = selectAfterSave
+          ? id
+          : agent.archived && selectedId == id ? remaining!.id : selectedId;
 
       final svc = persistence;
       if (svc != null) {

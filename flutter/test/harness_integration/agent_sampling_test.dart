@@ -247,12 +247,14 @@ void main() {
       }
     });
 
-    testWidgets('从资料进入 Agent 编辑，关闭工具后持久化', (tester) async {
+    testWidgets('从 Agent 详情进入本机工具，关闭工具后持久化', (tester) async {
       providers.ensureBuiltinTools();
       providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '审阅者'));
       providers.setAgent('a1');
       await pump(tester, AgentDetailPage(providers: providers));
-      await tester.tap(find.bySemanticsLabel('编辑 Agent'));
+      final entry = find.text('本机工具');
+      await tester.ensureVisible(entry);
+      await tester.tap(entry);
       await tester.pumpAndSettle();
 
       final toggle = find.byWidgetPredicate(

@@ -100,18 +100,23 @@ void main() {
     return fresh;
   }
 
-  testWidgets('工作区保存停用模块，重开可从结构化编辑器恢复，保留原始 Markdown', (tester) async {
+  Future<void> openPersona(WidgetTester tester) async {
     await pump(tester, AgentWorkspacePage(providers: state));
-    await tap(tester, find.text('编辑'));
+    final card = find.widgetWithText(OxCard, source.name).first;
+    await tap(tester, find.descendant(of: card, matching: find.text('配置')));
+    await tap(tester, find.text('人设与资料'));
+  }
+
+  testWidgets('工作区停用和恢复模块，保留原始人物设定与 Markdown', (tester) async {
+    await openPersona(tester);
     expect(find.text('人物设定'), findsOneWidget);
-    expect(moduleSwitch('旧目录'), findsNothing);
-    await tap(tester, moduleSwitch(imported.title));
-    await tap(tester, find.text('保存'));
+    expect(moduleSwitch('启用 旧目录'), findsNothing);
+    await tap(tester, moduleSwitch('启用 ${imported.title}'));
 
     final fresh = reopen();
     var agent = fresh.resolveAgent(source.id);
-    expect(agent.systemPrompt, isEmpty);
-    expect(module(agent, 'persona_text_catalog').content, legacy);
+    expect(agent.systemPrompt, legacy);
+    expect(agent.promptModules, hasLength(1));
     expect(
       module(agent, imported.id).toJson(),
       imported.copyWith(enabled: false).toJson(),
@@ -122,13 +127,10 @@ void main() {
     );
     expect(fresh.promptModules.any((m) => m.id == imported.id), isFalse);
 
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     await pump(tester, PersonaEditorPage(providers: fresh, agentId: source.id));
     final switcher = moduleSwitch('启用 ${imported.title}');
-    await tester.scrollUntilVisible(
-      switcher,
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
     expect(tester.widget<OxSwitch>(switcher).value, isFalse);
     await tap(tester, switcher);
     await tap(tester, find.text('预览'));
@@ -145,70 +147,58 @@ void main() {
     );
   });
 
-  testWidgets('新增人设供当前 Agent 使用，取消编辑不改已保存的模块', (tester) async {
-    await pump(
-      tester,
-      AgentEditVariantsPage(providers: state, agentId: source.id),
-    );
-    await tap(tester, find.text('浅色纸墨'));
-    await tap(tester, find.text('添加'));
-    final fields = find.descendant(
-      of: find.byType(OxModalControllers),
+  testWidgets('人设与资料新增模块，返回未保存的修改不覆盖已启用版本', (tester) async {
+    await openPersona(tester);
+    await tap(tester, find.text('添加模块'));
+    await tap(tester, find.text('新建空白模块'));
+    Finder field(String label) => find.descendant(
+      of: find.byWidgetPredicate((w) => w is OxTextField && w.label == label),
       matching: find.byType(TextField),
     );
-    await tester.enterText(fields.first, '摘要格式');
-    await tester.enterText(
-      find.descendant(
-        of: find.byWidgetPredicate((w) => w is OxTextField && w.label == '模块内容'),
-        matching: find.byType(TextField),
-      ),
-      '{{assistant_name}} 使用三行摘要。',
-    );
-    await tap(tester, find.text('保存模块'));
+    await tester.enterText(field('模块名称'), '摘要格式');
+    await tester.enterText(field('提示词内容'), '{{assistant_name}} 使用三行摘要。');
     expect(state.resolveAgent(source.id).promptModules, hasLength(1));
-    await tap(tester, find.text('保存'));
+    await tap(tester, find.text('保存模块'));
 
     final updated = reopen().resolveAgent(source.id);
-    expect(updated.systemPrompt, isEmpty);
-    expect(module(updated, 'persona_text_catalog').content, legacy);
+    expect(updated.systemPrompt, legacy);
     expect(module(updated, imported.id).toJson(), imported.toJson());
-    expect(
-      updated.promptModules.singleWhere((m) => m.title == '摘要格式').content,
-      '{{assistant_name}} 使用三行摘要。',
-    );
+    final saved = updated.promptModules.singleWhere((m) => m.title == '摘要格式');
+    expect(saved.content, '{{assistant_name}} 使用三行摘要。');
     expect(state.composeModularSystemPrompt(updated), contains('目录助手 使用三行摘要。'));
-
-    await tap(tester, find.text('浅色纸墨'));
-    await tap(tester, moduleSwitch('摘要格式'));
-    await tap(tester, find.byType(OxTopBarBackAction));
+    await tap(tester, find.text('摘要格式'));
+    await tester.enterText(field('提示词内容'), '未保存的正文');
+    await tap(tester, find.bySemanticsLabel('关闭面板'));
     expect(
-      state.resolveAgent(source.id).promptModules
-          .singleWhere((m) => m.title == '摘要格式').enabled,
-      isTrue,
+      module(reopen().resolveAgent(source.id), saved.id).toJson(),
+      saved.toJson(),
     );
   });
 
-  testWidgets('无法写盘时保留草稿，重试后更新 Agent 和磁盘', (tester) async {
-    await pump(tester, AgentWorkspacePage(providers: state));
-    await tap(tester, find.text('编辑'));
-    await tap(tester, moduleSwitch(imported.title));
+  testWidgets('人物设定写盘失败保留草稿，重试后以原有位置组装', (tester) async {
+    await openPersona(tester);
+    await tap(tester, find.text('人物设定'));
+    final editor = find.descendant(
+      of: find.byWidgetPredicate((w) => w is OxTextField && w.label == '正文'),
+      matching: find.byType(TextField),
+    );
+    const newText = '按原文编号整理材料。';
+    await tester.enterText(editor, newText);
     storage.rejectNext = true;
     await tap(tester, find.text('保存'));
-    expect(
-      tester.widget<OxSwitch>(moduleSwitch(imported.title)).value,
-      isFalse,
-    );
-    expect(state.resolveAgent(source.id).promptModules.single.enabled, isTrue);
-    expect(
-      reopen().resolveAgent(source.id).promptModules.single.enabled,
-      isTrue,
-    );
+    expect(tester.widget<TextField>(editor).controller!.text, newText);
+    expect(reopen().resolveAgent(source.id).systemPrompt, legacy);
 
     await tap(tester, find.text('保存'));
-    expect(find.text('编辑'), findsOneWidget);
+    final saved = reopen().resolveAgent(source.id);
+    expect(saved.systemPrompt, newText);
+    expect(saved.promptModules.single.toJson(), imported.toJson());
+    final originalPrompt = state.composeModularSystemPrompt(
+      saved.copyWith(systemPrompt: legacy),
+    );
     expect(
-      module(reopen().resolveAgent(source.id), imported.id).enabled,
-      isFalse,
+      state.composeModularSystemPrompt(saved),
+      originalPrompt.replaceFirst(legacy.trim(), newText),
     );
   });
 

@@ -6,6 +6,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart'
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/features/agent/prompt_profiles_page.dart';
 import 'package:orionekox/features/agent/prompt_preview_sheet.dart';
+import 'package:orionekox/features/agent/writing_style_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_block.dart';
@@ -765,6 +766,56 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     );
   }
 
+  Future<void> _editPersonaText(OxAppProviders app, OxAgentSummary agent) {
+    var saving = false;
+    return OxSheet.show<void>(
+      context,
+      title: '人物设定',
+      child: OxModalControllers(
+        create: () => [TextEditingController(text: agent.systemPrompt)],
+        builder: (_, controllers) => StatefulBuilder(
+          builder: (sheet, update) {
+            final t = OxThemeScope.of(sheet);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OxTextField(
+                  label: '正文',
+                  controller: controllers.single,
+                  minLines: 4,
+                  maxLines: 8,
+                  enabled: !saving,
+                ),
+                SizedBox(height: t.spacing.md),
+                OxButton(
+                  label: '保存',
+                  expanded: true,
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          update(() => saving = true);
+                          final saved = await app.saveAgentPersonaText(
+                            agent.id,
+                            controllers.single.text,
+                            previous: agent.systemPrompt,
+                          );
+                          if (!sheet.mounted) return;
+                          if (saved) {
+                            Navigator.of(sheet).pop();
+                          } else {
+                            update(() => saving = false);
+                            OxToast.show(sheet, '人物设定未保存，请重新打开后重试');
+                          }
+                        },
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -781,6 +832,8 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final owner = _shared ? null : agent;
     final scoped = owner?.promptModules ?? modules;
     final entries = scoped.where((module) => module.canReorder).toList();
+    final hasPersona = owner?.systemPrompt.trim().isNotEmpty == true;
+    final hasEntries = hasPersona || entries.isNotEmpty;
     final haveOrder =
         providers != null &&
         entries.length > 1 &&
@@ -860,14 +913,25 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                 ),
         ),
         OxCard(
-          padding: entries.isEmpty ? null : EdgeInsets.zero,
-          child: entries.isEmpty
+          padding: hasEntries ? EdgeInsets.zero : null,
+          child: !hasEntries
               ? Text(
                   owner == null ? '暂无共享模块' : '暂无专属模块',
                   style: t.typography.bodyMuted,
                 )
               : Column(
                   children: [
+                    if (hasPersona && providers != null)
+                      OxListTile(
+                        title: '人物设定',
+                        leading: const Icon(
+                          Icons.person_outline_rounded,
+                          size: 19,
+                        ),
+                        showDivider: entries.isNotEmpty,
+                        showChevron: true,
+                        onTap: () => _editPersonaText(providers, owner!),
+                      ),
                     for (final (index, module) in entries.indexed)
                       _moduleRow(
                         context,
@@ -884,6 +948,23 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
             padding: EdgeInsets.zero,
             child: Column(
               children: [
+                if (providers != null)
+                  OxListTile(
+                    title: '写作风格',
+                    leading: const Icon(Icons.edit_note_rounded, size: 19),
+                    showChevron: true,
+                    onTap: () => showOxWritingStyles(
+                      context,
+                      globalModules: providers.promptModules,
+                      agentName: owner.name,
+                      agentModules: owner.promptModules,
+                      save: (changes, texts) => providers.saveWritingStyles(
+                        changes,
+                        agentId: owner.id,
+                        texts: texts,
+                      ),
+                    ),
+                  ),
                 if (protocol != null)
                   OxListTile(
                     title: 'OX.md',

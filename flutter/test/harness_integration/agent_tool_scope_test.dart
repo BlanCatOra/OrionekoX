@@ -64,7 +64,12 @@ void main() {
       find.byWidgetPredicate((w) => w is OxSwitch && w.semanticLabel == tool);
 
   Future<void> open(WidgetTester tester) async {
-    await tester.tap(find.text('编辑'));
+    final card = find.widgetWithText(OxCard, a.name).first;
+    final config = find.descendant(of: card, matching: find.text('配置'));
+    await tester.ensureVisible(config);
+    await tester.tap(config);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本机工具'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       toggle('memory_search'),
@@ -106,23 +111,25 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('MCP 授权'));
     await tester.pumpAndSettle();
-    final allow = toggle('允许使用 $name');
-    expect(tester.widget<OxSwitch>(allow).value, isTrue);
+    await tester.tap(find.text(name));
+    await tester.pumpAndSettle();
+    final selector = find.byType(OxSegmentedControl<bool>);
+    expect(tester.widget<OxSegmentedControl<bool>>(selector).selectedValue, isTrue);
 
-    await tester.tap(allow);
+    await tester.tap(find.text('禁止使用'));
     await tester.pumpAndSettle();
     expect(state.mcpServers.single.agentIds, isEmpty);
     expect(state.mcpServers.single.approved, isFalse);
 
-    await tester.tap(allow);
+    await tester.tap(find.text('允许使用'));
     await tester.pumpAndSettle();
-    expect(find.text('授权 $name？'), findsOneWidget);
+    expect(find.textContaining('使用此服务器？'), findsOneWidget);
     expect(state.mcpServers.single.approved, isFalse);
     await tester.tap(find.text('授权'));
     await tester.pumpAndSettle();
     expect(state.mcpServers.single.agentIds, {agentId});
     expect(state.mcpServers.single.approved, isTrue);
-    expect(tester.widget<OxSwitch>(allow).value, isTrue);
+    expect(tester.widget<OxSegmentedControl<bool>>(selector).selectedValue, isTrue);
   });
 
   testWidgets('工作区内停用仅改草稿，返回丢弃，写盘失败可重试，另一 Agent 仍可读取', (tester) async {
@@ -192,7 +199,7 @@ void main() {
     expect(reopen().activeAgentById(a.id)!.disabledTools, isEmpty);
   });
 
-  testWidgets('Agent 编辑器遵守全局停用、禁止与需确认策略', (tester) async {
+  testWidgets('本机工具遵守全局停用、禁止与需确认策略', (tester) async {
     app.toolRegistry.setEnabled('memory_add', false);
     app.toolRegistry.setPolicy('memory_search', OxToolPolicy.deny);
     await tester.pumpWidget(
@@ -357,7 +364,7 @@ void main() {
     app.upsertAgent(saved.copyWith(harness: 'api'));
     await tester.pumpAndSettle();
     await open(tester);
-    expect(find.text('工具'), findsOneWidget);
+    expect(find.text('Harness 本机记忆工具'), findsNothing);
     expect(tester.widget<OxSwitch>(toggle('workspace_read')).value, isFalse);
     await tester.tap(find.bySemanticsLabel('返回'));
     await tester.pumpAndSettle();
