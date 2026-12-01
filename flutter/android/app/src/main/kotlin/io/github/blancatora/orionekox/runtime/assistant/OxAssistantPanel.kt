@@ -311,7 +311,10 @@ open class OxAssistActivity : Activity() {
             return
         }
         source = activation
-        if (savedInstanceState == null) initialVoice = voicePresentation(intent)
+        if (savedInstanceState == null) {
+            initialVoice = voicePresentation(intent) ?: if (OxSystemAssistant.shouldListenOnOpen(this, source))
+                OxSystemAssistant.presentation(this) else null
+        }
         if (source != OxAssistantSource.Preview) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val assistant = OxAssistantPanel(
             this, source, ::openChat, speak = { panel?.startVoice(this, it) }, dismiss = ::finish,

@@ -83,13 +83,15 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
         showPanel = OxSystemAssistant.canOpen(context, source) && OxWakeNotifications.allowPanel(args)
         val capturing = ownsScreenRequest(args, showFlags)
         if (!showPanel || !capturing) finishScreenRequest()
-        setUiEnabled(showPanel && !capturing)
+        setUiEnabled(showPanel && !capturing && !OxSystemAssistant.shouldListenOnOpen(context, source))
     }
 
     override fun onCreateContentView(): View {
         val theme = ContextThemeWrapper(context, R.style.OxAssistantTheme)
         val assistant = OxAssistantPanel(
-            theme, source, ::openChat, speak = ::startVoicePanel, dismiss = ::hide,
+            theme, source, ::openChat, speak = { style ->
+                if (!startVoicePanel(style) && showPanel) panel?.showError(R.string.ox_assistant_open_failed)
+            }, dismiss = ::hide,
             openSystem = { target -> OxSystemAssistant.tryStart { startAssistantActivity(target) } },
             askScreen = ::askScreen,
         )
@@ -97,16 +99,13 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
         return assistant.view
     }
 
-    private fun startVoicePanel(style: OxAssistantPresentation) {
-        if (!showPanel) return
-        val intent = OxAssistantOverlayActivity.intent(context, source, voiceStyle = style) ?: return
+    private fun startVoicePanel(style: OxAssistantPresentation): Boolean {
+        if (!showPanel) return false
+        val intent = OxAssistantOverlayActivity.intent(context, source, voiceStyle = style) ?: return false
+        if (!OxSystemAssistant.tryStart { startAssistantActivity(intent) }) return false
         showPanel = false
-        if (OxSystemAssistant.tryStart { startAssistantActivity(intent) }) {
-            hide()
-        } else {
-            showPanel = true
-            panel?.showError(R.string.ox_assistant_open_failed)
-        }
+        hide()
+        return true
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
@@ -115,13 +114,16 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
             hide()
             return
         }
-        window?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (ownsScreenRequest(args, showFlags)) {
             screenRequest?.awaitingImage = true
             return
         }
-        panel?.prepare(window?.window)
         OxWakeNotifications.panelShown(context, args)
+        if (OxSystemAssistant.shouldListenOnOpen(context, source) &&
+            startVoicePanel(OxSystemAssistant.presentation(context))) return
+        setUiEnabled(true)
+        window?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        panel?.prepare(window?.window)
     }
 
     override fun onHide() {

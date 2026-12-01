@@ -30,6 +30,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     with WidgetsBindingObserver {
   OxSystemAssistantStatus? _status;
   OxAssistantPresentation? _presentation;
+  bool? _listenOnOpen;
   bool _navigationConnected = false;
   bool _brightnessWritable = false;
   bool _loading = true;
@@ -57,17 +58,19 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
 
   Future<void> _refreshStatus() async {
     final query = ++_query;
-    final (result, shortcut, presentation, system) = await (
+    final (result, shortcut, presentation, system, listenOnOpen) = await (
       OxSystemAssistant.getStatus(),
       OxSystemAssistant.getVolumeShortcut(),
       OxSystemAssistant.getPresentation(),
       OxSystemAssistant.phoneSystem('status'),
+      OxSystemAssistant.getListenOnOpen(),
     ).wait;
     if (!mounted || query != _query) return;
     setState(() {
       _status = result;
       _shortcut = shortcut;
       _presentation = presentation;
+      _listenOnOpen = listenOnOpen;
       _navigationConnected = system['navigation_connected'] == true;
       _brightnessWritable = system['brightness_writable'] == true;
       _loading = false;
@@ -183,6 +186,18 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     }
   }
 
+  Future<void> _changeListenOnOpen(bool value) async {
+    if (_actionPending || value == _listenOnOpen) return;
+    setState(() => _actionPending = true);
+    final saved = await OxSystemAssistant.setListenOnOpen(value);
+    if (!mounted) return;
+    setState(() {
+      _actionPending = false;
+      if (saved) _listenOnOpen = value;
+    });
+    if (!saved) OxToast.show(context, '录音设置保存失败');
+  }
+
   Future<void> _openBrightnessAccess() async {
     final result = await OxSystemAssistant.phoneSystem('brightness_access');
     if (result['status'] != 'opened' && mounted) {
@@ -282,6 +297,16 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                         selectedValue: presentation,
                         onChanged: _changePresentation,
                       ),
+                      if (_listenOnOpen case final enabled?)
+                        OxListTile(
+                          title: '唤起时开始录音',
+                          horizontalPadding: 0,
+                          trailing: OxSwitch(
+                            value: enabled,
+                            semanticLabel: '唤起时开始录音',
+                            onChanged: _actionPending ? null : _changeListenOnOpen,
+                          ),
+                        ),
                       OxListTile(
                         title: '预览助手',
                         horizontalPadding: 0,

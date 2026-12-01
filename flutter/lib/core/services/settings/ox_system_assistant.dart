@@ -99,6 +99,11 @@ abstract final class OxSystemAssistant {
   static Future<bool> setPresentation(OxAssistantPresentation value) async =>
       await _invoke<bool>('setPresentation', value.name) == true;
 
+  static Future<bool?> getListenOnOpen() => _invoke<bool>('getListenOnOpen');
+
+  static Future<bool> setListenOnOpen(bool value) async =>
+      await _invoke<bool>('setListenOnOpen', value) == true;
+
   static Future<bool> previewPresentation() async =>
       await _invoke<bool>('previewPresentation') == true;
 

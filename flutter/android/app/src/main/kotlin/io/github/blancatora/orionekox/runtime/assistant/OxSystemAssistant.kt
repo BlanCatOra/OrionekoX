@@ -24,6 +24,7 @@ internal object OxSystemAssistant {
     private const val PREFERENCES = "ox_system_assistant"
     private const val DISPLAY_NAME = "display_name"
     private const val PRESENTATION = "presentation"
+    private const val LISTEN_ON_OPEN = "listen_on_open"
     private const val ROLE_REQUEST = 0x4f55
 
     private enum class SettingsEntry(val action: String, val key: String) {
@@ -135,6 +136,20 @@ internal object OxSystemAssistant {
         return true
     }
 
+    fun listenOnOpen(context: Context): Boolean =
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .getBoolean(LISTEN_ON_OPEN, false)
+
+    fun setListenOnOpen(context: Context, value: Boolean): Boolean =
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putBoolean(LISTEN_ON_OPEN, value).commit()
+
+    fun shouldListenOnOpen(context: Context, source: OxAssistantSource): Boolean = when (source) {
+        OxAssistantSource.VoiceInteraction, OxAssistantSource.QuickSettings,
+        OxAssistantSource.VolumeShortcut, OxAssistantSource.LocalWakeNotification -> listenOnOpen(context)
+        else -> false
+    }
+
     fun displayName(context: Context): String =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .getString(DISPLAY_NAME, null) ?: context.getString(R.string.ox_assistant_app_name)
@@ -189,6 +204,11 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
             "openSettings" -> result.success(OxSystemAssistant.openSettings(activity))
             "getPresentation" -> result.success(OxSystemAssistant.presentation(activity).wireName)
             "setPresentation" -> result.success(OxSystemAssistant.setPresentation(activity, call.arguments as? String))
+            "getListenOnOpen" -> result.success(OxSystemAssistant.listenOnOpen(activity))
+            "setListenOnOpen" -> {
+                val enabled = call.arguments as? Boolean
+                result.success(enabled != null && OxSystemAssistant.setListenOnOpen(activity, enabled))
+            }
             "previewPresentation" -> {
                 val intent = OxAssistantOverlayActivity.intent(activity, OxAssistantSource.Preview)
                 result.success(isForeground() && intent != null &&

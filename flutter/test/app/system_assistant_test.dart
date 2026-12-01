@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
@@ -90,6 +91,35 @@ void main() {
 
   Finder label(String text) => find.text(text, findRichText: true);
 
+  Future<void> tapVisible(WidgetTester tester, Finder control) async {
+    await tester.ensureVisible(control);
+    await tester.pumpAndSettle();
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('系统录音启动方式可开启并在重新打开后读取', (tester) async {
+    native.presentation = 'floating';
+    native.listenOnOpen = false;
+    await launch(tester);
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    final toggle = find.byWidgetPredicate(
+      (widget) => widget is OxSwitch && widget.semanticLabel == '唤起时开始录音',
+    );
+    expect(tester.widget<OxSwitch>(toggle).value, isFalse);
+    await tapVisible(tester, toggle);
+    expect(native.listenOnOpen, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxSwitch>(toggle).value, isTrue);
+    await tapVisible(tester, toggle);
+    expect(native.listenOnOpen, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('呼名唤醒随本机模型能力呈现，并响应系统暂停', (tester) async {
     await launch(tester);
     router.pushSubRoute(OxSubRouteId.systemAssistant);
@@ -120,13 +150,6 @@ void main() {
     expect(native.wakeActions, ['startWakeListening', 'stopWakeListening']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
-  Future<void> tapVisible(WidgetTester tester, Finder control) async {
-    await tester.ensureVisible(control);
-    await tester.pumpAndSettle();
-    await tester.tap(control);
-    await tester.pumpAndSettle();
-  }
 
   testWidgets('从设置搜索进入 Android 助手并保存绑定 Agent 的审批规则', (tester) async {
     await launch(tester);
@@ -711,6 +734,8 @@ class _AssistantChannel {
   bool isDefault = false;
   String? settingsEntry;
   bool? roleRequestAvailable;
+  String? presentation;
+  bool? listenOnOpen;
   int requests = 0;
   int settingsOpens = 0;
   String? displayName;
@@ -738,6 +763,13 @@ class _AssistantChannel {
         case 'setDisplayName':
           displayName = call.arguments as String;
           return null;
+        case 'getPresentation':
+          return presentation;
+        case 'getListenOnOpen':
+          return listenOnOpen;
+        case 'setListenOnOpen':
+          listenOnOpen = call.arguments as bool;
+          return true;
         case 'takePendingActivation':
           return _pending.isEmpty ? null : _pending.removeAt(0);
         case 'returnToCaller':
