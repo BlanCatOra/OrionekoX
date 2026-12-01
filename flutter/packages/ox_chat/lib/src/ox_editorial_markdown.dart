@@ -1332,13 +1332,41 @@ class OxEditorialMarkdown extends StatelessWidget {
     return Text.rich(TextSpan(style: style, children: children));
   }
 
-  static final _inlineMarkers = RegExp(r'\\.|`+|\*+|~+|\[|\$');
+  static final _inlineMarkers = RegExp(
+    r'\\.|`+|\*+|~+|\[|\$|https?://',
+    caseSensitive: false,
+  );
   static final _escapedDollar = RegExp(r'(?<!\\)(?:\\\\)*\\\$');
 
   static String _literalDollars(String text) => text.replaceAllMapped(
     _escapedDollar,
     (match) => '${text.substring(match.start, match.end - 2)}\$',
   );
+
+  InlineSpan _linkSpan(String label, String url, TextStyle style) {
+    if (canOpenLink?.call(url) == false) return TextSpan(text: label);
+    final linkStyle = style.copyWith(
+      color: theme.accentColor,
+      fontWeight: FontWeight.w500,
+      decoration: TextDecoration.underline,
+      decorationColor: theme.accentColor.withValues(alpha: 0.45),
+    );
+    final open = onTapLink;
+    if (open == null || url.isEmpty) {
+      return TextSpan(text: label, style: linkStyle);
+    }
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.baseline,
+      baseline: TextBaseline.alphabetic,
+      child: Semantics(
+        link: true,
+        child: InkWell(
+          onTap: () => open(url),
+          child: Text(label, style: linkStyle),
+        ),
+      ),
+    );
+  }
 
   List<InlineSpan> _parseInline(String line, TextStyle style) {
     final spans = <InlineSpan>[];
@@ -1388,6 +1416,15 @@ class OxEditorialMarkdown extends StatelessWidget {
         addText(cursor, start);
         spans.add(_inlineEquationSpan(formula, style));
         cursor = formula.end;
+        continue;
+      }
+      if (mark[0]!.endsWith('://')) {
+        final end = syntax.webUrlEnd(start);
+        if (end <= mark.end || streaming && end == line.length) continue;
+        addText(cursor, start);
+        final url = line.substring(start, end);
+        spans.add(_linkSpan(url, url, style));
+        cursor = end;
         continue;
       }
       final marker = line[start];
@@ -1458,34 +1495,7 @@ class OxEditorialMarkdown extends StatelessWidget {
       } else if (labelEnd >= 0) {
         final label = line.substring(start + 1, labelEnd - 1);
         final url = syntax.linkTarget(labelEnd, end);
-        if (canOpenLink != null && !canOpenLink!(url)) {
-          spans.add(TextSpan(text: label));
-          cursor = end;
-          continue;
-        }
-        final linkStyle = style.copyWith(
-          color: theme.accentColor,
-          fontWeight: FontWeight.w500,
-          decoration: TextDecoration.underline,
-          decorationColor: theme.accentColor.withValues(alpha: 0.45),
-        );
-        if (onTapLink != null && url.isNotEmpty) {
-          spans.add(
-            WidgetSpan(
-              alignment: PlaceholderAlignment.baseline,
-              baseline: TextBaseline.alphabetic,
-              child: Semantics(
-                link: true,
-                child: InkWell(
-                  onTap: () => onTapLink!(url),
-                  child: Text(label, style: linkStyle),
-                ),
-              ),
-            ),
-          );
-        } else {
-          spans.add(TextSpan(text: label, style: linkStyle));
-        }
+        spans.add(_linkSpan(label, url, style));
       } else if (token.startsWith('*') &&
           token.endsWith('*') &&
           token.length >= 3) {

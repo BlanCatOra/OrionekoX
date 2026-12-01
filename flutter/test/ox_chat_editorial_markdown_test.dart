@@ -367,9 +367,12 @@ void main() {
       addTearDown(providers.dispose);
       addTearDown(chat.dispose);
       const address = 'https://example.org/guide?item=2#dates';
+      const bare = 'https://example.org/brief_(draft)?item=3';
+      const sample = 'https://example.org/demonstration';
       chat.messages.add(
         OxChatMessage(id: 'answer', isUser: false, text:
-            '参见 [索引手册]($address)，另有 [本地文件](file:///sample.txt)。'),
+            '参见 [索引手册]($address)，另一处 ($bare)。\n'
+            '示例命令 `$sample`，附 [本地文件](file:///sample.txt)。'),
       );
       const launcher = MethodChannel('plugins.flutter.io/url_launcher');
       final messenger = tester.binding.defaultBinaryMessenger;
@@ -400,6 +403,12 @@ void main() {
       await tester.tap(link);
       await tester.pumpAndSettle();
       expect(opened, [address]);
+      final plain = find.text(bare);
+      await tester.ensureVisible(plain);
+      await tester.tap(plain);
+      await tester.tap(find.text(sample));
+      await tester.pumpAndSettle();
+      expect(opened, [address, bare]);
       available = false;
       await tester.tap(link);
       await tester.pumpAndSettle();
@@ -413,7 +422,7 @@ void main() {
       expect(markdown.onTapLink, isNull);
       expect(markdown.canOpenLink!('file:///sample.txt'), isFalse);
       expect(markdown.canOpenLink!('relative/path'), isFalse);
-      expect(opened, [address, address]);
+      expect(opened, [address, bare, address]);
     });
 
     testWidgets('ChatWorkbenchPage 使用 OxEditorialMarkdown 渲染代码高亮、表格与流式光标', (

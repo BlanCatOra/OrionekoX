@@ -164,6 +164,29 @@ class OxMarkdownInlineSyntax {
   static final _angleTarget = RegExp(r'^<((?:\\.|[^<>\\\r\n])*)>(?:\s|$)');
   static final _bareTarget = RegExp(r'^(?:\\.|[^\s\\])+');
   static final _escapedPunctuation = RegExp(r'\\([!-/:-@\[-`{-~])');
+  static final _webUrl = RegExp(
+    r'''https?://[^\s<>"`\\，。！？；、」』）》】]+''',
+    caseSensitive: false,
+  );
+
+  int webUrlEnd(int start) {
+    final match = _webUrl.matchAsPrefix(text, start);
+    if (match == null) return -1;
+    var end = match.end;
+    while (end > start && '.,;:!?'.contains(text[end - 1])) {
+      end--;
+    }
+    for (final (open, close) in [('(', ')'), ('[', ']'), ('{', '}')]) {
+      if (end == start || text[end - 1] != close) continue;
+      final value = text.substring(start, end);
+      var surplus = close.allMatches(value).length - open.allMatches(value).length;
+      while (surplus > 0 && text[end - 1] == close) {
+        end--;
+        surplus--;
+      }
+    }
+    return end;
+  }
 
   String linkTarget(int open, int end) {
     final value = text.substring(open + 1, end - 1).trim();

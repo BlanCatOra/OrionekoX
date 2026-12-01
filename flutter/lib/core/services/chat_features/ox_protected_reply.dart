@@ -13,7 +13,6 @@ final _pipe = RegExp(r'\\.|\|');
 final _mail = RegExp(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}');
 final _mailChar = RegExp(r'[a-zA-Z0-9._%+-]');
 final _mention = RegExp(r'@[\p{L}\p{N}_-]+', unicode: true);
-final _url = RegExp(r'''https?://[^\s<>"，。！？；、」』）》】]+''', caseSensitive: false);
 final _autolink = RegExp(
   r'<(?:https?://[^\s<>]+|[^\s<>@]+@[^\s<>@]+)>',
   caseSensitive: false,
@@ -186,25 +185,8 @@ class _MarkdownRanges {
     }
     if (c == '<') return _autolink.matchAsPrefix(text, i)?.end ?? -1;
     if (c == 'h' || c == 'H') {
-      final match = _url.matchAsPrefix(text, i);
-      if (match != null) {
-        var end = match.end;
-        while (end > i && '.,;:!?'.contains(text[end - 1])) {
-          end--;
-        }
-        for (final (open, close) in [('(', ')'), ('[', ']'), ('{', '}')]) {
-          if (end == i || text[end - 1] != close) continue;
-          final current = text.substring(i, end);
-          var surplus =
-              close.allMatches(current).length -
-              open.allMatches(current).length;
-          while (surplus > 0 && text[end - 1] == close) {
-            end--;
-            surplus--;
-          }
-        }
-        return end;
-      }
+      final end = _syntax.webUrlEnd(i);
+      if (end > i) return end;
     }
     if (c == '@') return _mention.matchAsPrefix(text, i)?.end ?? -1;
     if ((i == 0 || !_mailChar.hasMatch(text[i - 1])) && _mailChar.hasMatch(c)) {

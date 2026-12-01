@@ -139,6 +139,8 @@ Map<int, _InlineEquation> _scanInlineMath(
       }
     } else if (token == '[') {
       end = _readInlineLink(syntax, mark.start)?.end ?? -1;
+    } else if (token.endsWith('://')) {
+      end = syntax.webUrlEnd(mark.start);
     } else {
       continue;
     }
