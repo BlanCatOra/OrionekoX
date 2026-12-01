@@ -12,6 +12,7 @@ class OxCollapsible extends StatefulWidget {
     super.key,
     required this.expanded,
     this.animateExpansion = true,
+    this.pauseTransition = false,
     this.transitionBuilder,
     required this.child,
   });
@@ -20,6 +21,9 @@ class OxCollapsible extends StatefulWidget {
 
   /// 接替已占用的空间时可直接展开，收起仍使用折叠动效。
   final bool animateExpansion;
+
+  /// 暂停在已绘制的高度，恢复后由 [expanded] 决定过渡方向。
+  final bool pauseTransition;
 
   /// 自定义子节点的视觉过渡，进度与外层高度同步。
   final Widget Function(
@@ -68,7 +72,8 @@ class _OxCollapsibleState extends State<OxCollapsible>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (OxMotionScope.of(context).expandDuration == Duration.zero) {
+    if (!widget.pauseTransition &&
+        OxMotionScope.of(context).expandDuration == Duration.zero) {
       _ctrl.value = widget.expanded ? 1.0 : 0.0;
     }
   }
@@ -76,7 +81,13 @@ class _OxCollapsibleState extends State<OxCollapsible>
   @override
   void didUpdateWidget(OxCollapsible oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.expanded == oldWidget.expanded) return;
+    if (widget.pauseTransition) {
+      _ctrl.stop();
+      return;
+    }
+    if (widget.expanded == oldWidget.expanded && !oldWidget.pauseTransition) {
+      return;
+    }
     final motion = OxMotionScope.of(context);
     final dur = motion.expandDuration;
     if (dur == Duration.zero || (widget.expanded && !widget.animateExpansion)) {

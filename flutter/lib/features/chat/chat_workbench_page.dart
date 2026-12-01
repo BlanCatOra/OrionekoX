@@ -286,6 +286,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   final ScrollController _scrollCtrl = ScrollController(keepScrollOffset: false);
   final FocusNode _inputFocusNode = FocusNode();
   final GlobalKey _composerLayoutKey = GlobalKey();
+  final GlobalKey _attachmentTrayLayoutKey = GlobalKey();
   late final TextEditingController _inputCtrl;
   late final VoidCallback _detachChatEffects;
   late final AppLifecycleListener _chatEffectLifecycle;
@@ -302,12 +303,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   String? _attachmentError;
   int _pasteEpoch = 0;
   bool _standaloneTrayOpen = false;
+  int _trayRevision = 0;
   double _trayHeight = 0;
   bool _replacingKeyboard = false;
   bool _resumeKeyboardAfterTray = false;
   Timer? _keyboardHandoff;
+  double _heldTrayHeight = 0;
   double _observedKeyboardInset = 0;
-  ({String session, int selection})? _keyboardAfterPicker;
+  ({String session, int selection, int tray})? _keyboardAfterPicker;
   _ChatScrollMode _scrollMode = _ChatScrollMode.following;
   bool _scrollFollowScheduled = false;
   bool _composerMeasurementScheduled = false;
@@ -338,9 +341,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       widget.attachmentTrayOpen?.value ?? _standaloneTrayOpen;
 
   set _attachmentTrayOpen(bool open) {
+    if (open == _attachmentTrayOpen) return;
     final tray = widget.attachmentTrayOpen;
     if (tray == null) {
       _standaloneTrayOpen = open;
+      _trayRevision++;
     } else {
       tray.value = open;
     }
@@ -460,7 +465,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     };
   }
 
-  void _handleTrayChange() => setState(() {});
+  void _handleTrayChange() => setState(() => _trayRevision++);
 
   bool get _canPresentChatEffect {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -667,6 +672,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   void _cancelKeyboardHandoff() {
     _keyboardHandoff?.cancel();
     _keyboardHandoff = null;
+    _heldTrayHeight = 0;
   }
 
   void _awaitKeyboard(Duration timeout) {
@@ -689,11 +695,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (!mounted || _keyboardHandoff == null) return;
     final view = View.of(context);
     final inset = view.viewInsets.bottom / view.devicePixelRatio;
-    if (inset == _observedKeyboardInset) return;
+    final previous = _observedKeyboardInset;
+    if (inset == previous) return;
     _observedKeyboardInset = inset;
-    if (inset == 0) return;
+    // 快速切回输入框时，旧键盘可能仍在执行收起动画。
+    if (inset < previous) return;
     final covered = inset - view.viewPadding.bottom / view.devicePixelRatio;
-    if (covered >= _accessoryHeight - 1) {
+    if (covered >= _heldTrayHeight - 1) {
       setState(_cancelKeyboardHandoff);
     } else {
       _awaitKeyboard(const Duration(milliseconds: 120));
@@ -722,10 +730,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   void _closeAttachmentTray({required bool toKeyboard}) {
     if (!_attachmentTrayOpen) return;
     final platform = Theme.of(context).platform;
+    final height = _attachmentTrayLayoutKey.currentContext?.size?.height ?? 0;
     setState(() {
-      if (toKeyboard &&
+      if (toKeyboard && height > 0 &&
           (platform == TargetPlatform.android || platform == TargetPlatform.iOS)) {
-        _observedKeyboardInset = 0;
+        final view = View.of(context);
+        _heldTrayHeight = height;
+        _observedKeyboardInset = view.viewInsets.bottom / view.devicePixelRatio;
         _awaitKeyboard(const Duration(milliseconds: 450));
       }
       _resumeKeyboardAfterTray = false;
@@ -763,32 +774,20 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   void _restoreKeyboardAfterPicker() {
     final pending = _keyboardAfterPicker;
-    final binding = WidgetsBinding.instance;
-    final state = binding.lifecycleState;
+    final state = WidgetsBinding.instance.lifecycleState;
     if (pending == null || (state != null && state != AppLifecycleState.resumed)) {
       return;
     }
-    binding.addPostFrameCallback((_) {
-      if (!mounted || _keyboardAfterPicker != pending) return;
-      final state = binding.lifecycleState;
-      if (state != null && state != AppLifecycleState.resumed) return;
-      _keyboardAfterPicker = null;
-      if (!widget.chatVisible ||
-          _runtime.activeSessionId != pending.session ||
-          _runtime.sessionSelectionRevision != pending.selection ||
-          _runtime.pendingUserQuestion != null ||
-          ModalRoute.of(context)?.isCurrent == false) {
-        return;
-      }
-      if (_attachmentTrayOpen) {
-        dismissAttachmentTray();
-      } else {
-        _inputFocusNode.context
-            ?.findAncestorStateOfType<EditableTextState>()
-            ?.requestKeyboard();
-      }
-    });
-    binding.ensureVisualUpdate();
+    _keyboardAfterPicker = null;
+    if (widget.chatVisible &&
+        _attachmentTrayOpen &&
+        _trayRevision == pending.tray &&
+        _runtime.activeSessionId == pending.session &&
+        _runtime.sessionSelectionRevision == pending.selection &&
+        _runtime.pendingUserQuestion == null &&
+        ModalRoute.of(context)?.isCurrent != false) {
+      _closeAttachmentTray(toKeyboard: true);
+    }
   }
 
   Future<void> _pickImageAttachment() => _pickAttachment(imagesOnly: true);
@@ -1340,18 +1339,22 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (_pickingAttachment) return;
     final owner = _runtime.activeSession;
     final selection = _runtime.sessionSelectionRevision;
+    final tray = _trayRevision;
     final resumeKeyboard = _resumeKeyboardAfterTray;
+    bool canUpdateTray() =>
+        mounted &&
+        widget.chatVisible &&
+        identical(owner, _runtime.activeSession) &&
+        selection == _runtime.sessionSelectionRevision &&
+        tray == _trayRevision &&
+        _attachmentTrayOpen &&
+        ModalRoute.of(context)?.isCurrent != false;
+
     _pickingAttachment = true;
     if (_attachmentError != null) {
       setState(() => _attachmentError = null);
     }
     try {
-      if (!imagesOnly) {
-        setState(() {
-          _attachmentTrayOpen = false;
-          _resumeKeyboardAfterTray = false;
-        });
-      }
       final picker = widget.filePicker ?? OxFilePickerService();
       final result = camera ? await picker.capturePhoto() : imagesOnly
           ? await picker.pickImages(allowMultiple: true)
@@ -1361,7 +1364,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       final files = result.files;
       final selected =
           result.outcome == OxPickOutcome.selected && files.isNotEmpty;
-      var message = result.message;
       if (selected) {
         final prefix = imagesOnly ? 'img' : 'att';
         final timestamp = DateTime.now().microsecondsSinceEpoch;
@@ -1380,34 +1382,28 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         }
         final saved = _runtime.addPendingAttachments(attachments, session: owner);
         if (!saved) return;
-        message = imagesOnly
-            ? '已添加 ${files.length} 张图片'
-            : '已添加 ${files.length} 个附件';
       }
-      if (!mounted || !identical(owner, _runtime.activeSession)) return;
-      if (selected) {
-        final canResume = resumeKeyboard && widget.chatVisible &&
-            selection == _runtime.sessionSelectionRevision &&
-            _runtime.pendingUserQuestion == null &&
-            ModalRoute.of(context)?.isCurrent != false &&
-            (imagesOnly || !_attachmentTrayOpen);
-        if (canResume) {
-          _keyboardAfterPicker = (session: owner.id, selection: selection);
-          _restoreKeyboardAfterPicker();
-        } else if (imagesOnly && _attachmentTrayOpen) {
-          dismissAttachmentTray(restoreKeyboard: false);
-        }
-      }
-      if (message != null) {
-        if (_attachmentTrayOpen && !selected) {
-          setState(() => _attachmentError = message);
-        } else {
-          OxToast.show(context, message);
-        }
+      if (!canUpdateTray()) return;
+      if (result.message case final String error) {
+        setState(() => _attachmentError = error);
+      } else if (resumeKeyboard &&
+          (selected || result.outcome == OxPickOutcome.cancelled)) {
+        _keyboardAfterPicker = (
+          session: owner.id,
+          selection: selection,
+          tray: tray,
+        );
+        _restoreKeyboardAfterPicker();
+      } else if (selected) {
+        dismissAttachmentTray(restoreKeyboard: false);
       }
     } on Exception catch (error) {
-      if (mounted && identical(owner, _runtime.activeSession)) {
-        OxToast.show(context, error is FormatException ? error.message : '无法读取所选附件，请重新选择。');
+      if (canUpdateTray()) {
+        setState(() {
+          _attachmentError = error is FormatException
+              ? error.message
+              : '无法读取所选附件，请重新选择。';
+        });
       }
     } finally {
       _pickingAttachment = false;
@@ -1682,7 +1678,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               ),
             ),
             Builder(
-              builder: (context) => _buildInputAccessory(t, readingWidth, context),
+              builder: (context) => _buildInputAccessory(
+                t, readingWidth, context, viewport,
+              ),
             ),
           ],
         );
@@ -4385,32 +4383,33 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
-  double get _accessoryHeight {
-    final t = OxThemeScope.of(context);
-    final screen = MediaQuery.sizeOf(context);
-    final padding = MediaQuery.viewPaddingOf(context);
-    final width = screen.width - padding.horizontal -
-        2 * (t.spacing.pageHorizontal + _attachmentPanelHorizontal);
-    final grid = _attachmentGrid(t, width);
-    final contentHeight = grid.rows * grid.rowExtent +
-        (grid.rows - 1) * _attachmentRowGap +
-        2 * _attachmentPanelVertical + _attachmentPanelBottom;
-    final preferred = math.max(140.0, contentHeight);
-    return math.min(
-      math.max(preferred, _replacingKeyboard ? _trayHeight : 0.0),
-      (screen.height - padding.top) * 0.55,
-    );
-  }
-
   double get _composerBorderWidth => _composerFocused ? 1.15 : 1.0;
 
   Widget _buildInputAccessory(
     OxThemeTokens t,
     double readingWidth,
     BuildContext context,
+    BoxConstraints viewport,
   ) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final available = math.max(0.0, viewport.maxHeight - safeBottom);
+    final grid = _attachmentGrid(
+      t,
+      viewport.maxWidth -
+          2 * (t.spacing.pageHorizontal + _attachmentPanelHorizontal),
+    );
+    final contentHeight = grid.rows * grid.rowExtent +
+        (grid.rows - 1) * _attachmentRowGap +
+        2 * _attachmentPanelVertical + _attachmentPanelBottom;
+    final preferred = math.min(math.max(140.0, contentHeight), available * 0.55);
+    final retainedHeight = math.min(
+      _trayHeight,
+      available - math.min(96.0, available / 3),
+    );
+    final panelHeight = _replacingKeyboard
+        ? math.max(preferred, retainedHeight)
+        : preferred;
     final open = _attachmentTrayOpen;
     final c = t.colors;
     final useGlass = _usesComposerGlass(t) && keyboard == 0 && _keyboardHandoff == null;
@@ -4432,11 +4431,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           alignment: Alignment.topCenter,
           heightFactor: 1,
           child: OxCollapsible(
+            key: _attachmentTrayLayoutKey,
             expanded: open || _keyboardHandoff != null,
             animateExpansion: !_replacingKeyboard,
+            pauseTransition: _keyboardHandoff != null,
             transitionBuilder: (context, progress, child) => SizedBox(
               width: double.infinity,
-              height: _accessoryHeight,
+              height: panelHeight,
               child: Padding(
                 padding: const EdgeInsets.only(bottom: _attachmentPanelBottom),
                 child: LayoutBuilder(
@@ -4958,10 +4959,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       label: '预览附件 ${att.name}',
       child: InkWell(
         borderRadius: t.radius.controlBorderRadius,
-        onTap: () => showChatAttachmentPreview(
-          context, att, runtime: _runtime,
-          editorDraft: visibleDraft, onDraftChanged: refreshSharedDraft,
-        ),
+        onTap: () {
+          _inputFocusNode.unfocus();
+          showChatAttachmentPreview(
+            context, att, runtime: _runtime,
+            editorDraft: visibleDraft, onDraftChanged: refreshSharedDraft,
+          );
+        },
         child: _buildDraftItemChip(
           t,
           title: att.name,

@@ -206,6 +206,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('面板尚在展开时点击输入框，等待键盘期间保持当前高度', (tester) async {
+    await openChat(tester);
+    final input = find.byType(EditableText);
+    final closed = inputY(tester);
+    await tester.tap(add());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final opening = inputY(tester);
+    expect(opening, lessThan(closed));
+
+    await tester.tap(input);
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(inputY(tester), closeTo(opening, 1));
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    expect(inputY(tester), closeTo(closed - 280, 1));
+    expect(image, findsNothing);
+  });
+
+  testWidgets('矮横屏的高键盘与附件面板交接时输入框保持原位', (tester) async {
+    await openChat(tester, size: const Size(700, 360), textScale: 1.5);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 16);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 239);
+    await tester.showKeyboard(find.byType(EditableText));
+    await tester.pumpAndSettle();
+    final y = inputY(tester);
+
+    await tester.tap(add());
+    await tester.pump();
+    tester.view.viewInsets = FakeViewPadding.zero;
+    tester.view.padding = const FakeViewPadding(bottom: 16);
+    await tester.pumpAndSettle();
+    expect(inputY(tester), closeTo(y, 1));
+    expect(find.text('文件').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('键盘有系统导航区时，交接只保留一份底部安全距离', (tester) async {
     await openChat(tester);
     tester.view.viewPadding = const FakeViewPadding(bottom: 24);

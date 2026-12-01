@@ -74,6 +74,7 @@ void main() {
           tokens: OxThemes.paperInk,
           child: MaterialApp(
             home: Scaffold(
+              resizeToAvoidBottomInset: false,
               body: ChatWorkbenchPage(
                 providers: providers,
                 runtime: runtime,
@@ -226,12 +227,44 @@ void main() {
 
     await pick(tester, '文件');
     expect(requests.map((r) => r.call.method), ['pickImages', 'pickFiles']);
-    expect(find.text('文件'), findsNothing);
+    expect(find.text('文件'), findsOneWidget);
     final file = File('${directory.path}/note.txt')..writeAsStringSync('selection');
     requests.last.result.complete([file.path]);
     await waitForFiles(tester, runtime.activeSessionId, 1);
-    expect(find.text('已添加 1 个附件'), findsOneWidget);
+    expect(find.text('文件'), findsNothing);
+    expect(find.text('note.txt').hitTestable(), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
     expect(runtime.pendingAttachments.single.name, 'note.txt');
+  });
+
+  testWidgets('取消系统选择后回到原输入状态，草稿保持原样', (tester) async {
+    await showChat(tester);
+    final input = find.byType(EditableText);
+    await tester.enterText(input, '附件备注');
+
+    for (final (label, method) in [
+      ('文件', 'pickFiles'),
+      ('相册图片', 'pickImages'),
+      ('拍照', 'capturePhoto'),
+    ]) {
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('添加附件'));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      await pick(tester, label);
+      expect(requests.last.call.method, method);
+      requests.last.result.complete(null);
+      await tester.pumpAndSettle();
+
+      final editor = tester.widget<EditableText>(input);
+      expect(editor.focusNode.hasFocus, isTrue);
+      expect(editor.controller.text, '附件备注');
+      expect(runtime.pendingAttachments, isEmpty);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.pumpAndSettle();
+      expect(find.text('文件'), findsNothing);
+    }
   });
 
   testWidgets('从键盘打开文件选择后回到原草稿并恢复输入焦点', (tester) async {
@@ -266,7 +299,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('取消原因和成功提示只在发起会话显示', (tester) async {
+  testWidgets('文件错误和待发附件只在发起会话显示', (tester) async {
     await showChat(tester);
     final origin = runtime.activeSessionId;
     await pick(tester, '相册图片');
@@ -288,7 +321,8 @@ void main() {
     final file = File('${directory.path}/scan.png')..writeAsStringSync('selection');
     requests.last.result.complete([file.path]);
     await waitForFiles(tester, runtime.activeSessionId, 1);
-    expect(find.text('已添加 1 张图片'), findsOneWidget);
+    expect(find.text('scan.png').hitTestable(), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
     expect(find.text('相册图片'), findsNothing);
     expect(runtime.pendingAttachments.single.kind, OxAttachmentKind.image);
   });
