@@ -44,6 +44,7 @@ class OxDesktopBrowser extends ChangeNotifier {
   int _documentRevision = 0;
   bool _awaitingDocumentFrame = false;
   bool _wantsPreview = false;
+  bool _casting = false;
   Size? _awaitedViewport;
   Size _viewport = const Size(1120, 760);
   Future<void> _turn = Future.value();
@@ -278,10 +279,11 @@ class OxDesktopBrowser extends ChangeNotifier {
     _documentRevision++;
     _mainFrame = null;
     _awaitingDocumentFrame = false;
+    _casting = false;
   }
 
   void _requestNavigationFrame() {
-    if (!_awaitingDocumentFrame || !_visible) return;
+    if (!_visible) return;
     final document = _documentRevision;
     _navigationFrame?.cancel();
     _navigationFrame = Timer(const Duration(milliseconds: 34), () {
@@ -290,14 +292,17 @@ class OxDesktopBrowser extends ChangeNotifier {
           if (!_visible ||
               !_wantsPreview ||
               document != _documentRevision ||
-              !_awaitingDocumentFrame ||
               !ready) {
             return;
           }
           try {
+            await _startPreview();
             await _refreshTabTitle(document).catchError((Object _) {});
-            await _freshFrame();
-          } on Exception {
+            if (document != _documentRevision) return;
+            if (_awaitingDocumentFrame || frames.value == null) {
+              await _freshFrame();
+            }
+          } on OxBrowserException {
             if (document == _documentRevision) frames.value = null;
           } finally {
             if (document == _documentRevision && _awaitingDocumentFrame) {
@@ -360,24 +365,40 @@ class OxDesktopBrowser extends ChangeNotifier {
     if (!value) setAgentControl(false);
     return _run(() async {
       if (_visible == value) return;
-      if (ready) await _setPreview(value);
       _visible = value;
-      if (value && ready && frames.value == null) await _freshFrame();
+      if (value) {
+        if (ready) await _primePreview();
+      } else {
+        _navigationFrame?.cancel();
+        final wasCasting = _casting;
+        _casting = false;
+        frames.value = null;
+        if (ready && wasCasting) await _page('Page.stopScreencast');
+      }
     });
   }
 
-  Future<void> _setPreview(bool visible) async {
-    if (visible) {
-      await _page('Page.startScreencast', {
-        'format': 'jpeg',
-        'quality': 84,
-        'maxWidth': _largestViewport.width.toInt(),
-        'maxHeight': _largestViewport.height.toInt(),
-      });
-    } else {
-      await _page('Page.stopScreencast');
-      frames.value = null;
+  Future<void> _primePreview() async {
+    try {
+      await _startPreview();
+      await _refreshTabTitle(_documentRevision).catchError((Object _) {});
+      if (frames.value == null) await _freshFrame();
+    } on OxBrowserException {
+      // 顶层导航交接渲染器时由页面加载事件重新启动预览。
+      _requestNavigationFrame();
     }
+  }
+
+  Future<void> _startPreview() async {
+    if (_casting) return;
+    final session = _pageSession;
+    await _page('Page.startScreencast', {
+      'format': 'jpeg',
+      'quality': 84,
+      'maxWidth': _largestViewport.width.toInt(),
+      'maxHeight': _largestViewport.height.toInt(),
+    });
+    if (session == _pageSession) _casting = true;
   }
 
   static Size fittedViewport(Size size) {
@@ -472,10 +493,7 @@ class OxDesktopBrowser extends ChangeNotifier {
     pointer.value = null;
     await _page('Page.enable');
     await _setViewport(_viewport);
-    if (_visible) {
-      await _setPreview(true);
-      if (frames.value == null) await _freshFrame();
-    }
+    if (_visible) await _primePreview();
     _notify();
   }
 

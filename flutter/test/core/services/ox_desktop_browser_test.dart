@@ -92,14 +92,15 @@ void main() {
 
       await browser.open(owner);
       await browser.resize(const Size(760, 480));
-      await browser.setVisible(true);
       await browser.openUrl('http://127.0.0.1:${server.port}/');
+      await browser.setVisible(true);
       browser.setAgentControl(true);
       final deadline = Stopwatch()..start();
       Map<String, dynamic> available;
       do {
         available = await snapshot();
         if (available['nodes'].any((node) => node['name'] == 'Apply note') &&
+            browser.activeTab?.title == 'Browser test' &&
             browser.frames.value != null) {
           break;
         }
@@ -113,6 +114,7 @@ void main() {
         'element': apply['element'],
         'snapshot': available['snapshot'],
       };
+      expect(browser.activeTab?.title, 'Browser test');
       expect(browser.frames.value, isNotEmpty);
       await expectLater(
         browser.agentAction(otherOwner, click, () => true),

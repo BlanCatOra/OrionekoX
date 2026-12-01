@@ -286,6 +286,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   late final OxChatRuntimeController _runtime;
   late final bool _ownsRuntime;
   final ScrollController _scrollCtrl = ScrollController(keepScrollOffset: false);
+  final _laidOutScrollOffset = ValueNotifier(0.0);
   final FocusNode _inputFocusNode = FocusNode();
   final GlobalKey _composerLayoutKey = GlobalKey();
   final GlobalKey _attachmentTrayLayoutKey = GlobalKey();
@@ -931,6 +932,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       _runtime.dispose();
     }
     _scrollCtrl.dispose();
+    _laidOutScrollOffset.dispose();
     _inputFocusNode.dispose();
     _inputCtrl.dispose();
     super.dispose();
@@ -1510,11 +1512,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     child: RepaintBoundary(
                       child: NotificationListener<Notification>(
                         onNotification: (notification) {
-                          if (msgs.isEmpty) return false;
                           if (notification is ScrollMetricsNotification &&
                               notification.depth == 0) {
-                            _scheduleFollowLatest();
-                          } else if (notification is ScrollNotification) {
+                            _laidOutScrollOffset.value =
+                                notification.metrics.extentBefore;
+                            if (msgs.isNotEmpty) _scheduleFollowLatest();
+                          } else if (msgs.isNotEmpty &&
+                              notification is ScrollNotification) {
                             _handleScroll(notification);
                           }
                           return false;
@@ -1651,14 +1655,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     Positioned.fill(
                       key: const ValueKey('chat-navigation'),
                       child: ListenableBuilder(
-                        listenable: _scrollCtrl,
+                        listenable: Listenable.merge([
+                          _scrollCtrl,
+                          _laidOutScrollOffset,
+                        ]),
                         child: navigation,
                         builder: (context, bar) {
                           final position = _scrollCtrl.positions.singleOrNull;
                           final hasAnchor = _searchAnchor != null;
                           final offset = position?.hasContentDimensions == true
                               ? position!.extentBefore
-                              : 0.0;
+                              : _laidOutScrollOffset.value;
                           return Stack(
                             children: [
                               Positioned(

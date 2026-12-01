@@ -62,6 +62,43 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('聊天窗格缩短后大标题随实际滚动位置收起', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(800, 800);
+      addTearDown(tester.view.reset);
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      final workbench = find.byType(ChatWorkbenchPage);
+      final chat = tester.widget<ChatWorkbenchPage>(workbench).runtime!;
+      chat.createSession('旧标题', agentId: chat.activeSession.agentId);
+      chat.messages.addAll([
+        OxChatMessage(id: 'harbor-question', text: '今天去海边吗？', isUser: true),
+        OxChatMessage(
+          id: 'harbor-reply',
+          text: List.generate(6, (i) => '第 ${i + 1} 段记录了港口的潮位和灯光。').join('\n\n'),
+          isUser: false,
+        ),
+      ]);
+      chat.renameActiveSession('海港会话');
+      await tester.pumpAndSettle();
+      final title = find.descendant(of: workbench, matching: find.text('海港会话'));
+      const barHeight = ChatWorkbenchPage.navigationHeight;
+      expect(tester.getCenter(title).dy, greaterThan(barHeight));
+
+      tester.view.physicalSize = const Size(800, 321);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(title).dy, lessThan(barHeight));
+      expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(800, 800);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(title).dy, greaterThan(barHeight));
+    });
+
     testWidgets('聊天顶栏的阅读状态进入原 Agent 的个人空间，停止后收回', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 760);
