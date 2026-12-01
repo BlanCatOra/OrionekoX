@@ -27,6 +27,7 @@ import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_music_lyrics_tool.dart';
+import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_guides.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -63,6 +64,7 @@ abstract final class OxBuiltinTools {
     OxSkillReadTool.spec,
     OxMusicLyricsTool.spec,
     OxMusicPlaybackTool.spec,
+    OxPhoneSystemTool.spec,
     OxToolSpec(
       name: 'memory_search',
       description: '搜索当前 Agent 的记忆。用结果的 id 和 layer 分页核对原文。',
@@ -328,6 +330,7 @@ abstract final class OxBuiltinTools {
   }) {
     OxMusicLyricsTool.bind(executor);
     OxMusicPlaybackTool.bind(executor);
+    OxPhoneSystemTool.bind(executor);
     executor.registerCancellableLocalHandler(OxChatEffectTool.name, (
       arguments, owner, _, checkCurrent, invocation,
     ) async {

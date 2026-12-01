@@ -28,6 +28,9 @@ class SystemAssistantPage extends StatefulWidget {
 class _SystemAssistantPageState extends State<SystemAssistantPage>
     with WidgetsBindingObserver {
   OxSystemAssistantStatus? _status;
+  OxAssistantPresentation? _presentation;
+  bool _navigationConnected = false;
+  bool _brightnessWritable = false;
   bool _loading = true;
   bool _actionPending = false;
   ({OxAssistantVolumeKey key, bool enabled})? _shortcut;
@@ -53,14 +56,19 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
 
   Future<void> _refreshStatus() async {
     final query = ++_query;
-    final (result, shortcut) = await (
+    final (result, shortcut, presentation, system) = await (
       OxSystemAssistant.getStatus(),
       OxSystemAssistant.getVolumeShortcut(),
+      OxSystemAssistant.getPresentation(),
+      OxSystemAssistant.phoneSystem('status'),
     ).wait;
     if (!mounted || query != _query) return;
     setState(() {
       _status = result;
       _shortcut = shortcut;
+      _presentation = presentation;
+      _navigationConnected = system['navigation_connected'] == true;
+      _brightnessWritable = system['brightness_writable'] == true;
       _loading = false;
     });
   }
@@ -156,6 +164,31 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     if (!opened && mounted) OxToast.show(context, '无法打开 Android 无障碍设置。');
   }
 
+  Future<void> _changePresentation(OxAssistantPresentation value) async {
+    if (_actionPending || value == _presentation) return;
+    setState(() => _actionPending = true);
+    final saved = await OxSystemAssistant.setPresentation(value);
+    if (!mounted) return;
+    setState(() {
+      _actionPending = false;
+      if (saved) _presentation = value;
+    });
+    if (!saved) OxToast.show(context, '无法保存唤出界面');
+  }
+
+  Future<void> _previewPresentation() async {
+    if (!await OxSystemAssistant.previewPresentation() && mounted) {
+      OxToast.show(context, '无法预览助手界面');
+    }
+  }
+
+  Future<void> _openBrightnessAccess() async {
+    final result = await OxSystemAssistant.phoneSystem('brightness_access');
+    if (result['status'] != 'opened' && mounted) {
+      OxToast.show(context, '无法打开屏幕亮度授权');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = OxThemeScope.of(context);
@@ -226,6 +259,38 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
             ),
             if (OxSystemAssistant.isAndroid) ...[
               SizedBox(height: theme.spacing.lg),
+              if (_presentation case final presentation?) ...[
+                OxCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: theme.spacing.sm,
+                    children: [
+                      Text('唤出界面', style: theme.typography.label),
+                      OxSegmentedControl<OxAssistantPresentation>(
+                        items: const [
+                          OxSegmentItem(
+                            value: OxAssistantPresentation.floating,
+                            label: '悬浮',
+                          ),
+                          OxSegmentItem(
+                            value: OxAssistantPresentation.fullscreen,
+                            label: '全屏',
+                          ),
+                        ],
+                        selectedValue: presentation,
+                        onChanged: _changePresentation,
+                      ),
+                      OxListTile(
+                        title: '预览助手',
+                        horizontalPadding: 0,
+                        showDivider: false,
+                        onTap: _previewPresentation,
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: theme.spacing.lg),
+              ],
               OxCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -300,7 +365,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                           !shortcut.enabled) ...[
                         SizedBox(height: theme.spacing.sm),
                         OxListTile(
-                          title: '启用 OrionekoX 音量键快捷方式',
+                          title: '启用助手快捷操作',
                           showChevron: true,
                           showDivider: false,
                           horizontalPadding: 0,
@@ -310,19 +375,36 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                     ],
                   ),
                 ),
-                SizedBox(height: theme.spacing.lg),
               ],
+              const OxAssistantWakeControls(),
+              SizedBox(height: theme.spacing.lg),
               OxCard(
                 padding: EdgeInsets.zero,
-                child: OxListTile(
-                  title: '添加快捷设置磁贴',
-                  subtitle: '点按 OrionekoX 磁贴可发起语音对话',
-                  showChevron: true,
-                  showDivider: false,
-                  onTap: _actionPending ? null : _addTile,
+                child: Column(
+                  children: [
+                    OxListTile(
+                      title: '系统导航',
+                      subtitle: _navigationConnected
+                          ? '已连接'
+                          : '启用 Android 无障碍服务',
+                      showChevron: true,
+                      onTap: _openShortcutSettings,
+                    ),
+                    OxListTile(
+                      title: '屏幕亮度',
+                      subtitle: _brightnessWritable ? '已授权' : '允许修改系统设置',
+                      showChevron: true,
+                      onTap: _openBrightnessAccess,
+                    ),
+                    OxListTile(
+                      title: '添加快捷设置磁贴',
+                      showChevron: true,
+                      showDivider: false,
+                      onTap: _actionPending ? null : _addTile,
+                    ),
+                  ],
                 ),
               ),
-              const OxAssistantWakeControls(),
             ],
           ],
         );

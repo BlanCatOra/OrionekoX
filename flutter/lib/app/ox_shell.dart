@@ -1007,7 +1007,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       _scheduleAssistantInputFocus();
     } else {
       _assistantInputTarget = null;
-      final startOnFocus = const {'voiceInteraction', 'assistIntent', 'quickSettings', 'volumeShortcut'}
+      final startOnFocus = const {
+        'voiceInteraction', 'assistIntent', 'quickSettings', 'volumeShortcut',
+        'localWakeNotification', 'preview',
+      }
           .contains(activation.source);
       unawaited(Navigator.of(context).push<void>(OxPageRoute(
         motionConfig: OxMotionScope.of(context),

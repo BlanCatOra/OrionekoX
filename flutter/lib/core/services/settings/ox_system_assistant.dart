@@ -15,6 +15,8 @@ enum OxAssistantActivationMode { text, voice }
 
 enum OxAssistantVolumeKey { off, up, down }
 
+enum OxAssistantPresentation { floating, fullscreen }
+
 typedef OxAssistantActivation = ({
   String id,
   OxAssistantActivationMode mode,
@@ -84,6 +86,38 @@ abstract final class OxSystemAssistant {
 
   static Future<bool> openSettings() async =>
       await _invoke<bool>('openSettings') == true;
+
+  static Future<OxAssistantPresentation?> getPresentation() async {
+    final value = await _invoke<String>('getPresentation');
+    return OxAssistantPresentation.values
+        .where((style) => style.name == value)
+        .firstOrNull;
+  }
+
+  static Future<bool> setPresentation(OxAssistantPresentation value) async =>
+      await _invoke<bool>('setPresentation', value.name) == true;
+
+  static Future<bool> previewPresentation() async =>
+      await _invoke<bool>('previewPresentation') == true;
+
+  static Future<Map<String, Object?>> phoneSystem(
+    String action, {
+    int? value,
+    bool? enabled,
+    String? query,
+    String? packageName,
+  }) async {
+    final result = await _invoke<Map<Object?, Object?>>('phoneSystem', {
+      'action': action,
+      'value': ?value,
+      'enabled': ?enabled,
+      'query': ?query,
+      'package_name': ?packageName,
+    });
+    return result == null
+        ? const {'status': 'unavailable'}
+        : Map<String, Object?>.from(result);
+  }
 
   static Future<({OxAssistantVolumeKey key, bool enabled})?>
   getVolumeShortcut() async {

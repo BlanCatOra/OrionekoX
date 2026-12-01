@@ -5,21 +5,40 @@
     <string name="ox_assistant_voice">Speak</string>
     <string name="ox_assistant_text">Type</string>
     <string name="ox_assistant_close">Close</string>
+    <string name="ox_assistant_expand">Expand assistant</string>
+    <string name="ox_assistant_collapse">Collapse assistant</string>
+    <string name="ox_assistant_system_controls">System controls</string>
+    <string name="ox_assistant_control_internet">Internet</string>
+    <string name="ox_assistant_control_bluetooth">Bluetooth</string>
+    <string name="ox_assistant_control_display">Display</string>
+    <string name="ox_assistant_control_volume">Volume</string>
+    <string name="ox_assistant_control_battery">Battery</string>
+    <string name="ox_assistant_control_home">Home</string>
+    <string name="ox_assistant_control_recents">Recents</string>
+    <string name="ox_assistant_control_quick_settings">Quick Settings</string>
+    <string name="ox_assistant_control_unavailable">This action is unavailable on the device.</string>
     <string name="ox_assistant_open_failed">Couldn’t open chat. Try again.</string>
     <string name="ox_assistant_screen">Ask about this screen</string>
     <string name="ox_assistant_screen_disabled">Screen access is off in Android’s assistant settings.</string>
     <string name="ox_assistant_screen_unavailable">This screen couldn’t be captured. You can share a screenshot instead.</string>
     <string name="ox_assistant_screen_save_failed">Couldn’t prepare the screenshot. Check storage and finish any pending shares.</string>
-    <string name="ox_assistant_tile_label">OrionekoX Voice</string>
-    <string name="ox_assistant_volume_label">OrionekoX Volume Shortcut</string>
-    <string name="ox_assistant_volume_description">Open OrionekoX by holding the selected volume key.</string>
+    <string name="ox_assistant_tile_label">OrionekoX Assistant</string>
+    <string name="ox_assistant_volume_label">OrionekoX Assistant Shortcuts</string>
+    <string name="ox_assistant_volume_description">Open the assistant with the selected volume key and use Android navigation shortcuts.</string>
     <string name="ox_assistant_launcher_label">Voice chat</string>
     <string name="ox_assistant_process_text">Ask OrionekoX</string>
+    <color name="ox_assistant_surface">#F7F1E7</color>
+    <color name="ox_assistant_border">#DCCDBB</color>
+    <color name="ox_assistant_ink">#281E18</color>
+    <color name="ox_assistant_accent">#933D25</color>
+    <color name="ox_assistant_on_accent">#FFF7F1</color>
+    <color name="ox_assistant_control">#EAE0D3</color>
+    <color name="ox_assistant_ripple">#28452214</color>
     <style name="OxAssistantTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:backgroundDimAmount">0.2</item>
-        <item name="android:colorAccent">#52604A</item>
+        <item name="android:colorAccent">@color/ox_assistant_accent</item>
     </style>
 </resources>

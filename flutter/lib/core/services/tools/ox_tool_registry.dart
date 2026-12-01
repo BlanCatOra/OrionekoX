@@ -94,6 +94,7 @@ class OxToolSpec {
   bool get asksBeforeUse => source == OxToolSource.mcp ||
       (source == OxToolSource.builtin &&
           (name == oxDeviceUsageToolName ||
+              name == 'phone_system' ||
               name == 'schedule_reminder' ||
               name == 'schedule_follow_up'));
 

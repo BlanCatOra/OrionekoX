@@ -186,6 +186,12 @@ class OxToolPresentation {
       );
     }
     switch (name) {
+      case 'phone_system':
+        return const OxToolPresentation(
+          title: '系统操作',
+          icon: Icons.settings_outlined,
+          category: '手机',
+        );
       case 'music_playback':
       case 'music_lyrics':
         return OxToolPresentation(

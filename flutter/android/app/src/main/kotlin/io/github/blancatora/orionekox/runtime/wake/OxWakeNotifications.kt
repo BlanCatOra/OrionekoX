@@ -13,8 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import io.github.blancatora.orionekox.R
-import io.github.blancatora.orionekox.runtime.assistant.OxAssistantActivations
-import io.github.blancatora.orionekox.runtime.assistant.OxAssistantMode
+import io.github.blancatora.orionekox.runtime.assistant.OxAssistantOverlayActivity
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantSource
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantVoiceService
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
@@ -139,12 +138,8 @@ class OxWakeNotificationActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (OxWakeNotifications.claimHit(this, intent.getStringExtra(OxWakeNotifications.ARG_WAKE))) {
-            val launch = OxAssistantActivations.launchIntent(
-                this, OxAssistantMode.Voice, OxAssistantSource.LocalWakeNotification,
-            )
-            if (launch != null && !OxSystemAssistant.tryStart { startActivity(launch) }) {
-                OxAssistantActivations.cancel(launch)
-            }
+            val launch = OxAssistantOverlayActivity.intent(this, OxAssistantSource.LocalWakeNotification)
+            if (launch != null) OxSystemAssistant.tryStart { startActivity(launch) }
         }
         finish()
     }

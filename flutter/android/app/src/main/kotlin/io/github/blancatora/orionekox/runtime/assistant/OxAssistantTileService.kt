@@ -24,17 +24,15 @@ class OxAssistantTileService : TileService() {
     override fun onClick() {
         super.onClick()
         if (isLocked || OxSystemAssistant.isLocked(this)) {
-            unlockAndRun(::openVoiceChat)
+            unlockAndRun(::openAssistant)
         } else {
-            openVoiceChat()
+            openAssistant()
         }
     }
 
-    private fun openVoiceChat() {
-        val launch = OxAssistantActivations.launchIntent(
-            this, OxAssistantMode.Voice, OxAssistantSource.QuickSettings,
-        ) ?: return
-        val started = OxSystemAssistant.tryStart {
+    private fun openAssistant() {
+        val launch = OxAssistantOverlayActivity.intent(this, OxAssistantSource.QuickSettings) ?: return
+        OxSystemAssistant.tryStart {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val pendingIntent = PendingIntent.getActivity(
                     this, 0, launch,
@@ -45,7 +43,6 @@ class OxAssistantTileService : TileService() {
                 startLegacyActivityAndCollapse(launch)
             }
         }
-        if (!started) OxAssistantActivations.cancel(launch)
     }
 
     // Android 13 及以下只提供 Intent 重载，Android 14 起使用 PendingIntent。

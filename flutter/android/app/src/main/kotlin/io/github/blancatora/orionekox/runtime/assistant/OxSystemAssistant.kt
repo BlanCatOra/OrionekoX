@@ -23,6 +23,7 @@ import io.github.blancatora.orionekox.runtime.wake.OxWakeRuntime
 internal object OxSystemAssistant {
     private const val PREFERENCES = "ox_system_assistant"
     private const val DISPLAY_NAME = "display_name"
+    private const val PRESENTATION = "presentation"
     private const val ROLE_REQUEST = 0x4f55
 
     private enum class SettingsEntry(val action: String, val key: String) {
@@ -60,7 +61,7 @@ internal object OxSystemAssistant {
     fun canOpen(context: Context, source: OxAssistantSource): Boolean =
         !isLocked(context) && (!source.requiresDefault || isDefault(context))
 
-    private fun systemActivityIntent(context: Context, intent: Intent): Intent? {
+    fun systemActivityIntent(context: Context, intent: Intent): Intent? {
         val activity = context.packageManager.resolveActivity(
             intent, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY,
         )?.activityInfo ?: return null
@@ -120,6 +121,20 @@ internal object OxSystemAssistant {
 
     fun isRoleRequestResult(requestCode: Int): Boolean = requestCode == ROLE_REQUEST
 
+    fun presentation(context: Context): OxAssistantPresentation {
+        val saved = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .getString(PRESENTATION, null)
+        return OxAssistantPresentation.entries.firstOrNull { it.wireName == saved }
+            ?: OxAssistantPresentation.Floating
+    }
+
+    fun setPresentation(context: Context, value: String?): Boolean {
+        if (OxAssistantPresentation.entries.none { it.wireName == value }) return false
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putString(PRESENTATION, value).apply()
+        return true
+    }
+
     fun displayName(context: Context): String =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .getString(DISPLAY_NAME, null) ?: context.getString(R.string.ox_assistant_app_name)
@@ -172,6 +187,31 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
             "getStatus" -> result.success(OxSystemAssistant.status(activity))
             "requestDefault" -> result.success(OxSystemAssistant.requestDefault(activity))
             "openSettings" -> result.success(OxSystemAssistant.openSettings(activity))
+            "getPresentation" -> result.success(OxSystemAssistant.presentation(activity).wireName)
+            "setPresentation" -> result.success(OxSystemAssistant.setPresentation(activity, call.arguments as? String))
+            "previewPresentation" -> {
+                val intent = OxAssistantOverlayActivity.intent(activity, OxAssistantSource.Preview)
+                result.success(isForeground() && intent != null &&
+                    OxSystemAssistant.tryStart { activity.startActivity(intent) })
+            }
+            "phoneSystem" -> {
+                val args = call.arguments as? Map<*, *>
+                val action = args?.get("action") as? String ?: "status"
+                if (action != "status" && !isForeground()) {
+                    result.success(mapOf("status" to "not_foreground"))
+                } else {
+                    result.success(OxPhoneSystemActions.invoke(
+                        activity,
+                        action,
+                        value = args?.get("value"),
+                        enabled = args?.get("enabled") as? Boolean,
+                        query = args?.get("query") as? String,
+                        packageName = args?.get("package_name") as? String,
+                    ) {
+                        OxSystemAssistant.tryStart { activity.startActivity(it) }
+                    })
+                }
+            }
             "requestAddTile" -> OxAssistantTileService.requestAdd(activity) { result.success(it) }
             "getVolumeShortcut" -> result.success(OxAssistantVolumeService.status(activity))
             "setVolumeShortcut" -> result.success(OxAssistantVolumeService.setSelection(activity, call.arguments as? String ?: ""))

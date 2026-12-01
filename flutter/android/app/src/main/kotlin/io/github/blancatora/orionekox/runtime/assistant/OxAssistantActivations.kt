@@ -20,7 +20,8 @@ internal enum class OxAssistantSource(val wireName: String, val requiresDefault:
     QuickSettings("quickSettings", false),
     ExternalShortcut("externalShortcut", false),
     LocalWakeNotification("localWakeNotification", false),
-    VolumeShortcut("volumeShortcut", true),
+    VolumeShortcut("volumeShortcut", false),
+    Preview("preview", false),
 }
 
 internal object OxAssistantActivations {

@@ -8,7 +8,14 @@
 
 按当前会话显示的连接和审批状态操作。设备的配对只适用于对应 Host，项目操作由绑定的 Harness 会话和自身的工具策略处理。
 
-## Android 手机副屏与设备使用分享
+## Android 助手与系统操作
+
+- 在「设置 → Android 助手」选择悬浮或全屏。面板可以展开或收起，完整语音和文字会话使用已绑定的 Agent。网络、蓝牙、显示、电池和音量按钮打开当前设备提供的系统界面。
+- 前台聊天可用 `phone_system`。先用 `action: "status"` 读取当前支持的操作。要打开应用，先用 `find_app` 和应用名称查询，再将结果的 `package_name` 交给 `open_app`。
+- 使用 `set_media_volume` 和 `value`（0 到 100）设置媒体音量。读取返回的 `media_volume_percent` 确认实际档位。已启用「OrionekoX 助手快捷操作」无障碍服务时，还可使用 `home`、`back`、`recents` 和 `quick_settings`。
+- 用户可在「Android 助手 → 屏幕亮度」授权修改系统设置。手动亮度用 `set_brightness` 和 `value`，自动亮度用 `set_auto_brightness` 和 `enabled`。设备有闪光灯时可用 `set_flashlight` 和 `enabled` 控制手电筒。
+
+## 手机副屏与设备使用分享
 
 - 手机副屏需要 Android 14 或更新版本以及已授权的 Shizuku。在「设置 → 手机副屏」选应用，再从 API 聊天的「更多操作 → 手机副屏」授权当前对话。工具清单提供 `phone_display` 时，可按授权范围操作。需要看画面时使用支持视觉的模型，按最新的 `view_id` 定位。用户点「我来接管」可撤回该对话的控制。
 - `device_usage_today` 经用户确认后读取其为当前 Agent 选择的 Android 应用今日前台时长。用户可在 Agent 资料的「设备使用分享」核对或停止授权。

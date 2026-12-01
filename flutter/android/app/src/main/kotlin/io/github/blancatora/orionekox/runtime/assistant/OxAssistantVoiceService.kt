@@ -88,7 +88,11 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
 
     override fun onCreateContentView(): View {
         val theme = ContextThemeWrapper(context, R.style.OxAssistantTheme)
-        val assistant = OxAssistantPanel(theme, source, ::openChat, ::hide, ::askScreen)
+        val assistant = OxAssistantPanel(
+            theme, source, ::openChat, ::hide,
+            openSystem = { target -> OxSystemAssistant.tryStart { startAssistantActivity(target) } },
+            askScreen = ::askScreen,
+        )
         panel = assistant
         return assistant.view
     }
@@ -104,17 +108,19 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
             screenRequest?.awaitingImage = true
             return
         }
-        panel?.prepare()
+        panel?.prepare(window?.window)
         OxWakeNotifications.panelShown(context, args)
     }
 
     override fun onHide() {
         showPanel = false
+        panel?.detachWindow()
         finishScreenRequest()
         super.onHide()
     }
 
     override fun onDestroy() {
+        panel?.detachWindow()
         finishScreenRequest()
         super.onDestroy()
     }

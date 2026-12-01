@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="ox_assistant_surface">#27211D</color>
+    <color name="ox_assistant_border">#4D4036</color>
+    <color name="ox_assistant_ink">#F6EDE2</color>
+    <color name="ox_assistant_accent">#E4A28B</color>
+    <color name="ox_assistant_on_accent">#34160E</color>
+    <color name="ox_assistant_control">#42372F</color>
+    <color name="ox_assistant_ripple">#35F6D6C8</color>
     <style name="OxAssistantTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:backgroundDimAmount">0.2</item>
-        <item name="android:colorAccent">#B8CCA9</item>
+        <item name="android:colorAccent">@color/ox_assistant_accent</item>
     </style>
 </resources>

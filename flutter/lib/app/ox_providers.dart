@@ -74,6 +74,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_capture_store.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
+import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
 import 'package:orionekox/core/services/tools/ox_music_lyrics_tool.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
@@ -1971,6 +1972,8 @@ class OxAppProviders extends ChangeNotifier {
             _providerWebServices(agent.id) != null) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid) &&
         (t.name != OxMusicPlaybackTool.name ||
+            t.source != OxToolSource.builtin || Platform.isAndroid) &&
+        (t.name != OxPhoneSystemTool.name ||
             t.source != OxToolSource.builtin || Platform.isAndroid) &&
         (t.name != OxPhoneFilesTool.spec.name ||
             t.source != OxToolSource.builtin || Platform.isAndroid));

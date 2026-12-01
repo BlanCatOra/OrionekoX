@@ -1,0 +1,9 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/ox_assistant_ripple">
+    <item>
+        <shape>
+            <solid android:color="@color/ox_assistant_control" />
+            <corners android:radius="26dp" />
+        </shape>
+    </item>
+</ripple>
