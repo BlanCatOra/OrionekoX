@@ -399,7 +399,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                   Text('正文预计压至约 $estimatedAfter tok', style: t.typography.body),
                   SizedBox(height: sp.sm),
                   Text(
-                    '收拢 $keepFromIndex 条 · 保留 ${messages.length - keepFromIndex} 条原文',
+                    '归档 ${preview!.archivedOriginals} 条原文 · 保留最近 ${messages.length - keepFromIndex} 条消息',
                     style: t.typography.label,
                   ),
                   SizedBox(height: sp.xs),

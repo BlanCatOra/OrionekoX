@@ -259,12 +259,71 @@ void main() {
 
     expect(position.pixels, closeTo(reading, 0.5));
     final quote = find.byType(OxQuoteBanner);
-    expect(tester.getRect(_latest).bottom, lessThan(tester.getRect(quote).top));
+    expect(
+      tester.getRect(_latest).top,
+      greaterThan(tester.getRect(quote).bottom),
+    );
+    final capsule = find.byKey(const ValueKey('chat_composer'));
+    expect(
+      tester.getRect(_latest).left,
+      greaterThan(tester.getRect(capsule).right),
+    );
     await tester.tap(_latest);
     await tester.pumpAndSettle();
     expect(position.extentAfter, closeTo(0, 0.5));
     expect(tester.getRect(_replySlot).bottom, lessThan(tester.getRect(quote).top));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('键盘打开时，历史消息的引用与回到最新可以分别点按', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+    runtime.messages.addAll([
+      for (var index = 0; index < 10; index++) ...[
+        OxChatMessage(id: 'question-$index', isUser: true, text: '档案 $index'),
+        OxChatMessage(
+          id: 'answer-$index',
+          isUser: false,
+          text: '已核对档案 $index',
+        ),
+      ],
+    ]);
+    await _mountChat(tester, providers, runtime, reduceMotion: true);
+    runtime.revealMessage('question-3');
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(find.byType(TextField));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+
+    final row = find.byWidgetPredicate((widget) {
+      final key = widget.key;
+      return key is ValueKey<String> && key.value == 'answer-3';
+    });
+    final quote = find.descendant(
+      of: row,
+      matching: find.bySemanticsLabel('引用'),
+    );
+    final composer = find.byKey(const ValueKey('chat_composer'));
+    final position = _listPosition(tester);
+    final actionY = tester.getRect(composer).top - 49;
+    position.jumpTo(position.pixels + tester.getCenter(quote).dy - actionY);
+    await tester.pumpAndSettle();
+    final reading = position.pixels;
+
+    expect(tester.getRect(_latest).overlaps(tester.getRect(quote)), isFalse);
+    await tester.tap(quote);
+    await tester.pumpAndSettle();
+    expect(runtime.currentQuote?.excerpt, '已核对档案 3');
+    expect(position.pixels, closeTo(reading, 0.5));
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+      isTrue,
+    );
+    await tester.tap(_latest);
+    await tester.pumpAndSettle();
+    expect(position.extentAfter, lessThan(0.5));
+    expect(runtime.currentQuote?.excerpt, '已核对档案 3');
   });
 
   for (final stopped in [false, true]) {

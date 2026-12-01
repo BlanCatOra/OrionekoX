@@ -131,13 +131,19 @@ void main() {
   test('多次压缩和冷启动保留完整原文、工具配对、附件、最近消息和草稿', () async {
     var runtime = openState(storage);
     final originals = List.generate(10, row);
+    originals[7].text = '${originals[7].text}。' * 24;
     runtime.messages.addAll(originals.take(6));
     runtime.saveDraft('尚待提交的批注');
     expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
     final first = runtime.messages.first.id;
     expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isFalse);
     runtime.messages.addAll(originals.skip(6).take(2));
-    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    final preview = runtime.localCompactionPreview;
+    expect(preview.archivedRows, 3);
+    expect(preview.archivedOriginals, 6);
+    final repeat = runtime.compactLocalSessionHistory(keepRecent: 2);
+    expect(repeat.ok, isTrue);
+    expect(repeat.message, '归档原文共 6 条 · 保留最近 2 条消息');
     final summary = runtime.messages.first;
     expect(summary.localOriginalCount, 6);
     final layers = runtime.memoryConversationRecords('ox');
@@ -456,6 +462,7 @@ void main() {
     }
 
     expect(find.textContaining('正文预计压至约'), findsOneWidget);
+    expect(find.text('归档 2 条原文 · 保留最近 5 条消息'), findsOneWidget);
     final before = runtime.localCompactionPreview.historyTokens;
     await press('立即压缩上下文');
     final after = runtime.localCompactionPreview.historyTokens;

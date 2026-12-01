@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
+import 'package:path/path.dart' as p;
 
 class AttachmentsPage extends StatefulWidget {
   const AttachmentsPage({
@@ -31,6 +33,7 @@ class AttachmentsPage extends StatefulWidget {
 
 class _AttachmentsPageState extends State<AttachmentsPage> {
   static const _pageSize = 24;
+  static final _extensionLabel = RegExp(r'^\.([A-Za-z0-9]{1,12})$');
   int _shown = _pageSize;
   final _examples = <OxChatAttachment>[
     const OxChatAttachment(
@@ -86,10 +89,12 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
         OxAttachmentKind.audio => (Icons.graphic_eq_rounded, '音频'),
         OxAttachmentKind.file => (Icons.description_outlined, '文件'),
       };
+      final format = OxWorkspaceFileKind.archiveSuffix(file.name) ??
+          _extensionLabel.firstMatch(p.extension(file.name))?.group(1);
       return OxListTile(
         title: file.name,
         subtitle: [
-          kind,
+          format?.toUpperCase() ?? kind,
           if (file.sizeLabel.isNotEmpty) file.sizeLabel,
         ].join(' · '),
         leading: Icon(icon, size: 20, color: t.colors.contentSecondary),

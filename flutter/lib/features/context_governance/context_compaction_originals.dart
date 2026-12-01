@@ -47,7 +47,7 @@ class OxCompactionOriginalsTile extends StatelessWidget {
         padding: EdgeInsets.zero,
         child: OxListTile(
           title: count > 0 ? '查看压缩前原文' : '旧版压缩摘要',
-          subtitle: count > 0 ? '已收拢 $count 条消息' : '这份摘要没有保存原文。',
+          subtitle: count > 0 ? '共 $count 条原文' : '这份摘要没有保存原文。',
           showDivider: false,
           showChevron: count > 0,
           onTap: count == 0

@@ -32,6 +32,7 @@ typedef OxChatReadingSource = ({
 typedef OxLocalCompactionResult = ({bool ok, String message, int removedCount});
 typedef OxLocalCompactionPreview = ({
   int archivedRows,
+  int archivedOriginals,
   int historyTokens,
   int retainedTokens,
   int summaryTokenBudget,
@@ -262,6 +263,10 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     }
     return (
       archivedRows: cut,
+      archivedOriginals: rows.take(cut).fold<int>(
+        0,
+        (count, row) => count + (row._localCompaction?.messages.length ?? 1),
+      ),
       historyTokens: total,
       retainedTokens: total - cumulative[cut],
       summaryTokenBudget: cut == 0 ? 0 : summaryTokenBudget,
@@ -588,7 +593,7 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     }
     return (
       ok: true,
-      message: '已收拢 ${plan.originals.length} 条历史，保留最近 ${plan.recent.length} 条原文。',
+      message: '归档原文共 ${plan.originals.length} 条 · 保留最近 ${plan.recent.length} 条消息',
       removedCount: plan.cut,
     );
   }

@@ -105,8 +105,9 @@ void main() {
     final (:runtime, :router) = await history(tester);
     router.pop();
     await tester.pumpAndSettle();
+    const filename = '北岸历年观测站分布与到访路线说明图及文字备注.txt';
     const file = OxChatAttachment(
-      id: 'map', name: '地图.txt', kind: OxAttachmentKind.file, sizeLabel: '5 B',
+      id: 'map', name: filename, kind: OxAttachmentKind.file, sizeLabel: '5 B',
     );
     runtime.messages.add(OxChatMessage(
       id: 'map-source', isUser: true, text: '沿岸地图', attachments: [file],
@@ -121,11 +122,12 @@ void main() {
     await tester.pumpAndSettle();
     final origin = router.activeSubEntry;
     expect(origin?.subRoute, OxSubRouteId.chatAttachments);
-    expect(find.text('地图.txt'), findsNWidgets(2));
+    expect(find.text(filename), findsNWidgets(2));
+    expect(find.text('TXT · 5 B'), findsNWidgets(2));
     expect(find.text('删除'), findsOneWidget);
-    await tester.tap(find.text('地图.txt').last);
+    await tester.tap(find.text(filename).last);
     await tester.pumpAndSettle();
-    expect(find.text('附件预览 · 地图.txt'), findsOneWidget);
+    expect(find.text('附件预览 · $filename'), findsOneWidget);
     expect(find.text('本机找不到可预览的文件。'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -138,7 +140,7 @@ void main() {
     expect(router.activeSubEntry, same(origin));
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
-    expect(find.text('地图.txt'), findsOneWidget);
+    expect(find.text(filename), findsOneWidget);
     expect(find.text('删除'), findsNothing);
     expect(runtime.messages.last.attachments.single.id, 'map');
     expect(runtime.currentDraft, '北岸的草稿');

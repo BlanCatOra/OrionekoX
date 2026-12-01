@@ -278,6 +278,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     with WidgetsBindingObserver {
   static const _latestTolerance = 0.5;
   static const _composerSidePadding = 6.0;
+  static const _composerVerticalPadding = 5.0;
   static const _attachmentControlSize = 44.0;
   static const _attachmentControlDiameter = 36.0;
   static const _attachmentPanelBorderWidth = 0.9;
@@ -1663,43 +1664,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             setState(() => _activeChatEffect = null);
                           }
                         },
-                      ),
-                    ),
-                  if (msgs.isNotEmpty)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: composerReserve + 8,
-                      child: Center(
-                        child: ExcludeSemantics(
-                          excluding: !_readingHistory,
-                          child: IgnorePointer(
-                            ignoring: !_readingHistory,
-                            child: AnimatedOpacity(
-                              duration: OxMotionScope.of(context).microDuration,
-                              opacity: _readingHistory ? 1.0 : 0.0,
-                              child: OxScrollCollapseFab(
-                                key: const ValueKey<String>(
-                                  'chat_scroll_to_latest_fab',
-                                ),
-                                expanded: true,
-                                height: 38,
-                                icon: Icon(
-                                  Icons.arrow_downward_rounded,
-                                  size: 16,
-                                  color: c.contentPrimary,
-                                ),
-                                label: '回到最新',
-                                backgroundColor: c.surfaceElevated,
-                                foregroundColor: c.contentPrimary,
-                                borderColor: c.borderDefault,
-                                shadowColor:
-                                    c.shadowColor.withValues(alpha: 0.22),
-                                onTap: _scrollToLatest,
-                              ),
-                            ),
-                          ),
-                        ),
                       ),
                     ),
                   Positioned.fill(
@@ -4005,6 +3969,29 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
+  Widget _withReturnToLatest(OxThemeTokens t, Widget surface) => Row(
+    crossAxisAlignment: CrossAxisAlignment.end,
+    spacing: t.spacing.sm,
+    children: [
+      Expanded(child: surface),
+      if (_readingHistory &&
+          _runtime.messages.isNotEmpty &&
+          !_runtime.multiSelect)
+        Padding(
+          padding: const EdgeInsets.only(bottom: _composerVerticalPadding),
+          child: OxIconButton(
+            key: const ValueKey('chat_scroll_to_latest_fab'),
+            icon: Icons.vertical_align_bottom_rounded,
+            semanticLabel: '回到最新',
+            tooltip: '回到最新',
+            tone: OxIconButtonTone.bordered,
+            circular: true,
+            onPressed: _scrollToLatest,
+          ),
+        ),
+    ],
+  );
+
   Widget _buildUserQuestionWrap(
     OxThemeTokens t,
     double readingWidth,
@@ -4021,22 +4008,25 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       ),
       child: _onReadingAxis(
         readingWidth,
-        OxUserQuestionCard(
-          key: ValueKey(request),
-          questions: request.questions,
-          onSubmit: (answers) => isVisible() && _runtime.answerUserQuestion(
-            request,
-            answers,
-            selectionRevision: revision,
+        _withReturnToLatest(
+          t,
+          OxUserQuestionCard(
+            key: ValueKey(request),
+            questions: request.questions,
+            onSubmit: (answers) => isVisible() && _runtime.answerUserQuestion(
+              request,
+              answers,
+              selectionRevision: revision,
+            ),
+            onCancel: () {
+              if (isVisible()) {
+                _runtime.cancelUserQuestion(request, selectionRevision: revision);
+              }
+            },
+            onStop: () {
+              if (isVisible()) _runtime.stopStream();
+            },
           ),
-          onCancel: () {
-            if (isVisible()) {
-              _runtime.cancelUserQuestion(request, selectionRevision: revision);
-            }
-          },
-          onStop: () {
-            if (isVisible()) _runtime.stopStream();
-          },
         ),
       ),
     );
@@ -4142,7 +4132,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       constraints: const BoxConstraints(minHeight: 54),
       padding: const EdgeInsets.symmetric(
         horizontal: _composerSidePadding,
-        vertical: 5,
+        vertical: _composerVerticalPadding,
       ),
       decoration: BoxDecoration(
         color: capsuleBg,
@@ -4465,7 +4455,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
           ),
         ?_buildComposerStatus(reply),
-        glassCapsule,
+        _withReturnToLatest(t, glassCapsule),
       ],
     );
     return Padding(
