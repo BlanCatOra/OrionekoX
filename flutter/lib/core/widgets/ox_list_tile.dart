@@ -4,7 +4,7 @@ import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_search_highlight.dart';
 
-/// 统一列表行控件：语义令牌着色、150ms 微交互反馈、标准长按菜单回调与危险操作高亮。
+/// 列表行共用的文字、附件、状态与触控反馈。
 class OxListTile extends StatefulWidget {
   const OxListTile({
     super.key,
@@ -19,6 +19,7 @@ class OxListTile extends StatefulWidget {
     this.onLongPress,
     this.selected = false,
     this.destructive = false,
+    this.titleColor,
     this.showDivider = true,
     this.showChevron = false,
     this.horizontalPadding = 16.0,
@@ -36,6 +37,7 @@ class OxListTile extends StatefulWidget {
   final VoidCallback? onLongPress;
   final bool selected;
   final bool destructive;
+  final Color? titleColor;
   final bool showDivider;
   final bool showChevron;
   final double horizontalPadding;
@@ -61,9 +63,17 @@ class _OxListTileState extends State<OxListTile> {
         MediaQuery.textScalerOf(context).scale(baseFontSize) >
         baseFontSize * 1.2;
 
-    final Color titleColor = widget.destructive
-        ? c.statusError
-        : (widget.selected ? c.brandPrimary : c.contentPrimary);
+    final titleColor =
+        widget.titleColor ??
+        (widget.destructive
+            ? c.statusError
+            : widget.selected
+            ? c.brandPrimary
+            : c.contentPrimary);
+    final selectedFill = widget.selected
+        ? c.brandPrimary.withValues(alpha: 0.08)
+        : const Color(0x00000000);
+    final pressed = _pressed && hasTap;
 
     final rowContent = ConstrainedBox(
       constraints: BoxConstraints(
@@ -72,39 +82,37 @@ class _OxListTileState extends State<OxListTile> {
             : 46.0,
       ),
       child: AnimatedContainer(
-        duration: motion.microDuration,
-        curve: OxMotionSpec.standardCurve,
-        color: _pressed && hasTap
-            ? c.contentPrimary.withValues(alpha: 0.048)
-            : (widget.selected
-                  ? c.brandPrimary.withValues(alpha: 0.08)
-                  : const Color(0x00000000)),
-        child: AnimatedScale(
-          scale: (_pressed && hasTap && motion.physicsEnabled) ? 0.992 : 1.0,
-          duration: motion.microDuration,
-          curve: OxMotionSpec.microCurve,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: widget.horizontalPadding,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    if (widget.leading != null) ...<Widget>[
-                      SizedBox(
-                        width: leadingWidth,
-                        height: leadingWidth,
-                        child: Center(child: widget.leading!),
-                      ),
-                      SizedBox(width: sp.md),
-                    ],
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10.0),
+        duration: pressed ? Duration.zero : motion.microDuration,
+        curve: OxMotionSpec.microCurve,
+        color: pressed
+            ? Color.alphaBlend(
+                c.contentPrimary.withValues(alpha: 0.055),
+                selectedFill,
+              )
+            : selectedFill,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.horizontalPadding,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  if (widget.leading != null) ...<Widget>[
+                    SizedBox(
+                      width: leadingWidth,
+                      height: leadingWidth,
+                      child: Center(child: widget.leading!),
+                    ),
+                    SizedBox(width: sp.md),
+                  ],
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10.0),
+                      child: ExcludeSemantics(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -137,34 +145,34 @@ class _OxListTileState extends State<OxListTile> {
                         ),
                       ),
                     ),
-                    if (widget.trailing != null) ...<Widget>[
-                      SizedBox(width: sp.sm),
-                      widget.trailing!,
-                    ],
-                    if (widget.showChevron) ...<Widget>[
-                      SizedBox(width: widget.trailing != null ? 6.0 : sp.sm),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: c.contentSecondary,
-                      ),
-                    ],
+                  ),
+                  if (widget.trailing != null) ...<Widget>[
+                    SizedBox(width: sp.sm),
+                    widget.trailing!,
                   ],
+                  if (widget.showChevron) ...<Widget>[
+                    SizedBox(width: widget.trailing != null ? 6.0 : sp.sm),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: c.contentSecondary,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (widget.showDivider)
+              Padding(
+                padding: EdgeInsetsDirectional.only(
+                  start: widget.horizontalPadding + leadingSpacing,
+                  end: widget.horizontalPadding,
+                ),
+                child: SizedBox(
+                  height: 1.0,
+                  child: ColoredBox(color: c.borderSubtle),
                 ),
               ),
-              if (widget.showDivider)
-                Padding(
-                  padding: EdgeInsetsDirectional.only(
-                    start: widget.horizontalPadding + leadingSpacing,
-                    end: widget.horizontalPadding,
-                  ),
-                  child: SizedBox(
-                    height: 1.0,
-                    child: ColoredBox(color: c.borderSubtle),
-                  ),
-                ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -181,6 +189,7 @@ class _OxListTileState extends State<OxListTile> {
         ? rowContent
         : GestureDetector(
             behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
             onTapDown: (_) => setState(() => _pressed = true),
             onTapUp: (_) => setState(() => _pressed = false),
             onTapCancel: () => setState(() => _pressed = false),
@@ -193,9 +202,11 @@ class _OxListTileState extends State<OxListTile> {
       button: widget.onTap != null,
       selected: widget.selected,
       explicitChildNodes: widget.trailing != null,
-      label: widget.subtitle == null
+      label: (widget.subtitle?.isEmpty ?? true)
           ? widget.title
           : '${widget.title}，${widget.subtitle}',
+      onTap: widget.onTap == null ? null : activate,
+      onLongPress: widget.onLongPress,
       child: wrapped,
     );
     return widget.onTap == null

@@ -892,6 +892,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     final safeInsets = MediaQuery.viewPaddingOf(context);
     final viewportHeight = MediaQuery.sizeOf(context).height;
     final safeBottom = math.max(safeInsets.bottom, hostSafeBottom);
+    final restingBottom = tokens.spacing.lg + 8 + math.max(20.0, safeBottom);
     return _wrapModalScope(
       t: tokens,
       motion: motion,
@@ -919,9 +920,10 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
                     ),
                     child: _OxSheetPanel(
                       route: this,
-                      bottomPadding: keyboardHeight > 0
-                          ? tokens.spacing.md
-                          : tokens.spacing.lg + 8 + math.max(20.0, safeBottom),
+                      bottomPadding: math.max(
+                        tokens.spacing.md,
+                        restingBottom - keyboardHeight,
+                      ),
                       child: MediaQuery.removeViewInsets(
                         context: context,
                         removeBottom: true,

@@ -324,6 +324,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                   children: [
                     OxSelectField(
                       label: '绑定 Agent',
+                      asListRow: true,
                       options: {
                         '': '跟随当前聊天',
                         for (final row in providers.agents)
@@ -336,9 +337,9 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                           : null,
                       onChanged: (id) => _chooseAgent(id, binding),
                     ),
-                    SizedBox(height: theme.spacing.md),
                     OxSelectField(
                       label: '绑定会话',
+                      asListRow: true,
                       options: {
                         '': '自动选择会话',
                         for (final row in sessions) row.id: row.title,
@@ -354,7 +355,6 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                           ? null
                           : (id) => _chooseSession(agent.id, id, binding),
                     ),
-                    SizedBox(height: theme.spacing.sm),
                     OxListTile(
                       title: '语音档案',
                       subtitle: agent?.name,
