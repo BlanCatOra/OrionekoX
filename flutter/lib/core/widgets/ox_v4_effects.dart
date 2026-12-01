@@ -437,25 +437,25 @@ class OxOtpCapsuleInput extends StatefulWidget {
 class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
     with SingleTickerProviderStateMixin {
   static const int _length = 6;
-  late final List<TextEditingController> _ctrls;
-  late final List<FocusNode> _nodes;
+  late final TextEditingController _controller;
+  final _focus = FocusNode();
   late final AnimationController _shakeCtrl;
+
+  String _digits(String text) {
+    final code = text.replaceAll(RegExp(r'\D'), '');
+    return code.length > _length ? code.substring(0, _length) : code;
+  }
+
+  TextEditingValue _editValue(String code) => TextEditingValue(
+    text: code,
+    selection: TextSelection.collapsed(offset: code.length),
+  );
 
   @override
   void initState() {
     super.initState();
-    final digits = widget.initialCode.replaceAll(RegExp(r'\D'), '');
-    _ctrls = List<TextEditingController>.generate(
-      _length,
-      (index) => TextEditingController(
-        text: index < digits.length ? digits[index] : '',
-      ),
-    );
-    _nodes = List<FocusNode>.generate(
-      _length,
-      (i) => FocusNode()..addListener(() {
-        if (mounted) setState(() {});
-      }),
+    _controller = TextEditingController.fromValue(
+      _editValue(_digits(widget.initialCode)),
     );
     _shakeCtrl = AnimationController(
       vsync: this,
@@ -481,41 +481,23 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
   }
 
   void focusFirstEmpty() {
-    for (var i = 0; i < _length; i++) {
-      if (_ctrls[i].text.isEmpty) {
-        _nodes[i].requestFocus();
-        return;
-      }
-    }
-    _nodes[_length - 1].requestFocus();
+    _controller.selection = TextSelection.collapsed(offset: currentCode.length);
+    _focus.requestFocus();
   }
 
   void setCode(String raw) {
-    final digits = raw.replaceAll(RegExp(r'\D'), '').split('');
-    for (var i = 0; i < _length; i++) {
-      final ch = i < digits.length ? digits[i] : '';
-      _ctrls[i].text = ch;
-    }
-    final focusIdx = digits.length.clamp(0, _length - 1);
-    _nodes[focusIdx].requestFocus();
-    _emit();
-  }
-
-  String get currentCode => _ctrls.map((c) => c.text).join();
-
-  void _emit() {
+    _controller.value = _editValue(_digits(raw));
+    _focus.requestFocus();
     widget.onChanged(currentCode);
   }
+
+  String get currentCode => _controller.text;
 
   @override
   void dispose() {
     _shakeCtrl.dispose();
-    for (final c in _ctrls) {
-      c.dispose();
-    }
-    for (final n in _nodes) {
-      n.dispose();
-    }
+    _controller.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -523,6 +505,19 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
+    final digitStyle = t.typography.mono.copyWith(
+      fontSize: t.typography.sp(20, max: 26.4),
+      fontWeight: FontWeight.w600,
+      height: 1.2,
+    );
+    final measure = TextPainter(
+      text: TextSpan(text: '0', style: digitStyle),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final digitWidth = measure.width;
+    final slotHeight = math.max(46.0, measure.height + 16);
+    measure.dispose();
 
     return Semantics(
       container: true,
@@ -532,8 +527,8 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
         builder: (context, child) {
           final dx = _shakeCtrl.isAnimating
               ? math.sin(_shakeCtrl.value * math.pi * 4) *
-                  (1.0 - _shakeCtrl.value) *
-                  6.0
+                    (1.0 - _shakeCtrl.value) *
+                    6.0
               : 0.0;
           return Transform.translate(offset: Offset(dx, 0), child: child);
         },
@@ -556,75 +551,86 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
               ),
             ],
           ),
-          child: Row(
-            children: List<Widget>.generate(_length, (i) {
-              final focused = _nodes[i].hasFocus;
-              return Expanded(
-                child: Semantics(
-                  textField: true,
-                  label: '第 ${i + 1} 位验证码',
-                  child: Container(
-                    decoration: BoxDecoration(
-                      border: i < _length - 1
-                          ? Border(right: BorderSide(color: c.border))
-                          : null,
-                    ),
-                    child: Focus(
-                      onKeyEvent: (_, event) {
-                        if (event is KeyDownEvent &&
-                            event.logicalKey == LogicalKeyboardKey.backspace &&
-                            _ctrls[i].text.isEmpty &&
-                            i > 0) {
-                          _ctrls[i - 1].clear();
-                          _nodes[i - 1].requestFocus();
-                          _emit();
-                          return KeyEventResult.handled;
-                        }
-                        return KeyEventResult.ignored;
+          child: SizedBox(
+            height: slotHeight,
+            child: LayoutBuilder(
+              builder: (context, bounds) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  ExcludeSemantics(
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([_controller, _focus]),
+                      builder: (context, _) {
+                        final input = _controller.value;
+                        final selection = input.selection;
+                        final active =
+                            (selection.isValid
+                                    ? selection.extentOffset
+                                    : input.text.length)
+                                .clamp(0, _length - 1);
+                        return Row(
+                          textDirection: TextDirection.ltr,
+                          children: [
+                            for (var i = 0; i < _length; i++)
+                              Expanded(
+                                child: Container(
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    border: i < _length - 1
+                                        ? Border(
+                                            right: BorderSide(color: c.border),
+                                          )
+                                        : null,
+                                  ),
+                                  child: Text(
+                                    i < input.text.length ? input.text[i] : '',
+                                    style: digitStyle.copyWith(
+                                      color: _focus.hasFocus && i == active
+                                          ? c.accent
+                                          : c.inkPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
                       },
-                      child: TextField(
-                        controller: _ctrls[i],
-                        focusNode: _nodes[i],
-                        enabled: widget.enabled,
-                        textAlign: TextAlign.center,
-                        keyboardType: TextInputType.number,
-                        textInputAction: i == _length - 1
-                            ? TextInputAction.done
-                            : TextInputAction.next,
-                        style: t.typography.mono.copyWith(
-                          fontSize: t.typography.sp(20, max: 26.4),
-                          fontWeight:
-                              focused ? FontWeight.w700 : FontWeight.w600,
-                          color: focused ? c.accent : c.inkPrimary,
-                        ),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        decoration: const InputDecoration(
-                          border: InputBorder.none,
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(vertical: 8),
-                          counterText: '',
-                        ),
-                        onChanged: (val) {
-                          final clean = val.replaceAll(RegExp(r'\D'), '');
-                          if (clean.length > 1) {
-                            setCode(clean);
-                            return;
-                          }
-                          if (clean.length == 1 && i < _length - 1) {
-                            _nodes[i + 1].requestFocus();
-                          }
-                          _emit();
-                        },
-                        onSubmitted: (_) =>
-                            widget.onSubmitted?.call(currentCode),
-                      ),
                     ),
                   ),
-                ),
-              );
-            }),
+                  TextField(
+                    controller: _controller,
+                    focusNode: _focus,
+                    enabled: widget.enabled,
+                    textDirection: TextDirection.ltr,
+                    textAlignVertical: TextAlignVertical.center,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    autofillHints: const [AutofillHints.oneTimeCode],
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    cursorColor: c.accent,
+                    style: digitStyle.copyWith(
+                      color: Colors.transparent,
+                      letterSpacing: math.max(
+                        0.0,
+                        bounds.maxWidth / _length - digitWidth,
+                      ),
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(_length),
+                    ],
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    onChanged: widget.onChanged,
+                    onSubmitted: widget.onSubmitted,
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

@@ -258,6 +258,7 @@ void main() {
     await pair(tester);
     final otp = find.byType(OxOtpCapsuleInput);
     final fields = find.descendant(of: otp, matching: find.byType(TextField));
+    expect(fields, findsOneWidget);
     expect(tester.widgetList<TextField>(fields).map((field) => field.enabled),
         everyElement(false));
     pairing.requests.single.reply.completeError(OxHarnessException('配对码已失效。'));
