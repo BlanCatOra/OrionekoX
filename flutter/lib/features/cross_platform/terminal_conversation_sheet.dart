@@ -60,6 +60,12 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
   @override
   void initState() {
     super.initState();
+    final agents = remoteHarnessAgents(widget.providers, requireAuth: true);
+    if (agents.length == 1) {
+      final agent = agents.single;
+      _agentId = agent.id;
+      _binding = widget.providers.resolveHarnessConfig(agent).memoryBinding;
+    }
     widget.providers.addListener(_configurationChanged);
   }
 

@@ -195,7 +195,6 @@ void main() {
   }
 
   Future<void> input(WidgetTester tester) async {
-    await tap(tester, reader.name);
     await tester.enterText(find.byType(EditableText), bridge);
     await tester.pump();
   }
