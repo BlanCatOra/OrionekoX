@@ -13,6 +13,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals, setEquals;
+import 'package:flutter/services.dart' show MethodCall, MissingPluginException, PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
@@ -43,6 +44,7 @@ import 'package:orionekox/core/services/providers/ox_openai_responses_tool_searc
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
+import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
@@ -60,6 +62,7 @@ import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
+import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart' show OxMcpCatalog;
@@ -104,6 +107,7 @@ part 'chat_task_activity.dart';
 part 'chat_terminal_adoption.dart';
 part 'chat_native_adoption.dart';
 part 'chat_group_dispatch.dart';
+part 'chat_assistant_reply.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -447,6 +451,7 @@ class _SseConversation {
     required this.sourceMessageDigest,
     this.planClarification,
     this.presentChatEffect,
+    this.assistantRequestId,
   });
 
   final List<Map<String, dynamic>> messages;
@@ -478,6 +483,7 @@ class _SseConversation {
   final OxOperitInputText currentInput;
   final String sourceMessageDigest;
   final OxChatEffectPresenter? presentChatEffect;
+  final String? assistantRequestId;
   final ({OxChatPlanClarificationSubmission send, void Function() check})?
       planClarification;
   void Function()? checkInputAuthorization;
@@ -1767,11 +1773,11 @@ class OxChatRuntimeController extends ChangeNotifier {
   Timer? _containerReplySave;
 
   ({String id, String title, String detail, bool submitting, String? error})?
-  harnessApprovalFor(String messageId) {
+  harnessApprovalFor(String messageId, {String? sessionId}) {
     final approval = _harnessApproval;
     if (approval == null || approval.messageId != messageId ||
         phase == OxStreamPhase.reconnecting ||
-        _harnessSessionId != activeSessionId) {
+        _harnessSessionId != (sessionId ?? activeSessionId)) {
       return null;
     }
     return (
@@ -1784,31 +1790,32 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   /// 每个按钮对应界面当前展示的调用。同一条消息中的下一项会获得独立决定。
-  OxChatApproval? approvalFor(String messageId) {
+  OxChatApproval? approvalFor(String messageId, {String? sessionId}) {
+    final owner = sessionId ?? activeSessionId;
     final local = _pendingApprovals[messageId];
-    if (local != null && local.sessionId == activeSessionId) {
+    if (local != null && local.sessionId == owner) {
       return (
         tool: local.roundCalls[local.pendingIndex].trace,
         decide: (status) {
-          if (local.sessionId == activeSessionId &&
+          if (local.sessionId == (sessionId ?? activeSessionId) &&
               identical(_pendingApprovals[messageId], local)) {
-            resolveApproval(messageId, status);
+            resolveApproval(messageId, status, sessionId: sessionId);
           }
         },
       );
     }
     final remote = _harnessApproval;
     if (remote == null || remote.messageId != messageId ||
-        phase == OxStreamPhase.reconnecting || _harnessSessionId != activeSessionId) {
+        phase == OxStreamPhase.reconnecting || _harnessSessionId != owner) {
       return null;
     }
     return (
       tool: null,
       decide: (status) {
         if (phase != OxStreamPhase.reconnecting &&
-            _harnessSessionId == activeSessionId &&
+            _harnessSessionId == (sessionId ?? activeSessionId) &&
             identical(_harnessApproval, remote)) {
-          resolveApproval(messageId, status);
+          resolveApproval(messageId, status, sessionId: sessionId);
         }
       },
     );
@@ -2027,6 +2034,12 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 是否已释放。dispose 后任何 notifyListeners 都会抛异常，
   /// 定时器回调可能已在执行队列中，因此需要显式守卫。
   bool _disposed = false;
+  _OxAssistantReply? _assistantReply;
+
+  void attachAssistantReply() {
+    if (_disposed || _assistantReply != null) return;
+    _assistantReply = _OxAssistantReply(this)..attach();
+  }
   Timer? _draftPersistTimer;
   OxChatMessage? _streamingTarget;
   String _streamingFullText = '';
@@ -3287,34 +3300,44 @@ class OxChatRuntimeController extends ChangeNotifier {
     return session;
   }
 
-  void createSession(
+  OxChatSessionMeta createSession(
     String title, {
     String? agentId,
     String modelOverride = '',
+    bool select = true,
   }) {
-    flushDraftNow();
+    if (select) flushDraftNow();
     final id = _allocateSessionId();
     final targetAgentId = agentId ?? _appProviders?.currentAgentId ?? 'ox';
     final baseTitle = title.trim().isEmpty ? '新会话' : title.trim();
     final uniqueTitle = _deduplicateSessionTitle(baseTitle);
-    sessions.insert(
-      0,
-      OxChatSessionMeta(
-        id: id,
-        title: uniqueTitle,
-        agentId: targetAgentId,
-        updatedAt: '刚刚',
-        modelOverride: modelOverride,
-      ),
+    final session = OxChatSessionMeta(
+      id: id,
+      title: uniqueTitle,
+      agentId: targetAgentId,
+      updatedAt: '刚刚',
+      modelOverride: modelOverride,
     );
+    sessions.insert(0, session);
     _sessionMessages[id] = _newChatMessages(id, targetAgentId);
-    activeSessionId = id;
-    highlightedMessageId = null;
-    multiSelect = false;
-    selectedIds.clear();
-    _syncSelectionToAppProviders();
-    _persistNow();
+    if (select) {
+      activeSessionId = id;
+      highlightedMessageId = null;
+      multiSelect = false;
+      selectedIds.clear();
+      _syncSelectionToAppProviders();
+    }
+    try {
+      _persistNow();
+    } catch (_) {
+      if (!select) {
+        sessions.remove(session);
+        _sessionMessages.remove(id);
+      }
+      rethrow;
+    }
     notifyListeners();
+    return session;
   }
 
   void switchSession(String id) {
@@ -3666,17 +3689,22 @@ class OxChatRuntimeController extends ChangeNotifier {
     return _sendConfiguredMessage(
       prompt,
       source: OxChatInputSource.voice,
-      voiceBound: (reply, operation) {
+      onReplyBound: (reply, operation) {
         reply._boundToVoice = true;
         onBound(reply, operation);
       },
-      voiceCurrent: ownsInput,
+      inputIsCurrent: ownsInput,
     );
   }
 
   /// 停止语音入口已绑定的回复，包括正在等待审批或审批后继续生成的回复。
   bool cancelVoiceReply(String sessionId, OxChatMessage reply) {
-    if (_disposed || !reply._boundToVoice) return false;
+    if (!reply._boundToVoice) return false;
+    return _cancelBoundReply(sessionId, reply);
+  }
+
+  bool _cancelBoundReply(String sessionId, OxChatMessage reply) {
+    if (_disposed) return false;
     if (streamingSessionId == sessionId &&
         _activeOperationToken != null &&
         reply.deliveryState == 'streaming' &&
@@ -3831,8 +3859,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxChatTaskRef? backgroundTask,
     OxPetBinding? pet,
     String? petPayload,
-    void Function(OxChatMessage reply, Object operation)? voiceBound,
-    bool Function()? voiceCurrent,
+    void Function(OxChatMessage reply, Object operation)? onReplyBound,
+    bool Function()? inputIsCurrent,
+    String? assistantRequestId,
   }) async {
     final trimmed = prompt.trim();
     final session = target ?? activeSession;
@@ -3854,7 +3883,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
     final pendingNow = List<OxChatAttachment>.of(
-      retry?.attachments ?? (voiceBound == null &&
+      retry?.attachments ?? (onReplyBound == null &&
               (inputSource == OxChatInputSource.chat ||
                   inputSource == OxChatInputSource.group)
           ? _pendingAttachments[session.id]
@@ -3941,8 +3970,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         suppliedCaption: trimmed.isNotEmpty,
         rules: rules,
         retry: retry,
-        voiceBound: voiceBound,
-        voiceCurrent: voiceCurrent,
+        onReplyBound: onReplyBound,
+        inputIsCurrent: inputIsCurrent,
+        target: session,
         agent: agent,
         providersState: providersState,
       );
@@ -3960,7 +3990,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
-    if (voiceCurrent == null) _sessionErrors.remove(session.id);
+    if (inputIsCurrent == null) _sessionErrors.remove(session.id);
     final protocol = OxProviderRegistry.resolve(provider.protocol);
     final Uri endpoint;
     try {
@@ -3984,7 +4014,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
     final requestOptions = provider.toRequestOptions(agent: agent, model: model);
     final feedback = inputSource == OxChatInputSource.chat &&
-            retry == null && voiceBound == null
+            retry == null && onReplyBound == null
         ? _captureChatFeedback(session)
         : (events: const <_ChatFeedback>[], json: '');
     final feedbackText = retry?._deliveredChatFeedback ?? feedback.json;
@@ -4039,8 +4069,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       suppliedCaption: trimmed.isNotEmpty,
       rules: rules,
       retryUser: retry,
-      voiceBound: voiceBound,
-      voiceCurrent: voiceCurrent,
+      onReplyBound: onReplyBound,
+      inputIsCurrent: inputIsCurrent,
+      assistantRequestId: assistantRequestId,
       model: model,
       historyMessages: history,
       chatFeedback: feedbackText,
@@ -4111,8 +4142,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   Future<bool> _sendHarnessTurn({
     OxChatComposerTurn? composer,
     required OxChatInputSource inputSource,
-    void Function(OxChatMessage reply, Object operation)? voiceBound,
-    bool Function()? voiceCurrent,
+    void Function(OxChatMessage reply, Object operation)? onReplyBound,
+    bool Function()? inputIsCurrent,
+    required OxChatSessionMeta target,
     required OxReplyRules rules,
     required bool suppliedCaption,
     OxChatMessage? retry,
@@ -4122,7 +4154,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }) async {
     final config = providersState.resolveHarnessConfig(agent);
     if (!config.isConfigured) {
-      lastErrorMessage = 'Harness 桥接地址未配置。请先在 Agent 设置里填写地址并测试连接。';
+      _setSessionError(target.id, 'Harness 桥接地址未配置。请先在 Agent 设置里填写地址并测试连接。');
       notifyListeners();
       return false;
     }
@@ -4139,7 +4171,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
-    final originSession = activeSession;
+    final originSession = target;
     final originSessionId = originSession.id;
     final originAgentId = originSession.agentId;
     final initialMemoryScope = effectiveMemoryScope(originSession);
@@ -4177,7 +4209,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
 
     final pending = List<OxChatAttachment>.of(
-      retry?.attachments ?? (voiceBound == null ? _pendingAttachments[originSessionId] : null) ?? const <OxChatAttachment>[],
+      retry?.attachments ?? (onReplyBound == null ? _pendingAttachments[originSessionId] : null) ?? const <OxChatAttachment>[],
     );
     final draftAtSend = _drafts[originSessionId];
     final localFiles = pending.where((a) => a.hasLocalFile).toList();
@@ -4231,7 +4263,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _notifySafely();
       return false;
     }
-    if (voiceCurrent?.call() == false) {
+    if (inputIsCurrent?.call() == false) {
       _releaseOperation(operation);
       _notifySafely();
       return false;
@@ -4239,7 +4271,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 用户输入只入库一次，并把当前会话的待发送附件绑到这条消息上。
     _expirePendingApprovalsForSession(originSessionId);
     final feedback = inputSource == OxChatInputSource.chat &&
-            retry == null && voiceBound == null
+            retry == null && onReplyBound == null
         ? _captureChatFeedback(originSession)
         : (events: const <_ChatFeedback>[], json: '');
     final userMessage =
@@ -4278,7 +4310,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
     list.add(reply);
 
-    if (voiceBound == null && _drafts[originSessionId] == draftAtSend) _drafts.remove(originSessionId);
+    if (onReplyBound == null && _drafts[originSessionId] == draftAtSend) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
@@ -4291,8 +4323,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     _harnessSessionId = originSessionId;
     _harnessReply = reply;
     phase = OxStreamPhase.streaming;
-    voiceBound?.call(reply, operation);
-    if (voiceBound != null && !_ownsOperation(operation, originSessionId)) {
+    onReplyBound?.call(reply, operation);
+    if (onReplyBound != null && !_ownsOperation(operation, originSessionId)) {
       _cancelledOperations.remove(operation);
       return false;
     }
@@ -5998,8 +6030,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     String chatFeedback = '',
     OxChatTaskRef? workflow,
     OxPetBinding? pet,
-    void Function(OxChatMessage reply, Object operation)? voiceBound,
-    bool Function()? voiceCurrent,
+    void Function(OxChatMessage reply, Object operation)? onReplyBound,
+    bool Function()? inputIsCurrent,
+    String? assistantRequestId,
     OxReplyRules? rules,
     bool? suppliedCaption,
     OxChatMessage? retryUser,
@@ -6077,7 +6110,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _notifySafely();
       return false;
     }
-    if (voiceCurrent == null) _sessionErrors.remove(originSessionId);
+    if (inputIsCurrent == null) _sessionErrors.remove(originSessionId);
     final toolContext = (
       agentId: originSession.agentId,
       sessionId: originSessionId,
@@ -6111,7 +6144,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               rows,
               selected,
               retry: retryUser != null,
-              active: () => active() && voiceCurrent?.call() != false,
+              active: () => active() && inputIsCurrent?.call() != false,
             );
         initialMessages = prepared.messages;
         currentAttachmentText = prepared.currentAttachmentText;
@@ -6128,12 +6161,12 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (!_composerCurrent(composer, originSession) ||
             consumePending && !listEquals(_pendingAttachments[originSessionId], selected) ||
             inputSource == OxChatInputSource.chat && retryUser == null &&
-            voiceBound == null && _drafts[originSessionId] != draftAtSend) {
+            onReplyBound == null && _drafts[originSessionId] != draftAtSend) {
           throw const FormatException('待发送内容已更改，请重新发送。');
         }
       } on FormatException catch (error) {
         if (active()) {
-          final reportFailure = voiceCurrent?.call() != false;
+          final reportFailure = inputIsCurrent?.call() != false;
           _releaseOperation(operation);
           if (reportFailure) _setSessionError(originSessionId, error.message);
           _notifySafely();
@@ -6154,12 +6187,12 @@ class OxChatRuntimeController extends ChangeNotifier {
       _notifySafely();
       return false;
     }
-    if (voiceCurrent?.call() == false) {
+    if (inputIsCurrent?.call() == false) {
       _releaseOperation(operation);
       _notifySafely();
       return false;
     }
-    if (voiceCurrent != null) _sessionErrors.remove(originSessionId);
+    if (inputIsCurrent != null) _sessionErrors.remove(originSessionId);
     final now = DateTime.now().millisecondsSinceEpoch;
     final list = _sessionMessages.putIfAbsent(
       originSessionId,
@@ -6210,7 +6243,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     reply._apiActivityOwner = toolContext;
     reply._markAgentTaskStage(null);
     list.add(reply);
-    if (!consumePending && voiceBound == null && inputSource == OxChatInputSource.chat) _drafts.remove(originSessionId);
+    if (!consumePending && onReplyBound == null && inputSource == OxChatInputSource.chat) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
@@ -6222,8 +6255,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 记录本轮回复，取消时据此把状态改为中断。
     _streamingTarget = reply;
     phase = OxStreamPhase.streaming;
-    voiceBound?.call(reply, operation);
-    if (voiceBound != null && !active()) {
+    onReplyBound?.call(reply, operation);
+    if (onReplyBound != null && !active()) {
       _cancelledOperations.remove(operation);
       return false;
     }
@@ -6291,6 +6324,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         systemPrompt: systemPrompt,
         turnPrompt: turnPrompt,
         inputSource: userMsg.inputSource,
+        assistantRequestId: assistantRequestId,
         pet: pet,
         sourceMessageDigest: sourceMessageDigest,
         presentChatEffect: presentChatEffect,
@@ -7443,6 +7477,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           },
           confirmed: confirmed,
           workflow: conversation.inputSource == OxChatInputSource.workflow,
+          assistantRequestId: conversation.assistantRequestId,
           enableLifecycle: !conversation.inputSource.isBackground,
           onStarted: () {
             if (ownsExecution() &&
@@ -8403,6 +8438,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     bool confirmed = false,
     required bool workflow,
     required bool enableLifecycle,
+    String? assistantRequestId,
     required VoidCallback onStarted,
     required bool supportsToolImages,
     Future<OxUserQuestionnaireResponse> Function(
@@ -8615,7 +8651,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
                 readsDiary || usesReading || readsSkill || readsWorkspace || usesAccount || readsDeviceUsage ||
                 schedulesReminder || schedulesFollowUp || usesAgentActivity ||
-                usesMcpConnection || needsCredential || usesChatEffect
+                usesMcpConnection || needsCredential || usesChatEffect ||
+                assistantRequestId != null
             ? OxChatToolInvocation(
                 turnId: reply.turnId,
                 messageId: reply.id,
@@ -8624,6 +8661,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 replayId: replayId,
                 previousWrites: previousWrites,
                 workflow: workflow,
+                assistantRequestId: assistantRequestId,
                 onDeviceUsageRead: readsDeviceUsage ? onDeviceUsageRead : null,
                 sharedDiary: readsDiary ? sharedDiary : null,
                 onReadingPage: usesReading ? onReadingPage : null,
@@ -8941,8 +8979,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
-  void resolveApproval(String msgId, OxApprovalStatus status) {
-    final list = _sessionMessages[activeSessionId];
+  void resolveApproval(String msgId, OxApprovalStatus status, {String? sessionId}) {
+    final owner = sessionId == null
+        ? activeSession
+        : sessions.where((session) => session.id == sessionId).firstOrNull;
+    if (owner == null) return;
+    final list = _sessionMessages[owner.id];
     if (list == null) return;
     final idx = list.indexWhere((m) => m.id == msgId);
     if (idx == -1) return;
@@ -8951,7 +8993,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (status == OxApprovalStatus.pending) return;
 
     final harnessApproval = _harnessApproval;
-    if (harnessApproval?.messageId == msgId && _harnessSessionId == activeSessionId) {
+    if (harnessApproval?.messageId == msgId && _harnessSessionId == owner.id) {
       if (status == OxApprovalStatus.approved || status == OxApprovalStatus.rejected) {
         unawaited(_submitHarnessApproval(harnessApproval!, status));
       }
@@ -8992,8 +9034,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     final hasNewerUserTurn = list.skip(idx + 1).any((m) => m.isUser);
-    if (pending.conversation.pet?.active == false || pending.sessionId != activeSessionId ||
-        pending.toolContext.agentId != activeSession.agentId ||
+    if (pending.conversation.pet?.active == false || pending.sessionId != owner.id ||
+        pending.toolContext.agentId != owner.agentId ||
         _appProviders?.activeAgentById(pending.toolContext.agentId) == null ||
         hasNewerUserTurn) {
       _pendingApprovals.remove(msgId);
@@ -9480,6 +9522,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _assistantReply?.dispose();
     _streamPaint?.cancel();
     _cancelChatFeedbackProbe();
     if (_activeCompactToken case OxOperitSummaryRun run) run.cancel();

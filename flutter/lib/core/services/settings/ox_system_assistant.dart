@@ -22,6 +22,7 @@ typedef OxAssistantActivation = ({
   OxAssistantActivationMode mode,
   String source,
   bool canReturnToCaller,
+  String? sessionId,
 });
 
 enum OxAssistantTileResult {
@@ -54,6 +55,7 @@ typedef OxWakePhraseResult = ({OxWakePhrase? value, String? message});
 
 abstract final class OxSystemAssistant {
   static const channel = MethodChannel('orionekox/system-assistant');
+  static const replyChannel = MethodChannel('orionekox/assistant-reply');
   static final _wakeChanges = ValueNotifier<int>(0);
 
   static ValueListenable<int> get wakeStatusChanges => _wakeChanges;
@@ -106,14 +108,30 @@ abstract final class OxSystemAssistant {
     bool? enabled,
     String? query,
     String? packageName,
+    String? assistantRequestId,
   }) async {
-    final result = await _invoke<Map<Object?, Object?>>('phoneSystem', {
+    final arguments = {
       'action': action,
       'value': ?value,
       'enabled': ?enabled,
       'query': ?query,
       'package_name': ?packageName,
-    });
+    };
+    if (assistantRequestId != null) {
+      try {
+        final response = await replyChannel.invokeMapMethod<String, Object?>(
+          'phoneSystem',
+          {'id': assistantRequestId, ...arguments},
+        );
+        if (response == null) return const {'status': 'unavailable'};
+        if (response['status'] != 'continue_in_chat') return response;
+      } on MissingPluginException {
+        return const {'status': 'unavailable'};
+      } on PlatformException {
+        return const {'status': 'unavailable'};
+      }
+    }
+    final result = await _invoke<Map<Object?, Object?>>('phoneSystem', arguments);
     return result == null
         ? const {'status': 'unavailable'}
         : Map<String, Object?>.from(result);
@@ -241,6 +259,7 @@ abstract final class OxSystemAssistant {
       mode: mode,
       source: data['source'] as String,
       canReturnToCaller: data['canReturnToCaller'] == true,
+      sessionId: data['sessionId'] as String?,
     );
   }
 

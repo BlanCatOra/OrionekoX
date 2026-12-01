@@ -221,9 +221,9 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
         outInsets.contentInsets.setEmpty()
     }
 
-    private fun openChat(mode: OxAssistantMode): Boolean {
+    private fun openChat(mode: OxAssistantMode, sessionId: String?): Boolean {
         val intent = OxAssistantActivations.launchIntent(
-            context, mode, source, OxAssistantLaunchActivity::class.java,
+            context, mode, source, OxAssistantLaunchActivity::class.java, sessionId,
         ) ?: return false
         val started = OxSystemAssistant.tryStart { startAssistantActivity(intent) }
         if (!started) OxAssistantActivations.cancel(intent)

@@ -42,6 +42,7 @@ Future<void> workflowWorker() async {
   if (path == null) throw StateError('无法定位工作流存储。');
   final persistence = await _openAppPersistence(overrideFilePath: path);
   if (persistence.legacyTargetUnavailable) {
+    unawaited(OxSystemAssistant.replyChannel.invokeMethod<void>('ready', false));
     channel.setMethodCallHandler((call) async {
       if (call.method == 'showUi') {
         runApp(const _OxStateRecovery(onRetry: workflowWorker));
@@ -64,6 +65,7 @@ Future<void> workflowWorker() async {
   providers.ensureWorkflowBackupRestored();
   final workflows = OxWorkflowRuntime(OxWorkflowStore.open(path), chat);
   await workflows.initialize(headless: true, readLegacy: () async => null);
+  chat.attachAssistantReply();
   var visible = false;
   await workflows.automation.attach(
     foreground: false,

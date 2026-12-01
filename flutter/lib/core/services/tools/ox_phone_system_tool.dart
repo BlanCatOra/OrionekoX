@@ -99,6 +99,7 @@ abstract final class OxPhoneSystemTool {
         enabled: enabled as bool?,
         query: query as String?,
         packageName: package as String?,
+        assistantRequestId: invocation?.assistantRequestId,
       );
       checkCurrent();
       return (text: jsonEncode(result), memorySources: null, image: null);

@@ -220,6 +220,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       persistence: widget.providers.persistence,
       seedInitialDemo: false,
     );
+    if (OxSystemAssistant.isAndroid) _chatRuntime.attachAssistantReply();
     _groupChats = OxGroupChatController(widget.providers);
     _openWorkflows();
     _chatRuntime.addListener(_updateRunningFromRoot);
@@ -961,22 +962,17 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       return;
     }
 
-    final binding = widget.providers.systemAssistantBinding;
-    final active = _chatRuntime.activeSession;
-    final agent = binding?.agent ?? active.agentId;
-    final targetId = binding == null ? active.id : binding.session;
-    final allowed = _chatRuntime.sessions.where(
-      (session) => session.agentId == agent && !session.usesDesktopSettings,
+    final destination = _chatRuntime.systemAssistantDestination(
+      sessionId: activation.sessionId,
     );
-    final target = targetId == null
-        ? (allowed.contains(active) ? active : allowed.firstOrNull)
-        : allowed.where((session) => session.id == targetId).firstOrNull;
-    if (widget.providers.activeAgentById(agent) == null ||
-        (targetId != null && target == null)) {
+    final active = _chatRuntime.activeSession;
+    if (destination == null) {
       _openSystemAssistantSettings();
       OxToast.show(context, '助手的 Agent 或会话已不可用，请重新选择。');
       return;
     }
+    final agent = destination.agent;
+    final target = destination.session;
     final draft = _chatPageKey.currentState?.visibleDraft(active.id);
     if (target != active &&
         (draft?.length ?? 0) > OxChatRuntimeController.maxDraftChars) {
@@ -993,7 +989,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         sessionId = target.id;
       }
       _selectChatSession(sessionId);
-      if (binding != null && targetId == null) {
+      if (destination.saveSession) {
         _chatRuntime.flushDraftNow();
         widget.providers.setSystemAssistantBinding((agent: agent, session: sessionId));
       }

@@ -24,6 +24,7 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import io.github.blancatora.orionekox.MainActivity
 import io.github.blancatora.orionekox.R
+import io.github.blancatora.orionekox.runtime.assistant.OxAssistantReplyPort
 import java.io.File
 import java.util.UUID
 
@@ -40,11 +41,62 @@ class OxWorkflowJob : JobService() {
 
         fun adoptEngine(): FlutterEngine? = owner?.takeIf { it.cold }?.engine
 
+        internal fun assistantReply(context: Context, request: OxAssistantReplyPort.Request): Boolean {
+            val port = try {
+                enginePort(context)
+            } catch (_: RuntimeException) {
+                return false
+            }
+            return port.assistant.start(request)
+        }
+
+        internal fun decideAssistantReply(id: String, approval: String, approved: Boolean) {
+            owner?.assistant?.decide(id, approval, approved)
+        }
+
+        internal fun cancelAssistantReply(id: String) {
+            owner?.assistant?.cancel(id)
+        }
+
+        internal fun handoffAssistantReply(id: String, toChat: Boolean) {
+            owner?.assistant?.handoff(id, toChat)
+        }
+
+        private fun enginePort(context: Context): EnginePort {
+            owner?.let { return it }
+            val app = context.applicationContext
+            val loader = FlutterInjector.instance().flutterLoader()
+            loader.startInitialization(app)
+            loader.ensureInitializationComplete(app, null)
+            val engine = FlutterEngine(app)
+            val port = EnginePort(app, engine, true)
+            owner = port
+            try {
+                engine.dartExecutor.executeDartEntrypoint(
+                    DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "workflowWorker")
+                )
+            } catch (error: RuntimeException) {
+                owner = null
+                port.release(destroy = true)
+                throw error
+            }
+            return port
+        }
+
+        private fun closeCold() {
+            val port = owner ?: return
+            if (service == null && port.cold && !port.attached && !port.assistant.busy) {
+                owner = null
+                port.release(destroy = true)
+            }
+        }
+
         fun attach(context: Context, engine: FlutterEngine, intent: Intent?) {
             val port = owner?.takeIf { it.engine === engine }
                 ?: EnginePort(context.applicationContext, engine, false)
             owner = port
             port.attached = true
+            port.assistant.attached()
             receive(context, intent)
             if (port.ready && port.cold) port.channel.invokeMethod("showUi", null)
         }
@@ -91,6 +143,7 @@ class OxWorkflowJob : JobService() {
 
         private class EnginePort(val context: Context, val engine: FlutterEngine, val cold: Boolean) {
             val channel = MethodChannel(engine.dartExecutor.binaryMessenger, PORT)
+            val assistant = OxAssistantReplyPort(engine.dartExecutor.binaryMessenger) { main.post { closeCold() } }
             var attached = false
             var ready = false
             private val vault = if (cold) OxVaultRuntime() else null
@@ -226,6 +279,7 @@ class OxWorkflowJob : JobService() {
 
             fun release(destroy: Boolean) {
                 channel.setMethodCallHandler(null)
+                assistant.close()
                 vault?.release()
                 if (destroy) engine.destroy()
             }
@@ -249,16 +303,7 @@ class OxWorkflowJob : JobService() {
         main.post {
             if (params !== parameters) return@post
             try {
-                if (owner == null) {
-                    val loader = FlutterInjector.instance().flutterLoader()
-                    loader.startInitialization(applicationContext)
-                    loader.ensureInitializationComplete(applicationContext, null)
-                    val engine = FlutterEngine(applicationContext)
-                    owner = EnginePort(applicationContext, engine, true)
-                    engine.dartExecutor.executeDartEntrypoint(
-                        DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "workflowWorker")
-                    )
-                }
+                enginePort(applicationContext)
                 dispatch()
             } catch (error: RuntimeException) {
                 Log.e("OxWorkflowJob", "无法启动工作流引擎", error)
@@ -285,14 +330,6 @@ class OxWorkflowJob : JobService() {
                 if (tag == delivery) finish(true)
             }
         })
-    }
-
-    private fun closeCold() {
-        val port = owner ?: return
-        if (port.cold && !port.attached) {
-            owner = null
-            port.release(destroy = true)
-        }
     }
 
     private fun finish(retry: Boolean) {

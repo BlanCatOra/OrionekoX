@@ -34,6 +34,7 @@ internal object OxAssistantActivations {
         val mode: OxAssistantMode,
         val source: OxAssistantSource,
         val canReturnToCaller: Boolean,
+        val sessionId: String?,
         val createdAt: Long = SystemClock.elapsedRealtime(),
     ) {
         fun expired(): Boolean = SystemClock.elapsedRealtime() - createdAt >= ACTIVATION_VALID_MS
@@ -43,7 +44,7 @@ internal object OxAssistantActivations {
             "mode" to mode.wireName,
             "source" to source.wireName,
             "canReturnToCaller" to canReturnToCaller,
-        )
+        ) + (sessionId?.let { mapOf("sessionId" to it) } ?: emptyMap())
     }
 
     // 原生组件和 MainActivity 在同一进程的主线程传递一次性令牌。
@@ -64,12 +65,14 @@ internal object OxAssistantActivations {
         mode: OxAssistantMode,
         source: OxAssistantSource,
         target: Class<out Activity> = MainActivity::class.java,
+        sessionId: String? = null,
     ): Intent? {
         if (!OxSystemAssistant.canOpen(context, source)) return null
         val activation = Activation(
             UUID.randomUUID().toString(), mode, source,
             canReturnToCaller = visibleMainActivities == 0 &&
                 source != OxAssistantSource.ExternalShortcut && mode == OxAssistantMode.Voice,
+            sessionId = sessionId,
         )
         launching = activation
         return Intent(context, target).setAction(OPEN_CHAT)

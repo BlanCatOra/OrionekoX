@@ -2,6 +2,27 @@
 <resources>
     <string name="ox_assistant_voice">说话</string>
     <string name="ox_assistant_text">打字</string>
+    <string name="ox_assistant_prompt">问点什么</string>
+    <string name="ox_assistant_send">发送</string>
+    <string name="ox_assistant_stop">停止</string>
+    <string name="ox_assistant_open_chat">打开聊天</string>
+    <string name="ox_assistant_confirm">批准执行</string>
+    <string name="ox_assistant_decline">拒绝</string>
+    <string name="ox_assistant_reply_waiting">等待回复…</string>
+    <string name="ox_assistant_reply_stopped">已停止</string>
+    <string name="ox_assistant_reply_empty">本轮无文字回复</string>
+    <string name="ox_assistant_reply_unavailable">暂时无法连接助手，请重试。</string>
+    <string name="ox_assistant_reply_follow_up">打开聊天继续。</string>
+    <string name="ox_assistant_action_media_volume">将媒体音量调到 %1$d%%</string>
+    <string name="ox_assistant_action_brightness">将屏幕亮度调到 %1$d%%</string>
+    <string name="ox_assistant_action_auto_brightness_on">开启自动亮度</string>
+    <string name="ox_assistant_action_auto_brightness_off">关闭自动亮度</string>
+    <string name="ox_assistant_action_flashlight_on">打开手电筒</string>
+    <string name="ox_assistant_action_flashlight_off">关闭手电筒</string>
+    <string name="ox_assistant_action_find_app">查找「%1$s」</string>
+    <string name="ox_assistant_action_open_app">打开 %1$s</string>
+    <string name="ox_assistant_action_status">读取系统状态</string>
+    <string name="ox_assistant_action_back">返回上一页</string>
     <string name="ox_assistant_close">关闭</string>
     <string name="ox_assistant_expand">展开助手</string>
     <string name="ox_assistant_collapse">收起助手</string>

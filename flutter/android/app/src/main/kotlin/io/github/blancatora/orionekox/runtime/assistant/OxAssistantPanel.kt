@@ -35,7 +35,7 @@ internal enum class OxAssistantPresentation(val wireName: String) {
 internal class OxAssistantPanel(
     private val context: Context,
     private val source: OxAssistantSource,
-    private val open: (OxAssistantMode) -> Boolean,
+    private val open: (OxAssistantMode, String?) -> Boolean,
     private val dismiss: () -> Unit,
     private val openSystem: (Intent) -> Boolean,
     askScreen: (() -> Unit)? = null,
@@ -50,6 +50,7 @@ internal class OxAssistantPanel(
     private val screen = view.findViewById<Button>(R.id.ox_assistant_screen)
     private val expand = view.findViewById<ImageButton>(R.id.ox_assistant_expand)
     private val controls = view.findViewById<LinearLayout>(R.id.ox_assistant_controls)
+    private val entryActions = view.findViewById<View>(R.id.ox_assistant_entry_actions)
     private var opening = false
     private var presentation = OxAssistantPresentation.Floating
     private var hostWindow: Window? = null
@@ -58,6 +59,12 @@ internal class OxAssistantPanel(
         canBlur = enabled
         styleWindow()
     }
+    private val reply = OxAssistantReplyView(
+        context, view,
+        isVisible = { hostWindow != null && view.isShown && OxSystemAssistant.canOpen(context, source) },
+        openSystem = ::openReplySystemScreen,
+        openChat = { sessionId -> launch(OxAssistantMode.Text, sessionId) },
+    )
 
     init {
         view.setOnClickListener { dismiss() }
@@ -79,14 +86,29 @@ internal class OxAssistantPanel(
         voice.setOnClickListener { launch(OxAssistantMode.Voice) }
         view.findViewById<ImageButton>(R.id.ox_assistant_full_voice)
             .setOnClickListener { launch(OxAssistantMode.Voice) }
-        text.setOnClickListener { launch(OxAssistantMode.Text) }
+        text.setOnClickListener {
+            val window = hostWindow ?: return@setOnClickListener
+            if (!OxSystemAssistant.canOpen(context, source)) {
+                dismiss()
+                return@setOnClickListener
+            }
+            error.visibility = View.GONE
+            reply.show()
+            window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+            @Suppress("DEPRECATION")
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            renderPresentation()
+            reply.showKeyboard()
+        }
         if (askScreen != null) {
             screen.visibility = View.VISIBLE
             screen.setOnClickListener { askScreen() }
         }
         view.setOnApplyWindowInsetsListener { root, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val fixed = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                val types = if (reply.visible) fixed or WindowInsets.Type.ime() else fixed
+                val safe = insets.getInsets(types)
                 root.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             } else {
                 @Suppress("DEPRECATION")
@@ -102,19 +124,27 @@ internal class OxAssistantPanel(
         }
     }
 
-    private fun launch(mode: OxAssistantMode) {
+    private fun launch(mode: OxAssistantMode, sessionId: String? = null) {
         if (opening) return
         if (!OxSystemAssistant.canOpen(view.context, source)) {
             dismiss()
             return
         }
         opening = true
-        if (open(mode)) {
+        if (open(mode, sessionId)) {
+            if (mode == OxAssistantMode.Text) reply.handoff(toChat = true)
             dismiss()
         } else {
             opening = false
             showError(R.string.ox_assistant_open_failed)
         }
+    }
+
+    private fun openReplySystemScreen(intent: Intent): Boolean {
+        if (!openSystem(intent)) return false
+        reply.handoff(toChat = false)
+        dismiss()
+        return true
     }
 
     fun showError(message: Int) {
@@ -133,10 +163,12 @@ internal class OxAssistantPanel(
     }
 
     fun detachWindow() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            hostWindow?.windowManager?.removeCrossWindowBlurEnabledListener(blurChanged)
-        }
+        val window = hostWindow
         hostWindow = null
+        reply.reset()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window?.windowManager?.removeCrossWindowBlurEnabledListener(blurChanged)
+        }
         canBlur = false
     }
 
@@ -167,15 +199,19 @@ internal class OxAssistantPanel(
             surface.layoutParams = params
         }
         surface.isFillViewport = full
-        voiceStage.visibility = if (full) View.VISIBLE else View.GONE
+        val typing = reply.visible
+        reply.setFullscreen(full)
+        entryActions.visibility = if (typing) View.GONE else View.VISIBLE
+        voiceStage.visibility = if (full && !typing) View.VISIBLE else View.GONE
         voice.visibility = if (full) View.GONE else View.VISIBLE
+        screen.visibility = if (!typing && screen.hasOnClickListeners()) View.VISIBLE else View.GONE
         val textParams = text.layoutParams as LinearLayout.LayoutParams
         val textMargin = if (full) 0 else dp(12)
         if (textParams.marginStart != textMargin) {
             textParams.marginStart = textMargin
             text.layoutParams = textParams
         }
-        controls.visibility = if (full && controls.childCount != 0) View.VISIBLE else View.GONE
+        controls.visibility = if (full && !typing && controls.childCount != 0) View.VISIBLE else View.GONE
         expand.setImageResource(if (full) R.drawable.ox_assistant_collapse else R.drawable.ox_assistant_expand)
         expand.contentDescription = context.getString(
             if (full) R.string.ox_assistant_collapse else R.string.ox_assistant_expand,
@@ -203,16 +239,8 @@ internal class OxAssistantPanel(
 
     private fun loadSystemControls() {
         controls.removeAllViews()
-        val actions = listOf(
-            "internet" to R.string.ox_assistant_control_internet,
-            "bluetooth" to R.string.ox_assistant_control_bluetooth,
-            "display" to R.string.ox_assistant_control_display,
-            "volume" to R.string.ox_assistant_control_volume,
-            "battery" to R.string.ox_assistant_control_battery,
-            "home" to R.string.ox_assistant_control_home,
-            "recents" to R.string.ox_assistant_control_recents,
-            "quick_settings" to R.string.ox_assistant_control_quick_settings,
-        ).filter { OxPhoneSystemActions.available(context, it.first) }
+        val actions = OxPhoneSystemActions.shortcuts.entries
+            .filter { OxPhoneSystemActions.available(context, it.key) }
         if (actions.isEmpty()) return
         controls.addView(TextView(context).apply {
             setText(R.string.ox_assistant_system_controls)
@@ -284,8 +312,9 @@ open class OxAssistActivity : Activity() {
         super.onPause()
     }
 
-    private fun openChat(mode: OxAssistantMode): Boolean {
-        val intent = OxAssistantActivations.launchIntent(this, mode, source) ?: return false
+    private fun openChat(mode: OxAssistantMode, sessionId: String?): Boolean {
+        val intent = OxAssistantActivations.launchIntent(this, mode, source, sessionId = sessionId)
+            ?: return false
         val started = OxSystemAssistant.tryStart { startActivity(intent) }
         if (!started) OxAssistantActivations.cancel(intent)
         return started

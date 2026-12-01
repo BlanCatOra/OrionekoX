@@ -72,6 +72,7 @@
                     android:tint="@color/ox_assistant_on_accent" />
             </FrameLayout>
             <LinearLayout
+                android:id="@+id/ox_assistant_entry_actions"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -122,6 +123,7 @@
                 android:layout_marginTop="24dp"
                 android:orientation="vertical"
                 android:visibility="gone" />
+            <include layout="@layout/ox_assistant_reply" />
             <TextView
                 android:id="@+id/ox_assistant_error"
                 android:layout_width="match_parent"

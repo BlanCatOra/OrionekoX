@@ -11,6 +11,9 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import io.github.blancatora.orionekox.R
+import org.json.JSONException
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /** 当前设备通过 Android 和已连接的无障碍服务提供的操作。 */
@@ -28,6 +31,56 @@ internal object OxPhoneSystemActions {
         "volume" to arrayOf(Settings.Panel.ACTION_VOLUME, Settings.ACTION_SOUND_SETTINGS),
         "battery" to arrayOf(Settings.ACTION_BATTERY_SAVER_SETTINGS, Intent.ACTION_POWER_USAGE_SUMMARY),
     )
+    val shortcuts = mapOf(
+        "internet" to R.string.ox_assistant_control_internet,
+        "bluetooth" to R.string.ox_assistant_control_bluetooth,
+        "display" to R.string.ox_assistant_control_display,
+        "volume" to R.string.ox_assistant_control_volume,
+        "battery" to R.string.ox_assistant_control_battery,
+        "home" to R.string.ox_assistant_control_home,
+        "recents" to R.string.ox_assistant_control_recents,
+        "quick_settings" to R.string.ox_assistant_control_quick_settings,
+    )
+
+    fun approvalLabel(context: Context, arguments: String): String? {
+        val args = try {
+            JSONObject(arguments)
+        } catch (_: JSONException) {
+            return null
+        }
+        val action = args.optString("action")
+        val label = when (action) {
+            "set_media_volume", "set_brightness" -> {
+                val percent = args.opt("value") as? Int ?: return null
+                if (percent !in 0..100) return null
+                val label = if (action == "set_media_volume") R.string.ox_assistant_action_media_volume
+                    else R.string.ox_assistant_action_brightness
+                return context.getString(label, percent)
+            }
+            "set_auto_brightness", "set_flashlight" -> {
+                val enabled = args.opt("enabled") as? Boolean ?: return null
+                if (action == "set_flashlight") {
+                    if (enabled) R.string.ox_assistant_action_flashlight_on
+                    else R.string.ox_assistant_action_flashlight_off
+                } else {
+                    if (enabled) R.string.ox_assistant_action_auto_brightness_on
+                    else R.string.ox_assistant_action_auto_brightness_off
+                }
+            }
+            "find_app" -> {
+                val query = args.opt("query") as? String ?: return null
+                return context.getString(R.string.ox_assistant_action_find_app, query)
+            }
+            "open_app" -> {
+                val packageName = args.opt("package_name") as? String ?: return null
+                return context.getString(R.string.ox_assistant_action_open_app, packageName)
+            }
+            "status" -> R.string.ox_assistant_action_status
+            "back" -> R.string.ox_assistant_action_back
+            else -> shortcuts[action] ?: return null
+        }
+        return context.getString(label)
+    }
 
     fun available(context: Context, action: String): Boolean {
         val global = navigation[action]

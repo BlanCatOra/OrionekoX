@@ -4,6 +4,27 @@
     <string name="ox_assistant_app_name" translatable="false">OrionekoX</string>
     <string name="ox_assistant_voice">Speak</string>
     <string name="ox_assistant_text">Type</string>
+    <string name="ox_assistant_prompt">Ask a question</string>
+    <string name="ox_assistant_send">Send</string>
+    <string name="ox_assistant_stop">Stop</string>
+    <string name="ox_assistant_open_chat">Open chat</string>
+    <string name="ox_assistant_confirm">Approve</string>
+    <string name="ox_assistant_decline">Decline</string>
+    <string name="ox_assistant_reply_waiting">Waiting for reply…</string>
+    <string name="ox_assistant_reply_stopped">Stopped</string>
+    <string name="ox_assistant_reply_empty">No text in this reply.</string>
+    <string name="ox_assistant_reply_unavailable">The assistant is unavailable. Try again.</string>
+    <string name="ox_assistant_reply_follow_up">Continue in chat to respond.</string>
+    <string name="ox_assistant_action_media_volume">Set media volume to %1$d%%</string>
+    <string name="ox_assistant_action_brightness">Set screen brightness to %1$d%%</string>
+    <string name="ox_assistant_action_auto_brightness_on">Turn on automatic brightness</string>
+    <string name="ox_assistant_action_auto_brightness_off">Turn off automatic brightness</string>
+    <string name="ox_assistant_action_flashlight_on">Turn on the flashlight</string>
+    <string name="ox_assistant_action_flashlight_off">Turn off the flashlight</string>
+    <string name="ox_assistant_action_find_app">Find app “%1$s”</string>
+    <string name="ox_assistant_action_open_app">Open %1$s</string>
+    <string name="ox_assistant_action_status">Read system status</string>
+    <string name="ox_assistant_action_back">Go back</string>
     <string name="ox_assistant_close">Close</string>
     <string name="ox_assistant_expand">Expand assistant</string>
     <string name="ox_assistant_collapse">Collapse assistant</string>

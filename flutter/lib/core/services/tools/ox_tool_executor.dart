@@ -58,6 +58,7 @@ class OxChatToolInvocation {
     this.requestMcpConnection,
     this.requestCredential,
     this.presentChatEffect,
+    this.assistantRequestId,
   });
 
   final String turnId;
@@ -76,6 +77,7 @@ class OxChatToolInvocation {
   final OxRequestMcpConnection? requestMcpConnection;
   final OxRequestCredential? requestCredential;
   final OxChatEffectPresenter? presentChatEffect;
+  final String? assistantRequestId;
 }
 
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
