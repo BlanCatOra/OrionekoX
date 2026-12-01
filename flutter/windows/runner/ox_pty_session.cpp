@@ -130,6 +130,9 @@ bool PtySession::Start(const std::wstring &program,
 
   STARTUPINFOEXW startup{};
   startup.StartupInfo.cb = sizeof(startup);
+  // Null standard handles let ConPTY supply all three streams even when the
+  // launcher itself reads or writes redirected pipes.
+  startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
   startup.lpAttributeList = attributes.value;
   PROCESS_INFORMATION child{};
   auto command = L"\"" + program + L"\" -NoLogo";
