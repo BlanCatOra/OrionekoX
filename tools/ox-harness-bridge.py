@@ -87,7 +87,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.52"
+BRIDGE_VERSION = "0.61.53"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -9006,13 +9006,28 @@ class ManagedSharing:
     @staticmethod
     def read_endpoint(path, limit):
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            original = None
+            if os.name == "nt":
+                original = path.lstat()
+                if (not stat.S_ISREG(original.st_mode) or
+                        original.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    return ""
+                flags = os.O_RDONLY | os.O_BINARY
+            else:
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(path, flags)
             with os.fdopen(fd, "rb") as source:
                 info = os.fstat(source.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                if not stat.S_ISREG(info.st_mode):
+                    return ""
+                if original is not None and not os.path.samestat(original, info):
+                    return ""
+                if os.name != "nt" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
                     return ""
                 data = source.read(limit + 1)
-            return data[:-1].decode("ascii") if len(data) <= limit and data.endswith(b"\n") else ""
+            if len(data) > limit or not data.endswith(b"\n"):
+                return ""
+            return data[:-1].removesuffix(b"\r").decode("ascii")
         except (OSError, UnicodeError):
             return ""
 
@@ -9042,7 +9057,7 @@ class ManagedSharing:
         try:
             fd, name = tempfile.mkstemp(prefix=".managed-sharing-", dir=receipt.parent)
             temporary = Path(name)
-            with os.fdopen(fd, "w", encoding="ascii") as output:
+            with os.fdopen(fd, "w", encoding="ascii", newline="\n") as output:
                 output.write(endpoint + "\n")
                 output.flush()
                 os.fsync(output.fileno())
@@ -9556,13 +9571,14 @@ def serve_host(args):
                     return 2
             if stopping:
                 return 0
+            sharing = ManagedSharing(bridge) if args.managed_sharing else None
+            if sharing is not None:
+                resources.callback(sharing.close)
             log(f"bridge {BRIDGE_VERSION} listening on {args.host}:{server.server_port} "
                 f"state={args.state_dir} fake={args.enable_fake}")
             if args.announce_stdio:
                 print(json.dumps({"port": server.server_port}), flush=True)
-            if args.managed_sharing:
-                sharing = ManagedSharing(bridge)
-                resources.callback(sharing.close)
+            if sharing is not None:
                 threading.Thread(target=control_sharing, args=(sharing,), name="bridge-launcher", daemon=True).start()
             server.timeout = 0.5
             while not stopping:
