@@ -6,7 +6,10 @@
 #include <memory>
 #include <string>
 
+#pragma push_macro("small")
+#undef small
 #include "ox_terminal_screen.h"
+#pragma pop_macro("small")
 
 namespace ox {
 std::wstring FindPowerShell();
