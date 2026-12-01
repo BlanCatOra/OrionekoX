@@ -1655,41 +1655,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   if (pinNavigation && navigation != null)
                     Positioned.fill(
                       key: const ValueKey('chat-navigation'),
-                      child: ListenableBuilder(
-                        listenable: Listenable.merge([
-                          _scrollCtrl,
-                          _laidOutScrollOffset,
-                        ]),
-                        child: navigation,
-                        builder: (context, bar) {
-                          final position = _scrollCtrl.positions.singleOrNull;
-                          final hasAnchor = _searchAnchor != null;
-                          final offset = position?.hasContentDimensions == true
-                              ? position!.extentBefore
-                              : _laidOutScrollOffset.value;
-                          return Stack(
-                            children: [
-                              Positioned(
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                child: OxToolbarSurface(
-                                  scrolledUnder: hasAnchor || offset > 2,
-                                  child: bar!,
-                                ),
-                              ),
-                              if (heading != null)
-                                _buildScrollingTitle(
-                                  heading,
-                                  compactLeft:
-                                      sp.pageHorizontal + leadingWidth + 4,
-                                  compactWidth: titleWidth - 8,
-                                  inset: inset,
-                                  offset: hasAnchor ? double.infinity : offset,
-                                ),
-                            ],
-                          );
-                        },
+                      child: _buildPinnedNavigation(
+                        navigation,
+                        heading: heading,
+                        compactLeft: sp.pageHorizontal + leadingWidth + 4,
+                        compactWidth: titleWidth - 8,
+                        inset: inset,
                       ),
                     ),
                 ],
@@ -1782,6 +1753,50 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       height: height,
       style: style,
       iconColor: t.colors.canvasInk ?? t.colors.contentSecondary,
+    );
+  }
+
+  Widget _buildPinnedNavigation(
+    Widget navigation, {
+    required _ChatScrollHeading? heading,
+    required double compactLeft,
+    required double compactWidth,
+    required double inset,
+  }) {
+    final topBar = OxToolbarSurface(scrolledUnder: false, child: navigation);
+    final glassBar = OxToolbarSurface(scrolledUnder: true, child: navigation);
+    final collapseExtent = (heading?.height ?? 0) + 18;
+
+    Widget layout(Widget bar, double offset) => Stack(
+      children: [
+        Positioned(top: 0, left: 0, right: 0, child: bar),
+        if (heading != null)
+          _buildScrollingTitle(
+            heading,
+            compactLeft: compactLeft,
+            compactWidth: compactWidth,
+            inset: inset,
+            offset: offset,
+          ),
+      ],
+    );
+
+    // 标题到位后保留同一布局，滚动时玻璃继续采样下方的内容。
+    final expanded = layout(topBar, 0);
+    final compact = layout(glassBar, collapseExtent);
+    return ListenableBuilder(
+      listenable: Listenable.merge([_scrollCtrl, _laidOutScrollOffset]),
+      builder: (context, _) {
+        if (_searchAnchor != null) return compact;
+        final position = _scrollCtrl.positions.singleOrNull;
+        final offset = position?.hasContentDimensions == true
+            ? position!.extentBefore
+            : _laidOutScrollOffset.value;
+        if (heading == null) return offset > 2 ? compact : expanded;
+        if (offset >= collapseExtent) return compact;
+        if (offset <= 0) return expanded;
+        return layout(offset > 2 ? glassBar : topBar, offset);
+      },
     );
   }
 

@@ -107,6 +107,14 @@ void main() {
       expect(tester.widget<OxToolbarSurface>(toolbar).scrolledUnder, isTrue);
       expect(tester.widget<BackdropFilter>(glass).enabled,
           OxGlassScope.allowsBlur(tester.element(toolbar)));
+      final compactTitle = tester.widget<Text>(heading);
+      final compactGlass = tester.widget<BackdropFilter>(glass);
+      position.jumpTo(360);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(heading), same(compactTitle));
+      expect(tester.widget<BackdropFilter>(glass), same(compactGlass));
+      expect(tester.getRect(heading), small);
+
       await tester.tap(find.bySemanticsLabel('会话标题：$title，点击重命名'));
       await tester.pumpAndSettle();
       expect(find.text('重命名对话'), findsOneWidget);
