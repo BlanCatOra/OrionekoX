@@ -128,14 +128,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('在 Android 助手中为绑定 Agent 设置并保存操作审批', (tester) async {
+  testWidgets('从设置搜索进入 Android 助手并保存绑定 Agent 的审批规则', (tester) async {
     await launch(tester);
     providers.setSystemAssistantBinding((
       agent: 'research',
       session: 'reading',
     ));
-    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    router.pushSubRoute(OxSubRouteId.search);
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '审批');
+    await tester.pumpAndSettle();
+    await tapVisible(tester, label('Android 助手'));
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.systemAssistant);
     await tapVisible(tester, label('系统操作审批'));
     expect(label('研究 Agent · 系统操作审批'), findsOneWidget);
     await tapVisible(tester, label('媒体音量'));

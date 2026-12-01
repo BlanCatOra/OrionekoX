@@ -31,7 +31,12 @@ enum OxSearchSetting {
   credentials('凭据保险箱', '数据、备份与隐私', OxSubRouteId.credentials, 'credentials 凭证 密钥'),
   notifications('通知与语言', '系统', OxSubRouteId.notifications, 'notifications language 语言'),
   assessments('心理测评', '系统', OxSubRouteId.assessments, '量表 人格 自测 大五 IPIP'),
-  systemAssistant('Android 助手', '系统', OxSubRouteId.systemAssistant, '默认数字助理 语音助手 assistant 快捷设置 磁贴'),
+  systemAssistant(
+    'Android 助手',
+    '系统',
+    OxSubRouteId.systemAssistant,
+    '默认数字助理 语音助手 assistant 快捷设置 磁贴 系统操作审批 预设审批 自动执行',
+  ),
   accessibility('无障碍', '系统', OxSubRouteId.accessibility, 'accessibility 辅助功能'),
   diagnostics('开发者诊断', '系统', OxSubRouteId.diagnostics, 'diagnostics 调试 日志'),
   guide('使用教程', '系统', OxSubRouteId.guide, '入门 帮助 首次配置 guide tutorial'),

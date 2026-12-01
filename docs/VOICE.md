@@ -24,6 +24,12 @@
 
 会话已选定的模型明确不支持图片时，预览会提示「当前模型不支持图片」。点目标会话可以换到标有「支持图片」的会话。也可以先加入当前草稿，在聊天中换模型后再发送。
 
+## 预设系统操作审批
+
+打开「设置 → 系统 → Android 助手」，确认「绑定 Agent」后点「系统操作审批」。音量、亮度、手电筒、打开应用和系统导航等操作可分别选「自动执行」「每次询问」或「禁止」。规则按 Agent 保存，语音与聊天沿用同一设置。
+
+例如，把「媒体音量」设为「自动执行」，下次唤出助手说「把音量调到四成」即可调整。按应用名称启动时，可同时配置「查询状态和应用」和「打开应用」。首次设置屏幕亮度，可在 Android 助手页点「屏幕亮度」打开系统授权。 [Android 修改系统设置](https://developer.android.com/reference/android/provider/Settings.System#canWrite(android.content.Context))
+
 ## Android 本机转写
 
 在[包含本机转写组件的 Android 调试包](debug-build.md#本机转写调试包)里，打开「语音档案」，启用「本机转写」。下载并解压 SenseVoiceSmall 2024-07-17 INT8，通过系统文件窗口选择包含 `model.int8.onnx` 与 `tokens.txt` 的目录，再保存档案。模型由 FunAudioLLM 提供，使用 sherpa-onnx 的转换版本。[模型说明与下载](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html) · [模型授权](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)

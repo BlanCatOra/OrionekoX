@@ -402,6 +402,11 @@ const _lessons = <_Lesson>[
         action: 'Android 助手',
         detail: '在设置中打开 Android 助手，选择 Agent 和会话，再点「设为默认助手」。系统的按键或手势可以打开助手面板。',
       ),
+      (
+        icon: Icons.rule_outlined,
+        action: '预设系统操作审批',
+        detail: '在 Android 助手中打开「系统操作审批」。把「媒体音量」设为「自动执行」后，可以说「把音量调到四成」。',
+      ),
     ],
     route: OxSubRouteId.systemAssistant,
     openLabel: '打开 Android 助手',

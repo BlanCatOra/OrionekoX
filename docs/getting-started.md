@@ -29,6 +29,8 @@ Android 可在引导里申请通知权限，用于接收后台回复完成和待
 
 打开「权限与系统通道」调整 Ox 的权限等级。工具卡会显示需要确认的动作。CLI 的工作目录和权限在所用 Harness 的设置中管理。
 
+可在「设置 → Android 助手 → 系统操作审批」为绑定的 Agent 预设音量、亮度等操作的执行方式。 [系统操作审批](VOICE.md#预设系统操作审批)
+
 <img src="../flutter/assets/tutorial/android-permissions.png" width="280" alt="Android 首次配置的通知与工具权限">
 
 ## 3. 连接模型
