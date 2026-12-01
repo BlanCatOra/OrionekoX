@@ -448,6 +448,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         bodyHandlesScroll: true,
         child: _PhoneDisplayAppPicker(
           loadApps: _service.listApps,
+          loadIcon: _service.appIcon,
           selectedComponent: source?.component,
           openedComponents:
               source?.openedApps.map((app) => app.component).toSet() ??
@@ -1210,12 +1211,29 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
           actionLabel: '刷新状态',
           onAction: _requestStatus,
         ),
-      OxPhoneDisplayConnection.ready => OxEmptyState(
-        title: '在副屏打开应用',
-        actionHint: '选择本机应用，在这里操作或授权给当前对话。',
-        actionLabel: '选择应用',
-        icon: Icons.stay_current_portrait_rounded,
-        onAction: () => unawaited(_pickApp()),
+      OxPhoneDisplayConnection.ready => OxCard(
+        child: Builder(builder: (context) {
+          final theme = OxThemeScope.of(context);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('启动副屏', style: theme.typography.cardTitle),
+              SizedBox(height: theme.spacing.md),
+              OxButton(
+                label: '启动空白副屏',
+                expanded: true,
+                onPressed: () => _runAction(_DisplayAction.start, () => _service.start('')),
+              ),
+              SizedBox(height: theme.spacing.sm),
+              OxButton(
+                label: '选择应用',
+                tone: OxButtonTone.secondary,
+                expanded: true,
+                onPressed: () => unawaited(_pickApp()),
+              ),
+            ],
+          );
+        }),
       ),
     };
   }

@@ -33,11 +33,12 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         var width: Int,
         var height: Int,
         val density: Int,
-        openedApp: App,
-        appTask: Int,
+        opened: OpenedTask?,
     ) {
         val displayId: Int = display.display.displayId
-        val appTasks = mutableMapOf(openedApp.entry to OpenedTask(openedApp, appTask))
+        val appTasks = mutableMapOf<ComponentName, OpenedTask>().apply {
+            if (opened != null) put(opened.app.entry, opened)
+        }
         var foreground: ObservedForeground? = null
         var control = OxSecondaryDisplayControl(null, 0)
         var touch: Touch? = null
@@ -113,13 +114,17 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                 OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "请先关闭当前副屏。")
             }
             val validId = runCatching { UUID.fromString(sessionId).toString() == sessionId }.getOrDefault(false)
-            val selected = ComponentName.unflattenFromString(component)
-            if (!validId || selected == null || width !in 320..1280 || height !in 320..1600 ||
+            val selected = component.takeIf { it.isNotEmpty() }?.let(ComponentName::unflattenFromString)
+            if (!validId || (component.isNotEmpty() && selected == null) ||
+                width !in 320..1280 || height !in 320..1600 ||
                 density !in 120..480 || !surface.isValid
             ) {
                 OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏参数无效。")
             }
-            val app = resolveApp(selected)
+            val app = selected?.let(::resolveApp)
+            if (app == null && !platform.switchAppAvailable) {
+                OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "此设备需选择应用后启动副屏。")
+            }
             val name = "OrionekoX-$sessionId"
             val created = platformCall(
                 OxSecondaryDisplayError.DISPLAY_ERROR, "系统未能创建独立副屏。请检查 Shizuku 后重试。",
@@ -134,11 +139,14 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             }
             requireSecondaryDisplayUnlocked(context)
             val displayId = created.display.displayId
-            val task = platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统拒绝在副屏启动此应用。") {
-                platform.launch(displayId, app.entry, app.target)
+            val opened = app?.let {
+                val task = platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统拒绝在副屏启动此应用。") {
+                    platform.launch(displayId, it.entry, it.target)
+                }
+                OpenedTask(it, task)
             }
             requireSecondaryDisplayUnlocked(context)
-            val session = Session(sessionId, name, created, surface, width, height, density, app, task)
+            val session = Session(sessionId, name, created, surface, width, height, density, opened)
             foreground(session).state.pack(this)
             active = session
             putInt("displayId", displayId)

@@ -36,11 +36,13 @@ class OxPhoneDisplayApp {
     required this.component,
     required this.label,
     this.id,
+    this.index = '',
   });
 
   final String component;
   final String label;
   final String? id;
+  final String index;
 
   String get packageName => component.split('/').first;
 
@@ -52,6 +54,7 @@ class OxPhoneDisplayApp {
         component: component,
         label: label,
         id: value['id'] as String?,
+        index: value['index'] is String ? value['index'] as String : '',
       );
     }
     throw const FormatException('副屏应用条目格式无效。');
@@ -244,6 +247,16 @@ class OxPhoneDisplayService {
     final apps = await channel.invokeListMethod<Object?>('listApps');
     if (apps == null) throw const FormatException('副屏应用列表格式无效。');
     return List.unmodifiable(apps.map(OxPhoneDisplayApp._fromPlatform));
+  }
+
+  Future<Uint8List?> appIcon(String component) async {
+    try {
+      return await channel.invokeMethod<Uint8List>('appIcon', {'component': component});
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   Future<OxPhoneDisplayStatus> start(String component) =>

@@ -7,7 +7,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.PixelFormat
+import android.icu.text.AlphabeticIndex
+import android.icu.util.ULocale
 import android.media.ImageReader
 import android.os.Binder
 import android.os.Build
@@ -24,6 +28,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import rikka.shizuku.Shizuku
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -41,7 +46,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(14)
+        .processNameSuffix("secondary_display").daemon(false).version(15)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -113,6 +118,7 @@ internal class OxSecondaryDisplayBridge(
                 "status" -> status(result)
                 "requestPermission" -> requestPermission(result)
                 "listApps" -> result.success(listApps())
+                "appIcon" -> appIcon(call.required("component"), result)
                 "start" -> start(call, result)
                 "setOwner" -> setOwner(call, result)
                 "rotate" -> rotate(call, result)
@@ -332,11 +338,52 @@ internal class OxSecondaryDisplayBridge(
         result.success(null)
     }
 
+    private val appIndex by lazy {
+        AlphabeticIndex<Any>(ULocale.SIMPLIFIED_CHINESE)
+            .addLabels(ULocale.ENGLISH)
+            .buildImmutableIndex()
+    }
+
     private fun listApps(): List<Map<String, String>> = secondaryDisplayLauncherApps(context).map { resolve ->
         val info = resolve.activityInfo
         val label = resolve.loadLabel(context.packageManager).toString().ifBlank { info.packageName }
-        mapOf("component" to secondaryDisplayComponent(info).flattenToShortString(), "label" to label)
+        val index = appIndex.getBucket(appIndex.getBucketIndex(label)).label
+            .takeIf { it.length == 1 && it[0] in 'A'..'Z' } ?: "#"
+        mapOf(
+            "component" to secondaryDisplayComponent(info).flattenToShortString(),
+            "label" to label,
+            "index" to index,
+        )
     }.distinctBy { it["component"] }.sortedBy { it["label"] }
+
+    private fun appIcon(raw: String, result: MethodChannel.Result) {
+        val component = ComponentName.unflattenFromString(raw)
+        if (component == null) {
+            result.success(null)
+            return
+        }
+        actions.execute {
+            val bytes = runCatching {
+                val resolve = secondaryDisplayLauncherApps(context, component.packageName)
+                    .firstOrNull { secondaryDisplayComponent(it.activityInfo) == component }
+                    ?: return@runCatching null
+                val icon = resolve.loadIcon(context.packageManager)
+                val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                try {
+                    icon.setBounds(0, 0, 96, 96)
+                    icon.draw(Canvas(bitmap))
+                    ByteArrayOutputStream().use { output ->
+                        if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                            output.toByteArray()
+                        } else null
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }.getOrNull()
+            main.post { result.success(bytes) }
+        }
+    }
 
     private fun shizukuInstalled(): Boolean = runCatching {
         context.packageManager.getApplicationInfo(OX_SHIZUKU_PACKAGE, 0)
@@ -351,9 +398,10 @@ internal class OxSecondaryDisplayBridge(
         if (starting != null || active != null) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "请先关闭当前副屏。")
         }
-        val component = call.required("component")
-        val app = listApps().firstOrNull { it["component"] == component }
-            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请选择可在副屏打开的应用。")
+        val component = call.argument<String>("component").orEmpty()
+        val app = if (component.isEmpty()) null else
+            listApps().firstOrNull { it["component"] == component }
+                ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请选择可在副屏打开的应用。")
         val id = UUID.randomUUID().toString()
         starting = id
         actions.execute {
@@ -367,7 +415,7 @@ internal class OxSecondaryDisplayBridge(
                         OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DISPLAY_ERROR, "系统返回的副屏无效。")
                     }
                     Session(
-                        id, displayId, component, app.getValue("label"), service, reader,
+                        id, displayId, component, app?.getValue("label"), service, reader,
                         opened.displayForeground(), opened.getBoolean("switchAppAvailable"),
                     )
                 } catch (error: Exception) {
@@ -1191,7 +1239,7 @@ internal class OxSecondaryDisplayBridge(
         val id: String,
         val displayId: Int,
         initialComponent: String,
-        initialLabel: String,
+        initialLabel: String?,
         val service: IOxSecondaryDisplayService,
         var reader: ImageReader,
         @Volatile var foreground: OxSecondaryDisplayForeground,
@@ -1199,7 +1247,9 @@ internal class OxSecondaryDisplayBridge(
     ) {
         @Volatile var control = OxSecondaryDisplayControl(null, 0)
         @Volatile var changing = false
-        val openedApps = linkedMapOf(initialComponent to initialLabel)
+        val openedApps = linkedMapOf<String, String>().apply {
+            if (initialLabel != null) put(initialComponent, initialLabel)
+        }
         val agentOperations = mutableMapOf<Long, AgentOperation>()
         var agentGesture: AgentGesture? = null
         var inputSequence = 0L
