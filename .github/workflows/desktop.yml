@@ -86,6 +86,13 @@ jobs:
             OX_TEST_WINDOW_CONTROL="$1" OX_TEST_WINDOW_FIXTURE="$2" \
               flutter test --no-pub test/core/services/ox_desktop_window_control_test.dart
           ' bash "$PWD/build/linux/$OX_ARCH/release/bundle/libexec/ox-desktop-control" "$fixture"
+      - name: Exercise the Linux project Host and device pairing
+        working-directory: flutter
+        env:
+          OX_ARCH: ${{ matrix.arch }}
+        run: |
+          export OX_TEST_PACKAGED_HOST="$PWD/build/linux/$OX_ARCH/release/bundle/libexec/ox-harness-bridge.py"
+          flutter test --no-pub test/harness/desktop_package_host_test.dart
       - name: Package Linux bundle
         run: python3 tools/package-desktop.py --target linux-${{ matrix.arch }} --output desktop-dist
       - uses: actions/upload-artifact@v4
