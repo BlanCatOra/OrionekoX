@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -55,9 +56,30 @@ class _OxCompanionPageState extends State<OxCompanionPage>
       .firstOrNull;
 
   @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_handleBackKey);
+  }
+
+  @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleBackKey);
     _pulse.dispose();
     super.dispose();
+  }
+
+  KeyEventResult _handleBackKey(KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final altLeft =
+        key == LogicalKeyboardKey.arrowLeft &&
+        HardwareKeyboard.instance.isAltPressed;
+    if ((!altLeft && key != LogicalKeyboardKey.escape) ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(Navigator.of(context).maybePop());
+    return KeyEventResult.handled;
   }
 
   void _interact(
@@ -175,11 +197,39 @@ class _OxCompanionPageState extends State<OxCompanionPage>
         context,
         title: '互动回复',
         bodyHandlesScroll: true,
-        child: SingleChildScrollView(
-          child: SelectableText(
-            text,
-            style: OxThemeScope.of(context).typography.resolvedBodyReading,
-          ),
+        child: Builder(
+          builder: (sheetContext) {
+            final controller = PrimaryScrollController.of(sheetContext);
+            void scrollToEdge({required bool end}) {
+              if (!controller.hasClients) return;
+              final position = controller.position;
+              controller.jumpTo(
+                end ? position.maxScrollExtent : position.minScrollExtent,
+              );
+            }
+
+            return CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.home): () =>
+                    scrollToEdge(end: false),
+                const SingleActivator(LogicalKeyboardKey.end): () =>
+                    scrollToEdge(end: true),
+              },
+              child: Focus(
+                autofocus: true,
+                skipTraversal: true,
+                child: SingleChildScrollView(
+                  primary: true,
+                  child: SelectableText(
+                    text,
+                    style: OxThemeScope.of(sheetContext)
+                        .typography
+                        .resolvedBodyReading,
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       );
 
@@ -192,6 +242,7 @@ class _OxCompanionPageState extends State<OxCompanionPage>
   }) {
     final t = OxThemeScope.of(context);
     final motion = OxMotionScope.of(context);
+    final transition = ModalRoute.of(context)?.animation;
     final reading = t.typography.resolvedBodyReading;
     final measure = TextPainter(
       text: TextSpan(text: '我\n我', style: reading),
@@ -261,15 +312,24 @@ class _OxCompanionPageState extends State<OxCompanionPage>
               )
             : null;
         final art = AnimatedBuilder(
-          animation: _pulse,
+          animation: Listenable.merge([_pulse, transition]),
           builder: (_, child) {
             final phase = math.sin(math.pi * _pulse.value) * (1 - _pulse.value);
-            return Transform.translate(
-              offset: _reaction.direction * phase,
-              child: Transform.scale(
-                alignment: _reactionAnchor,
-                scale: 1 + _reaction.scale * phase,
-                child: child,
+            final entering =
+                transition != null &&
+                transition.status != AnimationStatus.completed;
+            return ExcludeFocus(
+              excluding: entering,
+              child: IgnorePointer(
+                ignoring: entering,
+                child: Transform.translate(
+                  offset: _reaction.direction * phase,
+                  child: Transform.scale(
+                    alignment: _reactionAnchor,
+                    scale: 1 + _reaction.scale * phase,
+                    child: child,
+                  ),
+                ),
               ),
             );
           },
@@ -323,7 +383,11 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                     switchOutCurve: OxMotionSpec.exitCurve,
                     child: Align(
                       key: ValueKey(
-                        reply != null ? 'reply' : showHint ? 'hint' : 'feedback',
+                        reply != null
+                            ? 'reply'
+                            : showHint
+                            ? 'hint'
+                            : 'feedback',
                       ),
                       alignment: Alignment.topCenter,
                       child: caption == null
@@ -488,7 +552,7 @@ class _OxCompanionPageState extends State<OxCompanionPage>
               final waiting =
                   delivery?.deliveryStatus == OxPetDeliveryStatus.sending;
 
-              final page = Scaffold(
+              return Scaffold(
                 backgroundColor: t.colors.canvas,
                 body: SafeArea(
                   child: Center(
@@ -563,16 +627,6 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                     ),
                   ),
                 ),
-              );
-              return CallbackShortcuts(
-                bindings: {
-                  const SingleActivator(LogicalKeyboardKey.escape): () {
-                    if (ModalRoute.of(context)?.isCurrent == true) {
-                      unawaited(Navigator.of(context).maybePop());
-                    }
-                  },
-                },
-                child: Focus(autofocus: true, skipTraversal: true, child: page),
               );
             },
           ),

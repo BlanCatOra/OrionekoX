@@ -28,6 +28,7 @@ import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
 class _ReplyStream extends OxChatStreamService {
   final endpoints = <Uri>[];
   Completer<void>? replyGate;
+  String reply = '收到你的互动。';
 
   @override
   Future<void> streamWithProtocol({
@@ -54,7 +55,7 @@ class _ReplyStream extends OxChatStreamService {
     endpoints.add(endpoint);
     onRequestSent?.call(null);
     await replyGate?.future;
-    onDelta(sessionId, '收到你的互动。');
+    onDelta(sessionId, reply);
     onProtocolEnd?.call(OxStreamCompletion.completed);
     await onDone(sessionId);
   }
@@ -72,6 +73,7 @@ Future<void> _desk(
   OxAppProviders providers, {
   OxChatRuntimeController? chat,
   VoidCallback? openChat,
+  bool settleEntry = true,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -93,7 +95,11 @@ Future<void> _desk(
   );
   await tester.pumpAndSettle();
   await tester.tap(find.text('窗边伙伴'));
-  await tester.pumpAndSettle();
+  if (settleEntry) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
 }
 
 Future<void> _pumpUntil(
@@ -486,6 +492,103 @@ void main() {
     expect(chatOpened, isTrue);
     expect(chat.activeSessionId, previous.id);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('陪伴入场隔离连点，电脑键盘可翻阅回复并返回', (tester) async {
+    _configureViewport(tester, const Size(920, 680));
+    final providers = OxAppProviders()
+      ..upsertProvider(
+        const OxProviderConfig(
+          id: 'reply-service',
+          name: '回复服务',
+          endpoint: 'https://reply.example.test/v1',
+          authType: 'none',
+          models: ['reply'],
+          selectedModel: 'reply',
+        ),
+      )
+      ..upsertAgent(
+        const OxAgentSummary(
+          id: 'reader',
+          name: '伙伴',
+          providerId: 'reply-service',
+          model: 'reply',
+        ),
+      );
+    providers.homeAppsStore.add(
+      const OxHomeApp(
+        id: _appId,
+        type: OxHomeAppType.desktopPet,
+        title: '窗边伙伴',
+        content: _art,
+        linkedAgentId: 'reader',
+        deliverToAgent: true,
+      ),
+    );
+    final stream = _ReplyStream()
+      ..reply = List.generate(90, (i) => '第 ${i + 1} 段：窗外的光。').join('\n');
+    final chat = OxChatRuntimeController(
+      appProviders: providers,
+      streamService: stream,
+      seedInitialDemo: false,
+    );
+    addTearDown(() {
+      chat.dispose();
+      providers.dispose();
+    });
+    await _desk(tester, providers, chat: chat, settleEntry: false);
+    await tester.pump(const Duration(milliseconds: 110));
+    final portrait = find.byKey(const ValueKey('companion-portrait'));
+    expect(
+      ModalRoute.of(tester.element(portrait))?.animation?.status,
+      AnimationStatus.forward,
+    );
+    await tester.tapAt(tester.getCenter(portrait));
+    await tester.pumpAndSettle();
+    expect(providers.homeAppsStore.eventsFor(_appId), isEmpty);
+    expect(stream.endpoints, isEmpty);
+    await _pumpUntil(
+      tester,
+      () => find.text('轻触、长按或轻抚').evaluate().isNotEmpty,
+      '未显示可互动的形象',
+    );
+    await tester.tap(portrait);
+    await _pumpUntil(
+      tester,
+      () => find.byTooltip('展开回复').evaluate().isNotEmpty,
+      '未收到陪伴回复',
+    );
+    await tester.tap(find.byTooltip('展开回复'));
+    await tester.pumpAndSettle();
+    final reply = find.widgetWithText(SelectableText, stream.reply);
+    final position = Scrollable.of(tester.element(reply)).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pumpAndSettle();
+    expect(position.pixels, greaterThan(0));
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    expect(position.pixels, position.maxScrollExtent);
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pumpAndSettle();
+    expect(position.pixels, position.minScrollExtent);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(reply, findsNothing);
+    expect(find.byType(OxCompanionPage), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(OxCompanionPage), findsNothing);
+
+    await tester.tap(find.text('窗边伙伴'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+    expect(find.byType(OxCompanionPage), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

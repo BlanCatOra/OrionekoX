@@ -38,6 +38,24 @@ void main() {
   List<String> order(OxAppProviders providers) =>
       providers.homeAppsStore.apps.map((app) => app.id).toList();
 
+  testWidgets('更换壁纸保留应用页日期行的两端对齐', (tester) async {
+    final providers = OxAppProviders();
+    await openDesk(tester, providers);
+    final add = find.bySemanticsLabel('添加桌面应用');
+    final initial = tester.getRect(add);
+    final image = File('test/fixtures/avatars/orientation-6.jpg').absolute;
+    expect(image.existsSync(), isTrue);
+
+    providers.setWallpaperScope('all');
+    providers.updateCustomWallpaperPath(image.path);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(tester.getRect(add), initial);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('编辑时可从保存左侧添加应用，取消回滚，保存后持久化', (tester) async {
     final providers = OxAppProviders();
     await openDesk(tester, providers);

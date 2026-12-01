@@ -593,6 +593,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
         widget.providers.effectiveBackgroundIntensity('apps') > 0;
     if (!photoVisible) return controls;
     return Stack(
+      fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: [
         Positioned.fill(
