@@ -243,6 +243,7 @@ void main() {
       await tester.pumpAndSettle();
       final page = find.byType(ChatFindPage);
       final input = find.descendant(of: page, matching: find.byType(TextField));
+      expect(tester.widget<TextField>(input).focusNode?.hasFocus, isTrue);
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await tester.enterText(input, '岸线');
       await tester.pump(const Duration(milliseconds: 200));

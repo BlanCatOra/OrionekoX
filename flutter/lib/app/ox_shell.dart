@@ -4623,6 +4623,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             origin: origin,
             transition: origin == null ? null : _subRouteCtrl,
             focusOnOpen: focusOnOpen,
+            autofocusBlocked: _navOverlayVisible,
             onExit: exit,
             onOpenResult: (messageId, query) {
               if (!identical(widget.router.activeSubEntry, entry) ||
@@ -4650,6 +4651,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           origin: origin,
           transition: origin == null ? null : _subRouteCtrl,
           focusOnOpen: focusOnOpen,
+          autofocusBlocked: _navOverlayVisible,
           onExit: exit,
           onNavigateHit: (hit) {
             if (!identical(widget.router.activeSubEntry, entry)) return;

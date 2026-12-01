@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:typed_data' show Float32List;
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -76,6 +76,7 @@ class SearchPage extends StatefulWidget {
     this.origin,
     this.transition,
     this.focusOnOpen = false,
+    this.autofocusBlocked,
   });
 
   final void Function(SearchResultHit hit)? onNavigateHit;
@@ -86,6 +87,7 @@ class SearchPage extends StatefulWidget {
   final OxSearchOrigin? origin;
   final Animation<double>? transition;
   final bool focusOnOpen;
+  final ValueListenable<bool>? autofocusBlocked;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -905,6 +907,7 @@ class _SearchPageState extends State<SearchPage> {
               controller: _queryController,
               focusNode: _queryFocus,
               autofocus: _desktop || _focusOnOpen,
+              autofocusBlocked: widget.autofocusBlocked,
               hint: '搜索本机内容与设置',
               onChanged: _editQuery,
               origin: widget.origin,

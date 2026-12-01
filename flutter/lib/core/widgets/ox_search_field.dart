@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -43,6 +44,7 @@ class OxSearchField extends StatefulWidget {
     required this.onChanged,
     this.focusNode,
     this.autofocus = false,
+    this.autofocusBlocked,
     this.origin,
     this.transition,
   });
@@ -52,6 +54,7 @@ class OxSearchField extends StatefulWidget {
   final ValueChanged<String> onChanged;
   final FocusNode? focusNode;
   final bool autofocus;
+  final ValueListenable<bool>? autofocusBlocked;
   final OxSearchOrigin? origin;
   final Animation<double>? transition;
 
@@ -63,9 +66,42 @@ class _OxSearchFieldState extends State<OxSearchField> {
   final _layout = GlobalKey();
   late final _localFocus = FocusNode();
   FocusNode get _focus => widget.focusNode ?? _localFocus;
+  bool _focusedOnOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.autofocusBlocked?.addListener(_requestAutofocus);
+    _requestAutofocus();
+  }
+
+  @override
+  void didUpdateWidget(OxSearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.autofocusBlocked != oldWidget.autofocusBlocked) {
+      oldWidget.autofocusBlocked?.removeListener(_requestAutofocus);
+      widget.autofocusBlocked?.addListener(_requestAutofocus);
+    }
+    _requestAutofocus();
+  }
+
+  void _requestAutofocus() {
+    if (!widget.autofocus || _focusedOnOpen ||
+        widget.autofocusBlocked?.value != false) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.autofocus || _focusedOnOpen ||
+          widget.autofocusBlocked?.value != false || !_focus.canRequestFocus) {
+        return;
+      }
+      _focusedOnOpen = true;
+      _focus.requestFocus();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   @override
   void dispose() {
+    widget.autofocusBlocked?.removeListener(_requestAutofocus);
     _localFocus.dispose();
     super.dispose();
   }
@@ -111,7 +147,7 @@ class _OxSearchFieldState extends State<OxSearchField> {
             child: TextField(
               controller: controller,
               focusNode: _focus,
-              autofocus: widget.autofocus,
+              autofocus: widget.autofocus && widget.autofocusBlocked == null,
               textInputAction: TextInputAction.search,
               style: body.copyWith(color: colors.contentPrimary),
               decoration: InputDecoration(

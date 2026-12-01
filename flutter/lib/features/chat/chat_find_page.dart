@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show ValueListenable, compute;
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -55,6 +55,7 @@ class ChatFindPage extends StatefulWidget {
     this.origin,
     this.transition,
     this.focusOnOpen = true,
+    this.autofocusBlocked,
     this.onExit,
     this.onOpenResult,
   });
@@ -67,6 +68,7 @@ class ChatFindPage extends StatefulWidget {
   final OxSearchOrigin? origin;
   final Animation<double>? transition;
   final bool focusOnOpen;
+  final ValueListenable<bool>? autofocusBlocked;
   final VoidCallback? onExit;
   final void Function(String messageId, String query)? onOpenResult;
 
@@ -238,6 +240,7 @@ class _ChatFindPageState extends State<ChatFindPage> {
         toolbarContent: OxSearchField(
           controller: _input,
           autofocus: widget.focusOnOpen,
+          autofocusBlocked: widget.autofocusBlocked,
           hint: '搜索本次对话',
           onChanged: _edit,
           origin: widget.origin,
