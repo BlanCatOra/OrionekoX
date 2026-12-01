@@ -323,7 +323,7 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                     switchOutCurve: OxMotionSpec.exitCurve,
                     child: Align(
                       key: ValueKey(
-                        reply != null ? 'reply' : (showHint, feedback),
+                        reply != null ? 'reply' : showHint ? 'hint' : 'feedback',
                       ),
                       alignment: Alignment.topCenter,
                       child: caption == null
@@ -572,7 +572,7 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                     }
                   },
                 },
-                child: Focus(autofocus: true, child: page),
+                child: Focus(autofocus: true, skipTraversal: true, child: page),
               );
             },
           ),

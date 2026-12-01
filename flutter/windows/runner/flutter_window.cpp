@@ -1,7 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
-#include <flutter/plugin_registrar_windows.h>
+#include <flutter_plugin_registrar.h>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "ox_terminal_channel.h"
@@ -33,11 +33,10 @@ bool FlutterWindow::OnCreate() {
   ox::RegisterFilePicker(messenger, GetHandle());
   ox::RegisterVault(messenger);
   terminal_ = std::make_unique<ox::TerminalChannel>(messenger, GetHandle());
-  auto* registrar = flutter::PluginRegistrarManager::GetInstance()
-      ->GetRegistrar<flutter::PluginRegistrarWindows>(
-          flutter_controller_->engine()->GetRegistrarForPlugin("OxWorkspaceMedia"));
+  const auto registrar =
+      flutter_controller_->engine()->GetRegistrarForPlugin("OxWorkspaceMedia");
   workspace_media_ = std::make_unique<ox::WorkspaceMediaChannel>(
-      messenger, registrar->texture_registrar());
+      messenger, FlutterDesktopRegistrarGetTextureRegistrar(registrar));
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

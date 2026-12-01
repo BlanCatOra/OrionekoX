@@ -65,6 +65,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
       if (!mounted) return;
       await _browser.setVisible(true);
       if (!mounted) return;
+      _updateAddress();
       setState(() => _error = null);
       if (_browser.activeTab?.url == 'about:blank' && !_browser.agentControls) {
         _addressFocus.requestFocus();

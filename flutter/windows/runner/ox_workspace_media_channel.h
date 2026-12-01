@@ -2,7 +2,7 @@
 #define OX_WORKSPACE_MEDIA_CHANNEL_H_
 
 #include <flutter/binary_messenger.h>
-#include <flutter/texture_registrar.h>
+#include <flutter_texture_registrar.h>
 
 #include <memory>
 
@@ -11,7 +11,7 @@ namespace ox {
 class WorkspaceMediaChannel {
 public:
   WorkspaceMediaChannel(flutter::BinaryMessenger *messenger,
-                        flutter::TextureRegistrar *textures);
+                        FlutterDesktopTextureRegistrarRef textures);
   ~WorkspaceMediaChannel();
 
 private:

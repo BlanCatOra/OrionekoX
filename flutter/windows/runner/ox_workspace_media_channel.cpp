@@ -53,9 +53,18 @@ std::wstring Utf16(const std::string &path) {
 
 class Texture {
 public:
-  Texture()
-      : variant(flutter::PixelBufferTexture(
-            [this](size_t, size_t) { return Copy(); })) {}
+  void Register(FlutterDesktopTextureRegistrarRef registrar) {
+    if (!registrar)
+      return;
+    FlutterDesktopTextureInfo info{};
+    info.type = kFlutterDesktopPixelBufferTexture;
+    info.pixel_buffer_config.callback = [](size_t, size_t, void *texture) {
+      return static_cast<Texture *>(texture)->Copy();
+    };
+    info.pixel_buffer_config.user_data = this;
+    id =
+        FlutterDesktopTextureRegistrarRegisterExternalTexture(registrar, &info);
+  }
 
   void Publish(std::shared_ptr<const WorkspaceMediaFrame> frame) {
     if (active)
@@ -70,7 +79,6 @@ public:
                                std::memory_order_release);
   }
 
-  flutter::TextureVariant variant;
   std::atomic<bool> active{true};
   int64_t id = -1;
 
@@ -99,7 +107,7 @@ private:
 class WorkspaceMediaChannel::State {
 public:
   State(flutter::BinaryMessenger *messenger,
-        flutter::TextureRegistrar *textures)
+        FlutterDesktopTextureRegistrarRef textures)
       : textures_(textures),
         channel_(messenger, "orionekox/workspace-media",
                  &flutter::StandardMethodCodec::GetInstance()) {
@@ -122,8 +130,13 @@ private:
     if (texture_) {
       texture_->Retire();
       if (texture_->id >= 0) {
-        const auto texture = texture_;
-        textures_->UnregisterTexture(texture->id, [texture] {});
+        auto *retained = new std::shared_ptr<Texture>(texture_);
+        FlutterDesktopTextureRegistrarUnregisterExternalTexture(
+            textures_, texture_->id,
+            [](void *owned) {
+              delete static_cast<std::shared_ptr<Texture> *>(owned);
+            },
+            retained);
       }
       texture_.reset();
     }
@@ -201,7 +214,7 @@ private:
     Retire();
     if (*video) {
       texture_ = std::make_shared<Texture>();
-      texture_->id = textures_->RegisterTexture(&texture_->variant);
+      texture_->Register(textures_);
       if (texture_->id < 0) {
         texture_.reset();
         return result.Error("workspace_media", "无法显示视频画面。");
@@ -221,13 +234,14 @@ private:
           if (const auto texture = weak.lock(); texture && texture->active) {
             texture->Publish(std::move(frame));
             if (texture->active)
-              textures->MarkTextureFrameAvailable(texture->id);
+              FlutterDesktopTextureRegistrarMarkExternalTextureFrameAvailable(
+                  textures, texture->id);
           }
         });
     result.Success();
   }
 
-  flutter::TextureRegistrar *textures_;
+  FlutterDesktopTextureRegistrarRef textures_;
   flutter::MethodChannel<Value> channel_;
   std::string ticket_;
   std::shared_ptr<Texture> texture_;
@@ -236,7 +250,8 @@ private:
 };
 
 WorkspaceMediaChannel::WorkspaceMediaChannel(
-    flutter::BinaryMessenger *messenger, flutter::TextureRegistrar *textures)
+    flutter::BinaryMessenger *messenger,
+    FlutterDesktopTextureRegistrarRef textures)
     : state_(std::make_unique<State>(messenger, textures)) {}
 
 WorkspaceMediaChannel::~WorkspaceMediaChannel() = default;
