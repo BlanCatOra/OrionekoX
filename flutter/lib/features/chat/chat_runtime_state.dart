@@ -5932,7 +5932,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     final replay = _harnessReplay, replayConfig = _replayConfig;
     final terminalReplay = replay?.owner == sessionId &&
         OxHarnessTerminalPreview.isTerminalOwner(sessionId);
-    reply.deliveryState = interrupted || terminalReplay || hostInterrupted
+    reply.deliveryState = !reply._terminalRetryReady &&
+            (interrupted || terminalReplay || hostInterrupted)
         ? 'interrupted'
         : 'failed';
     reply._hostTurnInterrupted = hostInterrupted;

@@ -301,6 +301,7 @@ void main() {
 
     expect(await chat.sendMessageWithActiveConfig(input), isTrue);
     await waitFor('Host 原轮次已结束', () => chat.messages.last.deliveryState != 'streaming');
+    expect(chat.messages.last.deliveryState, 'failed');
     expect(chat.messages.last.harnessError, error);
     expect(chat.hasParkedTerminalReply, isFalse);
     final failedReplyId = chat.messages.last.id;

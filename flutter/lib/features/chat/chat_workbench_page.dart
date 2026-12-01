@@ -3557,7 +3557,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (message.terminalWaitEnded) return '已结束本机等待';
     if (message.terminalStopLabel case final label?) return label;
     if ((message.hostTurnInterrupted || _runtime.activeSession.usesDesktopSettings) &&
-        message.deliveryState == 'interrupted' &&
+        (message.deliveryState == 'interrupted' || message.deliveryState == 'failed') &&
         message.harnessError.isNotEmpty) {
       return message.harnessError;
     }
