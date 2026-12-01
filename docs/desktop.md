@@ -21,6 +21,8 @@ Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环�
 
 在聊天右上角打开「更多操作 → 语音对话」即可录音和听取回复。Windows 使用系统默认通信设备，Linux 使用 PulseAudio 兼容设备。 [语音配置](VOICE.md)
 
+对话输入框中使用 `Ctrl+Enter` 发送消息，`Enter` 换行。按 `Esc` 返回上一级，悬停左上角 OrionekoX 字标可查看导航入口。
+
 工作区用 FFmpeg 提取录音、字幕和视频画面。Windows 可将 `ffmpeg.exe` 与 `ffprobe.exe` 所在目录加入 `PATH`，然后重新打开应用。图片和扫描件的本机识别使用 Tesseract。PDF 页图另需 Poppler 的 `pdfinfo` 与 `pdftoppm`。 [FFmpeg 下载](https://ffmpeg.org/download.html) · [Tesseract 安装说明](https://tesseract-ocr.github.io/tessdoc/Installation.html)
 
 ## 对话旁的浏览器

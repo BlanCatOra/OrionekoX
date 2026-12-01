@@ -31,6 +31,7 @@ import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
@@ -84,6 +85,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenToolChain,
     this.onOpenSessionSettings,
     this.onOpenAgentProfile,
+    this.onOpenConversationSearch,
     this.onOpenTerminalFromToolCard,
     this.followUpDetailsAction,
     this.toolCardOriginMessageId,
@@ -110,6 +112,7 @@ class ChatWorkbenchPage extends StatefulWidget {
   final void Function(String messageId, String sessionId)? onOpenToolChain;
   final VoidCallback? onOpenSessionSettings;
   final ValueChanged<String>? onOpenAgentProfile;
+  final ValueChanged<OxSearchOrigin?>? onOpenConversationSearch;
   final void Function(String messageId, String sessionId)?
       onOpenTerminalFromToolCard;
   final VoidCallback? Function(String ruleId, OxChatTaskRef origin)?
@@ -358,6 +361,21 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       _runtime.preparingAttachmentSession != null ||
       _runtime.phase == OxStreamPhase.streaming ||
       _runtime.phase == OxStreamPhase.reconnecting;
+
+  bool get _canSendComposer =>
+      !_requestInFlight &&
+      !_runtime.isCompacting &&
+      _assistantInputBlockReason == null &&
+      !_runtime.hasParkedTerminalReply &&
+      (_inputCtrl.text.trim().isNotEmpty ||
+          _draftInvitations.isNotEmpty ||
+          _runtime.pendingAttachments.isNotEmpty);
+
+  String? get _sendShortcut => switch (defaultTargetPlatform) {
+    TargetPlatform.linux || TargetPlatform.windows => 'Ctrl+Enter',
+    TargetPlatform.macOS => '⌘+Enter',
+    _ => null,
+  };
 
   bool get _streamingThisSession =>
       _requestInFlight &&
@@ -1008,6 +1026,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   Future<void> findInConversation({OxSearchOrigin? origin}) async {
+    if (widget.onOpenConversationSearch case final open?) {
+      open(origin);
+      return;
+    }
     final session = _runtime.activeSessionId;
     final id = await Navigator.of(context).push(
       ChatFindRoute(
@@ -1022,14 +1044,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               _searchQuery = query;
             }
           },
-          authorOf: (message) => message.isUser
-              ? message.sourceAuthorLabel ?? widget.providers.userNickname
-              : _messageAgent(message).name,
+          authorOf: conversationSearchAuthor,
         ),
       ),
     );
     if (mounted && id != null && _runtime.activeSessionId == session) _runtime.revealMessage(id);
   }
+
+  String conversationSearchAuthor(OxChatMessage message) => message.isUser
+      ? message.sourceAuthorLabel ?? widget.providers.userNickname
+      : _messageAgent(message).name;
 
   OxAgentSummary _messageAgent(OxChatMessage message) {
     final author = message.sourceAuthorLabel;
@@ -1341,6 +1365,32 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ),
       },
       child: field,
+    );
+  }
+
+  Widget _composerKeyboardActions(TextField field) {
+    final child = _composerPasteActions(field);
+    if (_sendShortcut == null) return child;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        final keyboard = HardwareKeyboard.instance;
+        final mac = defaultTargetPlatform == TargetPlatform.macOS;
+        final primary = mac ? keyboard.isMetaPressed : keyboard.isControlPressed;
+        final other = mac ? keyboard.isControlPressed : keyboard.isMetaPressed;
+        final composing = _inputCtrl.value;
+        if (!widget.chatVisible || !primary || other ||
+            keyboard.isAltPressed || keyboard.isShiftPressed ||
+            (event.logicalKey != LogicalKeyboardKey.enter &&
+                event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
+            composing.isComposingRangeValid && !composing.composing.isCollapsed) {
+          return KeyEventResult.ignored;
+        }
+        if (event is KeyDownEvent && _canSendComposer) unawaited(_handleSend());
+        return KeyEventResult.handled;
+      },
+      child: child,
     );
   }
 
@@ -4150,7 +4200,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: _composerPasteActions(
+            child: _composerKeyboardActions(
               TextField(
                 contextMenuBuilder: _useLinuxPaste
                     ? _pasteMenu
@@ -4185,14 +4235,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             builder: (_) {
               final generatingSummary = _runtime.isGeneratingLocalSummary;
               final stopping = streaming || generatingSummary;
-              final canSend =
-                  !_requestInFlight &&
-                  !_runtime.isCompacting &&
-                  assistantBlock == null &&
-                  !_runtime.hasParkedTerminalReply &&
-                  (_inputCtrl.text.trim().isNotEmpty ||
-                      _draftInvitations.isNotEmpty ||
-                      _runtime.pendingAttachments.isNotEmpty);
+              final canSend = _canSendComposer;
               final VoidCallback? action = stopping
                   ? _runtime.stopStream
                   : (canSend ? _handleSend : null);
@@ -4216,54 +4259,59 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       ),
                       width: 1.0,
                     );
+              final label = generatingSummary
+                  ? '取消摘要生成'
+                  : preparingLocally
+                  ? '停止发送'
+                  : (streaming ? '停止生成' : '发送');
               final control = Semantics(
                 button: true,
                 enabled: action != null,
-                label: generatingSummary
-                    ? '取消摘要生成'
-                    : preparingLocally
-                    ? '停止发送'
-                    : (streaming ? '停止生成' : '发送'),
+                label: label,
                 onTap: action,
-                child: InkWell(
-                  excludeFromSemantics: true,
-                  borderRadius: BorderRadius.circular(22),
-                  onTap: action,
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(
-                      child: AnimatedContainer(
-                        duration: OxMotionScope.of(context).microDuration,
-                        curve: OxMotionSpec.microCurve,
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: btnBg,
-                          border: btnBorder,
-                        ),
-                        alignment: Alignment.center,
-                        child: AnimatedSwitcher(
-                          duration: OxMotionScope.of(context)
-                              .scale(OxMotionSpec.microDuration),
-                          transitionBuilder: (child, anim) => ScaleTransition(
-                            scale: anim,
-                            child: FadeTransition(opacity: anim, child: child),
+                child: OxKeyboardAction(
+                  onActivate: action,
+                  child: InkWell(
+                    canRequestFocus: false,
+                    excludeFromSemantics: true,
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: action,
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Center(
+                        child: AnimatedContainer(
+                          duration: OxMotionScope.of(context).microDuration,
+                          curve: OxMotionSpec.microCurve,
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: btnBg,
+                            border: btnBorder,
                           ),
-                          child: stopping
-                              ? Icon(
-                                  Icons.stop_rounded,
-                                  key: const ValueKey('stop'),
-                                  size: 18,
-                                  color: iconFg,
-                                )
-                              : Icon(
-                                  Icons.arrow_upward_rounded,
-                                  key: const ValueKey('send'),
-                                  size: 18,
-                                  color: iconFg,
-                                ),
+                          alignment: Alignment.center,
+                          child: AnimatedSwitcher(
+                            duration: OxMotionScope.of(context)
+                                .scale(OxMotionSpec.microDuration),
+                            transitionBuilder: (child, anim) => ScaleTransition(
+                              scale: anim,
+                              child: FadeTransition(opacity: anim, child: child),
+                            ),
+                            child: stopping
+                                ? Icon(
+                                    Icons.stop_rounded,
+                                    key: const ValueKey('stop'),
+                                    size: 18,
+                                    color: iconFg,
+                                  )
+                                : Icon(
+                                    Icons.arrow_upward_rounded,
+                                    key: const ValueKey('send'),
+                                    size: 18,
+                                    color: iconFg,
+                                  ),
+                          ),
                         ),
                       ),
                     ),
@@ -4275,6 +4323,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   message: _runtime.preparingAttachmentSession != null
                       ? '其他会话正在发送附件'
                       : '其他会话正在生成',
+                  child: control,
+                );
+              }
+              if (_sendShortcut case final shortcut?) {
+                return Tooltip(
+                  message: stopping ? label : '$label · $shortcut',
+                  excludeFromSemantics: true,
                   child: control,
                 );
               }

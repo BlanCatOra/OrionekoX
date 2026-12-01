@@ -41,6 +41,10 @@ void main() {
         '这是一段超过十八个字的长标题请求用来…',
       );
       expect(OxChatRuntimeController.suggestSessionTitle('   \n  '), '');
+      expect(
+        OxChatRuntimeController.suggestSessionTitle('Please open ORI-090.'),
+        'Please open ORI-090.',
+      );
     });
 
     test('OxToolPresentation 与审批状态文案完全本地化且语义清晰', () {

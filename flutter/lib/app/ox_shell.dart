@@ -57,6 +57,7 @@ import 'package:orionekox/features/appearance/theme_presets_page.dart';
 import 'package:orionekox/features/appearance/wallpaper_page.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/attachments_page.dart';
+import 'package:orionekox/features/chat/chat_find_page.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -204,6 +205,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   bool _cachedSearchExpansion = false;
   (OxRouteEntry, OxSearchOrigin)? _searchExpansion;
   OxRouteEntry? _searchKeyboardEntry;
+  (String, String)? _conversationSearchQuery;
   final _searchHistory = Expando<PageStorageBucket>();
   final _toolLogFocus = Expando<OxToolLogTarget>();
   final _memoryQuery = Expando<String>();
@@ -2151,6 +2153,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                                 .providers,
                                                           ),
                                                           onOpenAgentProfile: _openChatAgentProfile,
+                                                          onOpenConversationSearch: (origin) => _openSearch(
+                                                            origin,
+                                                            session: _chatRuntime.activeSessionId,
+                                                          ),
                                                           onOpenTerminalFromToolCard:
                                                               _openTerminalFromToolCard,
                                                           followUpDetailsAction:
@@ -3013,15 +3019,21 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     return RepaintBoundary(child: bar);
   }
 
-  void _openGlobalSearch(BuildContext anchor) {
-    final origin = _effectiveMotion.physicsEnabled
-        ? OxSearchOrigin.capture(anchor)
-        : null;
-    widget.router.pushSubRoute(OxSubRouteId.search);
+  void _openGlobalSearch(BuildContext anchor) => _openSearch(
+    _effectiveMotion.physicsEnabled ? OxSearchOrigin.capture(anchor) : null,
+  );
+
+  void _openSearch(OxSearchOrigin? origin, {String? session}) {
+    widget.router.pushSubRoute(
+      OxSubRouteId.search,
+      params: {if (session != null) 'conversation': session},
+    );
     final entry = widget.router.activeSubEntry;
     if (entry != null && entry.subRoute == OxSubRouteId.search) {
       _searchKeyboardEntry = entry;
-      if (origin != null) _searchExpansion = (entry, origin);
+      if (_effectiveMotion.physicsEnabled && origin != null) {
+        _searchExpansion = (entry, origin);
+      }
     }
   }
 
@@ -4090,7 +4102,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
 
     final desktopBack = _desktopSearchShortcut != null &&
-        (widget.router.hasSubRoute || _isDevicesPairSubView || _isMoreMenuVisible);
+        (widget.router.hasSubRoute ||
+            _isDevicesPairSubView ||
+            _isMoreMenuVisible ||
+            !_isChatRoot && widget.router.canPop);
     if (!desktopBack && widget.router.memoryVisit == null &&
         !_isPairingFromChat &&
         (widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs &&
@@ -4586,6 +4601,47 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         final origin = identical(_searchExpansion?.$1, entry)
             ? _searchExpansion?.$2
             : null;
+        final focusOnOpen = identical(_searchKeyboardEntry, entry);
+        void exit() {
+          if (identical(widget.router.activeSubEntry, entry)) {
+            unawaited(_popFromShellGuarded());
+          }
+        }
+
+        if (entry.params['conversation'] case final session?) {
+          return ChatFindPage(
+            key: ValueKey(entry),
+            runtime: _chatRuntime,
+            session: session,
+            initialQuery: _conversationSearchQuery?.$1 == session
+                ? _conversationSearchQuery!.$2
+                : '',
+            authorOf: (message) =>
+                _chatPageKey.currentState?.conversationSearchAuthor(message) ??
+                message.sourceAuthorLabel ?? '',
+            onQuery: (query) => _conversationSearchQuery = (session, query),
+            origin: origin,
+            transition: origin == null ? null : _subRouteCtrl,
+            focusOnOpen: focusOnOpen,
+            onExit: exit,
+            onOpenResult: (messageId, query) {
+              if (!identical(widget.router.activeSubEntry, entry) ||
+                  _chatRuntime.activeSessionId != session) {
+                return;
+              }
+              _openChatResult(
+                (
+                  agentId: _chatRuntime.activeSession.agentId,
+                  sessionId: session,
+                  messageId: messageId,
+                  query: query,
+                ),
+                originRoute: OxSubRouteId.search,
+                returnLabel: '搜索结果',
+              );
+            },
+          );
+        }
         return SearchPage(
           key: ValueKey((entry, widget.providers.currentAgentId)),
           history: _searchHistory[entry] ??= PageStorageBucket(),
@@ -4593,12 +4649,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           runtime: _chatRuntime,
           origin: origin,
           transition: origin == null ? null : _subRouteCtrl,
-          focusOnOpen: identical(_searchKeyboardEntry, entry),
-          onExit: () {
-            if (identical(widget.router.activeSubEntry, entry)) {
-              unawaited(_popFromShellGuarded());
-            }
-          },
+          focusOnOpen: focusOnOpen,
+          onExit: exit,
           onNavigateHit: (hit) {
             if (!identical(widget.router.activeSubEntry, entry)) return;
             switch (hit.scope) {

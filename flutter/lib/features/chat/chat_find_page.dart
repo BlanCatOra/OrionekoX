@@ -53,6 +53,10 @@ class ChatFindPage extends StatefulWidget {
     required this.initialQuery,
     required this.onQuery,
     this.origin,
+    this.transition,
+    this.focusOnOpen = true,
+    this.onExit,
+    this.onOpenResult,
   });
 
   final OxChatRuntimeController runtime;
@@ -61,6 +65,10 @@ class ChatFindPage extends StatefulWidget {
   final String initialQuery;
   final ValueChanged<String> onQuery;
   final OxSearchOrigin? origin;
+  final Animation<double>? transition;
+  final bool focusOnOpen;
+  final VoidCallback? onExit;
+  final void Function(String messageId, String query)? onOpenResult;
 
   @override
   State<ChatFindPage> createState() => _ChatFindPageState();
@@ -95,10 +103,8 @@ class _ChatFindPageState extends State<ChatFindPage> {
   void _schedule() {
     if (widget.runtime.activeSessionId != widget.session) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            widget.runtime.activeSessionId != widget.session &&
-            ModalRoute.of(context)?.isCurrent == true) {
-          Navigator.of(context).pop();
+        if (mounted && widget.runtime.activeSessionId != widget.session) {
+          _exit();
         }
       });
       WidgetsBinding.instance.ensureVisualUpdate();
@@ -179,17 +185,31 @@ class _ChatFindPageState extends State<ChatFindPage> {
   }
 
   void _open(_Line hit) {
+    final query = _input.text.trim();
     final current = widget.runtime.messages
         .where((m) => m.id == hit.id)
         .firstOrNull;
     final text = current?.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
     if (widget.runtime.activeSessionId != widget.session ||
         text == null ||
-        !OxSearchText.literal(_input.text.trim()).hasMatch(text)) {
+        query.isEmpty ||
+        !OxSearchText.literal(query).hasMatch(text)) {
       _schedule();
       return;
     }
-    Navigator.of(context).pop(hit.id);
+    if (widget.onOpenResult case final onOpen?) {
+      onOpen(hit.id, query);
+    } else {
+      Navigator.of(context).pop(hit.id);
+    }
+  }
+
+  void _exit() {
+    if (widget.onExit case final onExit?) {
+      onExit();
+    } else if (ModalRoute.of(context)?.isCurrent == true) {
+      unawaited(Navigator.of(context).maybePop());
+    }
   }
 
   @override
@@ -210,18 +230,18 @@ class _ChatFindPageState extends State<ChatFindPage> {
                 !_input.value.composing.isCollapsed)) {
           return KeyEventResult.ignored;
         }
-        unawaited(Navigator.of(context).maybePop());
+        _exit();
         return KeyEventResult.handled;
       },
       child: OxPageScaffold(
         title: '查找聊天记录',
         toolbarContent: OxSearchField(
           controller: _input,
-          autofocus: true,
+          autofocus: widget.focusOnOpen,
           hint: '搜索本次对话',
           onChanged: _edit,
           origin: widget.origin,
-          transition: ModalRoute.of(context)?.animation,
+          transition: widget.transition ?? ModalRoute.of(context)?.animation,
         ),
         slivers: [
           if (query.isNotEmpty)

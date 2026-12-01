@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -266,6 +268,28 @@ void main() {
       expect(runtime.currentDraft, '尚未发送的草稿');
       expect(runtime.activeSessionId, current);
       expect(find.text('正文第 2 段 · 岸线').hitTestable(), findsOneWidget);
+      expect(find.bySemanticsLabel('返回搜索结果'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller?.text, '岸线');
+      expect(find.text('12 条消息'), findsOneWidget);
+      expect(result.hitTestable(), findsOneWidget);
+      final next = find.descendant(
+        of: page,
+        matching: find.text('正文第 3 段 · 岸线', findRichText: true),
+      );
+      await tester.ensureVisible(next);
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(runtime.highlightedMessageId, 'archive-2');
+      await tester.tap(find.bySemanticsLabel('返回搜索结果'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller?.text, '岸线');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(page, findsNothing);
+      expect(runtime.currentDraft, '尚未发送的草稿');
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
@@ -323,6 +347,29 @@ void main() {
       final reloaded = OxPersistenceService(filePath: stateFilePath).loadSync();
       final savedSessions = reloaded['chatSessions'] as List<dynamic>;
       expect(savedSessions.first['modelOverride'], equals('deepseek-reasoner'));
+    });
+
+    testWidgets('桌面输入区用 Ctrl+Enter 提交当前草稿', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        final providers = OxAppProviders();
+        addTearDown(providers.dispose);
+        await tester.pumpWidget(OxApp(providers: providers));
+        await tester.pumpAndSettle();
+        final input = find.byType(TextField).first;
+        await tester.enterText(input, '键盘发送示例');
+        await tester.pump();
+        expect(find.textContaining('尚未配置可用的服务商或模型'), findsNothing);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('尚未配置可用的服务商或模型'), findsOneWidget);
+        expect(tester.widget<TextField>(input).controller?.text, '键盘发送示例');
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     testWidgets('现有会话设置保存当前 Harness 的记忆授权', (tester) async {

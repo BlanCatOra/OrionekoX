@@ -206,6 +206,12 @@ void main() {
         await tester.pumpAndSettle();
         await searchShortcut();
         expect(router.activeSubEntry?.subRoute, OxSubRouteId.terminal);
+        router.popToRootOfTab();
+        await tester.pumpAndSettle();
+        expect(router.tab, OxMainTab.settings);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(router.tab, OxMainTab.chat);
         await tester.pumpWidget(const SizedBox.shrink());
       } finally {
         debugDefaultTargetPlatformOverride = null;

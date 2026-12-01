@@ -3505,7 +3505,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _defaultSessionTitlePattern.hasMatch(title.trim());
 
   /// 根据首条用户消息提炼简洁可读的默认会话标题。
-  static String suggestSessionTitle(String prompt, {int maxChars = 18}) {
+  static String suggestSessionTitle(String prompt, {int? maxChars}) {
     final firstLine = prompt
         .split(RegExp(r'[\r\n]+'))
         .map((line) => line.trim())
@@ -3516,9 +3516,15 @@ class OxChatRuntimeController extends ChangeNotifier {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (cleaned.isEmpty) return '';
-    final chars = cleaned.runes.toList();
-    if (chars.length <= maxChars) return cleaned;
-    return '${String.fromCharCodes(chars.take(maxChars))}…';
+    final limit = maxChars ?? 36;
+    final title = StringBuffer();
+    var width = 0;
+    for (final glyph in cleaned.characters) {
+      width += maxChars != null || glyph.codeUnitAt(0) <= 0x7f ? 1 : 2;
+      if (width > limit) return '${title.toString().trimRight()}…';
+      title.write(glyph);
+    }
+    return cleaned;
   }
 
   void _maybeAutoTitleSession(OxChatSessionMeta meta, String prompt) {
