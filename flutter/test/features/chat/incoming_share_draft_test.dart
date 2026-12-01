@@ -18,6 +18,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
+import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:orionekox/main.dart';
 
 const _screenApi = OxProviderConfig(
@@ -372,7 +373,12 @@ void main() {
     expect(find.text('task report'), findsNothing);
     await tester.dragUntilVisible(
       find.text('显示更多'),
-      find.byType(ListView).last,
+      find.descendant(
+        of: find.byType(TerminalHistoryPage),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+        ),
+      ),
       const Offset(0, -360),
     );
     await tap(find.text('显示更多'));
