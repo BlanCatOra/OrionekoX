@@ -203,6 +203,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   Widget? _cachedOverlayWidget;
   bool _cachedSearchExpansion = false;
   (OxRouteEntry, OxSearchOrigin)? _searchExpansion;
+  OxRouteEntry? _searchKeyboardEntry;
   final _searchHistory = Expando<PageStorageBucket>();
   final _toolLogFocus = Expando<OxToolLogTarget>();
   final _memoryQuery = Expando<String>();
@@ -3018,8 +3019,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         : null;
     widget.router.pushSubRoute(OxSubRouteId.search);
     final entry = widget.router.activeSubEntry;
-    if (entry?.subRoute == OxSubRouteId.search && origin != null) {
-      _searchExpansion = (entry!, origin);
+    if (entry != null && entry.subRoute == OxSubRouteId.search) {
+      _searchKeyboardEntry = entry;
+      if (origin != null) _searchExpansion = (entry, origin);
     }
   }
 
@@ -4582,6 +4584,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           runtime: _chatRuntime,
           origin: origin,
           transition: origin == null ? null : _subRouteCtrl,
+          focusOnOpen: identical(_searchKeyboardEntry, entry),
           onExit: () {
             if (identical(widget.router.activeSubEntry, entry)) {
               unawaited(_popFromShellGuarded());

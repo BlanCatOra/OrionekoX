@@ -75,6 +75,7 @@ class SearchPage extends StatefulWidget {
     this.runtime,
     this.origin,
     this.transition,
+    this.focusOnOpen = false,
   });
 
   final void Function(SearchResultHit hit)? onNavigateHit;
@@ -84,6 +85,7 @@ class SearchPage extends StatefulWidget {
   final OxChatRuntimeController? runtime;
   final OxSearchOrigin? origin;
   final Animation<double>? transition;
+  final bool focusOnOpen;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -92,6 +94,7 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _queryFocus = FocusNode(debugLabel: '全局搜索输入框');
+  late final bool _focusOnOpen;
   SearchScope _scope = SearchScope.all;
   String _query = '';
   final _workspace = OxWorkspaceSearch();
@@ -122,6 +125,12 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    final history = widget.history;
+    _focusOnOpen = widget.focusOnOpen &&
+        history?.readState(context, identifier: #searchFocusedOnOpen) != true;
+    if (_focusOnOpen) {
+      history?.writeState(context, true, identifier: #searchFocusedOnOpen);
+    }
     final saved = widget.history?.readState(
       context,
       identifier: widget.providers?.currentAgentId ?? '',
@@ -893,7 +902,7 @@ class _SearchPageState extends State<SearchPage> {
           : OxSearchField(
               controller: _queryController,
               focusNode: _queryFocus,
-              autofocus: _desktop,
+              autofocus: _desktop || _focusOnOpen,
               hint: '搜索本机内容与设置',
               onChanged: _editQuery,
               origin: widget.origin,

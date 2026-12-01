@@ -239,6 +239,9 @@ void main() {
       expect(mid.center.dx, lessThan(start.center.dx));
       expect(mid.center.dx, greaterThan(end.center.dx));
       expect(tester.element(editable), same(element));
+      expect(tester.widget<EditableText>(
+        find.descendant(of: search, matching: find.byType(EditableText)),
+      ).focusNode.hasPrimaryFocus, isTrue);
       await tester.tap(find.bySemanticsLabel('返回'));
       await tester.pumpAndSettle();
       expect(router.activeSubEntry, isNull);
