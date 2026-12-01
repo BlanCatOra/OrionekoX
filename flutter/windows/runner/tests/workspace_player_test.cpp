@@ -5,6 +5,7 @@
 #include <chrono>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -31,12 +32,16 @@ int Fail(const char *message, const ox::WorkspaceMediaState &state) {
 int wmain(int argc, wchar_t **argv) {
   if (argc != 4)
     return 2;
-  const std::wstring digest(argv[2]);
-  ox::WorkspaceMediaInput input{
-      argv[1], std::string(digest.begin(), digest.end()),
-      "mp4",   _wtoi64(argv[3]),
-      400,     4000,
-      true};
+  const std::wstring_view wide_digest(argv[2]);
+  std::string digest;
+  digest.reserve(wide_digest.size());
+  for (const wchar_t digit : wide_digest) {
+    if ((digit < L'0' || digit > L'9') && (digit < L'a' || digit > L'f'))
+      return 2;
+    digest.push_back(static_cast<char>(digit));
+  }
+  ox::WorkspaceMediaInput input{argv[1], digest, "mp4", _wtoi64(argv[3]),
+                                400,     4000,   true};
   std::atomic<int> displayed{0};
   ox::WorkspacePlayer player(input, [&displayed](const auto &frame) {
     if (frame->width != 160 || frame->height != 96 ||
