@@ -721,7 +721,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
             SizedBox(height: t.spacing.md),
           ],
           if (hasArtifacts) ...[
-            OxSegmentedControl<bool>(
+            OxNavigationTabs<bool>(
               items: const [
                 OxSegmentItem(value: false, label: '全部文件'),
                 OxSegmentItem(value: true, label: '作品'),
@@ -997,7 +997,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
           ),
           if (file.hasPreviousVersion) ...[
             SizedBox(height: t.spacing.sm),
-            OxSegmentedControl<_VersionView>(
+            OxNavigationTabs<_VersionView>(
               items: [
                 const OxSegmentItem(value: _VersionView.current, label: '当前版本'),
                 const OxSegmentItem(

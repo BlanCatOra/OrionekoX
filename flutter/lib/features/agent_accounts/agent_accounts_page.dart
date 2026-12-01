@@ -200,7 +200,7 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
         children: [
           Text(widget.page.agentName, style: t.typography.sectionTitle),
           SizedBox(height: t.spacing.md),
-          OxSegmentedControl<_AccountsTab>(
+          OxNavigationTabs<_AccountsTab>(
             items: const [
               OxSegmentItem(value: _AccountsTab.accounts, label: '账号'),
               OxSegmentItem(value: _AccountsTab.activity, label: '活动'),

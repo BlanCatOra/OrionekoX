@@ -228,7 +228,7 @@ class _WorkspaceArtifactPreviewState extends State<_WorkspaceArtifactPreview> {
               ),
             if (canFormat) ...[
               SizedBox(height: t.spacing.sm),
-              OxSegmentedControl<bool>(
+              OxNavigationTabs<bool>(
                 items: const [
                   OxSegmentItem(value: false, label: '预览'),
                   OxSegmentItem(value: true, label: '原文'),

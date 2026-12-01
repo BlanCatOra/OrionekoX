@@ -575,7 +575,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         ],
       ),
       children: [
-        OxSegmentedControl<_AgentTab>(
+        OxNavigationTabs<_AgentTab>(
           items: const <OxSegmentItem<_AgentTab>>[
             OxSegmentItem(value: _AgentTab.list, label: '列表'),
             OxSegmentItem(value: _AgentTab.stats, label: '使用情况'),

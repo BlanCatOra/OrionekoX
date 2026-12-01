@@ -559,7 +559,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           OxCard(child: Text(storageError, style: t.typography.bodyMuted)),
           SizedBox(height: sp.md),
         ],
-        OxSegmentedControl<_MemoryViewTab>(
+        OxNavigationTabs<_MemoryViewTab>(
           items: <OxSegmentItem<_MemoryViewTab>>[
             OxSegmentItem(value: _MemoryViewTab.library, label: '记忆库'),
             OxSegmentItem(value: _MemoryViewTab.recall, label: '召回测试'),

@@ -4,6 +4,7 @@ import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_horizontal_scroll_fade.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
@@ -315,50 +316,16 @@ class OxChoiceChipGroup<T> extends StatefulWidget {
 
 class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
   final ScrollController _scrollCtrl = ScrollController();
-  bool _canScrollLeft = false;
-  bool _canScrollRight = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollCtrl.addListener(_syncFade);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncFade());
-  }
-
-  @override
-  void didUpdateWidget(covariant OxChoiceChipGroup<T> oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.items.length != widget.items.length ||
-        oldWidget.scrollable != widget.scrollable) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _syncFade());
-    }
-  }
 
   @override
   void dispose() {
-    _scrollCtrl.removeListener(_syncFade);
     _scrollCtrl.dispose();
     super.dispose();
-  }
-
-  void _syncFade() {
-    if (!mounted || !_scrollCtrl.hasClients) return;
-    final pos = _scrollCtrl.position;
-    final nextLeft = pos.pixels > 2.0;
-    final nextRight = pos.maxScrollExtent > 2.0 &&
-        pos.pixels < pos.maxScrollExtent - 2.0;
-    if (nextLeft != _canScrollLeft || nextRight != _canScrollRight) {
-      setState(() {
-        _canScrollLeft = nextLeft;
-        _canScrollRight = nextRight;
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
     final sp = t.spacing;
 
     final chips = <Widget>[
@@ -387,60 +354,9 @@ class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
           ],
         ),
       );
-      if (!widget.fadeRightEdge || (!_canScrollLeft && !_canScrollRight)) {
-        return scrollView;
-      }
-      return Stack(
-        children: <Widget>[
-          scrollView,
-          if (_canScrollLeft)
-            Positioned(
-              top: 0,
-              bottom: 0,
-              left: 0,
-              width: 36,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.centerRight,
-                      end: Alignment.centerLeft,
-                      colors: <Color>[
-                        c.canvas.withValues(alpha: 0.0),
-                        c.canvas.withValues(alpha: 0.85),
-                        c.canvas,
-                      ],
-                      stops: const <double>[0.0, 0.58, 1.0],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (_canScrollRight)
-            Positioned(
-              top: 0,
-              bottom: 0,
-              right: 0,
-              width: 44,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
-                      colors: <Color>[
-                        c.canvas.withValues(alpha: 0.0),
-                        c.canvas.withValues(alpha: 0.85),
-                        c.canvas,
-                      ],
-                      stops: const <double>[0.0, 0.58, 1.0],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      );
+      return widget.fadeRightEdge
+          ? OxHorizontalScrollFade(controller: _scrollCtrl, child: scrollView)
+          : scrollView;
     }
 
     return Wrap(

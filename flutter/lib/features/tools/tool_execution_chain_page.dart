@@ -195,7 +195,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       title: '工具与 MCP',
       scrollController: _viewTab == _ToolViewTab.logs ? _logScroll : null,
       children: [
-        OxSegmentedControl<_ToolViewTab>(
+        OxNavigationTabs<_ToolViewTab>(
           items: const <OxSegmentItem<_ToolViewTab>>[
             OxSegmentItem(value: _ToolViewTab.builtin, label: '内置工具'),
             OxSegmentItem(value: _ToolViewTab.extensions, label: 'MCP 与技能'),

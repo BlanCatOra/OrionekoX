@@ -13,6 +13,7 @@ export 'ox_list_tile.dart';
 export 'ox_model_picker.dart';
 export 'ox_page_route.dart';
 export 'ox_page_scaffold.dart' show OxTopBarBackAction;
+export 'ox_navigation_tabs.dart';
 export 'ox_parameter_slider.dart';
 export 'ox_section_header.dart';
 export 'ox_segmented_control.dart';

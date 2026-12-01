@@ -1,8 +1,12 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_horizontal_scroll_fade.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -27,6 +31,115 @@ Widget _wrap({
 
 void main() {
   group('v3.1.0 设计系统与统一控件契约', () {
+    testWidgets('导航下划线沿两端弹簧展开，收到选中值后切换视图', (tester) async {
+      final selection = ValueNotifier(0);
+      addTearDown(selection.dispose);
+      var allow = false;
+      await tester.pumpWidget(_wrap(
+        child: Center(
+          child: SizedBox(
+            width: 360,
+            child: ValueListenableBuilder(
+              valueListenable: selection,
+              builder: (_, selected, _) => OxNavigationTabs(
+                items: const [
+                  OxSegmentItem(value: 0, label: '文件'),
+                  OxSegmentItem(value: 1, label: '作品'),
+                  OxSegmentItem(value: 2, label: '历史'),
+                ],
+                selectedValue: selected,
+                onChanged: (value) {
+                  if (allow) selection.value = value;
+                },
+              ),
+            ),
+          ),
+        ),
+      ));
+      final line = find.descendant(
+        of: find.byType(OxNavigationTabs<int>),
+        matching: find.byWidgetPredicate(
+          (w) => w is PositionedDirectional && w.height == 2,
+        ),
+      );
+      final first = tester.getRect(line);
+      await tester.tap(find.text('历史'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(line), first);
+
+      allow = true;
+      await tester.tap(find.text('历史'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 75));
+      final moving = tester.getRect(line);
+      expect(moving.left, greaterThan(first.left));
+      expect(moving.width, greaterThan(first.width));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(line).width, closeTo(first.width, 0.1));
+      expect(tester.getRect(line).center.dx, closeTo(
+        tester.getCenter(find.text('历史')).dx, 0.1,
+      ));
+    });
+
+    for (final direction in TextDirection.values) {
+      testWidgets('滚动边缘只在有隐藏内容的一侧渐隐，方向为 $direction', (tester) async {
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+        const snapshot = ValueKey('scroll-fade-snapshot');
+        await tester.pumpWidget(_wrap(
+          child: Center(
+            child: Directionality(
+              textDirection: direction,
+              child: RepaintBoundary(
+                key: snapshot,
+                child: SizedBox(
+                  width: 160,
+                  child: ColoredBox(
+                    color: Colors.blue,
+                    child: OxHorizontalScrollFade(
+                      controller: controller,
+                      child: SingleChildScrollView(
+                        controller: controller,
+                        scrollDirection: Axis.horizontal,
+                        child: const SizedBox(
+                          width: 500,
+                          height: 48,
+                          child: ColoredBox(color: Colors.red),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        Future<(int, int)> blueAtEdges() async {
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(snapshot),
+          );
+          final image = await boundary.toImage();
+          final pixels = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          final left = pixels.getUint8((image.width * 24 + 2) * 4 + 2);
+          final right = pixels.getUint8((image.width * 25 - 3) * 4 + 2);
+          image.dispose();
+          return (left, right);
+        }
+
+        final visibleBlue = Colors.red.toARGB32() & 0xff;
+        final (left, right) = (await tester.runAsync(blueAtEdges))!;
+        expect(direction == TextDirection.ltr ? left : right, visibleBlue);
+        expect(direction == TextDirection.ltr ? right : left, greaterThan(150));
+        controller.jumpTo(controller.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        final (endLeft, endRight) = (await tester.runAsync(blueAtEdges))!;
+        expect(direction == TextDirection.ltr ? endLeft : endRight, greaterThan(150));
+        expect(direction == TextDirection.ltr ? endRight : endLeft, visibleBlue);
+      });
+    }
+
     testWidgets('OxIconButton 始终满足 >=44x44dp 触控热区并响应点击与禁用态', (tester) async {
       var taps = 0;
       await tester.pumpWidget(
