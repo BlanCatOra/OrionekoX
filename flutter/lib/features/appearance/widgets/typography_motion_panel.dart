@@ -43,13 +43,12 @@ class TypographyMotionPanel extends StatelessWidget {
     ),
   ];
 
-  static const List<({String id, String label, String sample})> _monoFonts =
-      <({String id, String label, String sample})>[
-        (id: 'IBM Plex Mono', label: 'IBM Plex Mono', sample: '0x2A -> fn()'),
-        (id: 'JetBrains Mono', label: 'JetBrains Mono', sample: '0x2A -> fn()'),
-        (id: 'Fira Code', label: 'Fira Code', sample: '0x2A -> fn()'),
-        (id: 'monospace', label: '系统等宽', sample: '0x2A -> fn()'),
-      ];
+  static const _monoFonts = [
+    (id: monoFontFamily, label: 'JetBrains Mono', source: '随应用提供'),
+    (id: 'monospace', label: '系统等宽', source: '设备默认'),
+    (id: 'IBM Plex Mono', label: 'IBM Plex Mono', source: '需设备已安装'),
+    (id: 'Fira Code', label: 'Fira Code', source: '需设备已安装'),
+  ];
 
   String? _buildFontAvailabilityNote() {
     final notes = <String>[];
@@ -220,7 +219,7 @@ class TypographyMotionPanel extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          f.sample,
+                          '0O 1lI → 中文',
                           style: t.typography.mono.copyWith(
                             fontFamily: f.id,
                             fontFamilyFallback: monoFallback,
@@ -228,15 +227,26 @@ class TypographyMotionPanel extends StatelessWidget {
                           ),
                         ),
                       ),
-                      Text(
-                        f.label,
-                        style: t.typography.label.copyWith(
-                          color: selected
-                              ? c.brandPrimary
-                              : c.contentSecondary,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w500,
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            f.label,
+                            style: t.typography.label.copyWith(
+                              color: selected
+                                  ? c.brandPrimary
+                                  : c.contentSecondary,
+                              fontWeight:
+                                  selected ? FontWeight.w600 : FontWeight.w500,
+                            ),
+                          ),
+                          Text(
+                            f.source,
+                            style: t.typography.label.copyWith(
+                              color: c.contentSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

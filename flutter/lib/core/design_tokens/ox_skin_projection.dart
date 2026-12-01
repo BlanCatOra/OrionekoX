@@ -1112,7 +1112,7 @@ abstract final class OxSkinProjection {
       default:
         return OxSkinAssetAuditor.checkMonoFontFamily(raw) == null
             ? raw.trim()
-            : 'IBM Plex Mono';
+            : monoFontFamily;
     }
   }
 

@@ -43,6 +43,8 @@ License texts ship with the corresponding application assets.
 |---|---|---|
 | [Noto Serif SC](https://github.com/notofonts/noto-cjk/blob/985fa52c81c1d6692ccdd82bc3656e8fb932fd89/google-fonts/NotoSerifSC%5Bwght%5D.ttf), copyright 2017–2024 Adobe | SIL Open Font License 1.1 | Paper Ink typography |
 | [IBM Plex Sans](flutter/assets/fonts/IBM-Plex-LICENSE.txt), copyright 2017 IBM Corp. | SIL Open Font License 1.1 | Interface typography |
+| [JetBrains Mono 2.304](https://github.com/JetBrains/JetBrainsMono/tree/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9), copyright 2020 The JetBrains Mono Project Authors | [SIL Open Font License 1.1](flutter/assets/fonts/JetBrains-Mono-OFL.txt) | Terminal, source code and timestamps |
+| [Flexoki](flutter/assets/licenses/Flexoki-MIT.txt), copyright 2023 Steph Ango | MIT | Interface and terminal palette |
 | PRoot | GPL-2.0-or-later | userspace chroot for the built-in terminal |
 | talloc | LGPL-3.0-or-later | PRoot's allocator |
 | libandroid-shmem | BSD-3-Clause | System V shared memory on Android |

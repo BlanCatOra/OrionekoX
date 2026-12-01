@@ -75,6 +75,20 @@ double _contrastRatio(Color fg, Color bg) {
 }
 
 void main() {
+  test('纸墨浅深色操作与状态文字在实际表面可读', () {
+    expect(OxThemes.paperInk.colors.canvas, const Color(0xFFFFFCF0));
+    expect(OxThemes.paperInkDark.colors.canvas, const Color(0xFF100F0F));
+    for (final t in [OxThemes.paperInk, OxThemes.paperInkDark]) {
+      final c = t.colors;
+      expect(_contrastRatio(c.accentOn, c.accent), greaterThanOrEqualTo(4.5));
+      for (final background in [c.canvas, c.surface, c.surfaceElevated]) {
+        for (final ink in [c.inkPrimary, c.inkMuted, c.accentInk, c.danger, c.success, c.warning, c.info]) {
+          expect(_contrastRatio(ink, background), greaterThanOrEqualTo(4.5));
+        }
+      }
+    }
+  });
+
   group('四套内置主题 WCAG AA/AAA 对比度数学校验', () {
     final themes = <String, OxThemeTokens>{
       'paperInk': OxThemes.paperInk,

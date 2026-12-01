@@ -54,8 +54,10 @@ flutter:
     - LICENSE
     - assets/orionekox.png
     - assets/fonts/IBM-Plex-LICENSE.txt
+    - assets/fonts/JetBrains-Mono-OFL.txt
     - assets/fonts/Noto-Serif-SC-OFL.txt
     - assets/tutorial/
+    - assets/licenses/Flexoki-MIT.txt
     - assets/ox-guides/
     - assets/skills/ox-document-review/
     - assets/skills/ox-reading-notes/
@@ -64,6 +66,11 @@ flutter:
     - family: Noto Serif SC
       fonts:
         - asset: assets/fonts/NotoSerifSC-Variable.ttf
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Variable.ttf
+        - asset: assets/fonts/JetBrainsMono-Italic-Variable.ttf
+          style: italic
     - family: IBM Plex Sans
       fonts:
         - asset: assets/fonts/IBMPlexSans-Regular.ttf

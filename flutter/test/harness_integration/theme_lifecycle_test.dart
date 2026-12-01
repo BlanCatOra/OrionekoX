@@ -404,7 +404,7 @@ void main() {
 
       // 记录初始已保存渲染状态
       final initialSavedTokens = outerAppTokens!;
-      expect(initialSavedTokens.colors.accent, const Color(0xFF9E3B24));
+      expect(initialSavedTokens.colors.accent, OxThemes.paperInk.colors.accent);
       expect(initialSavedTokens.radius.lg, 14.0);
       expect(initialSavedTokens.typography.body.fontSize, 15.0);
       expect(find.text('已保存'), findsOneWidget);
@@ -476,7 +476,7 @@ void main() {
       expect(monoSample.style!.fontSize, closeTo(12.5 * 1.2, 0.01));
 
       // 关键断言：预览阶段严禁提前改变外部已保存皮肤、全局回调或磁盘文件
-      expect(outerAppTokens!.colors.accent, const Color(0xFF9E3B24));
+      expect(outerAppTokens!.colors.accent, initialSavedTokens.colors.accent);
       expect(outerAppTokens!.radius.lg, 14.0);
       expect(outerAppTokens!.typography.body.fontSize, 15.0);
       expect(committedScaleCallbacks, isEmpty);
@@ -569,7 +569,7 @@ void main() {
       expect(skinService.presets, hasLength(1));
       expect(skinService.presets.first.name, '合成改版预设A');
       expect(File('${tempDir.path}/oxskin/oxui.json').existsSync(), isFalse);
-      expect(outerAppTokens!.colors.accent, const Color(0xFF9E3B24));
+      expect(outerAppTokens!.colors.accent, initialSavedTokens.colors.accent);
 
       // 等待预设保存提示条消退后，点击「保存方案」正式确认持久化
       ScaffoldMessenger.of(tester.element(find.byType(AppearanceCenterPage)))
@@ -758,7 +758,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('关闭面板'));
       await tester.pumpAndSettle();
       expect(find.text('已保存'), findsOneWidget);
-      expect(ctrl.tokens.colors.accent, const Color(0xFF9E3B24));
+      expect(ctrl.tokens.colors.accent, OxThemes.paperInk.colors.accent);
     });
 
     testWidgets('缺失或损坏的字体与壁纸按实际可用性说明并安全回退，其余合法令牌正常生效', (tester) async {

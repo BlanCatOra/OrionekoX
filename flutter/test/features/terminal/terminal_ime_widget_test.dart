@@ -162,6 +162,7 @@ class _CtrlCTestBridge extends _WidgetFakeTerminalBridge {
 class _ViewportTerminalBridge extends _WidgetFakeTerminalBridge {
   int rows = 24;
   int columns = 80;
+  Int32List cells = Int32List(8);
   bool cursorVisible = true;
   Completer<void>? resizeReply;
   final resizeRequests = <({int rows, int columns})>[];
@@ -190,7 +191,7 @@ class _ViewportTerminalBridge extends _WidgetFakeTerminalBridge {
       history: historyLines,
       scrollTotal: historyLines,
       alternate: false,
-      cells: Int32List(8),
+      cells: cells,
     );
   }
 }
@@ -1173,4 +1174,31 @@ void main() {
       expect(recordedKeys.single['unicode'], isTrue);
     },
   );
+
+  testWidgets('终端按随包字宽调整列数，中文占两列后继续绘制数字', (tester) async {
+    await tester.runAsync(() async {
+      for (final (family, path) in [
+        ('JetBrains Mono', 'assets/fonts/JetBrainsMono-Variable.ttf'),
+        ('Noto Serif SC', 'assets/fonts/NotoSerifSC-Variable.ttf'),
+      ]) {
+        await (FontLoader(family)..addFont(rootBundle.load(path))).load();
+      }
+    });
+    final cells = Int32List(8 + 4 * 10);
+    for (final (column, glyph, width) in [(0, 'A', 1), (1, '中', 2), (3, '4', 1)]) {
+      final at = 8 + 10 * column;
+      cells[at] = glyph.runes.single;
+      cells[at + 9] = width;
+    }
+    final bridge = _ViewportTerminalBridge()..cells = cells;
+    final controller = await _mountTerminal(tester, bridge);
+    controller.setFontSize(20);
+    await tester.pumpAndSettle();
+    final paint = _terminalPaint();
+    expect(bridge.columns, (tester.getSize(paint).width / 12).floor());
+    expect(tester.renderObject(paint), paints
+      ..paragraph(offset: Offset.zero)
+      ..paragraph(offset: offsetMoreOrLessEquals(const Offset(12, 0), epsilon: 0.01))
+      ..paragraph(offset: offsetMoreOrLessEquals(const Offset(36, 0), epsilon: 0.01)));
+  });
 }

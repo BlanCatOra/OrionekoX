@@ -160,7 +160,6 @@ class OxAppearanceConfig {
         OxThemeVariant.terminalMono => 'monospace',
         _ => 'System',
       },
-      monoFontFamily: 'IBM Plex Mono',
       fontScale: fontScale.clamp(0.85, 1.35),
       lineHeight: base.typography.body.height ?? 1.6,
       fontWeightValue: 400,

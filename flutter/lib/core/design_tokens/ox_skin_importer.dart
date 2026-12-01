@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/attachments/ox_image_mime.dart';
 import 'ox_skin_document.dart';
+import 'ox_themes.dart' show monoFontFamily, uiFontFamily;
 
 enum OxSkinMappingKind { exact, approx, unmapped }
 
@@ -164,8 +165,8 @@ abstract final class OxSkinAssetAuditor {
       kind: OxSkinAssetKind.codeFont,
       requested: trimmed,
       available: false,
-      fallbackUsed: 'IBM Plex Mono',
-      message: '未内置代码字体「$trimmed」，回退至等宽回退链',
+      fallbackUsed: monoFontFamily,
+      message: '未内置代码字体「$trimmed」，回退至 $monoFontFamily',
     );
   }
 
@@ -175,7 +176,7 @@ abstract final class OxSkinAssetAuditor {
   }) {
     final path = rawPath.trim();
     final kind = isCodeFont ? OxSkinAssetKind.codeFont : OxSkinAssetKind.font;
-    final fallback = isCodeFont ? 'IBM Plex Mono' : 'IBM Plex Sans';
+    final fallback = isCodeFont ? monoFontFamily : uiFontFamily;
     final label = isCodeFont ? '代码字体文件' : '界面字体文件';
     if (path.isEmpty) {
       return OxSkinAssetNotice(

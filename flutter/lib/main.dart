@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Directory, File, FileSystemException, Platform;
 
+import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_glass/ox_glass.dart' show OxBackdropMode, OxGlassScope;
@@ -191,6 +192,7 @@ class OxApp extends StatefulWidget {
 class _OxAppState extends State<OxApp> with WidgetsBindingObserver {
   static const _tutorialLinks = MethodChannel('orionekox/tutorial_link');
   static const _phoneDisplay = OxPhoneDisplayService();
+  static bool _licensesRegistered = false;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _shellKey = GlobalKey<OxShellState>();
   late final OxRouter _router;
@@ -209,6 +211,23 @@ class _OxAppState extends State<OxApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (!_licensesRegistered) {
+      _licensesRegistered = true;
+      LicenseRegistry.addLicense(() async* {
+        const licenses = {
+          'Noto Serif SC': 'assets/fonts/Noto-Serif-SC-OFL.txt',
+          'IBM Plex Sans': 'assets/fonts/IBM-Plex-LICENSE.txt',
+          'JetBrains Mono': 'assets/fonts/JetBrains-Mono-OFL.txt',
+          'Flexoki': 'assets/licenses/Flexoki-MIT.txt',
+        };
+        for (final asset in licenses.entries) {
+          yield LicenseEntryWithLineBreaks(
+            [asset.key],
+            await rootBundle.loadString(asset.value),
+          );
+        }
+      });
+    }
     WidgetsBinding.instance.addObserver(this);
     OxFrameTelemetry.instance.attach();
     _ownsRouter = widget.router == null;
