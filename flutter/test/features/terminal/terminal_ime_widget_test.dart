@@ -641,9 +641,16 @@ void main() {
 
     final delayed = Completer<void>();
     bridge.resizeReply = delayed;
+    final requestsBeforeIme = bridge.resizeRequests.length;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 96);
+    await tester.pump(const Duration(milliseconds: 16));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+    await tester.pump(const Duration(milliseconds: 16));
     tester.view.viewInsets = const FakeViewPadding(bottom: 240);
-    await tester.pump();
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(bridge.resizeRequests.length, requestsBeforeIme);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(bridge.resizeRequests.length, requestsBeforeIme + 1);
     expect(bridge.resizeRequests.last.rows, lessThan(frameBeforeResize!.rows));
     expect(controller.activeSession!.frame, same(frameBeforeResize));
     expect(before.dy, greaterThan(tester.getBottomLeft(paint).dy));
@@ -666,6 +673,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.activeSession!.frame?.rows, bridge.resizeRequests.last.rows);
     tester.view.viewInsets = const FakeViewPadding();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(editable), before);
     expect(input.isVisible, isTrue);
@@ -1040,11 +1049,11 @@ void main() {
     await tester.pumpAndSettle();
     final canvas = find.byType(OxTerminalCanvas);
     final collapsedHeight = tester.getSize(canvas).height;
-    await tester.tap(find.text('···'));
+    await tester.tap(find.bySemanticsLabel('展开扩展快捷键'));
     await tester.pumpAndSettle();
 
     final returnButton = find.text('‹ 回到工具卡');
-    final extraKeys = find.byType(SingleChildScrollView);
+    final extraKeys = find.byKey(const ValueKey('terminal-expanded-keys'));
     expect(tester.getSize(canvas).height, lessThan(collapsedHeight));
     expect(tester.getSize(canvas).height, greaterThan(50));
     expect(
@@ -1056,12 +1065,16 @@ void main() {
       lessThan(tester.getTopLeft(extraKeys).dy),
     );
     expect(tester.getBottomLeft(find.text('Ctrl')).dy, lessThan(280));
-    await tester.drag(extraKeys, const Offset(0, -300));
+    await tester.scrollUntilVisible(
+      find.text('F24').hitTestable(),
+      90,
+      scrollable: find.descendant(of: extraKeys, matching: find.byType(Scrollable)),
+    );
     await tester.pumpAndSettle();
     expect(find.text('F24').hitTestable(), findsOneWidget);
     await tester.tap(returnButton);
     expect(returns, 1);
-    await tester.tap(find.text('收起'));
+    await tester.tap(find.bySemanticsLabel('收起扩展快捷键'));
     await tester.pumpAndSettle();
     expect(tester.getSize(canvas).height, collapsedHeight);
     expect(tester.takeException(), isNull);

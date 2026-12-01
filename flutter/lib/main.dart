@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ox_glass/ox_glass.dart' show OxBackdropMode, OxGlassScope;
 
 import 'app/ox_providers.dart';
-import 'features/terminal/file_transfer_page.dart';
 import 'app/ox_router.dart';
 import 'app/ox_shell.dart';
 import 'core/design_tokens/ox_theme_scope.dart';
@@ -394,16 +393,6 @@ class _OxAppState extends State<OxApp> with WidgetsBindingObserver {
             theme: materialTheme,
             builder: (appContext, navigatorChild) {
               Widget content = navigatorChild ?? const SizedBox.shrink();
-              if (startInShell && (!_providers.firstSetupPending || _router.lastDeepLink != null)) {
-                content = OxContainerDraftScope(
-                  attach: (page, file) async {
-                    final shell = _shellKey.currentState;
-                    if (shell == null) return '聊天尚未就绪，请重试。';
-                    return shell.attachContainerFile(page, file);
-                  },
-                  child: content,
-                );
-              }
               final skin = _providers.themeController.committedConfig;
               final opaque = _providers.highContrast ||
                   MediaQuery.highContrastOf(appContext) ||

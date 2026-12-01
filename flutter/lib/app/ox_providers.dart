@@ -80,7 +80,6 @@ import 'package:orionekox/core/services/tools/ox_music_lyrics_tool.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
-import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
@@ -2596,7 +2595,15 @@ class OxAppProviders extends ChangeNotifier {
       final latest = {for (final item in store.entries) item.id: item};
       for (final item in changed) {
         final prior = latest[item.id];
-        if (prior == null || prior.at.compareTo(item.at) <= 0) store.add(item);
+        if (prior != null) {
+          final finalPrior = prior.exitCode >= 0;
+          final finalItem = item.exitCode >= 0;
+          if ((finalPrior && !finalItem) ||
+              (finalPrior == finalItem && prior.at.compareTo(item.at) > 0)) {
+            continue;
+          }
+        }
+        store.add(item);
       }
     });
   }
@@ -2622,28 +2629,6 @@ class OxAppProviders extends ChangeNotifier {
         if (!_disposed) notifyListeners();
       });
 
-
-  /// 文件传输记录存储。
-  final OxTransferStore transferStore = OxTransferStore();
-  bool _transferringContainerFile = false;
-  bool get transferringContainerFile => _transferringContainerFile;
-
-  Future<OxTransferRecord?> transferContainerFile({String? sourceName}) async {
-    if (_transferringContainerFile) throw StateError('已有传输进行中');
-    _transferringContainerFile = true;
-    notifyListeners();
-    try {
-      final record = await OxContainerExchange.transfer(sourceName);
-      if (record != null && !_disposed) {
-        transferStore.upsert(record);
-        persistNow();
-      }
-      return record;
-    } finally {
-      _transferringContainerFile = false;
-      if (!_disposed) notifyListeners();
-    }
-  }
 
   /// 备份服务：导出快照、预检导入、合并导入。
   ///
@@ -4443,14 +4428,9 @@ class OxAppProviders extends ChangeNotifier {
       homeAppsStore.restore(rawHomeApps);
     }
 
-    // 终端历史与传输记录随其他状态一起恢复。
     final rawHistory = data['terminalHistory'];
     if (rawHistory is Map<String, dynamic>) {
       terminalHistory.restore(rawHistory);
-    }
-    final rawTransfers = data['transferStore'];
-    if (rawTransfers is Map<String, dynamic>) {
-      transferStore.restore(rawTransfers);
     }
 
     final themeName = data['theme'] as String?;
@@ -4847,7 +4827,6 @@ class OxAppProviders extends ChangeNotifier {
       'lifeStore': lifeStore.toJson(),
       'homeAppsStore': homeAppsStore.toJson(),
       'terminalHistory': terminalHistory.toJson(),
-      'transferStore': transferStore.toJson(),
       'terminalDraft': _terminalDraft,
       'compactKeepRecent': _compactKeepRecent,
       'themeBrightnessMode': themeController.brightnessMode.name,

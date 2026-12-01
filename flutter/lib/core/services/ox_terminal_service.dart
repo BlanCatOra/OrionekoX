@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
+import 'terminal_features/ox_terminal_history_store.dart';
+
 /// 对齐 Java TerminalPty.Frame 与 OxTerminalScreen 单元格布局的终端帧快照。
 class OxTerminalFrame {
   const OxTerminalFrame({
@@ -105,8 +107,9 @@ class OxTerminalFrameEvent extends OxTerminalEvent {
 }
 
 class OxTerminalExitEvent extends OxTerminalEvent {
-  const OxTerminalExitEvent(super.sessionId, this.status);
+  const OxTerminalExitEvent(super.sessionId, this.status, {this.history});
   final int status;
+  final OxTerminalHistoryEntry? history;
 }
 
 class OxTerminalErrorEvent extends OxTerminalEvent {
@@ -213,6 +216,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
               return OxTerminalExitEvent(
                 sessionId,
                 (raw['status'] as num?)?.toInt() ?? -1,
+                history: _readHistoryEntry(raw['history']),
               );
             case 'error':
             default:
@@ -377,6 +381,40 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
     return OxTerminalFrame.fromMap(raw);
   }
 
+  Future<List<OxTerminalHistoryEntry>?> readLiveHistory() async {
+    if (!isPlatformSupported) return null;
+    try {
+      final snapshots = await _methodChannel.invokeListMethod<Object?>(
+        'readHistory', {'owner': owner},
+      );
+      return snapshots?.map(_readHistoryEntry).nonNulls.toList();
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  static OxTerminalHistoryEntry? _readHistoryEntry(Object? value) {
+    if (value is! Map ||
+        value['sessionId'] is! String ||
+        value['output'] is! String ||
+        value['atMs'] is! int) {
+      return null;
+    }
+    final id = value['sessionId'] as String;
+    final text = (value['output'] as String).trimRight();
+    if (id.isEmpty || text.isEmpty) return null;
+    return OxTerminalHistoryEntry(
+      id: 'session_$id',
+      sessionId: id,
+      screenTitle: value['name']?.toString() ?? '终端',
+      command: '',
+      output: text,
+      exitCode: value['exitCode'] as int? ?? -1,
+      at: DateTime.fromMillisecondsSinceEpoch(value['atMs'] as int, isUtc: true)
+          .toIso8601String(),
+    );
+  }
+
   @override
   Future<bool> stopSession(String sessionId) async {
     if (!isPlatformSupported) return false;
@@ -395,6 +433,22 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
           <String, dynamic>{'owner': owner, 'sessionId': sessionId},
         ) ??
         false;
+  }
+
+  Future<({bool closed, bool captured, OxTerminalHistoryEntry? history})>
+  closeWithHistory(String sessionId) async {
+    final value = await _methodChannel.invokeMethod<Object?>(
+      'closeSession',
+      {'owner': owner, 'sessionId': sessionId, 'captureHistory': true},
+    );
+    if (value is Map) {
+      return (
+        closed: value['closed'] == true,
+        captured: true,
+        history: _readHistoryEntry(value['history']),
+      );
+    }
+    return (closed: value == true, captured: false, history: null);
   }
 
   @override

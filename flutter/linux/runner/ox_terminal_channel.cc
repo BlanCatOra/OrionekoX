@@ -77,6 +77,19 @@ FlValue *metadata(OxPtySession &session) {
   return row;
 }
 
+FlValue *history(OxPtySession &session, int64_t at) {
+  const auto output = session.screen.historyText(24000);
+  if (output.empty())
+    return fl_value_new_null();
+  auto *row = fl_value_new_map();
+  put_string(row, "sessionId", session.id);
+  put_string(row, "name", session.name);
+  put_string(row, "output", output);
+  put_int(row, "exitCode", session.alive() ? -1 : session.exit_code);
+  fl_value_set_string_take(row, "atMs", fl_value_new_int(at));
+  return row;
+}
+
 FlValue *frame(OxPtySession &session, int scroll) {
   auto data = session.screen.frame(scroll);
   auto *map = fl_value_new_map();
@@ -124,6 +137,7 @@ void create(Terminals &terminals, FlMethodCall *call, FlValue *args,
       put_string(event, "type", "exit");
       put_string(event, "sessionId", p->id);
       put_int(event, "status", p->exit_code);
+      fl_value_set_string_take(event, "history", history(*p, g_get_real_time() / 1000));
     }
     terminals.emit(event);
   };
@@ -157,13 +171,39 @@ void handle(FlMethodChannel *, FlMethodCall *call, gpointer user_data) {
     fl_method_call_respond_success(call, list, nullptr);
     return;
   }
+  if (method == "readHistory") {
+    g_autoptr(FlValue) list = fl_value_new_list();
+    const int64_t at = g_get_real_time() / 1000;
+    size_t count = 0;
+    for (auto it = terminals.sessions.rbegin();
+         it != terminals.sessions.rend() && count < 100; ++it) {
+      if (!it->second->alive())
+        continue;
+      g_autoptr(FlValue) row = history(*it->second, at);
+      if (fl_value_get_type(row) == FL_VALUE_TYPE_MAP) {
+        fl_value_append(list, row);
+        count++;
+      }
+    }
+    fl_method_call_respond_success(call, list, nullptr);
+    return;
+  }
   const auto id = text(args, "sessionId");
   if (method == "createSession")
     return create(terminals, call, args, id);
   auto found = terminals.sessions.find(id);
   g_autoptr(FlValue) reply = nullptr;
   if (method == "closeSession") {
-    reply = fl_value_new_bool(terminals.sessions.erase(id) != 0);
+    if (flag(args, "captureHistory") && found != terminals.sessions.end()) {
+      reply = fl_value_new_map();
+      if (found->second->alive())
+        fl_value_set_string_take(
+            reply, "history", history(*found->second, g_get_real_time() / 1000));
+      terminals.sessions.erase(found);
+      put_bool(reply, "closed", true);
+    } else {
+      reply = fl_value_new_bool(terminals.sessions.erase(id) != 0);
+    }
   } else if (method == "isAlive") {
     reply = fl_value_new_bool(found != terminals.sessions.end() &&
                               found->second->alive());

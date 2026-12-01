@@ -30,9 +30,29 @@ static void testMixedUtf8ReadBoundaries() {
     assert(text(left) == u8"A─\n");
 }
 
+static void testBoundedHistory() {
+    Terminal terminal(4, 32, 40);
+    for (int i = 0; i < 20; i++) {
+        feed(terminal, "exhibit " + std::to_string(i) + "\r\n");
+    }
+    assert(terminal.historyText(24000).find("exhibit 0") != std::string::npos);
+    assert(terminal.historyText(24000).find("exhibit 19") != std::string::npos);
+    feed(terminal, "\033[?1049hALTERNATE");
+    assert(terminal.historyText(24000).find("ALTERNATE") == std::string::npos);
+    assert(terminal.historyText(24000).find("exhibit 0") != std::string::npos);
+    feed(terminal, "\033[?1049l\033[8mHIDDEN\033[28m ");
+    feed(terminal, u8"目录🐈树");
+    const auto history = terminal.historyText(24000);
+    assert(history.find("HIDDEN") == std::string::npos);
+    assert(history.find(u8"目录🐈树") != std::string::npos);
+    assert(terminal.historyText(5) == u8"树");
+}
+
 int main(){
     testMixedUtf8ReadBoundaries();
     std::cout << "PASS mixed UTF-8 at every read boundary, independent decoders and reset\n";
+    testBoundedHistory();
+    std::cout << "PASS bounded normal-screen history and Unicode tail\n";
     {Terminal t(6,20,20);std::string bytes="中文🐈";feed(t,bytes.substr(0,2));feed(t,bytes.substr(2));assert(t.cell(0,0).chars[0]==0x4e2d);assert(t.cell(0,2).chars[0]==0x6587);assert(t.cell(0,4).chars[0]==0x1f408);}std::cout<<"PASS split UTF-8 and wide glyphs\n";
     {Terminal t(6,20,20);feed(t,"hello\rbye\033[K");assert(t.cell(0,0).chars[0]=='b');assert(t.cell(0,3).chars[0]==0);}std::cout<<"PASS carriage return and erase\n";
     {Terminal t(6,20,20);feed(t,"\033[1;38;2;32;64;128mX");auto cell=t.cell(0,0);vterm_screen_convert_color_to_rgb(t.screen,&cell.fg);assert(cell.attrs.bold&&cell.fg.rgb.red==32&&cell.fg.rgb.green==64&&cell.fg.rgb.blue==128);}std::cout<<"PASS true color and bold\n";

@@ -201,36 +201,74 @@ struct Terminal {
     vterm_set_size(vt, rows, cols);
     vterm_screen_flush_damage(screen);
   }
+  std::string lineText(int row, int width, bool maskConcealed = false) {
+    std::string line;
+    for (int col = 0; col < width; col++) {
+      auto value = cell(row, col);
+      if (value.chars[0] == 0xffffffff)
+        continue;
+      if (value.chars[0] == 0) {
+        line += ' ';
+        continue;
+      }
+      if (maskConcealed && value.attrs.conceal) {
+        line.append(std::max(1, static_cast<int>(value.width)), ' ');
+        continue;
+      }
+      for (uint32_t cp : value.chars) {
+        if (!cp || cp == 0xffffffff)
+          break;
+        utf8(line, cp);
+      }
+    }
+    while (!line.empty() && line.back() == ' ')
+      line.pop_back();
+    return line;
+  }
   std::string transcript() {
     int rows, cols;
     vterm_get_size(vt, &rows, &cols);
     std::string out;
     for (int r = 0; r < static_cast<int>(history.size()) + rows; r++) {
-      std::string line;
       int width = r < static_cast<int>(history.size())
                       ? static_cast<int>(history[r].cells.size())
                       : cols;
-      for (int c = 0; c < width; c++) {
-        auto value = cell(r, c);
-        if (value.chars[0] == 0xffffffff)
-          continue;
-        if (value.chars[0] == 0)
-          line += ' ';
-        else
-          for (uint32_t cp : value.chars) {
-            if (!cp || cp == 0xffffffff)
-              break;
-            utf8(line, cp);
-          }
-      }
-      while (!line.empty() && line.back() == ' ')
-        line.pop_back();
-      out += line;
+      out += lineText(r, width);
       out += '\n';
     }
     while (out.size() > 1 && out[out.size() - 1] == '\n' &&
            out[out.size() - 2] == '\n')
       out.pop_back();
+    return out;
+  }
+  std::string historyText(size_t maxBytes) {
+    int rows, cols;
+    vterm_get_size(vt, &rows, &cols);
+    const int scrolled = static_cast<int>(history.size());
+    const int end = scrolled + (alternate ? 0 : rows);
+    std::vector<std::string> lines;
+    size_t size = 0;
+    for (int r = end - 1; r >= 0 && size < maxBytes; r--) {
+      const auto width = r < scrolled ? static_cast<int>(history[r].cells.size()) : cols;
+      auto line = lineText(r, width, true);
+      if (line.empty() && lines.empty())
+        continue;
+      size += line.size() + (lines.empty() ? 0 : 1);
+      lines.push_back(std::move(line));
+    }
+    std::string out;
+    out.reserve(size);
+    for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+      if (it != lines.rbegin())
+        out += '\n';
+      out += *it;
+    }
+    if (out.size() > maxBytes) {
+      size_t start = out.size() - maxBytes;
+      while (start < out.size() && (static_cast<unsigned char>(out[start]) & 0xc0) == 0x80)
+        start++;
+      out.erase(0, start);
+    }
     return out;
   }
   VTermScreenCell cell(int line, int col) {

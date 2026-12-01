@@ -21,7 +21,6 @@ import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/notifications/notifications_page.dart';
-import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
@@ -95,10 +94,6 @@ void main() {
             (
               name: 'TerminalHistoryPage',
               page: TerminalHistoryPage(providers: providers),
-            ),
-            (
-              name: 'FileTransferPage',
-              page: FileTransferPage(providers: providers),
             ),
             (
               name: 'WorkspacePage',

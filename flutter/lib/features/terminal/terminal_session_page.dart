@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
@@ -12,10 +13,12 @@ import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_horizontal_scroll_fade.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
+import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:ox_glass/ox_glass.dart' show OxFloatingDock, OxGlassScope;
 
 class OxUbuntuCliLaunch {
@@ -112,6 +115,9 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   late final OxTerminalController _controller;
   late final bool _ownsController;
   bool _v4ExtraKeysExpanded = false;
+  final _mainKeysScroll = ScrollController();
+  ({TextStyle style, TextScaler scaler, TextDirection direction})? _keyTextLayout;
+  final _keyWidths = <String, double>{};
   OxPtySessionEntry? _installerSession;
 
   @override
@@ -217,6 +223,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   @override
   void dispose() {
+    _mainKeysScroll.dispose();
     _controller.removeListener(_reportInstallerReady);
     if (_ownsController) {
       widget.providers?.removeListener(_syncSettings);
@@ -453,7 +460,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                   ),
                   if (widget.onReturnToOriginCard != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(13, 4, 13, 6),
+                      padding: EdgeInsets.fromLTRB(t.spacing.pageHorizontal, 4, t.spacing.pageHorizontal, 6),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         widthFactor: 1,
@@ -463,7 +470,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                     ),
                   if (shortcuts.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 2, 10, 14),
+                      padding: EdgeInsets.fromLTRB(t.spacing.pageHorizontal, 2, t.spacing.pageHorizontal, 14),
                       child: _buildV4FloatingGlassKeys(
                         shortcuts,
                         maxExpandedHeight: (constraints.maxHeight * 0.35).clamp(
@@ -536,7 +543,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     List<OxPtySessionEntry> sessions,
   ) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      padding: EdgeInsets.symmetric(horizontal: t.spacing.pageHorizontal, vertical: 6),
       decoration: const BoxDecoration(
         color: Color(0xFF111210),
         border: Border(bottom: BorderSide(color: Color(0x17FFFFFF))),
@@ -797,7 +804,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     final primaryKeys = shortcuts.where((k) => k.primary).toList();
     final expandedKeys = shortcuts.where((k) => !k.primary).toList();
 
-    Widget buildKey(OxTerminalShortcutItem item) {
+    _V4DarkKeyButton buildKey(OxTerminalShortcutItem item) {
       final isCtrl = item.sequence == '__CTRL__';
       final isAlt = item.sequence == '__ALT__';
       final label = isCtrl
@@ -817,7 +824,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       );
     }
 
-    final expandedButtons = <Widget>[
+    final expandedButtons = <_V4DarkKeyButton>[
       ...expandedKeys.map(buildKey),
       if (_canChangeIme)
         _V4DarkKeyButton(
@@ -827,79 +834,144 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           onTap: _controller.toggleDirectIme,
         ),
     ];
+    final keyLayout = (
+      style: _V4DarkKeyButton.labelStyle(OxThemeScope.of(context)),
+      scaler: MediaQuery.textScalerOf(context),
+      direction: Directionality.of(context),
+    );
+    if (_keyTextLayout != keyLayout) {
+      _keyTextLayout = keyLayout;
+      _keyWidths.clear();
+    }
+    double minimumWidth(String label) => _keyWidths.putIfAbsent(label, () {
+      final text = TextPainter(
+        text: TextSpan(text: label, style: keyLayout.style),
+        textDirection: keyLayout.direction,
+        textScaler: keyLayout.scaler,
+        maxLines: 1,
+      )..layout();
+      final width = math.max(44.0, text.width.ceilToDouble() + 18);
+      text.dispose();
+      return width;
+    });
+
+    final toggleLabel = _v4ExtraKeysExpanded ? '收起' : '更多';
+    final toggleWidth = math.max(minimumWidth('收起'), minimumWidth('更多'));
+
+    Widget keyRow(List<Widget> keys, double Function(int) widthOf) => Row(
+      children: [
+        for (final (index, key) in keys.indexed) ...[
+          if (index > 0) const SizedBox(width: 4),
+          SizedBox(width: widthOf(index), child: key),
+        ],
+      ],
+    );
 
     return OxFloatingDock(
       padding: const EdgeInsets.all(4),
       borderRadius: BorderRadius.circular(14),
       backgroundColor: const Color(0xBC1C1D1C),
       borderColor: const Color(0x24FFFFFF),
-      topHighlightColor: const Color(0x28FFFFFF),
+      topHighlightColor: Colors.transparent,
       blurSigma: 10,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OxAnimatedSize(
-            duration: motion.scale(OxMotionSpec.inPageMoveDuration),
-            curve: OxMotionSpec.inPageMoveCurve,
-            alignment: Alignment.bottomCenter,
-            child: (_v4ExtraKeysExpanded && expandedButtons.isNotEmpty)
-                ? ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: maxExpandedHeight),
-                    child: SingleChildScrollView(
-                      primary: false,
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (
-                            var start = 0;
-                            start < expandedButtons.length;
-                            start += 6
-                          ) ...[
-                            if (start > 0) const SizedBox(height: 4),
-                            Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final mainKeys = primaryKeys.map(buildKey).toList();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OxAnimatedSize(
+                duration: motion.scale(OxMotionSpec.inPageMoveDuration),
+                curve: OxMotionSpec.inPageMoveCurve,
+                alignment: Alignment.bottomCenter,
+                child: (_v4ExtraKeysExpanded && expandedButtons.isNotEmpty)
+                    ? ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: maxExpandedHeight,
+                        ),
+                        child: SingleChildScrollView(
+                          key: const ValueKey('terminal-expanded-keys'),
+                          primary: false,
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: SizedBox(
+                            width: constraints.maxWidth,
+                            child: Wrap(
+                              spacing: 4,
+                              runSpacing: 4,
                               children: [
-                                for (
-                                  var i = start;
-                                  i < expandedButtons.length && i < start + 6;
-                                  i++
-                                ) ...[
-                                  if (i > start) const SizedBox(width: 4),
-                                  Expanded(child: expandedButtons[i]),
-                                ],
+                                for (final key in expandedButtons)
+                                  SizedBox(
+                                    width: math.min(minimumWidth(key.label), constraints.maxWidth),
+                                    child: key,
+                                  ),
                               ],
                             ),
-                          ],
-                        ],
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: mainKeys.isEmpty
+                        ? const SizedBox.shrink()
+                        : LayoutBuilder(
+                            builder: (context, constraints) {
+                              final widths = [
+                                for (final key in mainKeys)
+                                  math.min(
+                                    minimumWidth(key.label),
+                                    constraints.maxWidth,
+                                  ),
+                              ];
+                              final rowWidth =
+                                  widths.reduce((a, b) => a + b) +
+                                  (widths.length - 1) * 4;
+                              if (rowWidth <= constraints.maxWidth) {
+                                final extra =
+                                    (constraints.maxWidth - rowWidth) /
+                                    widths.length;
+                                return keyRow(
+                                  mainKeys,
+                                  (i) => widths[i] + extra,
+                                );
+                              }
+                              return OxHorizontalScrollFade(
+                                controller: _mainKeysScroll,
+                                child: SingleChildScrollView(
+                                  key: const ValueKey('terminal-primary-keys'),
+                                  controller: _mainKeysScroll,
+                                  scrollDirection: Axis.horizontal,
+                                  primary: false,
+                                  child: keyRow(mainKeys, (i) => widths[i]),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  if (expandedButtons.isNotEmpty) ...[
+                    if (primaryKeys.isNotEmpty) const SizedBox(width: 4),
+                    SizedBox(
+                      width: toggleWidth,
+                      child: _V4DarkKeyButton(
+                        label: toggleLabel,
+                        semanticLabel: _v4ExtraKeysExpanded
+                            ? '收起扩展快捷键'
+                            : '展开扩展快捷键',
+                        tooltip: '展开或收起扩展快捷键栏',
+                        subtleActive: _v4ExtraKeysExpanded,
+                        onTap: () => setState(
+                          () => _v4ExtraKeysExpanded = !_v4ExtraKeysExpanded,
+                        ),
                       ),
                     ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-          Row(
-            children: [
-              for (var i = 0; i < primaryKeys.length; i++) ...[
-                if (i > 0) const SizedBox(width: 4),
-                Expanded(child: buildKey(primaryKeys[i])),
-              ],
-              if (expandedButtons.isNotEmpty) ...[
-                if (primaryKeys.isNotEmpty) const SizedBox(width: 4),
-                SizedBox(
-                  width: 48,
-                  child: _V4DarkKeyButton(
-                    label: _v4ExtraKeysExpanded ? '收起' : '···',
-                    semanticLabel: _v4ExtraKeysExpanded ? '收起扩展快捷键' : '展开扩展快捷键',
-                    tooltip: '展开或收起扩展快捷键栏',
-                    subtleActive: _v4ExtraKeysExpanded,
-                    onTap: () => setState(
-                      () => _v4ExtraKeysExpanded = !_v4ExtraKeysExpanded,
-                    ),
-                  ),
-                ),
-              ],
+                  ],
+                ],
+              ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -948,9 +1020,23 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
               ],
             ),
           ),
+          if (widget.providers != null)
+            OxIconButton(
+              icon: Icons.history_rounded,
+              tooltip: '终端历史',
+              semanticLabel: '终端历史',
+              onPressed: () => Navigator.of(context).push<void>(
+                OxPageRoute<void>(builder: (_) => TerminalHistoryPage(
+                  providers: widget.providers,
+                  controller: _controller,
+                )),
+              ),
+            ),
           OxButton(
-            label: '+ 新会话',
-            tone: OxButtonTone.primary,
+            label: '新会话',
+            icon: Icons.add_rounded,
+            tone: OxButtonTone.tintedCapsule,
+            size: OxButtonSize.compact,
             onPressed: _controller.isPlatformSupported
                 ? () => _controller.createNewSession()
                 : null,
@@ -1244,6 +1330,9 @@ class _V4DarkKeyButton extends StatelessWidget {
   final OxModifierState? modifier;
   final bool subtleActive;
 
+  static TextStyle labelStyle(OxThemeTokens theme) => theme.typography.mono
+      .copyWith(inherit: false, fontSize: theme.typography.sp(12.5, max: 17.2), height: 1.15);
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -1284,11 +1373,7 @@ class _V4DarkKeyButton extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: t.typography.mono.copyWith(
-                fontSize: t.typography.sp(12.5, max: 17.2),
-                height: 1.15,
-                color: fg,
-              ),
+              style: labelStyle(t).copyWith(color: fg),
             ),
           ),
         ),

@@ -98,6 +98,7 @@ class OxTerminalController extends ChangeNotifier {
     this.configuredSecret = '',
     this.defaultShell = '/system/bin/sh',
     this.onSessionEnded,
+    this.archiveUntrackedSessions = false,
   }) : _bridge =
            bridge ??
            MethodChannelOxTerminalBridge(
@@ -110,6 +111,7 @@ class OxTerminalController extends ChangeNotifier {
   final String configuredSecret;
   final String defaultShell;
   final void Function(OxTerminalHistoryEntry)? onSessionEnded;
+  final bool archiveUntrackedSessions;
   StreamSubscription<OxTerminalEvent>? _eventSub;
 
   final List<OxPtySessionEntry> _sessions = <OxPtySessionEntry>[];
@@ -317,6 +319,9 @@ class OxTerminalController extends ChangeNotifier {
       if (_attaching != null && event is OxTerminalExitEvent) {
         _exitsDuringAttach[event.sessionId] = event.status;
       }
+      if (archiveUntrackedSessions && event is OxTerminalExitEvent) {
+        if (event.history case final history?) onSessionEnded?.call(history);
+      }
       return;
     }
     final session = _sessions[idx];
@@ -348,7 +353,11 @@ class OxTerminalController extends ChangeNotifier {
     } else if (event is OxTerminalExitEvent) {
       session.alive = false;
       session.exitCode = event.status;
-      _recordHistory(session);
+      if (event.history case final history?) {
+        onSessionEnded?.call(history);
+      } else {
+        _recordHistory(session);
+      }
       notifyListeners();
     } else if (event is OxTerminalErrorEvent) {
       session.errorMessage = event.message;
@@ -478,16 +487,26 @@ class OxTerminalController extends ChangeNotifier {
   Future<bool> closeSession(int index) async {
     if (_disposed || index < 0 || index >= _sessions.length) return false;
     final target = _sessions[index];
+    if (_native case final native?) {
+      final result = await native.closeWithHistory(target.id);
+      if (_disposed || !result.closed) return false;
+      if (result.history case final history?) onSessionEnded?.call(history);
+      return _removeEntry(target, archiveVisibleFrame: !result.captured);
+    }
     final closed = await _bridge.closeSession(target.id);
     if (_disposed || !closed) return false;
-    return _removeEntry(target);
+    return _removeEntry(target, archiveVisibleFrame: true);
   }
 
-  bool _removeEntry(OxPtySessionEntry target, {String? fallback}) {
+  bool _removeEntry(
+    OxPtySessionEntry target, {
+    String? fallback,
+    bool archiveVisibleFrame = false,
+  }) {
     final prevActiveId = activeSession?.id;
     final currentIdx = _sessions.indexWhere((s) => s.id == target.id);
     if (currentIdx < 0) return false;
-    _recordHistory(target);
+    if (archiveVisibleFrame) _recordHistory(target);
     _sessions.removeAt(currentIdx);
     if (_sessions.isEmpty) {
       _activeIndex = -1;
@@ -524,6 +543,14 @@ class OxTerminalController extends ChangeNotifier {
     if (notify == null) return;
     final snapshot = session.historySnapshot();
     if (snapshot != null) notify(snapshot);
+  }
+
+  Future<List<OxTerminalHistoryEntry>> readHistory() async {
+    final native = await _native?.readLiveHistory();
+    if (_disposed) return const [];
+    if (native != null) return native;
+    await restoreRunning();
+    return _sessions.map((session) => session.historySnapshot()).nonNulls.toList();
   }
 
   Future<void> updateViewportGrid(int rows, int columns) async {

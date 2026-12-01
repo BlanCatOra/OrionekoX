@@ -174,6 +174,12 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_terminalnative_Term
     auto t=checkedTerminal(env,handle,"textNative");if(!t)return nullptr;
     return bytes(env,t->transcript());
 }
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_terminalnative_TerminalPty_historyNative(
+    JNIEnv* env, jclass, jlong handle, jint maxBytes) {
+    auto terminal = checkedTerminal(env, handle, "historyNative");
+    if (!terminal) return nullptr;
+    return bytes(env, terminal->historyText(std::clamp(maxBytes, 0, 24000)));
+}
 
 #include <dirent.h>
 #include <set>

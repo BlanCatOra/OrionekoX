@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform, kIsWeb;
@@ -43,6 +43,12 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   bool _awaitingEntryFocus = true;
   bool _entryFocusScheduled = false;
   int _focusEpoch = 0;
+  TextStyle? _measuredStyle;
+  OxTerminalFrame? _describedFrame;
+  String _screenDescription = '';
+  ({int rows, int columns})? _targetGrid;
+  double? _lastKeyboardInset;
+  Timer? _gridSettlement;
 
   @override
   void initState() {
@@ -118,6 +124,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
 
   @override
   void dispose() {
+    _gridSettlement?.cancel();
     widget.navigationOverlayVisible?.removeListener(_scheduleEntryFocus);
     _imeController.dispose();
     _focusNode.dispose();
@@ -274,6 +281,8 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   }
 
   void _measureCellMetrics(TextStyle monoStyle) {
+    if (_measuredStyle == monoStyle) return;
+    _measuredStyle = monoStyle;
     const sample = 'MMMMMMMMMM';
     final painter = TextPainter(
       text: TextSpan(text: sample, style: monoStyle),
@@ -289,12 +298,36 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   void _focusAndShowIme() {
     if (!_isBindingCurrent) return;
     _completeEntryFocus();
-    unawaited(widget.controller.scrollToBottom());
     if (!_focusNode.hasFocus) {
       _focusNode.requestFocus();
-      return;
+    } else {
+      unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.show'));
     }
-    SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    unawaited(widget.controller.scrollToBottom());
+  }
+
+  void _scheduleGrid(int rows, int columns) {
+    final next = (rows: rows, columns: columns);
+    final inset = View.of(context).viewInsets.bottom;
+    final changedInset =
+        _lastKeyboardInset != null && _lastKeyboardInset != inset;
+    _lastKeyboardInset = inset;
+    if (!changedInset && next == _targetGrid) return;
+    _targetGrid = next;
+    final settling = changedInset || _gridSettlement?.isActive == true;
+    _gridSettlement?.cancel();
+
+    void apply() {
+      if (mounted && _isBindingCurrent && _targetGrid == next) {
+        unawaited(widget.controller.updateViewportGrid(rows, columns));
+      }
+    }
+
+    if (settling) {
+      _gridSettlement = Timer(const Duration(milliseconds: 72), apply);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    }
   }
 
   Widget _buildScreen(
@@ -306,11 +339,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   ) {
     final cols = (constraints.maxWidth / _cellWidth).floor().clamp(1, 512);
     final rows = (constraints.maxHeight / _lineHeight).floor().clamp(1, 300);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _isBindingCurrent) {
-        unawaited(widget.controller.updateViewportGrid(rows, cols));
-      }
-    });
+    _scheduleGrid(rows, cols);
 
     final frame = session?.frame;
     final live = session?.viewingLiveFrame ?? false;
@@ -397,7 +426,12 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
         );
         _measureCellMetrics(monoStyle);
         final session = widget.controller.activeSession;
-        final horizontalPad = isV4 ? 15.0 : 12.0;
+        final frame = session?.frame;
+        if (!identical(frame, _describedFrame)) {
+          _describedFrame = frame;
+          _screenDescription = frame?.extractPlainText().trimRight() ?? '';
+        }
+        final horizontalPad = isV4 ? t.spacing.pageHorizontal : 12.0;
         return Focus(
           focusNode: _hardwareFocus,
           onKeyEvent: _handleHardwareKey,
@@ -434,7 +468,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
               child: Semantics(
                 container: true,
                 label: '终端屏幕',
-                value: session?.frame?.extractPlainText().trimRight() ?? '',
+                value: _screenDescription,
                 readOnly: true,
                 child: LayoutBuilder(
                   builder: (context, constraints) => _buildScreen(

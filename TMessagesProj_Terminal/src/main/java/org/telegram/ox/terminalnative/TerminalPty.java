@@ -137,11 +137,19 @@ public final class TerminalPty implements Closeable {
         byte[] bytes;synchronized(screenLock){if(screen==0)return;bytes=keyNative(screen,key,modifiers,unicode);}write(bytes);
     }
     public void paste(String text) {
-        if(text.length()>262144){listener.failed("粘贴内容过长，请使用文件传输。");return;}
+        if (text.length() > 262144) {
+            listener.failed("粘贴内容过长，请分段粘贴。");
+            return;
+        }
         byte[] bytes;synchronized(screenLock){if(screen==0)return;bytes=pasteNative(screen,text.replace("\r\n","\r").replace('\n','\r').getBytes(StandardCharsets.UTF_8));}write(bytes);
     }
     public Frame frame(int scroll) { synchronized(screenLock){return screen==0?null:new Frame(frameNative(screen,scroll));} }
     public String transcript() { synchronized(screenLock){return screen==0?"":new String(textNative(screen),StandardCharsets.UTF_8);} }
+    public String historyText() {
+        synchronized (screenLock) {
+            return screen == 0 ? "" : new String(historyNative(screen, 24000), StandardCharsets.UTF_8);
+        }
+    }
     public void resize(int rows,int columns) {
         rows=boundRows(rows);columns=boundColumns(columns);
         synchronized(fdLock){
@@ -190,4 +198,5 @@ public final class TerminalPty implements Closeable {
     private static native byte[] pasteNative(long handle,byte[] bytes);
     private static native int[] frameNative(long handle,int scroll);
     private static native byte[] textNative(long handle);
+    private static native byte[] historyNative(long handle, int maxBytes);
 }

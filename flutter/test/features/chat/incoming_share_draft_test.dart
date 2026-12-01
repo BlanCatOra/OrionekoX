@@ -452,7 +452,7 @@ void main() {
       OxApp(persistence: storage, providers: providers, router: router),
     );
     await tester.pumpAndSettle();
-    router.pushSubRoute(OxSubRouteId.fileTransfer);
+    router.openDeepLink('ox://settings/file_transfer');
     await tester.pumpAndSettle();
     expect(find.text('终端设置'), findsOneWidget);
     expect(find.text('加入聊天附件'), findsNothing);

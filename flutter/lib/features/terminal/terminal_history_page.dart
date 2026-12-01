@@ -82,11 +82,13 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     final providers = widget.providers;
     if (controller == null || providers == null) return;
     try {
-      await controller.restoreRunning();
-      if (!mounted || widget.providers != providers) return;
-      await providers.rememberTerminalSessions(
-        controller.sessions.map((session) => session.historySnapshot()).nonNulls,
-      );
+      final snapshots = await controller.readHistory();
+      if (!mounted ||
+          widget.providers != providers ||
+          widget.controller != controller) {
+        return;
+      }
+      await providers.rememberTerminalSessions(snapshots);
     } on Exception {
       if (mounted) OxToast.show(context, '无法读取当前终端。');
     } finally {
@@ -159,9 +161,28 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     }
   }
 
-  Future<void> _remove(String id) async {
+  Future<void> _remove(OxTerminalHistoryEntry entry) async {
+    final providers = widget.providers;
+    if (providers == null) return;
     try {
-      await widget.providers?.removeTerminalHistory(id);
+      await providers.removeTerminalHistory(entry.id);
+      if (mounted && widget.providers == providers) {
+        OxToast.show(
+          context,
+          '已删除记录',
+          actionLabel: '撤销',
+          duration: const Duration(seconds: 6),
+          onAction: () async {
+            try {
+              await providers.rememberTerminalSessions([entry]);
+            } on Exception {
+              if (mounted) {
+                OxToast.show(context, '记录未恢复', tone: OxToastTone.error);
+              }
+            }
+          },
+        );
+      }
     } on Exception {
       if (mounted) OxToast.show(context, '删除失败，请重试', tone: OxToastTone.error);
     }
@@ -181,7 +202,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     String? excerpt;
     final share = await OxSheet.show<String>(
       context,
-      title: entry.isScreen ? '终端画面' : '输出回放',
+      title: entry.isScreen && !entry.isSession ? '终端画面' : '输出回放',
       bodyHandlesScroll: true,
       child: StatefulBuilder(
         builder: (sheet, update) => Column(
@@ -198,6 +219,13 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
                     baseStyle: t.typography.cardTitle,
                   ),
                 ),
+                if (entry.isSession && entry.exitCode >= 0) ...[
+                  SizedBox(width: t.spacing.sm),
+                  OxBadge(
+                    label: '退出码 ${entry.exitCode}',
+                    tone: entry.ok ? OxBadgeTone.success : OxBadgeTone.danger,
+                  ),
+                ],
                 if (titleDetail)
                   IconButton(
                     tooltip: '查看完整$titleLabel',
@@ -261,6 +289,8 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
             OxButton(
               label: excerpt != null
                   ? '复制选区'
+                  : entry.isSession
+                  ? '复制输出'
                   : entry.isScreen
                   ? '复制画面'
                   : '复制命令',
@@ -301,11 +331,15 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
   ) {
     final t = OxThemeScope.of(context);
     final time = entry.isScreen ? DateTime.tryParse(entry.at)?.toLocal() : null;
-    final labels = MaterialLocalizations.of(context);
-    final date = time == null
-        ? entry.at
-        : '${labels.formatCompactDate(time)} ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(time), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))}';
-    final knownExit = !entry.isScreen && entry.exitCode >= 0;
+    var date = entry.at;
+    if (time != null) {
+      final clock = MaterialLocalizations.of(context).formatTimeOfDay(
+        TimeOfDay.fromDateTime(time),
+        alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+      );
+      date = '${time.toIso8601String().split('T').first} $clock';
+    }
+    final knownExit = entry.exitCode >= 0;
     return OxListTile(
       leading: Icon(
         Icons.terminal_rounded,
@@ -315,19 +349,22 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
       title: hit?.title ?? entry.screenTitle ?? entry.command,
       matchQuery: _query,
       subtitle:
-          hit?.excerpt ?? (knownExit ? '$date · 退出码 ${entry.exitCode}' : date),
+          hit?.excerpt ??
+          (knownExit && !entry.isSession
+              ? '$date · 退出码 ${entry.exitCode}'
+              : date),
       showDivider: divider,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           OxBadge(
-            label: entry.isScreen
-                ? entry.id == 'session_${entry.sessionId}' ? '会话' : '画面'
-                : !knownExit
-                ? '未知状态'
-                : entry.ok
-                ? '成功'
-                : '失败',
+            label: switch ((entry.isScreen, entry.isSession, knownExit)) {
+              (_, true, true) => '已退出',
+              (_, true, false) => '会话',
+              (true, _, _) => '画面',
+              (_, _, false) => '未知状态',
+              _ => entry.ok ? '成功' : '失败',
+            },
             tone: !knownExit
                 ? OxBadgeTone.neutral
                 : entry.ok
@@ -336,8 +373,8 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           ),
           IconButton(
             tooltip: '删除记录',
-            onPressed: () => _remove(entry.id),
-            icon: const Icon(Icons.close, size: 18),
+            onPressed: () => _remove(entry),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
           ),
         ],
       ),
@@ -348,7 +385,6 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
     final sp = t.spacing;
     final providers = widget.providers;
     final entries = _entries;
@@ -356,81 +392,20 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     final shown = count.clamp(0, _limit);
 
     return OxPageScaffold(
-      title: '终端会话历史',
-      subtitle: providers == null ? '已关闭会话的输出归档' : '共 ${entries.length} 条记录',
+      title: '终端历史',
+      onRefresh: widget.controller == null || providers == null
+          ? null : _rememberRunning,
       children: [
-        if (providers == null) ...[
-          Text(
-            '历史执行归档',
-            style: t.typography.label.copyWith(
-              fontSize: t.typography.sp(12.5, max: 17.2),
-              fontWeight: FontWeight.w600,
-              color: c.contentSecondary,
-            ),
-          ),
-          SizedBox(height: sp.xs),
-          // 演示数据：仅在没有 providers 时使用。
-          OxCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                OxListTile(
-                  leading: Icon(
-                    Icons.terminal_rounded,
-                    size: 19,
-                    color: c.contentSecondary,
-                  ),
-                  title: 'flutter analyze && flutter test',
-                  subtitle: '今天 19:01 · 退出码 0',
-                  trailing: const OxBadge(
-                    label: '成功',
-                    tone: OxBadgeTone.success,
-                  ),
-                  onTap: () => OxSheet.show<void>(
-                    context,
-                    title: '输出回放',
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: c.surfaceMuted.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        'No issues found! All 33 nodes verified.',
-                        style: t.typography.mono,
-                      ),
-                    ),
-                  ),
-                ),
-                OxListTile(
-                  leading: Icon(
-                    Icons.terminal_rounded,
-                    size: 19,
-                    color: c.contentSecondary,
-                  ),
-                  title: 'docker ps -a',
-                  subtitle: '昨天 22:14 · 退出码 0',
-                  showDivider: false,
-                  trailing: const OxBadge(
-                    label: '成功',
-                    tone: OxBadgeTone.success,
-                  ),
-                  onTap: () {},
-                ),
-              ],
-            ),
-          ),
-        ] else if (_openingHistory && entries.isEmpty)
+        if (_openingHistory && entries.isEmpty)
           const OxLoadingTrack(label: '正在读取终端会话')
         else if (entries.isEmpty)
-          OxEmptyState(
-            icon: Icons.history_rounded,
-            title: '暂无终端历史',
-            actionHint: '有输出的终端会话将在这里显示。',
-            actionLabel: '返回',
-            actionTone: OxButtonTone.secondary,
-            onAction: () => OxTopBarBackAction.popContext(context),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: const OxListTile(
+              leading: Icon(Icons.history_rounded),
+              title: '暂无终端历史',
+              showDivider: false,
+            ),
           )
         else ...[
           OxTextField(

@@ -50,7 +50,6 @@ enum OxSubRouteId {
   terminal,
   terminalSettings,
   terminalHistory,
-  fileTransfer,
   accessibility,
   shortcuts,
   updateCheck,
@@ -306,7 +305,7 @@ abstract final class OxDeepLinkParser {
       case 'terminal_history':
         return OxSubRouteId.terminalHistory;
       case 'file_transfer':
-        return OxSubRouteId.fileTransfer;
+        return OxSubRouteId.terminalSettings;
       case 'accessibility':
         return OxSubRouteId.accessibility;
       case 'shortcuts':

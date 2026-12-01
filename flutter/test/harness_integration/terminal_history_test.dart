@@ -6,8 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
+import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 
 void main() {
   late Directory dir;
@@ -184,17 +186,20 @@ void main() {
     expect(find.textContaining('缓冲结果乙', findRichText: true), findsWidgets);
   });
 
-  testWidgets('删除条目从真实存储移除', (tester) async {
+  testWidgets('删除条目写回存储，可撤销并恢复输出', (tester) async {
     providers.terminalHistory.add(makeEntry());
     await pump(tester, TerminalHistoryPage(providers: providers));
     expect(providers.terminalHistory.entries.length, 1);
 
-    final close = find.byIcon(Icons.close);
+    final close = find.byTooltip('删除记录');
     expect(close, findsOneWidget);
     await tester.tap(close);
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
 
     expect(providers.terminalHistory.entries, isEmpty);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(providers.terminalHistory.entries.single.output, makeEntry().output);
   });
 
   testWidgets('保存两份画面后冷启，从指定会话复制原行和缩进', (tester) async {
@@ -263,9 +268,93 @@ void main() {
     ]);
   });
 
-  testWidgets('未传 providers 时用演示数据', (tester) async {
+  testWidgets('没有存储时显示空态', (tester) async {
     await pump(tester, const TerminalHistoryPage());
-    expect(find.textContaining('flutter analyze'), findsWidgets);
+    expect(find.text('暂无终端历史'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('打开历史即读取活动会话缓冲区，并保留退出后的完整记录', (tester) async {
+    const methods = MethodChannel('test/terminal/history');
+    const events = EventChannel('test/terminal/events');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      MethodChannel(events.name),
+      (_) async => null,
+    );
+    var requests = 0;
+    final at = DateTime.utc(2026, 11, 28).millisecondsSinceEpoch;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      expect(call.method, 'readHistory');
+      requests++;
+      return [
+        {
+          'sessionId': 'west',
+          'name': '图书室终端',
+          'output': '已滚出视口的索引行\n最新输出',
+          'exitCode': -1,
+          'atMs': at,
+        },
+        {
+          'sessionId': 'east',
+          'name': 'Ubuntu',
+          'output': '容器的旧输出',
+          'exitCode': -1,
+          'atMs': at + 1,
+        },
+      ];
+    });
+    final controller = OxTerminalController(
+      bridge: MethodChannelOxTerminalBridge(
+        methodChannel: methods,
+        eventChannel: events,
+        platformSupportedOverride: true,
+      ),
+    );
+    addTearDown(() {
+      controller.dispose();
+      messenger.setMockMethodCallHandler(methods, null);
+      messenger.setMockMethodCallHandler(MethodChannel(events.name), null);
+    });
+    await pump(
+      tester,
+      TerminalHistoryPage(providers: providers, controller: controller),
+    );
+    expect(requests, 1);
+    final active = providers.terminalHistory.entries.singleWhere(
+      (e) => e.sessionId == 'west',
+    );
+    expect(active.output, contains('已滚出视口的索引行'));
+    expect(find.text('图书室终端'), findsOneWidget);
+    expect(find.text('Ubuntu'), findsOneWidget);
+    await tester.runAsync(() async {
+      const finalRecord = OxTerminalHistoryEntry(
+        id: 'session_west',
+        sessionId: 'west',
+        screenTitle: '图书室终端',
+        command: '',
+        output: '已滚出视口的索引行\n结束输出',
+        exitCode: 0,
+        at: '2026-11-28T00:00:01.000Z',
+      );
+      await providers.rememberTerminalSessions([finalRecord]);
+      await providers.rememberTerminalSessions([
+        const OxTerminalHistoryEntry(
+          id: 'session_west',
+          sessionId: 'west',
+          screenTitle: '图书室终端',
+          command: '',
+          output: '过期的活动会话快照',
+          exitCode: -1,
+          at: '2026-11-28T00:00:02.000Z',
+        ),
+      ]);
+      final stored = providers.terminalHistory.entries.singleWhere(
+        (e) => e.sessionId == 'west',
+      );
+      expect(stored.output, finalRecord.output);
+      expect(stored.exitCode, 0);
+    });
   });
 }

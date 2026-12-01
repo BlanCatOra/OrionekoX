@@ -46,9 +46,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
     private var backupContents: String? = null
     private var binaryDocumentContents: ByteArray? = null
     private var returnBackupName = false
-    private var exchangeName: String? = null
     private var originalSnapshot: ((File, File) -> File)? = null
-    private val exchange = OxContainerExchange(activity.applicationContext)
     private val workspaceAudio = OxWorkspaceAudioRuntime(activity.applicationContext, textures)
 
     /** 请求码，避开 MainActivity 已用的。 */
@@ -78,34 +76,6 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
                 }
                 result.success(null)
             }
-            "stageUbuntuAttachment" -> Thread {
-                try {
-                    val name = call.argument<String>("name") ?: error("缺少文件名")
-                    val revision = call.argument<String>("revision") ?: error("缺少文件版本")
-                    val file = exchange.attach(name, revision)
-                    activity.runOnUiThread { result.success(file) }
-                } catch (error: Exception) {
-                    val message = when (error) {
-                        is OxPickedAttachment.TooLarge, is IllegalStateException -> error.message
-                        else -> "无法读取这个文件，请重新选择。"
-                    }
-                    activity.runOnUiThread { result.error("EXCHANGE_ATTACHMENT", message, null) }
-                }
-            }.start()
-            "discardUbuntuAttachment" -> {
-                val path = call.argument<String>("path") ?: ""
-                if (path.isNotEmpty()) OxPickedAttachment.discard(activity, File(path))
-                result.success(null)
-            }
-            "listUbuntuExchange" -> Thread {
-                try {
-                    val files = exchange.entries()
-                    activity.runOnUiThread { result.success(files) }
-                } catch (_: Exception) {
-                    activity.runOnUiThread { result.error("EXCHANGE_READ", "无法读取交换目录", null) }
-                }
-            }.start()
-            "importUbuntuFile", "exportUbuntuFile" -> pickDocument(call, result)
             "openThemeJson", "saveThemeJson", "openTranscript", "saveTranscript",
             "openLegacyLocalBackup" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive", "pickGraniteEmbeddingArchive",
@@ -324,25 +294,12 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             return
         }
         val intent = when (method) {
-            "openWorkspaceText", "openWorkspaceFile", "importUbuntuFile" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            "openWorkspaceText", "openWorkspaceFile" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = if (method == "openWorkspaceFile" && call.argument<Boolean>("imageOnly") == true) {
                     "image/*"
                 } else {
                     "*/*"
-                }
-            }
-            "exportUbuntuFile" -> {
-                val name = call.argument<String>("name")
-                if (name.isNullOrEmpty() || File(name).name != name || name == "." || name == "..") {
-                    result.error("EXCHANGE_FILE", "请选择交换目录中的文件", null)
-                    return
-                }
-                exchangeName = name
-                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/octet-stream"
-                    putExtra(Intent.EXTRA_TITLE, name)
                 }
             }
             "pickJavaMemoryDirectory" -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -490,7 +447,6 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
         } catch (_: Exception) {
             pending = null
             pendingDocument = null
-            exchangeName = null
             textDocumentContents = null
             backupContents = null
             binaryDocumentContents = null
@@ -553,8 +509,6 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             return true
         }
         val document = pendingDocument
-        val outgoingFile = exchangeName
-        exchangeName = null
         val snapshotOriginal = originalSnapshot
         originalSnapshot = null
         val includeBackupName = returnBackupName
@@ -603,8 +557,6 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
                 }
                 try {
                     val value: Any = when (document) {
-                        "importUbuntuFile" -> exchange.receive(uri, displayName(uri))
-                        "exportUbuntuFile" -> exchange.send(requireNotNull(outgoingFile), uri)
                         "exportWorkspaceOriginal", "exportLegacyGroupAttachment" -> {
                             val snapshot = requireNotNull(snapshotOriginal)(activity.filesDir, activity.cacheDir)
                             try {
@@ -665,7 +617,6 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
                         result.error(
                             when {
                                 document == "openCharacterCard" || document == "saveCharacterCard" -> "CHARACTER_CARD_DOCUMENT"
-                                document == "importUbuntuFile" || document == "exportUbuntuFile" -> "EXCHANGE_FILE"
                                 document == "openTranscript" || document == "saveTranscript" -> "TRANSCRIPT_DOCUMENT"
                                 document == "openWorkspaceText" || document == "openWorkspaceFile" ||
                                     document == "saveWorkspaceText" -> "WORKSPACE_DOCUMENT"
@@ -684,8 +635,6 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
                                 document == "saveSharedAttachment" -> "无法保存附件副本，请检查保存位置。"
                                 document == "exportWorkspaceOriginal" -> "无法导出原件，请检查原件和保存位置。"
                                 document == "exportLegacyGroupAttachment" -> "无法导出旧版群聊附件，请检查原件和保存位置。"
-                                document == "importUbuntuFile" -> "无法传入文件，请检查存储空间及所选文件"
-                                document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
                                 document == "openTranscript" -> "无法读取对话文件，请选择聊天 JSON、JSONL、Markdown 或 ZIP、SQLite 备份"
                                 document == "saveTranscript" -> "对话文件未保存，请重新选择位置"
                                 archive -> "无法完成备份文件操作"

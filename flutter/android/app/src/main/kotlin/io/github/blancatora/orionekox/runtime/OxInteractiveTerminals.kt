@@ -40,6 +40,18 @@ internal object OxInteractiveTerminals {
 
     private fun owner(call: MethodCall) = if (call.argument<String>("owner") == "ubuntu") "ubuntu" else "main"
 
+    private fun historyPayload(entry: ManagedPty, at: Long, status: Int?): Map<String, Any>? {
+        val transcript = entry.pty.historyText()
+        if (transcript.isBlank()) return null
+        return mapOf(
+            "sessionId" to entry.sessionId,
+            "name" to entry.name,
+            "output" to transcript,
+            "exitCode" to (status ?: -1),
+            "atMs" to at,
+        )
+    }
+
     private fun isUbuntuShell(shell: String?) =
         shell == "ox-container" || (shell != null && ubuntuInstallers.containsKey(shell))
 
@@ -209,8 +221,9 @@ internal object OxInteractiveTerminals {
                             val current = holder ?: return@post
                             OxTerminalSessionService.ended(applicationContext, sessionId, current.pty)
                             if (sessions[sessionId] !== current) return@post
+                            current.exitStatus = status
+                            val history = historyPayload(current, System.currentTimeMillis(), status)
                             if (current.owner == "ubuntu") {
-                                current.exitStatus = status
                                 current.pty.frame(0)?.let { frame ->
                                     finalUbuntuFrames[sessionId] = frame
                                     if (finalUbuntuFrames.size > MAX_FINAL_FRAMES) {
@@ -228,6 +241,7 @@ internal object OxInteractiveTerminals {
                                     "type" to "exit",
                                     "sessionId" to sessionId,
                                     "status" to status,
+                                    "history" to history,
                                 )
                             )
                         }
@@ -341,6 +355,15 @@ internal object OxInteractiveTerminals {
                 result.success(frame?.let { framePayload(session, it) })
             }
 
+            "readHistory" -> {
+                val now = System.currentTimeMillis()
+                val running = sessions.values.filter { it.pty.isAlive }.sortedBy { it.order }.takeLast(100)
+                Thread {
+                    val snapshots = running.mapNotNull { historyPayload(it, now, null) }
+                    mainHandler.post { result.success(snapshots) }
+                }.start()
+            }
+
             "stopSession" -> {
                 val session = requireSession(call, result) ?: return
                 val stopped = session.pty.stop()
@@ -351,10 +374,14 @@ internal object OxInteractiveTerminals {
             "closeSession" -> {
                 val sessionId = call.argument<String>("sessionId") ?: ""
                 val target = sessions[sessionId]
+                val capture = call.argument<Boolean>("captureHistory") == true
                 if (target == null || target.owner != owner(call)) {
                     result.success(false)
                     return
                 }
+                val history = if (capture && target.exitStatus == null)
+                    historyPayload(target, System.currentTimeMillis(), null)
+                    else null
                 var closed = false
                 try {
                     target.pty.close()
@@ -367,7 +394,7 @@ internal object OxInteractiveTerminals {
                     finalUbuntuFrames.remove(sessionId)
                     OxTerminalSessionService.ended(applicationContext, sessionId, target.pty)
                 }
-                result.success(closed)
+                result.success(if (capture) mapOf("closed" to closed, "history" to history) else closed)
             }
 
             "getCwd" -> {

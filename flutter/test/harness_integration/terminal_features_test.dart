@@ -8,7 +8,6 @@ import 'package:orionekox/core/services/container/ox_container_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
-import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
 
 /// 可控容器通道：可挂起安装、可注入失败。
@@ -278,92 +277,6 @@ void main() {
     });
   });
 
-  group('传输记录存储', () {
-    test('写入与更新', () {
-      final store = OxTransferStore();
-      store.upsert(
-        const OxTransferRecord(
-          id: 't1',
-          name: 'a.txt',
-          direction: OxTransferDirection.upload,
-          bytes: 100,
-          done: false,
-          progress: 0.5,
-        ),
-      );
-      expect(store.active, hasLength(1));
-
-      store.upsert(
-        const OxTransferRecord(
-          id: 't1',
-          name: 'a.txt',
-          direction: OxTransferDirection.upload,
-          bytes: 100,
-          done: true,
-          progress: 1.0,
-        ),
-      );
-      expect(store.records, hasLength(1));
-      expect(store.active, isEmpty);
-    });
-
-    test('失败记录不计入进行中', () {
-      final store = OxTransferStore();
-      store.upsert(
-        const OxTransferRecord(
-          id: 't1',
-          name: 'a.txt',
-          direction: OxTransferDirection.upload,
-          bytes: 100,
-          done: false,
-          error: '磁盘已满',
-        ),
-      );
-      expect(store.active, isEmpty);
-      expect(store.records.single.failed, isTrue);
-    });
-
-    test('大小格式化', () {
-      expect(
-        const OxTransferRecord(
-          id: 't',
-          name: 'a',
-          direction: OxTransferDirection.upload,
-          bytes: 500,
-          done: true,
-        ).sizeLabel,
-        '500 B',
-      );
-      expect(
-        const OxTransferRecord(
-          id: 't',
-          name: 'a',
-          direction: OxTransferDirection.upload,
-          bytes: 2048,
-          done: true,
-        ).sizeLabel,
-        '2.0 KB',
-      );
-    });
-
-    test('持久化往返', () {
-      final store = OxTransferStore();
-      store.upsert(
-        const OxTransferRecord(
-          id: 't1',
-          name: 'report.json',
-          direction: OxTransferDirection.download,
-          bytes: 184000,
-          done: true,
-        ),
-      );
-      final restored = OxTransferStore();
-      restored.restore(store.toJson());
-      expect(restored.records.single.name, 'report.json');
-      expect(restored.records.single.direction, OxTransferDirection.download);
-    });
-  });
-
   group('终端页面接线', () {
     late Directory dir;
     late OxAppProviders providers;
@@ -441,45 +354,9 @@ void main() {
       await pump(tester, TerminalHistoryPage(providers: providers));
       expect(providers.terminalHistory.entries, hasLength(1));
 
-      await tester.tap(find.byIcon(Icons.close));
+      await tester.tap(find.byTooltip('删除记录'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(providers.terminalHistory.entries, isEmpty);
-    });
-
-    testWidgets('文件传输页显示真实记录', (tester) async {
-      providers.transferStore.upsert(
-        const OxTransferRecord(
-          id: 't1',
-          name: 'report.json',
-          direction: OxTransferDirection.download,
-          bytes: 184000,
-          done: true,
-        ),
-      );
-      await pump(tester, FileTransferPage(providers: providers));
-      expect(find.textContaining('report.json'), findsOneWidget);
-      expect(find.textContaining('179.7 KB'), findsOneWidget);
-    });
-
-    testWidgets('文件传输空态', (tester) async {
-      await pump(tester, FileTransferPage(providers: providers));
-      expect(find.text('暂无传输记录'), findsOneWidget);
-    });
-
-    testWidgets('文件传输失败记录显示原因', (tester) async {
-      providers.transferStore.upsert(
-        const OxTransferRecord(
-          id: 't1',
-          name: 'big.bin',
-          direction: OxTransferDirection.upload,
-          bytes: 999999,
-          done: false,
-          error: '磁盘已满',
-        ),
-      );
-      await pump(tester, FileTransferPage(providers: providers));
-      expect(find.textContaining('磁盘已满'), findsOneWidget);
-      expect(find.text('失败'), findsOneWidget);
     });
   });
 
@@ -494,7 +371,7 @@ void main() {
       if (await dir.exists()) await dir.delete(recursive: true);
     });
 
-    test('重启后恢复历史与传输记录', () async {
+    test('重启后恢复终端历史', () async {
       final path = '${dir.path}/state.json';
       final first = OxAppProviders(
         persistence: OxPersistenceService(filePath: path),
@@ -508,15 +385,6 @@ void main() {
           at: '19:00',
         ),
       );
-      first.transferStore.upsert(
-        const OxTransferRecord(
-          id: 't1',
-          name: 'a.txt',
-          direction: OxTransferDirection.upload,
-          bytes: 10,
-          done: true,
-        ),
-      );
       first.persistNow();
       first.dispose();
 
@@ -528,8 +396,6 @@ void main() {
 
       expect(second.terminalHistory.entries, hasLength(1));
       expect(second.terminalHistory.entries.single.command, 'flutter analyze');
-      expect(second.transferStore.records, hasLength(1));
-      expect(second.transferStore.records.single.name, 'a.txt');
     });
   });
 }
