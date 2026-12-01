@@ -62,6 +62,7 @@ abstract final class OxBuiltinTools {
     OxScheduleFollowUpTool.spec,
     OxSkillReadTool.spec,
     OxMusicLyricsTool.spec,
+    OxMusicPlaybackTool.spec,
     OxToolSpec(
       name: 'memory_search',
       description: '搜索当前 Agent 的记忆。用结果的 id 和 layer 分页核对原文。',
@@ -326,6 +327,7 @@ abstract final class OxBuiltinTools {
     })? saveWorkspace,
   }) {
     OxMusicLyricsTool.bind(executor);
+    OxMusicPlaybackTool.bind(executor);
     executor.registerCancellableLocalHandler(OxChatEffectTool.name, (
       arguments, owner, _, checkCurrent, invocation,
     ) async {

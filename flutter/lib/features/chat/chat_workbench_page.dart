@@ -49,6 +49,7 @@ import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
 import 'package:orionekox/features/chat/widgets/ox_music_invitation_card.dart';
+import 'package:orionekox/features/chat/widgets/ox_music_playback_panel.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
@@ -759,6 +760,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (Platform.isAndroid) ...[
+                const OxMusicPlaybackPanel(showQueue: false),
+                SizedBox(height: t.spacing.md),
+              ],
               OxTextField(
                 controller: controller,
                 label: '邀请链接',
@@ -781,8 +786,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         },
       ),
     );
-    if (!mounted || invitation == null || route?.isCurrent == false ||
-        !identical(owner, _runtime.activeSession)) return;
+    if (!mounted ||
+        invitation == null ||
+        route?.isCurrent == false ||
+        !identical(owner, _runtime.activeSession)) {
+      return;
+    }
     final error = appendPromptToDraft(owner.id, owner.agentId, invitation.message);
     if (error == null) {
       dismissAttachmentTray(restoreKeyboard: false);
@@ -2595,7 +2604,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         showChevron: !_runtime.multiSelect,
                         onTap: _runtime.multiSelect
                             ? () => _runtime.toggleSelect(m.id)
-                            : () => _openReplyLink(invitation.uri.toString()),
+                            : () => _openMusicInvitation(invitation),
                       ),
                   ],
                 ),
@@ -3018,6 +3027,33 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       return null;
     }
     return uri;
+  }
+
+  Future<void> _openMusicInvitation(OxMusicInvitation invitation) async {
+    final link = invitation.uri.toString();
+    if (!Platform.isAndroid) {
+      await _openReplyLink(link);
+      return;
+    }
+    await OxSheet.show<void>(
+      context,
+      title: OxMusicInvitation.title,
+      child: Builder(
+        builder: (sheet) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: OxThemeScope.of(sheet).spacing.md,
+          children: [
+            const OxMusicPlaybackPanel(),
+            OxButton(
+              label: '在网易云打开邀请',
+              expanded: true,
+              icon: Icons.open_in_new_rounded,
+              onPressed: () => _openReplyLink(link, source: sheet),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openReplyLink(String target, {BuildContext? source}) async {

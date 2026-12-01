@@ -186,6 +186,13 @@ class OxToolPresentation {
       );
     }
     switch (name) {
+      case 'music_playback':
+      case 'music_lyrics':
+        return OxToolPresentation(
+          title: name == 'music_lyrics' ? '查询歌词' : '读取播放状态',
+          icon: Icons.music_note_rounded,
+          category: '音乐',
+        );
       case 'phone_display':
         return const OxToolPresentation(
           title: '操作手机副屏',

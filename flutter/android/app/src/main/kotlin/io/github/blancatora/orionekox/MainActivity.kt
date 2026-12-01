@@ -44,6 +44,7 @@ import io.github.blancatora.orionekox.runtime.assistant.OxAssistantLauncherShort
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
 import io.github.blancatora.orionekox.runtime.display.OxSecondaryDisplayBridge
+import io.github.blancatora.orionekox.runtime.music.OxMusicPlaybackChannel
 import io.github.blancatora.orionekox.runtime.speech.OxLocalSpeechBridge
 import io.github.blancatora.orionekox.runtime.usage.OxDeviceUsageChannel
 import kotlin.math.roundToInt
@@ -69,6 +70,7 @@ class MainActivity : FlutterActivity() {
     private var localSpeech: OxLocalSpeechBridge? = null
     private var secondaryDisplay: OxSecondaryDisplayBridge? = null
     private var deviceUsage: OxDeviceUsageChannel? = null
+    private var musicPlayback: OxMusicPlaybackChannel? = null
     private val systemAssistant = OxSystemAssistantBridge(this)
     private val androidPermissionRequests = OxAndroidSettings.Requests(this)
 
@@ -140,6 +142,8 @@ class MainActivity : FlutterActivity() {
         secondaryDisplay = OxSecondaryDisplayBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         deviceUsage?.close()
         deviceUsage = OxDeviceUsageChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        musicPlayback?.close()
+        musicPlayback = OxMusicPlaybackChannel(this, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/embedding-device")
             .setMethodCallHandler { call, result ->
@@ -451,6 +455,8 @@ class MainActivity : FlutterActivity() {
         secondaryDisplay = null
         deviceUsage?.close()
         deviceUsage = null
+        musicPlayback?.close()
+        musicPlayback = null
         tutorialLinks?.setMethodCallHandler(null)
         tutorialLinks = null
         incomingShares?.setMethodCallHandler(null)

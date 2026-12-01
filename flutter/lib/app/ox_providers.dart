@@ -75,6 +75,7 @@ import 'package:orionekox/core/services/phone_display/ox_phone_display_capture_s
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
 import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
+import 'package:orionekox/core/services/tools/ox_music_lyrics_tool.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
@@ -1969,6 +1970,8 @@ class OxAppProviders extends ChangeNotifier {
             t.source != OxToolSource.builtin ||
             _providerWebServices(agent.id) != null) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid) &&
+        (t.name != OxMusicPlaybackTool.name ||
+            t.source != OxToolSource.builtin || Platform.isAndroid) &&
         (t.name != OxPhoneFilesTool.spec.name ||
             t.source != OxToolSource.builtin || Platform.isAndroid));
     return operitChatTools?.configured(tools) ?? tools;
