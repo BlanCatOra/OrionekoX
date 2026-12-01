@@ -177,6 +177,14 @@ jobs:
         env:
           OX_ARCH: ${{ matrix.arch }}
         run: python windows/voice_audio/check_fixture.py "build/windows/$env:OX_ARCH/runner/Release/libexec/ox-voice-audio.exe"
+      - name: Exercise the Windows project Host and device pairing
+        working-directory: flutter
+        env:
+          OX_ARCH: ${{ matrix.arch }}
+        run: |
+          $bundle = "build/windows/$env:OX_ARCH/runner/Release"
+          $env:OX_TEST_PACKAGED_HOST = (Resolve-Path (Join-Path $bundle 'libexec/ox-harness-bridge.py')).Path
+          flutter test --no-pub test/harness/desktop_package_host_test.dart
       - name: Exercise embedded browser and tool handoff
         working-directory: flutter
         env:

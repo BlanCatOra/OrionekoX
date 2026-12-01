@@ -38,7 +38,7 @@ Ox 按所选目录启动本机 Host。聊天页的「更多操作 → 在项目�
 
 ### 从手机连接桌面项目
 
-在 Linux 的「设备 → 从手机连接」选择使用「本机 Linux」的 Agent，核对项目目录，再选择共享方式。使用 Ox Host 0.61.44 或更新版本时，同一项目可以同时开启局域网和 Tailscale HTTPS。两条连接共用同一个项目 Host。要切换地址时，可先把两条连接都开好。
+在桌面的「设备 → 从手机连接」选择使用「本机 Linux」或「本机 Windows」的 Agent，核对项目目录，再选择共享方式。使用 Ox Host 0.61.44 或更新版本时，同一项目可以同时开启局域网和 Tailscale HTTPS。两条连接共用同一个项目 Host。要切换地址时，可先把两条连接都开好。
 
 - **局域网**。选一个两台设备可互访的私有 IPv4 或 IPv6 地址，再点「开始共享」。列表也包含本机的 Tailscale 地址。手机可以粘贴电脑生成的配对邀请，邀请会带上完整地址和端口。[Tailscale 设备地址](https://tailscale.com/docs/reference/reserved-ip-addresses)
 - **Tailscale HTTPS**。两台设备先登录 Tailscale，并确认手机可以访问电脑。开启 tailnet 的 HTTPS 证书后，在 Ox 点「开始共享」。Ox 使用电脑上已安装的 Tailscale CLI 建立本项目的私有 Serve 映射。停止共享或退出桌面应用时结束该映射。手机使用带账号身份的 Tailscale 连接来配对。[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) · [启用 HTTPS 证书](https://tailscale.com/docs/how-to/set-up-https-certificates)

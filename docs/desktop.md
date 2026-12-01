@@ -13,6 +13,8 @@
 
 Windows 上的终端使用 PowerShell 7。安装后重新打开 OrionekoX，再从左上角字标进入「终端」。在 Windows 11 上可使用 `winget install --id Microsoft.PowerShell --source winget` 安装，ARM64 也可选择对应的官方安装包。 [Microsoft PowerShell 7 安装说明](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows)
 
+使用本机 CLI 或从手机连接 Windows 项目时，请安装系统 Python 3。在 PowerShell 运行 `py -3 --version` 确认安装，再打开 Agent 的 Harness 设置并选择「本机 Windows」。 [Python Windows 安装说明](https://docs.python.org/3/using/windows.html)
+
 Linux 应用使用 GTK 3、OpenSSL、zlib 与 Secret Service。在 Arch Linux 上可用 `gtk3`、`openssl`、`zlib`、`libsecret` 安装运行库，在可解锁的系统钥匙环中保存凭据。使用窗口共享时需要桌面会话能够提供 AT-SPI，例如安装 `at-spi2-core`。从 niri 的应用菜单或当前桌面终端启动 Ox，可以连接同一会话内的应用。 [构建环境](DEVELOPMENT.md#环境)
 
 Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环境模块。Windows 模块使用 `pwsh` 和 PowerShell 语法，Linux 模块沿用所连接环境的 shell。配置远端 Harness 时，模块以目标主机提供的环境为准。 [提示词模块](prompt-profiles.md)
@@ -27,7 +29,7 @@ Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环�
 2. 在支持工具调用的 API 对话中，打开待处理的网页，再点「交给 Agent」。Agent 可以读取页面、点选控件、填写文字，并把结果带回当前对话。
 3. 点「我来接管」即可继续手动操作。关闭侧栏或切换会话会结束本次交接。浏览器使用独立会话，访问需要登录的网站时可以在侧栏里登录。
 
-当浏览器和对话同屏时，拖动中间的分隔线可调整空间。双击分隔线恢复原比例。在浏览器内使用 `Ctrl+L` 选中地址、`Ctrl+T` 新建标签、`Ctrl+W` 关闭标签或 `Ctrl+R` 刷新。
+宽窗口左右分栏，较窄且足够高时上下分栏。拖动中间的分隔线可调整空间，双击恢复原比例。在浏览器内使用 `Ctrl+L` 选中地址、`Ctrl+T` 新建标签、`Ctrl+W` 关闭标签或 `Ctrl+R` 刷新。
 
 ## 把一个应用窗口交给 Agent
 
