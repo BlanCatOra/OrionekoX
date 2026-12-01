@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y clang cmake ninja-build pkg-config \
-            libgtk-3-dev libsecret-1-dev libssl-dev zlib1g-dev libmpv-dev \
+            libgtk-3-dev libatspi2.0-dev at-spi2-core dbus-x11 libsecret-1-dev libssl-dev zlib1g-dev libmpv-dev \
             libgl1-mesa-dri libegl1 xvfb xdotool
       - name: Set up Flutter
         run: |
@@ -67,6 +67,20 @@ jobs:
             done
             exit 1
           ' bash "$bundle"
+      - name: Exercise window sharing in an isolated desktop
+        working-directory: flutter
+        env:
+          OX_ARCH: ${{ matrix.arch }}
+        run: |
+          fixture="$RUNNER_TEMP/ox-window-fixture"
+          cc linux/desktop_control/tests/gtk_fixture.c -o "$fixture" $(pkg-config --cflags --libs gtk+-3.0)
+          dbus-run-session -- xvfb-run -a bash -eu -c '
+            export AT_SPI_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+            /usr/libexec/at-spi2-registryd &
+            registry=$!
+            trap "kill $registry 2>/dev/null || true" EXIT
+            python3 linux/desktop_control/tests/smoke_test.py "$1" "$2"
+          ' bash "$PWD/build/linux/$OX_ARCH/release/bundle/libexec/ox-desktop-control" "$fixture"
       - name: Package Linux bundle
         run: python3 tools/package-desktop.py --target linux-${{ matrix.arch }} --output desktop-dist
       - uses: actions/upload-artifact@v4
@@ -143,6 +157,16 @@ jobs:
               if (-not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id }
             }
           }
+      - name: Exercise Windows UI Automation
+        working-directory: flutter
+        env:
+          OX_ARCH: ${{ matrix.arch }}
+        run: |
+          $build = "build/windows/$env:OX_ARCH"
+          cmake --build $build --config Release --target ox-windows-desktop-control-fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python windows/desktop_control/check_fixture.py (Join-Path $build 'runner/Release/libexec/ox-desktop-control.exe') (Join-Path $build 'checks/Release/ox-windows-desktop-control-fixture.exe')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package Windows bundle
         run: python tools/package-desktop.py --target windows-${{ matrix.arch }} --output desktop-dist
       - uses: actions/upload-artifact@v4

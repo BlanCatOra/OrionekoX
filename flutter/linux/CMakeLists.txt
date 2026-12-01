@@ -57,10 +57,11 @@ pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 add_subdirectory("operit")
+add_subdirectory("desktop_control")
 add_subdirectory("../native/workspace_archive" workspace_archive)
 
 # Run the Flutter tool portions of the build. This must not be removed.
-add_dependencies(${BINARY_NAME} flutter_assemble ox-operit-worker oxworkspacearchive)
+add_dependencies(${BINARY_NAME} flutter_assemble ox-operit-worker ox-desktop-control oxworkspacearchive)
 
 # Only the install-generated bundle's copy of the executable will launch
 # correctly, since the resources must in the right relative locations. To avoid
@@ -107,7 +108,7 @@ install(PROGRAMS desktop/install-desktop.sh desktop/orionekox-host DESTINATION "
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-harness-bridge.py"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
 
-install(TARGETS ox-operit-worker RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec"
+install(TARGETS ox-operit-worker ox-desktop-control RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec"
   COMPONENT Runtime)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../operit_compiler_assets/operit_compiler"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
