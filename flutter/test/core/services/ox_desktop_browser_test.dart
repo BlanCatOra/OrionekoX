@@ -11,13 +11,21 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/core/services/desktop/ox_chromium_session.dart';
 import 'package:orionekox/core/services/desktop/ox_desktop_browser.dart';
 
-Future<bool> _showsNewPage(OxDesktopBrowser browser) async {
+Future<bool> _showsNewPage(
+  OxDesktopBrowser browser, {
+  Size? expectedSize,
+}) async {
   final frame = browser.frames.value;
   if (!browser.inputFrameReady || frame == null) return false;
   final codec = await instantiateImageCodec(frame);
   try {
     final image = (await codec.getNextFrame()).image;
     try {
+      if (expectedSize != null &&
+          (image.width != expectedSize.width ||
+              image.height != expectedSize.height)) {
+        return false;
+      }
       final pixels = await image.toByteData();
       final offset =
           (image.width * (image.height * 3 ~/ 4) + image.width ~/ 2) * 4;
@@ -34,6 +42,21 @@ Future<bool> _showsNewPage(OxDesktopBrowser browser) async {
 }
 
 void main() {
+  test('分栏预览按同一比例限制尺寸，保留矮窗口的网页高度', () {
+    expect(
+      OxDesktopBrowser.fittedViewport(const Size(920, 175)),
+      const Size(920, 175),
+    );
+    expect(
+      OxDesktopBrowser.fittedViewport(const Size(2560, 1080)),
+      const Size(1440, 608),
+    );
+    expect(
+      OxDesktopBrowser.fittedViewport(const Size(1400, 2100)),
+      const Size(667, 1000),
+    );
+  });
+
   test(
     'Chromium 网页预览、控件点击和用户接管使用同一个标签',
     () async {
@@ -123,6 +146,7 @@ void main() {
       var newPage = false;
       while (deadlinePreview.elapsed < const Duration(seconds: 6)) {
         if (browser.activeTab?.url.endsWith('/next') == true &&
+            browser.activeTab?.title == 'Another page' &&
             await _showsNewPage(browser)) {
           newPage = true;
           break;
@@ -145,7 +169,8 @@ void main() {
       expect(browser.agentControls, isFalse);
       final beforeResize = browser.frames.value;
       expect(beforeResize, isNotEmpty);
-      final resize = browser.resize(const Size(610, 370));
+      const narrowViewport = Size(860, 176);
+      final resize = browser.resize(narrowViewport);
       expect(browser.inputFrameReady, isFalse);
       expect(browser.frames.value, same(beforeResize));
       await resize;
@@ -155,7 +180,12 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 30));
       }
       expect(browser.inputFrameReady, isTrue);
-      expect(browser.viewport, const Size(610, 370));
+      expect(browser.viewport, narrowViewport);
+      expect(
+        await _showsNewPage(browser, expectedSize: narrowViewport),
+        isTrue,
+        reason: 'Chromium 回传与浅分栏同高的完整网页帧',
+      );
     },
     skip: Platform.environment['OX_TEST_DESKTOP_BROWSER'] != '1'
         ? 'Set OX_TEST_DESKTOP_BROWSER=1 on a desktop with Chromium installed.'

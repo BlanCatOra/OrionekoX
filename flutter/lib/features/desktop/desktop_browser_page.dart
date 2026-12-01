@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/desktop/ox_chromium_session.dart';
 import 'package:orionekox/core/services/desktop/ox_desktop_browser.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart'
     show OxToolContext;
+import 'package:orionekox/core/widgets/ox_horizontal_scroll_fade.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -240,20 +241,13 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
   Widget build(BuildContext context) {
     final theme = OxThemeScope.of(context);
     final manual = _browser.ready && !_browser.agentControls;
-    final actions = <Widget>[
-      if (widget.canHandOff && _browser.ready)
-        OxButton(
-          label: _browser.agentControls ? '我来接管' : '交给 Agent',
-          size: OxButtonSize.compact,
-          tone: _browser.agentControls
-              ? OxButtonTone.primary
-              : OxButtonTone.secondary,
-          icon: _browser.agentControls
-              ? Icons.pan_tool_alt_outlined
-              : Icons.arrow_forward_rounded,
-          onPressed: () => _browser.setAgentControl(!_browser.agentControls),
-        ),
-    ];
+    final agentControls = _browser.agentControls;
+    final handoffLabel = agentControls ? '我来接管' : '交给 Agent';
+    final handoffIcon = agentControls
+        ? Icons.pan_tool_alt_outlined
+        : Icons.arrow_forward_rounded;
+    void toggleOwnership() => _browser.setAgentControl(!agentControls);
+
     return ColoredBox(
       color: theme.colors.canvas,
       child: Focus(
@@ -266,36 +260,65 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                 padding: EdgeInsets.fromLTRB(
                   theme.spacing.sm,
                   theme.spacing.sm,
-                  theme.spacing.pageHorizontal,
-                  theme.spacing.sm,
+                  theme.spacing.md,
+                  theme.spacing.xxs,
                 ),
-                child: Row(
-                  children: [
-                    OxIconButton(
-                      icon: widget.onClose == null
-                          ? Icons.arrow_back_rounded
-                          : Icons.close_rounded,
-                      semanticLabel: '收起浏览器',
-                      onPressed:
-                          widget.onClose ??
-                          () => Navigator.of(context).maybePop(),
-                    ),
-                    SizedBox(width: theme.spacing.xs),
-                    Expanded(
-                      child: Text('浏览器', style: theme.typography.sectionTitle),
-                    ),
-                    ...actions,
-                  ],
+                child: LayoutBuilder(
+                  builder: (context, bounds) => Row(
+                    children: [
+                      OxIconButton(
+                        icon: widget.onClose == null
+                            ? Icons.arrow_back_rounded
+                            : Icons.close_rounded,
+                        semanticLabel: '收起浏览器',
+                        onPressed:
+                            widget.onClose ??
+                            () => Navigator.of(context).maybePop(),
+                      ),
+                      SizedBox(width: theme.spacing.xs),
+                      Expanded(
+                        child: _browser.ready
+                            ? _tabStrip(theme, manual)
+                            : Text('浏览器', style: theme.typography.sectionTitle),
+                      ),
+                      if (_browser.ready)
+                        OxIconButton(
+                          icon: Icons.add_rounded,
+                          semanticLabel: '新建标签',
+                          onPressed: manual ? _addTab : null,
+                        ),
+                      if (_browser.ready && widget.canHandOff) ...[
+                        SizedBox(width: theme.spacing.xs),
+                        if (bounds.maxWidth < 408)
+                          OxIconButton(
+                            icon: handoffIcon,
+                            semanticLabel: handoffLabel,
+                            tone: OxIconButtonTone.bordered,
+                            selected: agentControls,
+                            onPressed: toggleOwnership,
+                          )
+                        else
+                          OxButton(
+                            label: handoffLabel,
+                            icon: handoffIcon,
+                            size: OxButtonSize.compact,
+                            tone: agentControls
+                                ? OxButtonTone.primary
+                                : OxButtonTone.secondary,
+                            onPressed: toggleOwnership,
+                          ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
               if (_browser.ready) ...[
-                _tabStrip(theme, manual),
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     theme.spacing.sm,
-                    theme.spacing.sm,
-                    theme.spacing.pageHorizontal,
-                    theme.spacing.sm,
+                    0,
+                    theme.spacing.md,
+                    theme.spacing.xs,
                   ),
                   child: Row(
                     children: [
@@ -351,6 +374,8 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                           ? '${widget.agentName} 已接管'
                           : '${widget.agentName} · ${_browser.activity}',
                       style: theme.typography.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
               ],
@@ -379,11 +404,19 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
 
   Widget _tabStrip(OxThemeTokens tokens, bool manual) {
     final active = _browser.activeTab?.id;
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.md),
-      child: Row(
-        children: [
-          Expanded(
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final labelWidth = (bounds.maxWidth - 44 - tokens.spacing.xs).clamp(
+          48.0,
+          172.0,
+        );
+        final behavior = ScrollConfiguration.of(context);
+        return OxHorizontalScrollFade(
+          controller: _tabs,
+          child: ScrollConfiguration(
+            behavior: behavior.copyWith(
+              dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
+            ),
             child: SingleChildScrollView(
               controller: _tabs,
               scrollDirection: Axis.horizontal,
@@ -404,7 +437,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 172),
+                              constraints: BoxConstraints(maxWidth: labelWidth),
                               child: Semantics(
                                 selected: tab.id == active,
                                 child: OxButton(
@@ -441,13 +474,8 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
               ),
             ),
           ),
-          OxIconButton(
-            icon: Icons.add_rounded,
-            semanticLabel: '新建标签',
-            onPressed: manual ? _addTab : null,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -492,10 +520,19 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
       if (_browser.activeTab?.url == 'about:blank') {
         return ColoredBox(color: t.colors.surface);
       }
-      Offset mapPoint(Offset p) => Offset(
-        p.dx * _browser.viewport.width / size.width,
-        p.dy * _browser.viewport.height / size.height,
+      Rect frameRect() => Alignment.center.inscribe(
+        applyBoxFit(BoxFit.contain, _browser.viewport, size).destination,
+        Offset.zero & size,
       );
+
+      Offset? mapPoint(Offset position) {
+        final rect = frameRect();
+        if (!rect.contains(position)) return null;
+        return Offset(
+          (position.dx - rect.left) * _browser.viewport.width / rect.width,
+          (position.dy - rect.top) * _browser.viewport.height / rect.height,
+        );
+      }
 
       return ClipRect(
         child: Stack(
@@ -531,10 +568,12 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                       if (event is PointerScrollEvent &&
                           !size.isEmpty &&
                           _inputReady) {
+                        final point = mapPoint(event.localPosition);
+                        if (point == null) return;
                         unawaited(
                           _perform(
                             () => _browser.userScroll(
-                              mapPoint(event.localPosition),
+                              point,
                               event.scrollDelta.dy,
                             ),
                           ),
@@ -547,34 +586,33 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                 onTapUp: manual
                     ? (event) {
                         if (size.isEmpty || !_inputReady) return;
+                        final point = mapPoint(event.localPosition);
+                        if (point == null) return;
                         setState(() => _textAnchor = event.localPosition);
                         _webFocus.requestFocus();
-                        unawaited(
-                          _perform(
-                            () => _browser.userClick(
-                              mapPoint(event.localPosition),
-                            ),
-                          ),
-                        );
+                        unawaited(_perform(() => _browser.userClick(point)));
                       }
                     : null,
-                child: RepaintBoundary(
-                  child: ValueListenableBuilder<Uint8List?>(
-                    valueListenable: _browser.frames,
-                    builder: (context, frame, _) {
-                      if (frame != null) {
-                        return Image.memory(
-                          frame,
-                          fit: BoxFit.fill,
-                          gaplessPlayback: true,
-                          filterQuality: FilterQuality.low,
-                          excludeFromSemantics: true,
+                child: ColoredBox(
+                  color: t.colors.surface,
+                  child: RepaintBoundary(
+                    child: ValueListenableBuilder<Uint8List?>(
+                      valueListenable: _browser.frames,
+                      builder: (context, frame, _) {
+                        if (frame != null) {
+                          return Image.memory(
+                            frame,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                            filterQuality: FilterQuality.low,
+                            excludeFromSemantics: true,
+                          );
+                        }
+                        return const Center(
+                          child: Icon(Icons.language_outlined, size: 44),
                         );
-                      }
-                      return const Center(
-                        child: Icon(Icons.language_outlined, size: 44),
-                      );
-                    },
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -582,25 +620,27 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
             IgnorePointer(
               child: ValueListenableBuilder<Offset?>(
                 valueListenable: _browser.pointer,
-                builder: (context, point, _) => point == null
-                    ? const SizedBox.shrink()
-                    : Stack(
-                        children: [
-                          Positioned(
-                            left:
-                                point.dx * size.width / _browser.viewport.width,
-                            top:
-                                point.dy *
-                                size.height /
-                                _browser.viewport.height,
-                            child: Icon(
-                              Icons.near_me_rounded,
-                              size: 23,
-                              color: t.colors.accentInk,
-                            ),
-                          ),
-                        ],
+                builder: (context, point, _) {
+                  if (point == null) return const SizedBox.shrink();
+                  final rect = frameRect();
+                  return Stack(
+                    children: [
+                      Positioned(
+                        left:
+                            rect.left +
+                            point.dx * rect.width / _browser.viewport.width,
+                        top:
+                            rect.top +
+                            point.dy * rect.height / _browser.viewport.height,
+                        child: Icon(
+                          Icons.near_me_rounded,
+                          size: 23,
+                          color: t.colors.accentInk,
+                        ),
                       ),
+                    ],
+                  );
+                },
               ),
             ),
           ],

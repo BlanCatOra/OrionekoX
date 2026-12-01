@@ -23,7 +23,7 @@ class _DesktopBrowserSplitState extends State<DesktopBrowserSplit> {
     return LayoutBuilder(
       builder: (context, bounds) {
         final browser = widget.browser;
-        final side = browser != null && bounds.maxWidth >= 1010;
+        final side = browser != null && bounds.maxWidth >= 880;
         final stacked = browser != null && !side && bounds.maxHeight >= 600;
         final overlay = browser != null && !side && !stacked;
         const gripSize = 12.0;

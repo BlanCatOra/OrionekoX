@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -15,6 +16,8 @@ typedef _BrowserElement = ({int backend, String role, String name});
 
 class OxDesktopBrowser extends ChangeNotifier {
   OxDesktopBrowser(this.profiles);
+
+  static const _largestViewport = Size(1440, 1000);
 
   static bool get supported =>
       !kIsWeb &&
@@ -148,8 +151,14 @@ class OxDesktopBrowser extends ChangeNotifier {
     final id = info['targetId'];
     final url = info['url'];
     if (id is String && url is String && info['type'] == 'page') {
-      final title = info['title'];
-      _tabs[id] = (id: id, title: title is String ? title : '', url: url);
+      final reported = info['title'];
+      final previous = _tabs[id];
+      final hasTitle =
+          reported is String && reported.isNotEmpty && reported != url;
+      final title = hasTitle
+          ? reported
+          : (previous?.url == url ? previous!.title : '');
+      _tabs[id] = (id: id, title: title, url: url);
     }
   }
 
@@ -286,6 +295,7 @@ class OxDesktopBrowser extends ChangeNotifier {
             return;
           }
           try {
+            await _refreshTabTitle(document).catchError((Object _) {});
             await _freshFrame();
           } on Exception {
             if (document == _documentRevision) frames.value = null;
@@ -298,6 +308,32 @@ class OxDesktopBrowser extends ChangeNotifier {
         }),
       );
     });
+  }
+
+  Future<void> _refreshTabTitle(int document) async {
+    final target = _target;
+    final history = await _page('Page.getNavigationHistory');
+    if (_target != target || _documentRevision != document || target == null) {
+      return;
+    }
+    final index = history['currentIndex'];
+    final entries = history['entries'];
+    if (index is! int ||
+        entries is! List ||
+        index < 0 ||
+        index >= entries.length) {
+      return;
+    }
+    if (entries[index] case {
+      'title': final String title,
+      'url': final String url,
+    }) {
+      final tab = (id: target, title: title, url: url);
+      if (_tabs[target] != tab) {
+        _tabs[target] = tab;
+        _notify();
+      }
+    }
   }
 
   void _ignore(Future<Object?> operation) {
@@ -335,8 +371,8 @@ class OxDesktopBrowser extends ChangeNotifier {
       await _page('Page.startScreencast', {
         'format': 'jpeg',
         'quality': 84,
-        'maxWidth': 1440,
-        'maxHeight': 1000,
+        'maxWidth': _largestViewport.width.toInt(),
+        'maxHeight': _largestViewport.height.toInt(),
       });
     } else {
       await _page('Page.stopScreencast');
@@ -344,10 +380,20 @@ class OxDesktopBrowser extends ChangeNotifier {
     }
   }
 
-  static Size fittedViewport(Size size) => Size(
-    size.width.roundToDouble().clamp(320, 1440),
-    size.height.roundToDouble().clamp(240, 1000),
-  );
+  static Size fittedViewport(Size size) {
+    if (size.isEmpty) return const Size(1, 1);
+    final scale = math.min(
+      1.0,
+      math.min(
+        _largestViewport.width / size.width,
+        _largestViewport.height / size.height,
+      ),
+    );
+    return Size(
+      math.max(1.0, (size.width * scale).roundToDouble()),
+      math.max(1.0, (size.height * scale).roundToDouble()),
+    );
+  }
 
   Future<void> resize(Size size) {
     final next = fittedViewport(size);
