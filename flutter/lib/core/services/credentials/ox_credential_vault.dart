@@ -152,13 +152,13 @@ class OxPlatformVaultClient implements OxVaultClient {
       return OxVaultAvailability(
         state: OxVaultPlatformState.available,
         code: 'OK',
-        message: '$_storeName 可用',
+        message: '${_storeName}可用',
       );
     }
     final code =
         resp?['code']?.toString() ??
         (_isLinux ? 'KEYRING_UNAVAILABLE' : 'KEYSTORE_UNAVAILABLE');
-    final error = resp?['error']?.toString() ?? '$_storeName 不可用';
+    final error = resp?['error']?.toString() ?? '${_storeName}不可用';
     return OxVaultAvailability(
       state: OxVaultPlatformState.keystoreUnavailable,
       code: code,

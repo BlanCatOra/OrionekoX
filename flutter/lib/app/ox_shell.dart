@@ -1398,7 +1398,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return;
       }
       if (!mounted || !current()) return;
-      final parts = Directory(folder).uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      final parts = Uri.directory(folder).pathSegments.where((s) => s.isNotEmpty).toList();
       var first = math.max(0, parts.length - 2);
       var name = parts.isEmpty ? '/' : parts.sublist(first).join('/');
       final names = _terminalController.sessions.map((session) => session.name).toSet();
