@@ -15,7 +15,7 @@ Windows 上的终端使用 PowerShell 7。安装后重新打开 OrionekoX，再�
 
 使用本机 CLI 或从手机连接 Windows 项目时，请安装系统 Python 3。在 PowerShell 运行 `py -3 --version` 确认安装，再打开 Agent 的 Harness 设置并选择「本机 Windows」。 [Python Windows 安装说明](https://docs.python.org/3/using/windows.html)
 
-Linux 应用使用 GTK 3、OpenSSL、zlib 与 Secret Service。在 Arch Linux 上可用 `gtk3`、`openssl`、`zlib`、`libsecret` 安装运行库，在可解锁的系统钥匙环中保存凭据。使用窗口共享时需要桌面会话能够提供 AT-SPI，例如安装 `at-spi2-core`。从 niri 的应用菜单或当前桌面终端启动 Ox，可以连接同一会话内的应用。 [构建环境](DEVELOPMENT.md#环境)
+Linux 发行包需要 glibc 2.38 或更新版本，并使用 GTK 3、OpenSSL、zlib 与 Secret Service。在 Arch Linux 上可用 `gtk3`、`openssl`、`zlib`、`libsecret` 安装运行库，在可解锁的系统钥匙环中保存凭据。使用窗口共享时需要桌面会话能够提供 AT-SPI，例如安装 `at-spi2-core`。从 niri 的应用菜单或当前桌面终端启动 Ox，可以连接同一会话内的应用。 [构建环境](DEVELOPMENT.md#环境)
 
 Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环境模块。Windows 模块使用 `pwsh` 和 PowerShell 语法，Linux 模块沿用所连接环境的 shell。配置远端 Harness 时，模块以目标主机提供的环境为准。 [提示词模块](prompt-profiles.md)
 

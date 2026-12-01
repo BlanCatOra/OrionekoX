@@ -54,8 +54,16 @@ def release_files(bundle, windows, expected):
         if windows
         else ("orionekox", "lib/libflutter_linux_gtk.so", "libexec/ox-desktop-control")
     )
+    if windows:
+        runtime = ("msvcp140.dll", "vcruntime140.dll")
+        if expected == TARGETS["windows-x64"][2]:
+            runtime += ("vcruntime140_1.dll",)
+        executables += runtime + tuple(f"libexec/{name}" for name in runtime)
     for name in executables:
-        if machine(bundle / name) != expected:
+        path = bundle / name
+        if not path.is_file():
+            raise ValueError(f"Missing release file: {name}")
+        if machine(path) != expected:
             raise ValueError(f"Wrong architecture: {name}")
     for name in (
         "data/app.so" if windows else "lib/libapp.so",
