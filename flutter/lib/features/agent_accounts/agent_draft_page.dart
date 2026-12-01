@@ -19,6 +19,7 @@ bool _canDiscard(OxAgentAccountDraft draft) => switch (draft.state) {
 bool _canPublish(OxAgentDraftReview review) =>
     (review.draft.state == OxAgentDraftState.pending ||
         review.draft.state == OxAgentDraftState.failed) &&
+    review.account?.platform.supportsPublishing == true &&
     review.account?.allowDrafts == true &&
     review.account?.paused == false &&
     review.account?.credentialAvailable == true;
@@ -201,7 +202,8 @@ class _AgentDraftPageState extends State<_AgentDraftPage> {
     final state = _sending ? OxAgentDraftState.sending : draft.state;
     final showPublish = !widget.readOnly && _canPublish(review);
     final showDiscard = !widget.readOnly && _canDiscard(draft);
-    final blockReason = switch (account) {
+    final local = !draft.platform.supportsPublishing;
+    final blockReason = local ? null : switch (account) {
       null => '发布账号已移除。',
       OxAgentAccount(paused: true) => '恢复账号后可发布此草稿。',
       OxAgentAccount(credentialAvailable: false) => '凭据不可用。恢复或更换凭据后可发布此草稿。',
@@ -210,7 +212,7 @@ class _AgentDraftPageState extends State<_AgentDraftPage> {
     };
 
     return [
-      const OxSectionHeader(title: '发布账号'),
+      OxSectionHeader(title: local ? '所属账号' : '发布账号'),
       OxCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -219,8 +221,10 @@ class _AgentDraftPageState extends State<_AgentDraftPage> {
               _AccountIdentity(account: account)
             else
               Text(draft.accountLabel, style: t.typography.cardTitle),
-            SizedBox(height: sp.sm),
-            Text('可见范围 · ${draft.visibility.label}', style: t.typography.body),
+            if (!local) ...[
+              SizedBox(height: sp.sm),
+              Text('可见范围 · ${draft.visibility.label}', style: t.typography.body),
+            ],
           ],
         ),
       ),
@@ -237,6 +241,18 @@ class _AgentDraftPageState extends State<_AgentDraftPage> {
       SizedBox(height: sp.lg),
       const OxSectionHeader(title: '正文'),
       OxCard(child: SelectableText(review.text, style: t.typography.body)),
+      if (local) ...[
+        SizedBox(height: sp.sm),
+        OxButton(
+          label: '复制草稿',
+          icon: Icons.copy_outlined,
+          tone: OxButtonTone.secondary,
+          onPressed: !ready ? null : () async {
+            await Clipboard.setData(ClipboardData(text: review.text));
+            if (context.mounted) OxToast.show(context, '已复制草稿');
+          },
+        ),
+      ],
       if (_error case final error?) ...[
         SizedBox(height: sp.md),
         OxStatusBanner(

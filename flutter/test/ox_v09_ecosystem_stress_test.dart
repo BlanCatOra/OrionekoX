@@ -245,9 +245,9 @@ void main() {
         runtime: runtime,
       ),
     );
-    expect(find.byType(OxGlassMetricTile), findsNWidgets(2));
     expect(find.text('gpt-4.1'), findsOneWidget);
-    expect(find.text('1 个会话'), findsOneWidget);
+    expect(find.bySemanticsLabel('会话 1'), findsOneWidget);
+    expect(find.bySemanticsLabel('长期记忆 0'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

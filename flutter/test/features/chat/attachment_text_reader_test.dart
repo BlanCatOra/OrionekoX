@@ -313,8 +313,8 @@ void main() {
 
     for (final list in [false, true]) {
       if (list) {
-        await press(find.bySemanticsLabel('添加附件'));
-        await press(find.text('会话附件'));
+        await press(find.bySemanticsLabel('更多操作'));
+        await press(find.text('已发送的附件'));
         await press(find.text('syslog').last);
       } else {
         await press(find.text('FILE: syslog'));
@@ -367,8 +367,8 @@ void main() {
     var expectedDraft = '未发送的草稿';
     for (final pending in [false, true]) {
       if (!pending) {
-        await press(find.bySemanticsLabel('添加附件'));
-        await press(find.text('会话附件'));
+        await press(find.bySemanticsLabel('更多操作'));
+        await press(find.text('已发送的附件'));
         await press(find.text('syslog').last);
       } else {
         await press(find.bySemanticsLabel(RegExp('预览附件 syslog')));

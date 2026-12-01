@@ -137,6 +137,7 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
         if (!activities.isActivityStartAllowedOnDisplay(shellContext, displayId, intent)) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.LAUNCH_FAILED, "系统限制此应用在副屏运行。")
         }
+        val existingTasks = displayTasks(displayId).mapTo(mutableSetOf()) { it.taskId }
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
         val started = startActivity.call(
             activityTasks, null, SHELL_PACKAGE, null, intent, null, null, null, -1, 0, null,
@@ -145,7 +146,9 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
         if (started != START_SUCCESS) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.LAUNCH_FAILED, "系统未在副屏创建独立应用任务。")
         }
-        return awaitFrontTask(displayId) { it.matches(component, target) }
+        return awaitFrontTask(displayId, timeoutMs = 2400) {
+            it.taskId !in existingTasks && matchesAppTask(it, component, target)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -156,8 +159,19 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
         }
     }
 
-    private fun ActivityManager.RunningTaskInfo.matches(component: ComponentName, target: ComponentName) =
-        baseIntent?.component == component || baseActivity == target
+    fun matchesAppTask(
+        task: ActivityManager.RunningTaskInfo,
+        component: ComponentName,
+        target: ComponentName,
+    ): Boolean {
+        val packageName = component.packageName
+        if (task.topActivity?.packageName != packageName) return false
+        val entry = task.baseIntent?.component
+        val base = task.baseActivity
+        // 部分启动器入口会结束自身，再在同一副屏创建同包的实际任务。
+        return entry == component || base == target ||
+            (entry?.packageName == packageName && base?.packageName == packageName)
+    }
 
     fun frontTask(displayId: Int): Int? = displayTasks(displayId).firstOrNull()?.taskId
 
@@ -165,7 +179,7 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
         displayTasks(displayId).firstOrNull { it.isVisible && it.isRunning && it.topActivity != null }
 
     fun hasTask(displayId: Int, taskId: Int, component: ComponentName, target: ComponentName) =
-        displayTasks(displayId).any { it.taskId == taskId && it.matches(component, target) }
+        displayTasks(displayId).any { it.taskId == taskId && matchesAppTask(it, component, target) }
 
     fun revealTask(displayId: Int, taskId: Int) {
         val tasks = displayTasks(displayId)
@@ -184,9 +198,10 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
 
     private fun awaitFrontTask(
         displayId: Int,
+        timeoutMs: Long = 1000,
         matches: (ActivityManager.RunningTaskInfo) -> Boolean,
     ): Int {
-        val deadline = SystemClock.uptimeMillis() + 1000
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
         do {
             val front = frontVisibleTask(displayId)
             if (front != null && front.topActivity != null && matches(front)) return front.taskId

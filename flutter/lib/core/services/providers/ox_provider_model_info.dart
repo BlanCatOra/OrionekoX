@@ -10,6 +10,7 @@ class OxProviderModelInfo {
     this.thinkingLevels,
     this.inputModalities,
     this.outputModalities,
+    this.voiceIds,
   });
 
   final String? name;
@@ -21,6 +22,7 @@ class OxProviderModelInfo {
   final List<String>? thinkingLevels;
   final List<String>? inputModalities;
   final List<String>? outputModalities;
+  final List<String>? voiceIds;
 
   Map<String, Object> toJson() => {
     'name': ?name,
@@ -32,6 +34,7 @@ class OxProviderModelInfo {
     'thinkingLevels': ?thinkingLevels,
     'inputModalities': ?inputModalities,
     'outputModalities': ?outputModalities,
+    'voiceIds': ?voiceIds,
   };
 
   factory OxProviderModelInfo.fromJson(Map json) => OxProviderModelInfo(
@@ -44,7 +47,20 @@ class OxProviderModelInfo {
     thinkingLevels: stringList(json['thinkingLevels']),
     inputModalities: stringList(json['inputModalities']),
     outputModalities: stringList(json['outputModalities']),
+    voiceIds: readVoiceIds(json['voiceIds']),
   );
+
+  static List<String>? readVoiceIds(Object? values) {
+    if (values is! List) return null;
+    final ids = <String>{};
+    for (final entry in values) {
+      final id = entry is Map ? entry['id'] : entry;
+      if (id is String && id.trim().isNotEmpty && id.length <= 256) {
+        ids.add(id.trim());
+      }
+    }
+    return List.unmodifiable(ids);
+  }
 
   static int? positiveInteger(Object? raw) =>
       raw is num && raw.isFinite && raw > 0 && raw.toInt() == raw

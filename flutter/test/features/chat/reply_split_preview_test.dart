@@ -40,7 +40,7 @@ Future<void> _openPreview(WidgetTester tester) async {
 }
 
 Future<void> _openDocument(WidgetTester tester) async {
-  final button = find.text('编辑 waifu.md');
+  final button = find.text('编辑规则');
   await tester.ensureVisible(button);
   await tester.tap(button);
   await tester.pumpAndSettle();

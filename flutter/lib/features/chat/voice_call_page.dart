@@ -464,12 +464,9 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                             decideApproval(OxApprovalStatus.rejected),
                       ),
                     SizedBox(height: space.md),
-                    Center(
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: space.xs,
-                        runSpacing: space.xs,
+                    OxCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (!call.active)
                             OxButton(
@@ -490,34 +487,26 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                                 icon: Icons.mic_none_rounded,
                                 onPressed: ready ? _interruptAndStart : null,
                               ),
+                            if (!call.opening) SizedBox(height: space.xs),
                             OxButton(
                               label: '停止语音',
-                              tone: OxButtonTone.ghost,
+                              tone: OxButtonTone.secondary,
                               onPressed: _stop,
                             ),
                           ],
+                          SizedBox(height: space.sm),
+                          OxListTile(
+                            title: '连续对话',
+                            horizontalPadding: 0,
+                            showDivider: false,
+                            trailing: OxSwitch(
+                              value: _continuous,
+                              semanticLabel: '连续对话',
+                              onChanged: _leaving || !call.ownsSession ? null : _setContinuous,
+                            ),
+                          ),
                         ],
                       ),
-                    ),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: space.sm,
-                      children: [
-                        ExcludeSemantics(
-                          child: Text('连续对话', style: theme.typography.label),
-                        ),
-                        Semantics(
-                          container: true,
-                          child: OxSwitch(
-                            value: _continuous,
-                            semanticLabel: '连续对话',
-                            onChanged: _leaving || !call.ownsSession
-                                ? null
-                                : _setContinuous,
-                          ),
-                        ),
-                      ],
                     ),
                     if (!call.active &&
                         call.phase == OxVoicePhase.idle &&
@@ -585,16 +574,6 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                               call.agent,
                             ),
                     ),
-                    if (!call.active &&
-                        !call.opening &&
-                        (local ? localIssue == null : destination != null)) ...[
-                      Text(
-                        '录音停顿约一秒后，转写文字会发到此会话。',
-                        style: theme.typography.bodyMuted,
-                      ),
-                      if (call.audio.inputDescription case final description?)
-                        Text(description, style: theme.typography.bodyMuted),
-                    ],
                   ],
                 ),
               ),

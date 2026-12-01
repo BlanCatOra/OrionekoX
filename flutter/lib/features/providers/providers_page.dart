@@ -87,6 +87,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late int _timeoutSec;
   late int _maxRetries;
   bool _advancedOpen = false;
+  bool _deepSeekWebServices = false;
   String? _endpointErrorText;
   OxModelCapabilities _modelCaps = const OxModelCapabilities();
 
@@ -272,6 +273,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _draftEndpoint.trim() != base.endpoint.trim() ||
         _draftApiKey.trim() != base.apiKey.trim() ||
         _draftModel != base.selectedModel ||
+        _deepSeekWebServices != base.deepSeekWebServices ||
         _timeoutSec != base.timeoutSec ||
         _maxRetries != base.maxRetries ||
         _fetchedModels != null ||
@@ -319,6 +321,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _draftEndpoint = base.endpoint;
     _draftApiKey = base.apiKey;
     _draftModel = base.selectedModel;
+    _deepSeekWebServices = base.deepSeekWebServices;
     _clearCatalog();
     _modelCatalog = base.modelCatalog;
     _capabilityDraft
@@ -394,6 +397,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       supportsThinking: _modelCaps.supportsThinking,
       supportsLongContext: _modelCaps.supportsLongContext,
       modelCatalog: _modelCatalog,
+      deepSeekWebServices: _deepSeekWebServices,
       modelCapabilities: Map.of(_capabilityDraft),
       modelSettings: {
         ..._modelSettingsDraft,
@@ -1151,13 +1155,27 @@ class _ProvidersPageState extends State<ProvidersPage> {
       );
     }
 
-    Widget pair(Widget first, Widget second) => Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: first),
-        SizedBox(width: sp.sm),
-        Expanded(child: second),
-      ],
+    Widget pair(Widget first, Widget second) => LayoutBuilder(
+      builder: (context, constraints) {
+        final glyphWidth = MediaQuery.textScalerOf(context)
+            .scale(t.typography.label.fontSize ?? 12);
+        final requiredWidth = 2 * (glyphWidth * 9 + sp.md * 2) + sp.sm;
+        if (constraints.maxWidth < requiredWidth) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: sp.sm,
+            children: [first, second],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: sp.sm,
+          children: [
+            Expanded(child: first),
+            Expanded(child: second),
+          ],
+        );
+      },
     );
 
     Widget capability(String label, bool active, OxModelCapabilities next) {
@@ -1325,6 +1343,21 @@ class _ProvidersPageState extends State<ProvidersPage> {
               limit('失败重试次数', '2', _retriesCtrl, (value) {
                 _maxRetries = int.tryParse(value)?.clamp(0, 20) ?? 2;
               }),
+            ),
+            SizedBox(height: sp.lg),
+            Text('上游服务', style: t.typography.label),
+            OxListTile(
+              title: 'DeepSeek 搜索和网页读取',
+              horizontalPadding: 0,
+              showDivider: false,
+              wrapTitle: true,
+              trailing: OxSwitch(
+                value: _deepSeekWebServices,
+                semanticLabel: 'DeepSeek 搜索和网页读取',
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _deepSeekWebServices = value),
+              ),
             ),
           ],
         ),

@@ -173,6 +173,11 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
             "requestDefault" -> result.success(OxSystemAssistant.requestDefault(activity))
             "openSettings" -> result.success(OxSystemAssistant.openSettings(activity))
             "requestAddTile" -> OxAssistantTileService.requestAdd(activity) { result.success(it) }
+            "getVolumeShortcut" -> result.success(OxAssistantVolumeService.status(activity))
+            "setVolumeShortcut" -> result.success(OxAssistantVolumeService.setSelection(activity, call.arguments as? String ?: ""))
+            "openVolumeShortcutSettings" -> result.success(OxSystemAssistant.tryStart {
+                activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            })
             "getWakeStatus" -> result.success(OxWakeRuntime.status(activity))
             "previewWakePhrase" -> result.success(OxWakeRuntime.editPhrase(activity, call.arguments, save = false))
             "setWakePhrase" -> result.success(wakePermission.setPhrase(call.arguments))

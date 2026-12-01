@@ -45,7 +45,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
-  testWidgets('从详情进入纸墨编辑的草稿预览按当前会话核对常驻记忆', (tester) async {
+  testWidgets('从详情进入人设预览按当前会话核对常驻记忆', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(900, 1600);
     addTearDown(tester.view.reset);
@@ -63,8 +63,7 @@ void main() {
     expect(sent, isNot(contains('已移除的资料')));
     await pump(tester, AgentDetailPage(providers: providers, agentId: 'a', runtime: runtime));
     for (final target in [
-      find.bySemanticsLabel('编辑 Agent'),
-      find.text('浅色纸墨'),
+      find.text('人设与资料'),
       find.text('预览'),
     ]) {
       await tester.ensureVisible(target);
@@ -76,8 +75,8 @@ void main() {
 
   testWidgets('未传依赖时徽章显示未知而非假数字', (tester) async {
     await pump(tester, const AgentDetailPage());
-    expect(find.textContaining('会话数未知'), findsOneWidget);
-    expect(find.textContaining('记忆数未知'), findsOneWidget);
+    expect(find.bySemanticsLabel('会话 未知'), findsOneWidget);
+    expect(find.bySemanticsLabel('长期记忆 未知'), findsOneWidget);
     // 旧的假数字不能出现。
     expect(find.textContaining('42 次对话'), findsNothing);
     expect(find.textContaining('记忆 18 条'), findsNothing);
@@ -104,7 +103,7 @@ void main() {
       tester,
       AgentDetailPage(providers: providers, agentId: 'a1', runtime: runtime),
     );
-    expect(find.text('未指定模型'), findsOneWidget);
+    expect(find.text('未配置模型'), findsOneWidget);
   });
 
   testWidgets('会话数与记忆数取真实值', (tester) async {
@@ -127,8 +126,8 @@ void main() {
       tester,
       AgentDetailPage(providers: providers, agentId: 'a1', runtime: runtime),
     );
-    expect(find.text('$sessions 个会话'), findsOneWidget);
-    expect(find.text('记忆 $memories 条'), findsOneWidget);
+    expect(find.bySemanticsLabel('会话 $sessions'), findsOneWidget);
+    expect(find.bySemanticsLabel('长期记忆 $memories'), findsOneWidget);
   });
 
   testWidgets('系统提示词在 Agent 资料预览中查看', (tester) async {

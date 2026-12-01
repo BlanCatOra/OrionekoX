@@ -187,6 +187,7 @@ class _ConnectionFormState extends State<_ConnectionForm> {
     return [
       for (final entry in entries)
         if (entry.agentId == agentId &&
+            entry.platform == OxAgentAccountPlatform.mastodon &&
             !entry.paused &&
             (replace == null ||
                 (entry.origin == replace.origin &&
@@ -734,10 +735,11 @@ class _TokenScopes extends StatelessWidget {
 }
 
 class _PermissionSwitches extends StatelessWidget {
-  const _PermissionSwitches({required this.permissions, this.onChanged});
+  const _PermissionSwitches({required this.permissions, this.onChanged, this.local = false});
 
   final _AccountPermissions permissions;
   final ValueChanged<_AccountPermissions>? onChanged;
+  final bool local;
 
   @override
   Widget build(BuildContext context) {
@@ -746,7 +748,7 @@ class _PermissionSwitches extends StatelessWidget {
       padding: EdgeInsets.zero,
       child: Column(
         children: [
-          _PermissionSwitch(
+          if (!local) _PermissionSwitch(
             label: '阅读关注流',
             description: '读取关注流内公开和未列出的帖子。',
             value: permissions.read,
@@ -760,7 +762,7 @@ class _PermissionSwitches extends StatelessWidget {
           ),
           _PermissionSwitch(
             label: '起草帖子',
-            description: '草稿由你确认并发布。',
+            description: local ? '草稿保存在此账号下。' : '草稿由你确认并发布。',
             value: permissions.drafts,
             onChanged: change == null
                 ? null
@@ -866,7 +868,12 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
         ModalRoute.isCurrentOf(context) == false) {
       return;
     }
-    final updated = await _showConnectionForm(
+    final service = widget.accounts;
+    final updated = service is OxAgentAccountsService && !_account.platform.supportsPublishing
+        ? await _showLocalAccountForm(context, service: service, platform: _account.platform,
+            agentId: _account.agentId, ownsPage: () => mounted && widget.ownsPage(), account: _account,
+          )
+        : await _showConnectionForm(
       context,
       accounts: widget.accounts,
       agentId: _account.agentId,
@@ -880,6 +887,7 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
     });
     OxToast.show(
       context,
+      !updated.platform.supportsPublishing ? '已更新账号。' :
       updated.credentialId == null ? '已更新访问令牌。' : '已绑定凭据。',
       tone: OxToastTone.success,
     );
@@ -950,6 +958,7 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final pauseAction = _account.paused ? '恢复账号' : '暂停账号';
+    final local = !_account.platform.supportsPublishing;
     return PopScope<void>(
       canPop: !_busy,
       child: OxPageScaffold(
@@ -972,6 +981,7 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
           const OxSectionHeader(title: 'Agent 授权'),
           _PermissionSwitches(
             permissions: _permissions,
+            local: local,
             onChanged: _busy
                 ? null
                 : (value) => setState(() => _permissions = value),
@@ -984,17 +994,34 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
                 : _savePermissions,
           ),
           SizedBox(height: sp.lg),
-          const OxSectionHeader(title: '连接管理'),
+          OxSectionHeader(title: local ? '账号管理' : '连接管理'),
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
+                if (local)
+                  OxListTile(
+                    title: '打开网站',
+                    subtitle: _account.origin.host,
+                    leading: const Icon(Icons.open_in_new_rounded),
+                    onTap: _busy ? null : () async {
+                      try {
+                        if (await launchUrl(
+                          _account.origin,
+                          mode: LaunchMode.externalApplication,
+                        )) return;
+                      } on PlatformException {
+                        // 系统可能没有可处理 HTTPS 链接的应用。
+                      }
+                      if (context.mounted) {
+                        OxToast.show(context, '无法打开网站');
+                      }
+                    },
+                  ),
                 OxListTile(
                   key: const ValueKey('mastodon-edit-credential'),
-                  title: _credentialAction(_account),
-                  subtitle: _account.credentialId == null
-                      ? '••••••••'
-                      : _account.credentialLabel,
+                  title: local ? '关联凭据' : _credentialAction(_account),
+                  subtitle: _account.credentialLabel ?? (local ? '未关联' : '••••••••'),
                   leading: const Icon(Icons.key_outlined),
                   showChevron: true,
                   onTap: _busy ? null : _editCredential,

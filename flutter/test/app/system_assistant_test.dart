@@ -266,11 +266,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(label('已设为默认助手'), findsOneWidget);
 
-    await tester.tap(label('绑定 Agent'));
+    await tester.tap(find.bySemanticsLabel('绑定 Agent'));
     await tester.pumpAndSettle();
     await tester.tap(label('研究 Agent'));
     await tester.pumpAndSettle();
-    await tester.tap(label('绑定会话'));
+    await tester.tap(find.bySemanticsLabel('绑定会话'));
     await tester.pumpAndSettle();
     await tester.tap(label('复核对话'));
     await tester.pumpAndSettle();
@@ -440,11 +440,7 @@ void main() {
         .toList();
 
     await openProfile();
-    expect(profileFields(), ['whisper-1', 'gpt-4o-mini-tts', 'alloy']);
-    await tester.tap(find.text('语音 Provider'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('语音服务 · 待配置').last);
-    await tester.pumpAndSettle();
+    expect(profileFields(), ['', '', '']);
     const values = ['transcribe-custom', 'speak-custom', 'studio'];
     for (final (index, value) in values.indexed) {
       await tester.enterText(find.byType(EditableText).at(index), value);
@@ -468,7 +464,7 @@ void main() {
     expect(find.text('等待配置'), findsOneWidget);
     await openProfile();
     expect(profileFields(), values);
-    await tester.tap(find.text('取消'));
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -478,7 +474,7 @@ void main() {
         .runtime!;
     chat.switchSession('reading');
     await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('添加附件'));
+    await tester.tap(find.bySemanticsLabel('更多操作'));
     await tester.pumpAndSettle();
     await tester.tap(label('语音对话'));
     await tester.pumpAndSettle();

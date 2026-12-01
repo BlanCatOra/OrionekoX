@@ -171,7 +171,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(WaifuRulesPage), findsOneWidget);
     expect(find.textContaining('当前沿用全局设置'), findsOneWidget);
-    await tester.tap(find.text('编辑 waifu.md'));
+    await tester.tap(find.text('编辑规则'));
     await tester.pumpAndSettle();
     const draft = '手写说明，没有规则围栏。';
     await tester.enterText(find.byType(EditableText), draft);

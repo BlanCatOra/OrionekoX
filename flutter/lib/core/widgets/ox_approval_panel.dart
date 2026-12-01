@@ -88,21 +88,12 @@ class OxApprovalPanel extends StatelessWidget {
           Semantics(
             container: true,
             liveRegion: true,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(state._icon, color: accent, size: 17),
-                SizedBox(width: sp.xs + 2),
-                Expanded(
-                  child: Text(
-                    hasFeedback ? feedback : state._label,
-                    style: t.typography.label.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: c.contentPrimary,
-                    ),
-                  ),
-                ),
-              ],
+            child: Text(
+              hasFeedback ? feedback : state._label,
+              style: t.typography.label.copyWith(
+                fontWeight: FontWeight.w600,
+                color: c.contentPrimary,
+              ),
             ),
           ),
         if (hasTitle) ...[
@@ -150,12 +141,22 @@ class OxApprovalPanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: Color.alphaBlend(accent.withValues(alpha: 0.08), c.surface),
         borderRadius: t.radius.controlBorderRadius,
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: t.radius.controlBorderRadius,
         border: Border.all(
           color: accent.withValues(alpha: 0.34),
           width: t.components.borderThin,
         ),
       ),
-      child: body,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(state._icon, color: accent, size: t.components.iconMd),
+          SizedBox(width: sp.sm),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }

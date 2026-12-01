@@ -8,6 +8,7 @@ import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
+import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 
 void main() {
   late Directory dir;
@@ -57,7 +58,7 @@ void main() {
     await pump(tester, AgentDetailPage(providers: providers));
     await tester.tap(find.bySemanticsLabel('编辑 Agent'));
     await tester.pumpAndSettle();
-    expect(find.byType(AgentEditVariantsPage), findsOneWidget);
+    expect(find.byType(PaperInkAgentEditPage), findsOneWidget);
   });
 
   testWidgets('浅色纸墨变体可进入并带真实初值', (tester) async {

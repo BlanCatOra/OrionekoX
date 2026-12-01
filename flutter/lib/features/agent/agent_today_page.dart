@@ -699,7 +699,7 @@ class _AgentTodayPageState extends State<AgentTodayPage>
       OxCard(
         padding: EdgeInsets.zero,
         child: OxListTile(
-          title: '阅读清单',
+          title: '阅读资料',
           leading: const Icon(Icons.menu_book_outlined, size: 19),
           showChevron: true,
           showDivider: false,

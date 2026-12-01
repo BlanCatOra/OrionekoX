@@ -153,7 +153,7 @@ void main() {
     final streaming = _reply('流式正文');
     for (final target in [completed, streaming]) {
       final rect = tester.getRect(target);
-      expect(rect.left, closeTo(composer.left + OxThemes.paperInk.spacing.md + 0.8, 0.1));
+      expect(rect.left, closeTo(composer.left + OxThemes.paperInk.spacing.md, 0.1));
       expect(rect.right, lessThanOrEqualTo(composer.right));
     }
     final thinking = find.byType(OxThinkingCard);
@@ -204,7 +204,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(OxStreamingCaret), findsNothing);
     expect(tester.getTopLeft(streaming).dx,
-        closeTo(composer.left + OxThemes.paperInk.spacing.md + 0.8, 0.1));
+        closeTo(composer.left + OxThemes.paperInk.spacing.md, 0.1));
     expect(tester.takeException(), isNull);
   });
 
@@ -221,7 +221,7 @@ void main() {
     final inset = OxThemes.paperInk.spacing.pageHorizontal;
     _expectAxis(tester, width: 390 - 2 * inset);
     expect(tester.getTopLeft(_reply('原来的短回复')).dx,
-        closeTo(inset + OxThemes.paperInk.spacing.md + 0.8, 0.1));
+        closeTo(inset + OxThemes.paperInk.spacing.md, 0.1));
     await tester.longPress(find.text('查看岸边样本'));
     await tester.pumpAndSettle();
     expect(find.text('消息操作'), findsOneWidget);
@@ -379,7 +379,7 @@ void main() {
     chat.highlightMessage(null);
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(_reply('这是短回复')).dx,
-        closeTo(initial.left + OxThemes.paperInk.spacing.md + 0.8, 0.1));
+        closeTo(initial.left + OxThemes.paperInk.spacing.md, 0.1));
     _expectAxis(tester, width: 920);
     expect(tester.widget<EditableText>(field).controller.text, '保留短草稿');
     expect(tester.takeException(), isNull);

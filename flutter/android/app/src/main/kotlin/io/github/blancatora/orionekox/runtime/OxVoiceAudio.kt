@@ -69,15 +69,22 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         }
         when (call.method) {
             "capture" -> requestCapture(ticket, result)
-            "play" -> {
+            "play", "preview" -> {
                 val samples = call.argument<ByteArray>("pcm")
                 val channels = call.argument<Int>("channels") ?: 0
                 val rate = call.argument<Int>("rate") ?: 0
                 if (samples == null || channels !in 1..2 || rate !in 8000..96000 || samples.isEmpty() ||
                     samples.size > 16 * 1024 * 1024 || samples.size % (channels * 2) != 0) {
                     result.error("VOICE_FORMAT", "无法播放此音频格式。", null)
-                } else start(turn?.takeIf { it.ticket == ticket }, false, result) {
-                    play(it, samples, rate, channels)
+                } else {
+                    val preview = call.method == "preview"
+                    if (preview && (turn != null || active != null || permissionDialog || OxSystemAssistant.isLocked(activity))) {
+                        result.error("VOICE_BUSY", "当前无法试听，请结束语音对话后重试。", null)
+                        return
+                    }
+                    val owner = if (preview) Turn(ticket).also { turn = it } else turn?.takeIf { it.ticket == ticket }
+                    start(owner, false, result) { play(it, samples, rate, channels) }
+                    if (preview && active?.turn !== owner) owner?.let { endTurn(it) }
                 }
             }
             "endCapture", "cancel" -> {

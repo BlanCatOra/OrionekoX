@@ -799,7 +799,8 @@ void main() {
           (message) => message['role'] == 'system',
         );
         expect(declarations(body).contains(toolName), allowed);
-        expect((system['content'] as String).contains('`$toolName`'), allowed);
+        expect(system['content'], contains('ox-tools.md'));
+        expect(system['content'], isNot(contains('`$toolName`')));
       }
       expect(
         (bodies[1]['messages'] as List).last['content'],
@@ -900,7 +901,8 @@ void main() {
       await continued.future.timeout(const Duration(seconds: 5));
       String systemOf(Map body) => (body['messages'] as List)
           .singleWhere((m) => m['role'] == 'system')['content'] as String;
-      expect(systemOf(bodies.first), contains('`$toolName`'));
+      expect(systemOf(bodies.first), contains('ox-tools.md'));
+      expect(jsonEncode(bodies.first['tools']), contains(toolName));
       final system = systemOf(bodies.last);
       expect(system, contains('首轮资料'));
       expect(system, isNot(contains('下一轮才生效的资料')));

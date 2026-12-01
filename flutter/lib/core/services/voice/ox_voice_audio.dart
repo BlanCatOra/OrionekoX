@@ -24,6 +24,37 @@ abstract interface class OxVoiceAudio {
   void dispose();
 }
 
+/// 单次音色试听。沿用语音播放器，独立于已绑定的录音轮次。
+class OxVoiceSample {
+  final _ticket = 'voice-sample-${DateTime.now().microsecondsSinceEpoch}';
+  OxDesktopVoiceAudio? _desktop;
+
+  Future<void> play(OxPcmAudio audio) async {
+    if (Platform.isAndroid) {
+      await OxAndroidVoiceAudio._channel.invokeMethod<void>('preview', {
+        'ticket': _ticket,
+        'pcm': audio.samples,
+        'rate': audio.rate,
+        'channels': audio.channels,
+      });
+    } else {
+      final output = _desktop = OxDesktopVoiceAudio().._ticket = _ticket;
+      await output.play(_ticket, audio, (_) {});
+    }
+  }
+
+  Future<void> stop() async {
+    if (Platform.isAndroid) {
+      await OxAndroidVoiceAudio._channel.invokeMethod<void>('cancel', {'ticket': _ticket});
+    } else {
+      final output = _desktop;
+      _desktop = null;
+      await output?.cancel(_ticket);
+      output?.dispose();
+    }
+  }
+}
+
 class OxAndroidVoiceAudio implements OxVoiceAudio {
   static const _channel = MethodChannel('orionekox/voice-audio');
   static OxAndroidVoiceAudio? _handler;

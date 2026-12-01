@@ -90,6 +90,7 @@ extension on OxChatRuntimeController {
       prompt: input.prompt.trim(),
       model: input.model.trim(),
       size: input.size,
+      contextScope: input.contextScope,
     );
     if (request.prompt.isEmpty || request.model.isEmpty) {
       return reject('请输入图片描述并指定图片生成模型。');
@@ -130,6 +131,7 @@ extension on OxChatRuntimeController {
             stored?.providerId == request.providerId &&
             stored?.model == request.model &&
             stored?.size == request.size &&
+            stored?.contextScope == request.contextScope &&
             stored?.prompt == request.prompt &&
             row.text == request.prompt;
       }).singleOrNull;
@@ -271,8 +273,39 @@ extension on OxChatRuntimeController {
     providers.addListener(checkOwner);
     try {
       if (!current()) return;
+      final scope = switch (request.contextScope) {
+        OxImageContextScope.description => OxHarnessMemoryScope.off,
+        OxImageContextScope.session => OxHarnessMemoryScope.session,
+        OxImageContextScope.agent => OxHarnessMemoryScope.agent,
+      };
+      var wireRequest = request;
+      if (scope != OxHarnessMemoryScope.off) {
+        final records = providers.memoryStore.readCurrentRecords(owner);
+        final selection = OxHarnessMemory.select(
+          agentId: owner,
+          sessionId: session.id,
+          scope: scope,
+          query: request.prompt,
+          records: records,
+          allowedTurns: _harnessMemoryAllowedTurns(session, scope),
+          conversationText: {request.prompt},
+          provenanceAvailable: memorySourceCheck(owner, records),
+        );
+        const heading = '\n\n构图参考\n';
+        final budget = math.min(2000, 32000 - request.prompt.runes.length - heading.runes.length);
+        final references = selection.excerpts.map((entry) => entry.content).join('\n');
+        if (budget > 0 && references.isNotEmpty) {
+          wireRequest = OxImageGenerationRequest(
+            providerId: request.providerId,
+            prompt: '${request.prompt}$heading${String.fromCharCodes(references.runes.take(budget))}',
+            model: request.model,
+            size: request.size,
+            contextScope: request.contextScope,
+          );
+        }
+      }
       final image = await call.generate(
-        input: request,
+        input: wireRequest,
         endpoint: uri,
         headers: headers,
       );
@@ -313,6 +346,7 @@ extension on OxChatRuntimeController {
       if (!current()) return;
       fail(switch (error) {
         OxImageGenerationException(:final message) => message,
+        OxMemoryStorageException() => '暂时无法读取选择的记忆，请重试。',
         FileSystemException() => '图片保存失败，请检查本机存储后重试。',
         TimeoutException() => '图片生成等待超时，请重试。',
         SocketException() ||

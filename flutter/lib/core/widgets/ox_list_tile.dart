@@ -54,6 +54,12 @@ class _OxListTileState extends State<OxListTile> {
     final c = t.colors;
     final motion = OxMotionScope.of(context);
     final hasTap = widget.onTap != null || widget.onLongPress != null;
+    const leadingWidth = 22.0;
+    final leadingSpacing = widget.leading == null ? 0.0 : leadingWidth + sp.md;
+    final baseFontSize = t.typography.body.fontSize ?? 16.0;
+    final largeText =
+        MediaQuery.textScalerOf(context).scale(baseFontSize) >
+        baseFontSize * 1.2;
 
     final Color titleColor = widget.destructive
         ? c.statusError
@@ -90,11 +96,11 @@ class _OxListTileState extends State<OxListTile> {
                   children: <Widget>[
                     if (widget.leading != null) ...<Widget>[
                       SizedBox(
-                        width: 22,
-                        height: 22,
+                        width: leadingWidth,
+                        height: leadingWidth,
                         child: Center(child: widget.leading!),
                       ),
-                      const SizedBox(width: 12.0),
+                      SizedBox(width: sp.md),
                     ],
                     Expanded(
                       child: Padding(
@@ -111,7 +117,9 @@ class _OxListTileState extends State<OxListTile> {
                               ),
                               maxLines: widget.wrapTitle
                                   ? null
-                                  : (widget.matchQuery.isEmpty ? 1 : 2),
+                                  : (widget.matchQuery.isEmpty && !largeText
+                                        ? 1
+                                        : 2),
                             ),
                             if (widget.subtitle != null &&
                                 widget.subtitle!.isNotEmpty) ...<Widget>[
@@ -146,11 +154,9 @@ class _OxListTileState extends State<OxListTile> {
               ),
               if (widget.showDivider)
                 Padding(
-                  padding: EdgeInsets.only(
-                    left: widget.leading != null
-                        ? widget.horizontalPadding + 34.0
-                        : widget.horizontalPadding,
-                    right: widget.horizontalPadding,
+                  padding: EdgeInsetsDirectional.only(
+                    start: widget.horizontalPadding + leadingSpacing,
+                    end: widget.horizontalPadding,
                   ),
                   child: SizedBox(
                     height: 1.0,

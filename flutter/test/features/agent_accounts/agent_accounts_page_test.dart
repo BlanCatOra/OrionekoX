@@ -198,7 +198,7 @@ void main() {
     expect(find.byKey(_libraryKey), findsOneWidget);
     await _tap(tester, '活动');
     await _tapFinder(tester, find.byKey(_libraryKey));
-    expect(find.text('社区凭据库'), findsOneWidget);
+    expect(find.text('账号凭据'), findsOneWidget);
     expect(find.text(_agentName), findsOneWidget);
     expect(find.text('其他 Agent 凭据'), findsNothing);
     await _back(tester);

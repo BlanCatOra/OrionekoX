@@ -74,6 +74,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_capture_store.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
+import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
@@ -180,6 +181,7 @@ class OxProviderConfig {
     this.parallelToolCalls = true,
     this.nativeToolSearch = false,
     this.responsesToolSearch = false,
+    this.deepSeekWebServices = false,
     this.extraBody = '',
     this.timeoutSec = 30,
     this.maxRetries = 2,
@@ -268,6 +270,7 @@ class OxProviderConfig {
   final bool parallelToolCalls;
   final bool nativeToolSearch;
   final bool responsesToolSearch;
+  final bool deepSeekWebServices;
   final String extraBody;
   final int timeoutSec;
   final int maxRetries;
@@ -301,8 +304,11 @@ class OxProviderConfig {
         lower.startsWith('http://192.168.');
   }
 
-  bool get isConfigured {
-    if (endpoint.trim().isEmpty || selectedModel.trim().isEmpty) return false;
+  bool get isConfigured =>
+      selectedModel.trim().isNotEmpty && hasConfiguredEndpoint;
+
+  bool get hasConfiguredEndpoint {
+    if (endpoint.trim().isEmpty) return false;
     if (isLocalEndpoint) return true;
     final mode = authType.trim().toLowerCase();
     if (mode == 'none') return true;
@@ -338,7 +344,7 @@ class OxProviderConfig {
     final parameters = modelSettings[selected];
     final preferredMax = parameters == null
         ? agent?.maxTokensOverride ?? maxTokens
-        : parameters.maxTokens ?? 0;
+        : parameters.maxTokens;
     final upstreamMax = modelCatalog[selected]?.outputTokens;
     final effectiveMax = preferredMax > 0
         ? (upstreamMax == null ? preferredMax : preferredMax.clamp(1, upstreamMax))
@@ -473,6 +479,7 @@ class OxProviderConfig {
     bool? parallelToolCalls,
     bool? nativeToolSearch,
     bool? responsesToolSearch,
+    bool? deepSeekWebServices,
     String? extraBody,
     int? timeoutSec,
     int? maxRetries,
@@ -512,6 +519,7 @@ class OxProviderConfig {
       parallelToolCalls: parallelToolCalls ?? this.parallelToolCalls,
       nativeToolSearch: nativeToolSearch ?? this.nativeToolSearch,
       responsesToolSearch: responsesToolSearch ?? this.responsesToolSearch,
+      deepSeekWebServices: deepSeekWebServices ?? this.deepSeekWebServices,
       extraBody: extraBody ?? this.extraBody,
       timeoutSec: timeoutSec ?? this.timeoutSec,
       maxRetries: maxRetries ?? this.maxRetries,
@@ -563,6 +571,7 @@ class OxProviderConfig {
     'parallelToolCalls': parallelToolCalls,
     if (nativeToolSearch) 'nativeToolSearch': true,
     if (responsesToolSearch) 'responsesToolSearch': true,
+    if (deepSeekWebServices) 'deepSeekWebServices': true,
     if (extraBody.isNotEmpty) 'extraBody': extraBody,
     'timeoutSec': timeoutSec,
     'maxRetries': maxRetries,
@@ -671,6 +680,7 @@ class OxProviderConfig {
       parallelToolCalls: rawParallel is bool ? rawParallel : true,
       nativeToolSearch: json['nativeToolSearch'] == true,
       responsesToolSearch: json['responsesToolSearch'] == true,
+      deepSeekWebServices: json['deepSeekWebServices'] == true,
       extraBody: parsedExtraBody,
       timeoutSec: (json['timeoutSec'] as num?)?.toInt() ?? 30,
       maxRetries: (json['maxRetries'] as num?)?.toInt() ?? 2,
@@ -1808,7 +1818,7 @@ class OxAppProviders extends ChangeNotifier {
       (arguments, owner, _, checkCurrent, invocation) async {
         final record = invocation?.onReadingPage;
         if (owner == null || record == null) {
-          throw const OxToolExecutionError('请在所属 Agent 的会话中使用阅读清单。');
+          throw const OxToolExecutionError('请在所属 Agent 的会话中使用阅读资料。');
         }
         try {
           final result = await OxAgentReadingTool.execute(
@@ -1879,7 +1889,22 @@ class OxAppProviders extends ChangeNotifier {
       if (toolRegistry.byName(files.name) == null) toolRegistry.upsert(files);
       OxPhoneFilesTool.bind(toolExecutor);
     }
+    if (toolRegistry.byName(OxProviderWebTool.name) == null) {
+      toolRegistry.upsert(OxProviderWebTool.spec);
+    }
+    OxProviderWebTool.bind(toolExecutor, _providerWebServices);
     _builtinToolsEnabled = true;
+  }
+
+  OxProviderConfig? _providerWebServices(String agentId) {
+    final agent = activeAgentById(agentId);
+    if (agent == null || agentUsesHarness(agent)) return null;
+    final provider = resolveProviderForAgent(agent);
+    return provider != null &&
+            provider.deepSeekWebServices &&
+            provider.hasConfiguredEndpoint
+        ? provider
+        : null;
   }
 
   late final OxToolExecutor toolExecutor = OxToolExecutor(
@@ -1940,6 +1965,9 @@ class OxAppProviders extends ChangeNotifier {
             t.source != OxToolSource.builtin || onScheduleReminder != null) &&
         (t.name != OxScheduleFollowUpTool.name ||
             t.source != OxToolSource.builtin || onScheduleFollowUp != null) &&
+        (t.name != OxProviderWebTool.name ||
+            t.source != OxToolSource.builtin ||
+            _providerWebServices(agent.id) != null) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid) &&
         (t.name != OxPhoneFilesTool.spec.name ||
             t.source != OxToolSource.builtin || Platform.isAndroid));

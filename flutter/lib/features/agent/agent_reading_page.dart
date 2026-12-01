@@ -241,9 +241,9 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
       if (!mounted) return;
       final confirmed = await OxDialog.confirm(
         context,
-        title: '加入阅读清单',
+        title: '加入阅读资料',
         message:
-            '将“${selected.path}”（${_sourceScope(selected.ownerId)}）加入 ${agent.name} 的阅读清单？',
+            '将“${selected.path}”（${_sourceScope(selected.ownerId)}）加入 ${agent.name} 的阅读资料？',
         confirmLabel: '加入清单',
       );
       if (!confirmed || !current()) return;
@@ -255,7 +255,7 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
         checkCurrent: checkCurrent,
       );
       if (mounted && current()) {
-        OxToast.show(context, '已加入阅读清单', tone: OxToastTone.success);
+        OxToast.show(context, '已加入阅读资料', tone: OxToastTone.success);
       }
     } on OxAgentReadingException catch (error) {
       if (mounted && current()) {
@@ -271,7 +271,7 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
     final agent = _agent;
     if (agent == null) {
       return const OxPageScaffold(
-        title: '阅读清单',
+        title: '阅读资料',
         children: [Text('Agent 资料已不可用。')],
       );
     }
@@ -306,7 +306,7 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
         SizedBox(height: t.spacing.md),
         if (_failed)
           OxErrorState(
-            whatHappened: '暂时无法读取阅读清单',
+            whatHappened: '暂时无法读取阅读资料',
             howToFix: '请重试。',
             onRetry: _read,
           )
@@ -317,7 +317,7 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
       ],
     );
     return OxPageScaffold(
-      title: '阅读清单',
+      title: '阅读资料',
       subtitle: agent.name,
       showSubtitle: true,
       onRefresh: _read,

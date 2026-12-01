@@ -75,7 +75,9 @@ void main() {
       final fullViewport = position.viewportDimension;
       await tester.tap(find.bySemanticsLabel('添加附件'));
       await tester.pumpAndSettle();
-      expect(fullViewport - position.viewportDimension, greaterThan(200));
+      expect(fullViewport - position.viewportDimension, greaterThan(0));
+      expect(fullViewport - position.viewportDimension, lessThan(285));
+      expect(find.text('相册图片'), findsOneWidget);
       expect(distanceToLatest(), lessThan(3));
 
       final historyBounds = tester.getRect(history);

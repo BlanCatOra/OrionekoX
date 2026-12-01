@@ -12,5 +12,8 @@
 | 设备 | `phone_files`、`phone_display`、`device_usage_today` |
 | 任务 | `schedule_reminder`、`schedule_follow_up` |
 | 技能和连接 | `skill_read`、`connect_mcp` |
+| 联网 | `provider_web` |
 
 工作区工具以相对路径和 `scope` 定位文档。先读取原文，再决定是否写入。写入型工具可能需要确认。检索结果带有标识、段号或翻页位置时，沿用这些值继续读取。连接 MCP 后，请按当前会话新返回的工具声明操作。
+
+`provider_web` 使用当前 Agent 的 Provider 联网服务。搜索返回网页链接和摘要，读取返回标题与 Markdown 正文。回答引用网页时保留返回的来源链接。

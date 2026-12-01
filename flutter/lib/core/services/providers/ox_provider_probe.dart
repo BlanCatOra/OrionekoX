@@ -163,6 +163,7 @@ class _ModelCatalog {
       thinkingLevels: levels,
       inputModalities: inputs,
       outputModalities: outputs,
+      voiceIds: OxProviderModelInfo.readVoiceIds(capabilities['voices'] ?? row['voices']),
     );
   }
 
@@ -171,7 +172,7 @@ class _ModelCatalog {
     return value is bool ? value : null;
   }
 
-  Map addPage(Object? decoded, String protocolId) {
+  Map addPage(Object? decoded, String protocolId, {bool includeAllModels = false}) {
     if (decoded is! Map ||
         decoded['error'] != null ||
         decoded['data'] is! List && decoded['models'] is! List) {
@@ -209,7 +210,8 @@ class _ModelCatalog {
       for (final item in models) {
         if (item is Map) {
           final methods = item['supportedGenerationMethods'];
-          if (protocolId == 'gemini' && methods is List && methods.isNotEmpty) {
+          if (!includeAllModels && protocolId == 'gemini' &&
+              methods is List && methods.isNotEmpty) {
             final supportsGen = methods.any(
               (m) => m.toString() == 'generateContent',
             );
@@ -246,6 +248,7 @@ class OxProviderProbe {
     required String authHeaderName,
     required Map<String, String> customHeaders,
     required Duration timeout,
+    bool includeAllModels = false,
   }) async {
     final elapsed = Stopwatch()..start();
     _client.connectionTimeout = timeout;
@@ -307,7 +310,9 @@ class OxProviderProbe {
           } on FormatException {
             throw const FormatException('无法读取模型清单 JSON，请核对 Base URL。');
           }
-          final page = catalog.addPage(payload, protocol.id);
+          final page = catalog.addPage(
+            payload, protocol.id, includeAllModels: includeAllModels,
+          );
           final Object? cursor;
           final String key;
           if (protocol.id == 'gemini' &&

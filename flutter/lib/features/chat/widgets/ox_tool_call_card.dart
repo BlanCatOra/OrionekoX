@@ -8,6 +8,8 @@ import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
+import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
+import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_document_tools.dart';
@@ -77,25 +79,34 @@ class OxToolPresentation {
   }
 
   static const _commandTools = {
-    'shell_exec', 'run_command', 'terminal_exec', 'shell', 'shell_command',
-    'terminal', 'bash', 'exec_command', 'functions.exec_command',
+    'shell_exec',
+    'run_command',
+    'terminal_exec',
+    'shell',
+    'shell_command',
+    'terminal',
+    'bash',
+    'exec_command',
+    'functions.exec_command',
   };
 
   static bool canInspectTerminal(OxChatMessage message, OxToolCallTrace trace) {
     if (trace.mcpLabel.isNotEmpty ||
         !_commandTools.contains(trace.toolName.trim().toLowerCase()) ||
         switch (trace.resolvedOutcome) {
-          OxToolCallOutcome.denied || OxToolCallOutcome.rejected ||
-          OxToolCallOutcome.cancelled || OxToolCallOutcome.timeout => true,
+          OxToolCallOutcome.denied ||
+          OxToolCallOutcome.rejected ||
+          OxToolCallOutcome.cancelled ||
+          OxToolCallOutcome.timeout => true,
           _ => false,
         }) {
       return false;
     }
 
     if (message.backend == 'codex') {
-      final event = message.harnessEvents.where(
-        (e) => e['type'] == 'tool_call' && e['id'] == trace.callId,
-      ).firstOrNull;
+      final event = message.harnessEvents
+          .where((e) => e['type'] == 'tool_call' && e['id'] == trace.callId)
+          .firstOrNull;
       final kind = event?['item_type'];
       if (kind != null) return kind == 'commandExecution';
       // 旧桥把原生命令记为 terminal 加命令行，MCP 参数保留 JSON 对象。
@@ -132,9 +143,10 @@ class OxToolPresentation {
           result['exitCode'] == 0) {
         return null;
       }
-      final command = _adbCommand.firstMatch((args['command'] as String).trim());
-      if (command == null ||
-          (command[1] == 'connect' && command[3] != null)) {
+      final command = _adbCommand.firstMatch(
+        (args['command'] as String).trim(),
+      );
+      if (command == null || (command[1] == 'connect' && command[3] != null)) {
         return null;
       }
       final target = parseWirelessPairingTarget(command[2]!);
@@ -149,9 +161,13 @@ class OxToolPresentation {
   bool showIdentifier(String name) =>
       category != 'MCP' && !_operitName.hasMatch(name) && title != name;
 
-  String detailTitle(String name) => showIdentifier(name) ? '$title（$name）' : title;
+  String detailTitle(String name) =>
+      showIdentifier(name) ? '$title（$name）' : title;
 
-  static OxToolPresentation resolve(String rawToolName, {String mcpLabel = ''}) {
+  static OxToolPresentation resolve(
+    String rawToolName, {
+    String mcpLabel = '',
+  }) {
     final name = rawToolName.trim().toLowerCase();
     final mcp = _mcpName.firstMatch(rawToolName.trim());
     if (mcpLabel.isNotEmpty || mcp != null) {
@@ -292,6 +308,12 @@ class OxToolPresentation {
           icon: Icons.lock_outline_rounded,
           category: '日记本',
         );
+      case OxPhoneFilesTool.name:
+        return const OxToolPresentation(
+          title: '查看手机文件',
+          icon: Icons.folder_open_outlined,
+          category: '手机',
+        );
       case OxAgentReadingTool.name:
         return const OxToolPresentation(
           title: '阅读资料',
@@ -309,6 +331,12 @@ class OxToolPresentation {
           title: '读取应用使用时长',
           icon: Icons.timelapse_rounded,
           category: '设备',
+        );
+      case OxProviderWebTool.name:
+        return const OxToolPresentation(
+          title: '搜索或读取网页',
+          icon: Icons.public_rounded,
+          category: '网络',
         );
       case 'workspace_list':
       case 'list_files':
@@ -410,7 +438,8 @@ OxBadgeTone oxToolOutcomeTone(OxToolCallOutcome outcome) => switch (outcome) {
   OxToolCallOutcome.pending => OxBadgeTone.accent,
   OxToolCallOutcome.success => OxBadgeTone.success,
   OxToolCallOutcome.late || OxToolCallOutcome.cancelled => OxBadgeTone.neutral,
-  OxToolCallOutcome.denied || OxToolCallOutcome.unconfirmed => OxBadgeTone.warning,
+  OxToolCallOutcome.denied ||
+  OxToolCallOutcome.unconfirmed => OxBadgeTone.warning,
   _ => OxBadgeTone.danger,
 };
 
@@ -420,7 +449,8 @@ Color oxToolOutcomeColor(OxToolCallOutcome outcome, OxColorTokens colors) =>
       OxToolCallOutcome.success => colors.statusSuccess,
       OxToolCallOutcome.late ||
       OxToolCallOutcome.cancelled => colors.contentSecondary,
-      OxToolCallOutcome.denied || OxToolCallOutcome.unconfirmed => colors.statusWarning,
+      OxToolCallOutcome.denied ||
+      OxToolCallOutcome.unconfirmed => colors.statusWarning,
       _ => colors.statusError,
     };
 
@@ -500,8 +530,17 @@ class OxToolCallCard extends StatelessWidget {
         .where((step) => step.resolvedOutcome.isTerminal)
         .length;
     final outcomes = steps.map((step) => step.resolvedOutcome);
+    final approvalReceipt = switch (message.approvalStatus) {
+      null || OxApprovalStatus.pending => null,
+      OxApprovalStatus.approved
+          when outcomes.contains(OxToolCallOutcome.denied) =>
+        '已批准，执行前权限检查未通过',
+      final OxApprovalStatus status =>
+        '审批结果 · ${oxApprovalStatusLabel(status)}',
+    };
     final failures = outcomes.where((outcome) => outcome.isFailure).toList();
-    final failure = failures
+    final failure =
+        failures
             .where((outcome) => outcome != OxToolCallOutcome.cancelled)
             .firstOrNull ??
         failures.firstOrNull;
@@ -650,6 +689,9 @@ class OxToolCallCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: expanded ? c.surfaceElevated : c.surfaceSubtle,
         borderRadius: t.radius.cardBorderRadius,
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: t.radius.cardBorderRadius,
         border: Border.all(
           color: highlighted
               ? c.brandPrimary
@@ -665,116 +707,110 @@ class OxToolCallCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: EdgeInsetsDirectional.fromSTEB(
-              sp.xs,
-              sp.xxs,
-              sp.xs,
-              sp.xxs,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    button: true,
-                    expanded: expanded,
-                    onTap: toggle,
-                    label: [title, label, ...metadata].join('，'),
-                    excludeSemantics: true,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        borderRadius: t.radius.controlBorderRadius,
-                        onTap: toggle,
-                        splashFactory: motion.isReduced
-                            ? NoSplash.splashFactory
-                            : null,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: t.components.rowMinHeight,
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  expanded: expanded,
+                  onTap: toggle,
+                  label: [title, label, ...metadata].join('，'),
+                  excludeSemantics: true,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: t.radius.controlBorderRadius,
+                      onTap: toggle,
+                      splashFactory: motion.isReduced
+                          ? NoSplash.splashFactory
+                          : null,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: t.components.rowMinHeight,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: sp.md,
+                            vertical: sp.sm,
                           ),
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: sp.sm,
-                              vertical: sp.xs,
-                            ),
-                            child: Row(
-                              children: [
-                                OxStatusMorph(
-                                  phase: phase,
-                                  size: t.components.iconMd,
-                                  color: statusColor,
-                                ),
-                                SizedBox(width: sp.sm),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      OxInlineTextMorph(
-                                        text: title,
-                                        style: titleStyle,
-                                        maxLines: expanded ? null : 2,
-                                        animated: animate,
-                                      ),
-                                      SizedBox(height: sp.xxs),
-                                      Wrap(
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        spacing: sp.sm,
-                                        runSpacing: sp.xxs,
-                                        children: [
+                          child: Row(
+                            children: [
+                              OxStatusMorph(
+                                phase: phase,
+                                size: t.components.iconMd,
+                                color: statusColor,
+                              ),
+                              SizedBox(width: sp.sm),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    OxInlineTextMorph(
+                                      text: title,
+                                      style: titleStyle,
+                                      maxLines: expanded ? null : 2,
+                                      animated: animate,
+                                    ),
+                                    SizedBox(height: sp.xxs),
+                                    Wrap(
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: sp.sm,
+                                      runSpacing: sp.xxs,
+                                      children: [
+                                        OxInlineTextMorph(
+                                          text: label,
+                                          style: metaStyle,
+                                          animated: animate,
+                                        ),
+                                        if (progress != null)
                                           OxInlineTextMorph(
-                                            text: label,
+                                            text: progress,
                                             style: metaStyle,
                                             animated: animate,
                                           ),
-                                          if (progress != null)
-                                            OxInlineTextMorph(
-                                              text: progress,
-                                              style: metaStyle,
-                                              animated: animate,
-                                            ),
-                                          if (durationLabel != null)
-                                            Text(
-                                              durationLabel,
-                                              style: durationStyle,
-                                            ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
+                                        if (durationLabel != null)
+                                          Text(
+                                            durationLabel,
+                                            style: durationStyle,
+                                          ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
-                                SizedBox(width: sp.xs),
-                                AnimatedRotation(
-                                  turns: expanded ? 0.25 : 0,
-                                  duration: motion.expandDuration,
-                                  curve: OxMotionSpec.expandCollapseCurve,
-                                  child: Icon(
-                                    Icons.chevron_right_rounded,
-                                    size: t.components.iconSm,
-                                    color: contrastInk,
-                                  ),
+                              ),
+                              SizedBox(width: sp.xs),
+                              AnimatedRotation(
+                                turns: expanded ? 0.25 : 0,
+                                duration: motion.expandDuration,
+                                curve: OxMotionSpec.expandCollapseCurve,
+                                child: Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: t.components.iconSm,
+                                  color: contrastInk,
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-                if (canOpenTerminal)
-                  OxIconButton(
+              ),
+              if (canOpenTerminal)
+                Padding(
+                  padding: EdgeInsetsDirectional.only(end: sp.xs),
+                  child: OxIconButton(
                     icon: Icons.terminal_rounded,
                     semanticLabel: '打开终端',
                     tooltip: '打开终端',
                     tone: OxIconButtonTone.tinted,
                     onPressed: onOpenTerminal,
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
           if (steps.length > 1)
             Padding(
@@ -823,6 +859,16 @@ class OxToolCallCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (approvalReceipt != null)
+                          Padding(
+                            padding: EdgeInsets.only(bottom: sp.sm),
+                            child: Text(
+                              approvalReceipt,
+                              style: t.typography.label.copyWith(
+                                color: contrastInk,
+                              ),
+                            ),
+                          ),
                         ...steps.indexed.map((entry) {
                           final (index, step) = entry;
                           // 流式组装可能补发后端调用标识，本地记录 ID 保持稳定。
@@ -1030,7 +1076,8 @@ class OxToolCallCard extends StatelessWidget {
                             _ => outcome.isFailure ? '错误输出' : '执行结果',
                           },
                           content: output,
-                          isError: outcome.isFailure &&
+                          isError:
+                              outcome.isFailure &&
                               outcome != OxToolCallOutcome.cancelled,
                         ),
                       ),

@@ -13,6 +13,8 @@ enum OxAssistantSettingsEntry { assistant, defaultApps }
 
 enum OxAssistantActivationMode { text, voice }
 
+enum OxAssistantVolumeKey { off, up, down }
+
 typedef OxAssistantActivation = ({
   String id,
   OxAssistantActivationMode mode,
@@ -82,6 +84,26 @@ abstract final class OxSystemAssistant {
 
   static Future<bool> openSettings() async =>
       await _invoke<bool>('openSettings') == true;
+
+  static Future<({OxAssistantVolumeKey key, bool enabled})?>
+  getVolumeShortcut() async {
+    final value = await _invoke<Map<Object?, Object?>>('getVolumeShortcut');
+    if (value == null) return null;
+    return (
+      key:
+          OxAssistantVolumeKey.values
+              .where((key) => key.name == value['key'])
+              .firstOrNull ??
+          OxAssistantVolumeKey.off,
+      enabled: value['enabled'] == true,
+    );
+  }
+
+  static Future<bool> setVolumeShortcut(OxAssistantVolumeKey key) async =>
+      await _invoke<bool>('setVolumeShortcut', key.name) == true;
+
+  static Future<bool> openVolumeShortcutSettings() async =>
+      await _invoke<bool>('openVolumeShortcutSettings') == true;
 
   static Future<OxAssistantTileResult> requestAddTile() async {
     final result = await _invoke<String>('requestAddTile');

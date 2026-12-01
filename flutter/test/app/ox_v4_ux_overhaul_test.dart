@@ -397,8 +397,14 @@ void main() {
       await tester.tap(toggle);
       await tester.pumpAndSettle();
 
-      expect(find.text('Anthropic'), findsWidgets);
-      expect(find.text('请求超时'), findsWidgets);
+      expect(find.text('请求超时（秒）'), findsOneWidget);
+      final protocol = find.bySemanticsLabel('协议');
+      await tester.ensureVisible(protocol);
+      await tester.tap(protocol);
+      await tester.pumpAndSettle();
+      expect(find.text('Anthropic'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());

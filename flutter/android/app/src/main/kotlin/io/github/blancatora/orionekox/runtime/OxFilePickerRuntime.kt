@@ -1,10 +1,13 @@
 package io.github.blancatora.orionekox.runtime
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
@@ -35,6 +38,8 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
 
     private enum class TemporaryPhoto { AVATAR, WALLPAPER }
     private var pendingPhoto: TemporaryPhoto? = null
+    private var pendingCapture: Pair<File, Uri>? = null
+    private val cameraDirectory = File(activity.cacheDir, "camera-attachments")
     private var pendingOperitRoles = false
     private var pendingDocument: String? = null
     private var textDocumentContents: String? = null
@@ -53,12 +58,15 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
         if (File(activity.cacheDir, AVATAR_CACHE).isDirectory) {
             Thread({ prepareAvatarDirectory() }, "ox-avatar-cleanup").start()
         }
+        cameraDirectory.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000L }
+            ?.forEach { it.delete() }
     }
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "pickFiles" -> pickFiles(call, result)
             "pickImages", "pickWallpaper" -> pickImages(call, result)
+            "capturePhoto" -> capturePhoto(result)
             "releaseAvatarSource" -> {
                 val path = call.argument<String>("path")
                 if (path != null) {
@@ -192,6 +200,69 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
                 temporary?.delete()
             }
         }.start()
+    }
+
+    private fun capturePhoto(result: MethodChannel.Result) {
+        if (pending != null) {
+            result.error("ALREADY_PICKING", "已有选择器在进行中", null)
+            return
+        }
+        var target: File? = null
+        var uri: Uri? = null
+        try {
+            cameraDirectory.mkdirs()
+            val file = File.createTempFile("capture-", ".jpg", cameraDirectory).also { target = it }
+            val output = FileProvider.getUriForFile(activity, "${activity.packageName}.camera", file)
+            uri = output
+            pending = result
+            pendingCapture = file to output
+            activity.startActivityForResult(Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, output)
+                clipData = ClipData.newRawUri("Photo", output)
+                addFlags(CAMERA_GRANT)
+            }, requestCode)
+        } catch (_: Exception) {
+            pendingCapture = null
+            pending = null
+            uri?.let { activity.revokeUriPermission(it, CAMERA_GRANT) }
+            target?.delete()
+            result.error("CAMERA_UNAVAILABLE", "无法打开系统相机。", null)
+        }
+    }
+
+    private fun completeCapture(capture: Pair<File, Uri>, resultCode: Int, result: MethodChannel.Result) {
+        val (file, uri) = capture
+        activity.revokeUriPermission(uri, CAMERA_GRANT)
+        if (resultCode != Activity.RESULT_OK) {
+            file.delete()
+            result.success(emptyList<String>())
+            return
+        }
+        Thread({
+            try {
+                if (file.length() > MAX_SHARED_ATTACHMENT_BYTES) throw OxPickedAttachment.TooLarge()
+                val info = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, info)
+                val extension = when (info.outMimeType) {
+                    "image/jpeg" -> "jpg"
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    "image/heif", "image/heic" -> "heic"
+                    "image/avif" -> "avif"
+                    else -> throw IllegalStateException("系统相机未返回可读取的图片。")
+                }
+                val attachment = OxPickedAttachment.selection(activity, "拍摄照片.$extension") { destination ->
+                    file.inputStream().use { OxPickedAttachment.write(it, destination, null) }
+                }
+                activity.runOnUiThread { result.success(listOf(attachment.absolutePath)) }
+            } catch (error: OxPickedAttachment.TooLarge) {
+                activity.runOnUiThread { result.error("FILE_TOO_LARGE", error.message, null) }
+            } catch (_: Exception) {
+                activity.runOnUiThread { result.error("CAMERA_RESULT", "无法读取拍摄的照片。", null) }
+            } finally {
+                file.delete()
+            }
+        }, "ox-camera-attachment").start()
     }
 
     private fun pickImages(call: MethodCall, result: MethodChannel.Result) {
@@ -475,6 +546,12 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != this.requestCode) return false
         val result = pending ?: return true
+        pendingCapture?.let { capture ->
+            pendingCapture = null
+            pending = null
+            completeCapture(capture, resultCode, result)
+            return true
+        }
         val document = pendingDocument
         val outgoingFile = exchangeName
         exchangeName = null
@@ -728,6 +805,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
     private fun displayName(uri: Uri): String? = OxPickedAttachment.displayName(activity, uri)
 
     companion object {
+        private const val CAMERA_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         private const val MAX_SHARED_ATTACHMENT_BYTES = 16 * 1024 * 1024
         private const val GRANITE_ARCHIVE_BYTES = 123_549_550L + 2 * 1024 * 1024
         private val ATTACHMENT_DOCUMENT_MIME =

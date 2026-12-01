@@ -40,7 +40,7 @@ class AutomationRulesPage extends StatelessWidget {
 
   static const _leisureReadingName = '闲暇阅读';
   static const _leisureReadingPrompt =
-      '用 agent_reading 列出自己的阅读清单，从可读条目中选一项，优先续读。'
+      '用 agent_reading 列出自己的阅读资料，从可读条目中选一项，优先续读。'
       '逐页阅读工具返回的正文。读到末页后，结合实际内容写下感想并通过工具完成该项。'
       '未读完时保留可续读的进度。最后只留简短回执，说明材料、实际进度或遇到的问题。';
 

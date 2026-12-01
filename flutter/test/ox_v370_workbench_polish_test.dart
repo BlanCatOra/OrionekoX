@@ -37,7 +37,7 @@ void main() {
   }
 
   group('v3.7.0 助手详情、人设编辑器、工具中心与上下文可视化回归契约', () {
-    testWidgets('AgentDetailPage 展示助手头像、中文化指标卡并支持一键采样预设', (
+    testWidgets('AgentDetailPage 展示助手头像和指标，保留独立的采样配置', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(360, 780);
@@ -46,7 +46,7 @@ void main() {
 
       final providers = OxAppProviders();
       addTearDown(providers.dispose);
-      providers.upsertAgent(providers.currentAgent.copyWith(model: 'studio-text'));
+      providers.upsertAgent(providers.currentAgent.copyWith(model: 'studio-text', temperature: 0.25));
       final runtime = OxChatRuntimeController();
       addTearDown(runtime.dispose);
 
@@ -62,18 +62,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(OxAvatar), findsOneWidget);
-      expect(find.text('对话会话'), findsOneWidget);
+      expect(find.text('会话'), findsOneWidget);
       expect(find.text('长期记忆'), findsOneWidget);
       expect(find.text('SESSIONS'), findsNothing);
       expect(find.text('MEMORIES'), findsNothing);
 
-      await tester.scrollUntilVisible(
-        find.text('精准严谨'),
-        220,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('精准严谨'));
-      await tester.pumpAndSettle();
+      expect(find.text('精准严谨'), findsNothing);
       expect(
         providers.resolveAgent(providers.currentAgentId).temperature,
         closeTo(0.25, 0.001),
@@ -101,10 +95,14 @@ void main() {
 
       expect(find.textContaining('OX.md'), findsWidgets);
 
-      // 点击首个提示词模块卡片弹出抽屉并包含动态变量插入按钮
+      await tester.tap(find.text('共享资料'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(providers.promptModules.first.title));
       await tester.pumpAndSettle();
-      expect(find.text('+ {{assistant_name}}'), findsOneWidget);
+      await tester.ensureVisible(find.text('模块选项'));
+      await tester.tap(find.text('模块选项'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择变量'), findsOneWidget);
       await tester.ensureVisible(find.text('保存模块'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存模块'));

@@ -65,7 +65,7 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
     if (!mounted || revision != _revision) return;
     setState(() {
       _status = status ?? const {};
-      _notifications = permission;
+      if (permission != 'unavailable') _notifications = permission;
     });
   }
 
@@ -77,6 +77,10 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
       if (permission == 'notifications' && _notifications != 'allowed') {
         final state = await OxChatTaskNotifications.permission(request: true);
         opened = state != 'unavailable';
+        if (mounted && opened) {
+          _revision++;
+          setState(() => _notifications = state);
+        }
       } else {
         opened =
             await _channel.invokeMethod<bool>(

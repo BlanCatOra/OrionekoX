@@ -219,7 +219,7 @@ exports.lookup = () => 'found';
         expect(names, isNot(contains(old.name)));
         expect(system, isNot(contains(old.name)));
         expect(names.contains(current.name), i == 1);
-        expect(system.contains(current.name), i == 1);
+        expect(system, isNot(contains(current.name)));
       }
     }, _LocalHttp()),
   );

@@ -153,8 +153,8 @@ class _OrreryThemeComparator extends LocalFileComparator {
         final masterPixels = (await master!.toByteData())!;
         // 滑块投影边缘的两个像素有两种已复现的取整结果。
         const shadowPixels = [
-          (x: 629, y: 362, shades: {0xfafafaff, 0xfbfbfbff}),
-          (x: 617, y: 364, shades: {0xfcfcfcff, 0xfdfdfdff}),
+          (x: 629, y: 314, shades: {0xfafafaff, 0xfbfbfbff}),
+          (x: 617, y: 316, shades: {0xfcfcfcff, 0xfdfdfdff}),
         ];
         var permitted = 0;
         for (final pixel in shadowPixels) {

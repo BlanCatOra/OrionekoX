@@ -39,8 +39,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     await _mount(tester, page(), largeDark: true);
-    expect(find.text('社区凭据库'), findsOneWidget);
-    expect(find.text('暂无社区凭据'), findsOneWidget);
+    expect(find.text('账号凭据'), findsOneWidget);
+    expect(_add, findsOneWidget);
     await _tap(tester, _add);
     await _enter(tester, _control('label'), _alias);
     await _enter(tester, _control('instance'), 'http://social.example');
@@ -78,7 +78,7 @@ void main() {
     await _enter(tester, _tokenField, 'sample-new-token');
     await _tap(tester, _submit);
     expect(credentials.rotated.single.id, _id);
-    expect(find.text('社区凭据库'), findsOneWidget);
+    expect(find.text('账号凭据'), findsOneWidget);
 
     await _tap(tester, _control('pause-$_id'));
     expect(credentials.entries.single.paused, isTrue);
@@ -88,13 +88,14 @@ void main() {
     expect(find.text('可用'), findsOneWidget);
 
     await _tap(tester, _control('revoke-$_id'));
-    expect(find.textContaining('使用此凭据的账号会停用'), findsOneWidget);
+    expect(find.textContaining('相关账号需要更换凭据'), findsOneWidget);
     await _tap(tester, find.text('取消'));
     expect(credentials.entries, hasLength(1));
     await _tap(tester, _control('revoke-$_id'));
     await _tap(tester, find.bySemanticsLabel('确认移除'));
     expect(credentials.entries, isEmpty);
-    expect(find.text('暂无社区凭据'), findsOneWidget);
+    expect(_add, findsOneWidget);
+    expect(find.text(_alias), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -145,7 +146,7 @@ void main() {
     credentials.entries.add(_fixture());
     credentials.readError = StateError('synthetic read error');
     await _mount(tester, page());
-    expect(find.text('无法读取社区凭据'), findsOneWidget);
+    expect(find.text('无法读取账号凭据'), findsOneWidget);
     expect(find.textContaining('synthetic read error'), findsNothing);
     credentials.readError = null;
     await _tap(tester, find.text('重试'));

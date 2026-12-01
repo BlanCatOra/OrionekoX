@@ -214,16 +214,18 @@ void main() {
     expect(tester.widget<EditableText>(field('模块名称')).controller.text, '原草稿');
     await choose();
     await tap(tester, '替换草稿');
+    await tap(tester, '模块选项');
     expect(tester.widget<EditableText>(field('模块说明')).controller.text, '参考手册');
     expect(
       tester.widget<EditableText>(field('提示词内容')).controller.text,
       tag['promptContent'],
     );
     expect(app.resolveAgent('a').promptModules, isEmpty);
-    await tester.enterText(field('模块正文预算'), '3');
-    expect(find.text('+ {{assistant_name}}'), findsNothing);
+    await tester.enterText(field('正文 token 预算'), '3');
     await tester.enterText(field('提示词内容'), 'NOTE');
-    await tap(tester, '+ {{char}}');
+    await tap(tester, '选择变量');
+    expect(find.text('{{assistant_name}}'), findsNothing);
+    await tap(tester, '{{char}}');
     final withVariable = tester
         .widget<EditableText>(field('提示词内容'))
         .controller

@@ -180,15 +180,11 @@ void main() {
       );
 
       // 修改名称字段。
-      final nameField = find.ancestor(
-        of: find.text('名称'),
-        matching: find.byType(Column),
+      final input = find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.controller?.text == '原名',
       );
-      final input = find.descendant(
-        of: nameField.first,
-        matching: find.byType(TextField),
-      );
-      await tester.enterText(input.first, '改名后');
+      expect(input, findsOneWidget);
+      await tester.enterText(input, '改名后');
       await tester.pump(const Duration(milliseconds: 100));
 
       // 触发保存回调（等价于点击保存按钮）。

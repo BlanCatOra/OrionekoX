@@ -299,13 +299,18 @@ void main() {
 
     test('API Agent 的 Provider 配置在补 Harness 字段后仍可读', () {
       final providers = OxAppProviders();
+      providers.upsertProvider(const OxProviderConfig(
+        id: 'provider-fixture', name: 'Test', endpoint: 'http://localhost/v1',
+        models: ['wire-model'], selectedModel: 'wire-model', authType: 'none',
+      ));
+      providers.setActiveProvider('provider-fixture');
       final agent = providers.resolveAgent('ox');
       expect(agent.harness, 'api');
       expect(providers.agentUsesHarness(agent), isFalse);
       // Provider 解析路径不受影响。
       final provider = providers.resolveProviderForAgent(agent);
       expect(provider, isNotNull);
-      expect(providers.resolveEffectiveModel(agentId: 'ox'), isNotEmpty);
+      expect(providers.resolveEffectiveModel(agentId: 'ox'), 'wire-model');
     });
   });
 }

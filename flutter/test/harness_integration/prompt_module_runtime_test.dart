@@ -151,7 +151,6 @@ void main() {
     const sessionOnly = [OxAgentDiaryTool.readName, OxChatEffectTool.name];
     final oxMdStart = preview.indexOf('# OX.md');
     expect(oxMdStart, greaterThanOrEqualTo(0));
-    final previewTools = preview.substring(oxMdStart).split('\n');
     final messages = (request['messages'] as List).cast<Map<String, dynamic>>();
     final systemMessage = messages.singleWhere(
       (message) => message['role'] == 'system',
@@ -162,14 +161,11 @@ void main() {
       (tool) => (tool['function'] as Map<String, dynamic>)['name'] as String,
     );
 
-    var expected = preview;
     for (final name in sessionOnly) {
-      final entry = previewTools.singleWhere((line) => line.startsWith('- `$name`'));
       expect(system, isNot(contains('`$name`')));
       expect(toolNames, isNot(contains(name)));
-      expected = expected.replaceFirst('$entry\n', '', oxMdStart);
     }
-    expect(system, expected);
+    expect(system, preview);
     return system;
   }
 

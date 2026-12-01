@@ -109,7 +109,7 @@ void main() {
     await tapText(tester, '现在配置');
     expect(find.text('开源与法律声明'), findsOneWidget);
     expect(find.text('免责声明'), findsOneWidget);
-    await tapText(tester, '查看完整许可');
+    await tapText(tester, '开源许可');
     expect(find.text('开源许可'), findsOneWidget);
     expect(
       find.byWidgetPredicate(
@@ -128,9 +128,12 @@ void main() {
     await tapText(tester, '我已阅读开源协议与法律声明');
     await tapText(tester, '继续');
     expect(requested, 0);
-    await tapText(tester, '申请通知权限');
+    await tapText(tester, '通知');
     expect(requested, 1);
-    expect(find.text('通知已允许'), findsOneWidget);
+    final noticeRow = find.byWidgetPredicate(
+      (widget) => widget is OxListTile && widget.title == '通知',
+    );
+    expect(tester.widget<OxListTile>(noticeRow).subtitle, '已授权');
     await tapText(tester, '工具权限等级');
     expect(find.byType(PermissionsPage), findsOneWidget);
     await tapText(tester, '工作区内完全');
@@ -439,13 +442,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ProvidersPage), findsOneWidget);
     await tapText(tester, '添加 Provider');
-    await tapText(tester, '自定义');
+    final servicePicker = find.descendant(
+      of: find.byWidgetPredicate((w) => w is OxSelectField && w.label == 'Provider').last,
+      matching: find.byType(OxListTile),
+    );
+    await tester.ensureVisible(servicePicker);
+    await tester.tap(servicePicker);
+    await tester.pumpAndSettle();
+    final search = find.byWidgetPredicate(
+      (w) => w is OxTextField && w.hint == '搜索 Provider',
+    );
+    await tester.enterText(
+      find.descendant(of: search, matching: find.byType(EditableText)),
+      '自定义',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OxListTile, '自定义'));
+    await tester.pumpAndSettle();
     Finder field(String label) =>
         find.byWidgetPredicate((w) => w is OxTextField && w.label == label);
     for (final (label, value) in [
       ('名称', '本机模型'),
       ('Base URL', 'http://127.0.0.1:1234/v1'),
-      ('默认模型 (model)', 'local-paper'),
     ]) {
       final input = find.descendant(
         of: field(label),
@@ -455,6 +473,9 @@ void main() {
       await tester.enterText(input, value);
       await tester.pumpAndSettle();
     }
+    await tapText(tester, '手动添加');
+    await tester.enterText(find.byType(EditableText).last, 'local-paper');
+    await tapText(tester, '保存');
     await tapText(tester, '添加并启用');
     expect(providers.activeProvider!.selectedModel, 'local-paper');
     await tester.timedDragFrom(
@@ -498,6 +519,10 @@ void main() {
     expect(find.text('Ubuntu 容器'), findsNothing);
     expect(find.byTooltip('选择本机工作目录'), findsOneWidget);
     await tapText(tester, '手动选择 CLI');
+    final cliPicker = find.bySemanticsLabel('CLI');
+    await tester.ensureVisible(cliPicker);
+    await tester.tap(cliPicker);
+    await tester.pumpAndSettle();
     await tapText(tester, 'OpenCode');
     await tapText(tester, '保存');
     expect(find.byType(HarnessConnectionPage), findsNothing);
@@ -524,7 +549,8 @@ void main() {
     expect(find.byType(HarnessConnectionPage), findsOneWidget);
     await tapText(tester, '本机 Linux');
     expect(find.byTooltip('选择本机工作目录'), findsOneWidget);
-    await tapText(tester, '取消');
+    await tester.tap(find.bySemanticsLabel('返回').first);
+    await tester.pumpAndSettle();
     expect(providers.resolveAgent('desk').harness, 'api');
     expect(find.byType(AgentWorkspacePage), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));

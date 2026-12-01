@@ -11,9 +11,9 @@ abstract final class OxAgentAccountsTool {
   static const spec = OxToolSpec(
     name: name,
     description:
-        '使用当前 Agent 已授权的 Mastodon 账号。list 列出账号与权限。'
-        'home 读取关注流中的公开或未列出帖子，返回的是社区内容。'
-        'draft 保存待审阅的发帖草稿，用户在账号页确认后发表。',
+        '使用当前 Agent 的账号。list 列出平台与授权。'
+        'home 读取已连接的 Mastodon 关注流。'
+        'draft 按账号保存供审阅的草稿。Mastodon 草稿可在账号页确认发布。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     inputSchema: {
@@ -25,7 +25,7 @@ abstract final class OxAgentAccountsTool {
         },
         'account_id': {'type': 'string', 'description': 'list 返回的账号 ID'},
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 12},
-        'text': {'type': 'string', 'maxLength': 500},
+        'text': {'type': 'string', 'maxLength': 8000},
         'visibility': {
           'type': 'string',
           'enum': ['followers', 'unlisted', 'public'],
@@ -72,8 +72,10 @@ abstract final class OxAgentAccountsTool {
                 'id': account.id,
                 'label': account.label,
                 'instance': account.origin.host,
+                'platform': account.platform.name,
                 'mayRead': account.allowRead,
                 'mayDraft': account.allowDrafts,
+                'canPublish': account.platform.supportsPublishing,
               },
           ],
         });

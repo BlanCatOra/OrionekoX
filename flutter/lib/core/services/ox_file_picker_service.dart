@@ -103,6 +103,22 @@ class OxFilePickerService {
     bool avatar = false,
   }) => _pickImages(allowMultiple: allowMultiple, avatar: avatar);
 
+  Future<OxFilePickResult> capturePhoto() async {
+    try {
+      final paths = await _channel.invokeListMethod<String>('capturePhoto');
+      return paths == null || paths.isEmpty
+          ? const OxFilePickResult(outcome: OxPickOutcome.cancelled)
+          : _validatePaths(paths);
+    } on PlatformException catch (error) {
+      return OxFilePickResult(
+        outcome: error.code == 'FILE_TOO_LARGE' ? OxPickOutcome.overSizeLimit : OxPickOutcome.error,
+        message: error.message ?? '无法读取拍摄的照片。',
+      );
+    } on MissingPluginException {
+      return const OxFilePickResult(outcome: OxPickOutcome.error, message: '当前设备无法打开相机。');
+    }
+  }
+
   Future<OxFilePickResult> _pickImages({
     bool allowMultiple = false,
     bool avatar = false,

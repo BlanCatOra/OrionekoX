@@ -9,6 +9,8 @@
     <string name="ox_assistant_screen_unavailable">当前屏幕无法截取，可以从系统截图分享。</string>
     <string name="ox_assistant_screen_save_failed">截图未保存。请检查可用空间并处理待确认的分享。</string>
     <string name="ox_assistant_tile_label">OrionekoX 语音</string>
+    <string name="ox_assistant_volume_label">OrionekoX 音量键快捷方式</string>
+    <string name="ox_assistant_volume_description">长按选定的音量键可打开 OrionekoX。</string>
     <string name="ox_assistant_launcher_label">语音助手</string>
     <string name="ox_assistant_process_text">问 OrionekoX</string>
 </resources>

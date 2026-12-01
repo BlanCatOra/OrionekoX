@@ -101,7 +101,7 @@ Finder hit(String text) => find.byWidgetPredicate(
 );
 
 void main() {
-  testWidgets('从聊天附件面板查看来源，返回后可单独移除待发送附件', (tester) async {
+  testWidgets('从聊天菜单查看附件来源，返回后可单独移除待发送附件', (tester) async {
     final (:runtime, :router) = await history(tester);
     router.pop();
     await tester.pumpAndSettle();
@@ -113,9 +113,9 @@ void main() {
     ));
     runtime.addPendingAttachment(file);
     await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('添加附件'));
+    await tester.tap(find.bySemanticsLabel('更多操作'));
     await tester.pumpAndSettle();
-    final entry = find.text('会话附件');
+    final entry = find.text('已发送的附件');
     await tester.ensureVisible(entry);
     await tester.tap(entry);
     await tester.pumpAndSettle();

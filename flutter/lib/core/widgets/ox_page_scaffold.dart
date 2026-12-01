@@ -397,6 +397,9 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     final hasBack = canPop || widget.onBack != null;
     final topPad = MediaQuery.paddingOf(context).top;
     final isDark = t.brightness == Brightness.dark;
+    final titleSize = t.typography.topBarTitle.fontSize ?? 18.0;
+    final largeText =
+        MediaQuery.textScalerOf(context).scale(titleSize) > titleSize * 1.2;
 
     // 存在返回按钮时左侧收紧 8dp，使 44dp 触控热区内的图标左边缘与正文 20dp 基准线光学对齐。
     final double leftPad = hasBack
@@ -422,7 +425,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
                 style: t.typography.topBarTitle.copyWith(
                   color: c.contentOnCanvas,
                 ),
-                maxLines: 1,
+                maxLines: largeText ? 2 : 1,
                 overflow: TextOverflow.ellipsis,
               ),
               if (widget.showSubtitle &&

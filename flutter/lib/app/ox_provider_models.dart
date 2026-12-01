@@ -56,6 +56,17 @@ class OxProviderModelSettings {
   }
 }
 
+enum OxSpeechProtocol {
+  automatic('自动'),
+  openai('OpenAI 兼容音频'),
+  deepSeek('DeepSeek 语音'),
+  gemini('Gemini Interactions');
+
+  const OxSpeechProtocol(this.label);
+
+  final String label;
+}
+
 @immutable
 class OxAgentVoiceProfile {
   const OxAgentVoiceProfile({
@@ -64,6 +75,7 @@ class OxAgentVoiceProfile {
     this.ttsModel = defaultTtsModel,
     this.voice = defaultVoice,
     this.localTranscription = false,
+    this.speechProtocol = OxSpeechProtocol.automatic,
   });
 
   static const defaultSttModel = 'whisper-1';
@@ -75,6 +87,7 @@ class OxAgentVoiceProfile {
   final String ttsModel;
   final String voice;
   final bool localTranscription;
+  final OxSpeechProtocol speechProtocol;
 
   bool get isComplete =>
       localTranscription || (hasSynthesis && sttModel.trim().isNotEmpty);
@@ -88,6 +101,8 @@ class OxAgentVoiceProfile {
     'ttsModel': ttsModel,
     'voice': voice,
     if (localTranscription) 'localTranscription': true,
+    if (speechProtocol != OxSpeechProtocol.automatic)
+      'speechProtocol': speechProtocol.name,
   };
 
   static OxAgentVoiceProfile? restore(Object? value) {
@@ -109,6 +124,10 @@ class OxAgentVoiceProfile {
       ttsModel: field('ttsModel', defaultTtsModel),
       voice: field('voice', defaultVoice),
       localTranscription: local,
+      speechProtocol: OxSpeechProtocol.values
+              .where((protocol) => protocol.name == value['speechProtocol'])
+              .firstOrNull ??
+          OxSpeechProtocol.automatic,
     );
   }
 
@@ -119,11 +138,12 @@ class OxAgentVoiceProfile {
       sttModel == other.sttModel &&
       ttsModel == other.ttsModel &&
       voice == other.voice &&
-      localTranscription == other.localTranscription;
+      localTranscription == other.localTranscription &&
+      speechProtocol == other.speechProtocol;
 
   @override
   int get hashCode =>
-      Object.hash(providerId, sttModel, ttsModel, voice, localTranscription);
+      Object.hash(providerId, sttModel, ttsModel, voice, localTranscription, speechProtocol);
 }
 
 /// 单个模型的能力配置（与具体模型 ID 绑定，而非粗粒度绑在 Provider 上）。

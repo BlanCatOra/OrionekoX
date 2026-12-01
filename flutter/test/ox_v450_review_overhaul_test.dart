@@ -97,9 +97,11 @@ void main() {
       await tester.tap(find.bySemanticsLabel('添加附件'));
       await tester.pumpAndSettle();
       expect(find.text('相册图片'), findsOneWidget);
-      expect(find.text('本地文件'), findsOneWidget);
-      expect(find.text('压缩上下文'), findsOneWidget);
-      expect(find.text('会话设置'), findsOneWidget);
+      expect(find.text('文件'), findsOneWidget);
+      expect(find.text('拍照'), findsOneWidget);
+      expect(find.text('一起听'), findsOneWidget);
+      expect(find.text('压缩上下文'), findsNothing);
+      expect(find.text('会话设置'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -193,8 +195,8 @@ void main() {
       );
       expect(find.text('Temperature'), findsOneWidget);
       expect(find.text('Top P'), findsOneWidget);
-      expect(find.text('上游'), findsWidgets);
-      expect(find.text('自定义'), findsOneWidget);
+      expect(find.text('上下文容量'), findsOneWidget);
+      expect(find.text('最大输出'), findsOneWidget);
 
       // 支持彻底删至 0 个
       providers.removeProvider('anthropic');
@@ -336,7 +338,7 @@ void main() {
       await tester.pumpWidget(wrap(PermissionsPage(providers: providers)));
       await tester.pumpAndSettle();
 
-      expect(find.text('权限与系统通道'), findsOneWidget);
+      expect(find.text('权限'), findsOneWidget);
       expect(find.textContaining('无线调试'), findsWidgets);
       expect(find.textContaining('Shizuku'), findsWidgets);
       expect(tester.takeException(), isNull);

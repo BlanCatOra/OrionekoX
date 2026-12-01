@@ -372,6 +372,8 @@ void main() {
         ),
       );
       await tester.pump();
+      await tester.tap(find.text('共享资料'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(providers.promptModules.first.title));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('保存模块'));
@@ -580,11 +582,19 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.bySemanticsLabel('增加超时时间'),
+        find.text('请求超时（秒）'),
         180,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.bySemanticsLabel('增加超时时间'));
+      final timeout = find.descendant(
+        of: find.widgetWithText(OxTextField, '请求超时（秒）'),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(timeout, '${initialTimeout + 5}');
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(OxButton, '保存');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
       await tester.pumpAndSettle();
       expect(providers.activeProvider!.timeoutSec, equals(initialTimeout + 5));
 

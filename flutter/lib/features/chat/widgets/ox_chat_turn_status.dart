@@ -109,7 +109,7 @@ class OxChatTurnStatus extends StatelessWidget {
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: t.spacing.sm + 2,
+          horizontal: t.spacing.md,
           vertical: t.spacing.xs + 2,
         ),
         child: Column(
@@ -122,7 +122,7 @@ class OxChatTurnStatus extends StatelessWidget {
                   child: Icon(
                     icon,
                     color: acknowledged ? c.statusSuccess : c.accentInk,
-                    size: 17,
+                    size: t.components.iconMd,
                   ),
                 ),
                 SizedBox(width: t.spacing.sm),

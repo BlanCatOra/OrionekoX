@@ -85,7 +85,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap(text('阅读清单'));
+    await tap(text('阅读资料'));
     expect(text('暂无阅读资料'), findsOneWidget);
     await tap(text('添加资料'));
     expect(text('添加给 北岸记录员'), findsOneWidget);
@@ -93,7 +93,7 @@ void main() {
     expect(text('测站照片.png'), findsNothing);
     expect(text(_source.content), findsNothing);
     await tap(text('共享文件 · ${_source.path}'));
-    expect(text('将“${_source.path}”（共享文件）加入 北岸记录员 的阅读清单？'), findsOneWidget);
+    expect(text('将“${_source.path}”（共享文件）加入 北岸记录员 的阅读资料？'), findsOneWidget);
 
     providers.workspaceStore.updateContent(_source.path, '北岸测得的潮位与潮汐表一致。');
     await tap(text('加入清单'));
@@ -259,7 +259,7 @@ void main() {
     expect(rows(), findsNWidgets(2));
     expect(text(original.path), findsNothing);
     await tap(rows('专属文件'));
-    expect(text('将“$path”（专属文件）加入 ${_north.name} 的阅读清单？'), findsOneWidget);
+    expect(text('将“$path”（专属文件）加入 ${_north.name} 的阅读资料？'), findsOneWidget);
     workspace.updateContent(path, '# 共享潮汐图修订版');
     await tap(text('加入清单'));
     expect(rows('待读 · 专属文件'), findsOneWidget);

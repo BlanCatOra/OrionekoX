@@ -247,9 +247,9 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.cardTitle,
                         ),
-                        if (modelLabel.isNotEmpty)
+                        if (providers != null)
                           Text(
-                            modelLabel,
+                            modelLabel.isEmpty ? '未配置模型' : modelLabel,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.bodyMuted,
@@ -271,16 +271,21 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                     ('生成图片', _imagesCount),
                     ('长期记忆', _memoryCount),
                   ])
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          count < 0 ? '—' : '$count',
-                          style: t.typography.cardTitle,
-                        ),
-                        SizedBox(height: sp.xs),
-                        Text(label, style: t.typography.bodyMuted),
-                      ],
+                    Semantics(
+                      container: true,
+                      label: '$label ${count < 0 ? '未知' : count}',
+                      excludeSemantics: true,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            count < 0 ? '—' : '$count',
+                            style: t.typography.cardTitle,
+                          ),
+                          SizedBox(height: sp.xs),
+                          Text(label, style: t.typography.bodyMuted),
+                        ],
+                      ),
                     ),
                 ],
               ),

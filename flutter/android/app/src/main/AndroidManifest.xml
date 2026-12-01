@@ -34,6 +34,15 @@
         <meta-data android:name="com.xiaomi.xms.BUILD_TYPE_DEBUG"
             android:value="\${oxXiaomiIslandDebug}" />
         <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.camera"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/ox_camera_paths" />
+        </provider>
+        <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:enabled="true"
@@ -96,6 +105,18 @@
             android:name=".runtime.assistant.OxAssistantRecognitionService"
             android:enabled="@bool/ox_assistant_voice_service_enabled"
             android:exported="false" />
+        <service
+            android:name=".runtime.assistant.OxAssistantVolumeService"
+            android:exported="true"
+            android:label="@string/ox_assistant_volume_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/ox_assistant_volume_service" />
+        </service>
         <service
             android:name=".runtime.assistant.OxAssistantTileService"
             android:exported="true"

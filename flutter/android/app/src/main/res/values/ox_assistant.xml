@@ -11,6 +11,8 @@
     <string name="ox_assistant_screen_unavailable">This screen couldn’t be captured. You can share a screenshot instead.</string>
     <string name="ox_assistant_screen_save_failed">Couldn’t prepare the screenshot. Check storage and finish any pending shares.</string>
     <string name="ox_assistant_tile_label">OrionekoX Voice</string>
+    <string name="ox_assistant_volume_label">OrionekoX Volume Shortcut</string>
+    <string name="ox_assistant_volume_description">Open OrionekoX by holding the selected volume key.</string>
     <string name="ox_assistant_launcher_label">Voice chat</string>
     <string name="ox_assistant_process_text">Ask OrionekoX</string>
     <style name="OxAssistantTheme" parent="@android:style/Theme.Material.Light.NoActionBar">

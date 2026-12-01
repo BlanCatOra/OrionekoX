@@ -87,9 +87,7 @@ void main() {
       await tester.tap(find.text('打开'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('确认'));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await tester.pumpAndSettle();
 
       expect(result, isTrue);
       expect(find.text('继续？'), findsNothing, reason: '浮层已关闭');
@@ -111,9 +109,7 @@ void main() {
       await tester.tap(find.text('打开'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('取消'));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await tester.pumpAndSettle();
 
       expect(result, isFalse);
       expect(find.text('继续？'), findsNothing);
@@ -274,9 +270,7 @@ void main() {
 
       // 点遮罩关闭。
       await tester.tapAt(const Offset(10, 10));
-      for (var i = 0; i < 8; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await tester.pumpAndSettle();
       expect(find.text('内容正文'), findsNothing);
     });
 

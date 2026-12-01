@@ -1,5 +1,30 @@
 import 'package:flutter/foundation.dart';
 
+enum OxAgentAccountPlatform {
+  mastodon('Mastodon', ''),
+  github('GitHub', 'github.com'),
+  wechat('微信', 'weixin.qq.com'),
+  douyin('抖音', 'www.douyin.com'),
+  x('X', 'x.com'),
+  bluesky('Bluesky', 'bsky.app'),
+  discord('Discord', 'discord.com'),
+  gitlab('GitLab', 'gitlab.com'),
+  reddit('Reddit', 'www.reddit.com'),
+  slack('Slack', 'slack.com'),
+  custom('自定义网站', '');
+
+  const OxAgentAccountPlatform(this.label, this.host);
+
+  final String label;
+  final String host;
+  bool get supportsPublishing => this == mastodon;
+
+  String labelForOrigin(Uri? origin) =>
+      origin != null && (this == custom || supportsPublishing)
+          ? origin.host
+          : label;
+}
+
 enum OxAgentPostVisibility {
   followers('private', '仅关注者'),
   unlisted('unlisted', '未列出'),
@@ -85,6 +110,7 @@ class OxAgentCredential {
     required this.identity,
     required this.revision,
     required this.paused,
+    this.platform = OxAgentAccountPlatform.mastodon,
   });
 
   final String id;
@@ -94,6 +120,7 @@ class OxAgentCredential {
   final OxAgentSocialIdentity identity;
   final int revision;
   final bool paused;
+  final OxAgentAccountPlatform platform;
 }
 
 class OxAgentAccount {
@@ -111,6 +138,7 @@ class OxAgentAccount {
     this.credentialId,
     this.credentialLabel,
     this.credentialAvailable = true,
+    this.platform = OxAgentAccountPlatform.mastodon,
   });
 
   final String id;
@@ -126,6 +154,7 @@ class OxAgentAccount {
   final String? credentialId;
   final String? credentialLabel;
   final bool credentialAvailable;
+  final OxAgentAccountPlatform platform;
 }
 
 class OxAgentAccountDraft {
@@ -140,6 +169,7 @@ class OxAgentAccountDraft {
     required this.attempt,
     this.detail,
     this.remoteId,
+    this.platform = OxAgentAccountPlatform.mastodon,
   });
 
   final String id;
@@ -152,6 +182,7 @@ class OxAgentAccountDraft {
   final int attempt;
   final String? detail;
   final String? remoteId;
+  final OxAgentAccountPlatform platform;
 }
 
 class OxAgentAccountActivity {

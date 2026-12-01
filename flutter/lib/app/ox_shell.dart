@@ -1003,9 +1003,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       _scheduleAssistantInputFocus();
     } else {
       _assistantInputTarget = null;
-      final startOnFocus = const {'voiceInteraction', 'assistIntent', 'quickSettings'}
+      final startOnFocus = const {'voiceInteraction', 'assistIntent', 'quickSettings', 'volumeShortcut'}
           .contains(activation.source);
-      unawaited(Navigator.of(context).push<void>(MaterialPageRoute(
+      unawaited(Navigator.of(context).push<void>(OxPageRoute(
+        motionConfig: OxMotionScope.of(context),
         builder: (_) => VoiceCallPage(
           providers: widget.providers,
           chat: _chatRuntime,
@@ -2888,6 +2889,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }, icon: Icons.tune_rounded),
+        _popoverMenuItem(t, '语音对话', '', itemFg, () {
+          FocusManager.instance.primaryFocus?.unfocus();
+          _chatPageKey.currentState?.dismissAttachmentTray(restoreKeyboard: false);
+          oxPushPage<void>(this.context, VoiceCallPage(providers: widget.providers, chat: _chatRuntime));
+        }, icon: Icons.graphic_eq_rounded),
         if (!_chatRuntime.activeSession.usesDesktopSettings)
           _popoverMenuItem(t, '生成图片', '', itemFg, () {
             _chatPageKey.currentState?.openImageGeneration();

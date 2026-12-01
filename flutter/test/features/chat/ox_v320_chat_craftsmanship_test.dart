@@ -277,7 +277,19 @@ void main() {
       expect(find.text('Ox 助手'), findsOneWidget);
       expect(find.text('思考过程 · 展开'), findsOneWidget);
       expect(find.text('检索记忆'), findsOneWidget);
-      expect(find.text('审批结果 · 已批准执行'), findsOneWidget);
+      final approval = find.text('审批结果 · 已批准执行');
+      expect(approval, findsNothing);
+      expect(
+        tester.getTopLeft(find.text('思考过程 · 展开')).dx,
+        closeTo(tester.getTopLeft(find.text('检索记忆')).dx, 0.01),
+      );
+      await tester.tap(find.text('检索记忆'));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byType(OxToolCallCard), matching: approval), findsOneWidget);
+      expect(approval, findsOneWidget);
+      await tester.tap(find.text('检索记忆').first);
+      await tester.pumpAndSettle();
+      expect(approval, findsNothing);
       expect(find.bySemanticsLabel('重生成'), findsOneWidget);
       expect(find.bySemanticsLabel('引用'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('更多'));

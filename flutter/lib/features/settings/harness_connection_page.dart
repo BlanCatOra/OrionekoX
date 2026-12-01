@@ -810,7 +810,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             OxSelectField(
               label: 'CLI',
               options: {for (final id in choices) id: _backendDisplayName(id)},
-              value: _harness,
+              value: choices.contains(_harness) ? _harness : null,
               searchHint: choices.length > 6 ? '搜索 CLI' : null,
               onChanged: (id) => setState(() => _selectBackend(id)),
             ),

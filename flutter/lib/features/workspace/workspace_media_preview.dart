@@ -277,13 +277,15 @@ class _WorkspaceMediaPreviewState extends State<_WorkspaceMediaPreview>
     final provider = app.providers
         .where(
           (item) =>
-              item.id == profile.providerId && OxSpeechSettings.supports(item),
+              item.id == profile.providerId &&
+              OxSpeechSettings.supports(item, protocol: profile.speechProtocol),
         )
         .firstOrNull;
     if (provider == null || profile.sttModel.trim().isEmpty) return null;
     final config = OxSpeechSettings(
       provider,
       sttModel: profile.sttModel.trim(),
+      protocol: profile.speechProtocol,
     );
     final fingerprint = sha256.convert(
       utf8.encode(
@@ -291,6 +293,7 @@ class _WorkspaceMediaPreviewState extends State<_WorkspaceMediaPreview>
           provider.id,
           provider.protocol,
           provider.endpoint.trim(),
+          config.effectiveProtocol.name,
           config.sttModel,
         ]),
       ),

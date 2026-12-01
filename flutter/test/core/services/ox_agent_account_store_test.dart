@@ -50,6 +50,70 @@ void main() {
     return db;
   }
 
+  test('本机账号可独立保存凭据和草稿，不会进入远程发布流程', () async {
+    final store = createStore();
+    final service = OxAgentAccountsService(store, isAgentActive: (id) => id == 'agent-a');
+    addTearDown(service.dispose);
+    final credential = await service.saveLocalCredential(
+      agentId: 'agent-a', platform: OxAgentAccountPlatform.github,
+      handle: 'garden-notes', label: 'GitHub 凭据', secret: token, checkCurrent: () {},
+    );
+    final account = await service.saveLocalAccount(
+      agentId: 'agent-a', platform: OxAgentAccountPlatform.github,
+      handle: 'garden-notes', label: '植物园', credential: credential,
+      allowDrafts: true, checkCurrent: () {},
+    );
+    final draft = await service.saveDraft(
+      agentId: 'agent-a', accountId: account.id, sessionId: 'room-a', draftId: 'draft-local',
+      actor: OxAgentAccountActor.agent, text: text,
+      visibility: OxAgentPostVisibility.public, checkCurrent: () {},
+    );
+    expect(draft.platform, OxAgentAccountPlatform.github);
+    expect((await store.dashboard('agent-b')).accounts, isEmpty);
+    final review = await service.reviewDraft('agent-a', draft.id);
+    expect(review.text, text);
+    await expectLater(service.publish(review), rejected);
+    expect((await store.dashboard('agent-a')).drafts.single.state, OxAgentDraftState.pending);
+    await service.revokeCredential(credential);
+    expect((await store.dashboard('agent-a')).accounts.single.id, account.id);
+    expect((await service.reviewDraft('agent-a', draft.id)).text, text);
+  });
+
+  test('自定义平台按网站、账号和 Agent 关联凭据', () async {
+    final store = createStore();
+    final service = OxAgentAccountsService(store, isAgentActive: (_) => true);
+    addTearDown(service.dispose);
+    const platform = OxAgentAccountPlatform.custom;
+    final saved = await service.saveLocalCredential(
+      agentId: 'agent-a',
+      platform: platform,
+      serviceAddress: 'https://projects.example/',
+      handle: 'garden-notes',
+      label: '项目站访问密钥',
+      secret: token,
+      checkCurrent: () {},
+    );
+    Future<OxAgentAccount> account(String agent, String site, String handle) =>
+        service.saveLocalAccount(
+          agentId: agent,
+          platform: platform,
+          serviceAddress: site,
+          handle: handle,
+          label: '项目站',
+          credential: saved,
+          allowDrafts: true,
+          checkCurrent: () {},
+        );
+    await expectLater(account('agent-a', 'https://other.example', 'garden-notes'), rejected);
+    await expectLater(account('agent-b', 'https://projects.example', 'garden-notes'), rejected);
+    await expectLater(account('agent-a', 'https://projects.example', 'other'), rejected);
+    final item = await account('agent-a', 'https://PROJECTS.example', 'garden-notes');
+    final stored = (await store.dashboard('agent-a')).accounts.single;
+    expect(stored.id, item.id);
+    expect(stored.platform.labelForOrigin(stored.origin), 'projects.example');
+    expect(stored.credentialAvailable, isTrue);
+  });
+
   Future<OxAgentAccount> connect(
     OxAgentAccountStore store, {
     String agentId = 'agent-a',
@@ -246,7 +310,7 @@ void main() {
         .single['token_ciphertext'];
     final store = open();
     final dashboard = await store.dashboard('agent-a');
-    expect(db.userVersion, 2);
+    expect(db.userVersion, 3);
     final account = dashboard.accounts.single;
     final saved = dashboard.drafts.single;
     expect((account.credentialId, account.credentialLabel), (null, null));
@@ -304,7 +368,7 @@ void main() {
     );
     db.execute('DROP INDEX credential_account_refs');
     final account = (await store.listAccounts('agent-a')).single;
-    expect(db.userVersion, 2);
+    expect(db.userVersion, 3);
     expect(await store.accessToken(account), token);
   });
 
@@ -598,7 +662,7 @@ void main() {
     db.execute('''
       INSERT INTO agent_credentials
       SELECT 'agent-b', id, label, origin, remote_id, handle, revision,
-        token_revision, token_ciphertext, paused
+          token_revision, token_ciphertext, paused, platform
       FROM agent_credentials WHERE agent_id='agent-a'
     ''');
     final copied = (await store.listCredentials('agent-b')).single;

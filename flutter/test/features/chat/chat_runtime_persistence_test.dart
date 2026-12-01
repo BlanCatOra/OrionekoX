@@ -63,6 +63,13 @@ void main() {
     test('草稿按会话隔离、8000 字符截断且跨重启完整恢复', () async {
       final persistence1 = OxPersistenceService(filePath: stateFilePath);
       final providers1 = OxAppProviders(persistence: persistence1);
+      providers1.upsertProvider(const OxProviderConfig(
+        id: 'draft-test', name: 'Draft fixture', endpoint: 'http://localhost/v1',
+        models: ['draft-model'], selectedModel: 'draft-model', authType: 'none',
+      ));
+      providers1.upsertAgent(const OxAgentSummary(
+        id: 'architect', name: '架构助手', providerId: 'draft-test',
+      ));
       final chat1 = OxChatRuntimeController(
         appProviders: providers1,
         persistence: persistence1,
@@ -74,7 +81,7 @@ void main() {
       chat1.saveDraft(overLongDraft);
       chat1.flushDraftNow();
 
-      chat1.createSession('会话 B', agentId: 'architect', modelOverride: 'o4-mini');
+      chat1.createSession('会话 B', agentId: 'architect', modelOverride: 'draft-model');
       final sessionBId = chat1.activeSessionId;
       expect(chat1.currentDraft, isEmpty);
       chat1.saveDraft('会话 B 草稿');
@@ -93,7 +100,7 @@ void main() {
 
       expect(chat2.activeSessionId, equals(sessionBId));
       expect(chat2.currentDraft, equals('会话 B 草稿'));
-      expect(chat2.activeEffectiveModel, equals('o4-mini'));
+      expect(chat2.activeEffectiveModel, equals('draft-model'));
 
       chat2.switchSession(sessionAId);
       expect(chat2.currentDraft.length, equals(8000));

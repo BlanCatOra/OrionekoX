@@ -7,10 +7,11 @@ import 'ox_tool_executor.dart';
 import 'ox_tool_registry.dart';
 
 abstract final class OxPhoneFilesTool {
+  static const name = 'phone_files';
   static const _channel = MethodChannel('orionekox/phone_files');
 
   static const spec = OxToolSpec(
-    name: 'phone_files',
+    name: name,
     description:
         '列出当前安卓设备共享存储的目录，或读取其中的 UTF-8 文件。'
         '使用相对路径，例如 Download/notes.md。返回包含截断标记。',

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
@@ -6,11 +7,13 @@ import 'package:orionekox/core/services/tools/ox_credential_request_tool.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/integrations/authorization_card.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'agent_credentials_page.dart';
 
 part 'agent_account_activity.dart';
 part 'agent_account_settings.dart';
+part 'agent_local_account.dart';
 part 'agent_draft_page.dart';
 
 Future<void> showOxAgentAccounts(
@@ -108,6 +111,30 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
 
   Future<void> _connect() async {
     if (_route?.isCurrent == false) return;
+    final service = _accounts;
+    if (service is OxAgentAccountsService) {
+      final platform = await showOxSearchPicker(
+        context,
+        title: '添加账号',
+        choices: {
+          for (final platform in OxAgentAccountPlatform.values)
+            platform.name: platform.label,
+        },
+        selectedId: '',
+        searchHint: '搜索平台',
+        emptyLabel: '暂无平台',
+        showIdentifiers: false,
+      );
+      if (!mounted || platform == null || _route?.isCurrent == false) return;
+      final selected = OxAgentAccountPlatform.values.byName(platform);
+      if (!selected.supportsPublishing) {
+        final account = await _showLocalAccountForm(context, service: service,
+          platform: selected, agentId: _agentId, ownsPage: _ownsPage,
+        );
+        if (account != null) _onAccountsChanged();
+        return;
+      }
+    }
     final connected = await _showConnectionForm(
       context,
       accounts: _accounts,
@@ -159,7 +186,7 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
     return FutureBuilder<OxAgentAccountsDashboard>(
       future: _dashboard,
       builder: (context, snapshot) => OxPageScaffold(
-        title: 'Mastodon',
+        title: '账号与活动',
         trailing: credentials == null
             ? null
             : OxButton(
@@ -213,6 +240,7 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
     final accounts = dashboard.accounts.where(
       (entry) => entry.agentId == _agentId,
     );
+    final accountOrigins = {for (final account in accounts) account.id: account.origin};
     final drafts = dashboard.drafts.where(
       (entry) =>
           entry.agentId == _agentId &&
@@ -220,17 +248,13 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
     );
 
     return [
-      if (accounts.isEmpty)
-        OxEmptyState(
-          title: '暂无账号',
-          actionHint: '连接已有的 Mastodon 账号。',
-          actionLabel: '添加账号',
-          icon: Icons.person_add_alt_1_outlined,
-          onAction: _connect,
-        )
-      else ...[
+      if (accounts.isEmpty) ...[
+        Text('暂无账号', style: t.typography.bodyMuted),
+        SizedBox(height: t.spacing.sm),
+        OxButton(label: '添加账号', icon: Icons.person_add_alt_1_outlined, onPressed: _connect),
+      ] else ...[
         OxSectionHeader(
-          title: '已连接账号',
+          title: '我的账号',
           trailing: OxButton(
             label: '添加账号',
             size: OxButtonSize.compact,
@@ -276,8 +300,8 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
                   key: ValueKey(draft.id),
                   title: draft.accountLabel,
                   subtitle:
+                      '${draft.platform.labelForOrigin(accountOrigins[draft.accountId])} · '
                       '${_draftStatus(draft.state)} · '
-                      '${draft.visibility.label} · '
                       '${_activityTime(context, draft.createdAtMs)}',
                   leading: const Icon(Icons.article_outlined),
                   showDivider: index < drafts.length - 1,
@@ -352,11 +376,12 @@ const _credentialUnavailable = '凭据不可用';
 
 String _accountStatus(OxAgentAccount account) {
   if (account.paused) return '已暂停';
+  if (!account.platform.supportsPublishing) return '本机资料';
   return account.credentialAvailable ? '已连接' : _credentialUnavailable;
 }
 
 String _accountSubtitle(OxAgentAccount account) => [
-  account.origin.host,
+  account.platform.labelForOrigin(account.origin),
   _accountStatus(account),
   if (account.paused && !account.credentialAvailable) _credentialUnavailable,
   ?account.credentialLabel,

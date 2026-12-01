@@ -30,6 +30,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
   OxSystemAssistantStatus? _status;
   bool _loading = true;
   bool _actionPending = false;
+  ({OxAssistantVolumeKey key, bool enabled})? _shortcut;
   int _query = 0;
 
   @override
@@ -52,10 +53,14 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
 
   Future<void> _refreshStatus() async {
     final query = ++_query;
-    final result = await OxSystemAssistant.getStatus();
+    final (result, shortcut) = await (
+      OxSystemAssistant.getStatus(),
+      OxSystemAssistant.getVolumeShortcut(),
+    ).wait;
     if (!mounted || query != _query) return;
     setState(() {
       _status = result;
+      _shortcut = shortcut;
       _loading = false;
     });
   }
@@ -101,18 +106,8 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     }
   }
 
-  Future<void> _chooseAgent() async {
-    final binding = widget.providers.systemAssistantBinding;
-    final selected = await _choose('选择 Agent', [
-      (id: '', label: '跟随当前聊天'),
-      for (final agent in widget.providers.agents)
-        (id: agent.id, label: agent.name),
-    ], binding?.agent ?? '');
-    if (!mounted ||
-        selected == null ||
-        binding != widget.providers.systemAssistantBinding) {
-      return;
-    }
+  void _chooseAgent(String selected, OxSystemAssistantBinding? binding) {
+    if (!mounted || binding != widget.providers.systemAssistantBinding) return;
     if (selected.isEmpty) {
       _save(null);
       return;
@@ -130,18 +125,12 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     ));
   }
 
-  Future<void> _chooseSession(String agent) async {
-    final binding = widget.providers.systemAssistantBinding;
-    final selected = await _choose('选择会话', [
-      for (final session in _sessionsFor(agent))
-        (id: session.id, label: session.title),
-      (id: '', label: '自动选择会话'),
-    ], binding == null ? widget.chat.activeSessionId : binding.session ?? '');
-    if (!mounted ||
-        selected == null ||
-        binding != widget.providers.systemAssistantBinding) {
-      return;
-    }
+  void _chooseSession(
+    String agent,
+    String selected,
+    OxSystemAssistantBinding? binding,
+  ) {
+    if (!mounted || binding != widget.providers.systemAssistantBinding) return;
     if (widget.providers.activeAgentById(agent) == null ||
         (selected.isNotEmpty &&
             !_sessionsFor(agent).any((session) => session.id == selected))) {
@@ -151,27 +140,21 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     _save((agent: agent, session: selected.isEmpty ? null : selected));
   }
 
-  Future<String?> _choose(
-    String title,
-    List<({String id, String label})> choices,
-    String selected,
-  ) => OxSheet.show<String>(
-    context,
-    title: title,
-    bodyHandlesScroll: true,
-    child: ListView.builder(
-      padding: EdgeInsets.zero,
-      itemCount: choices.length,
-      itemBuilder: (context, index) {
-        final choice = choices[index];
-        return OxListTile(
-          title: choice.label,
-          selected: selected == choice.id,
-          onTap: () => Navigator.of(context).pop(choice.id),
-        );
-      },
-    ),
-  );
+  Future<void> _setVolumeShortcut(String option) async {
+    if (_actionPending) return;
+    final key = OxAssistantVolumeKey.values.byName(option);
+    setState(() => _actionPending = true);
+    final saved = await OxSystemAssistant.setVolumeShortcut(key);
+    if (!mounted) return;
+    setState(() => _actionPending = false);
+    if (!saved) OxToast.show(context, '音量键设置保存失败。');
+    await _refreshStatus();
+  }
+
+  Future<void> _openShortcutSettings() async {
+    final opened = await OxSystemAssistant.openVolumeShortcutSettings();
+    if (!opened && mounted) OxToast.show(context, '无法打开 Android 无障碍设置。');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -206,23 +189,12 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
         final agent = providers.activeAgentById(
           binding?.agent ?? chat.activeSession.agentId,
         );
-        final session = agent == null
-            ? null
-            : _sessionsFor(agent.id)
-                  .where(
-                    (session) =>
-                        session.id ==
-                        (binding == null
-                            ? chat.activeSessionId
-                            : binding.session),
-                  )
-                  .firstOrNull;
-        final sessionLabel = switch ((binding, session)) {
-          (_, final session?) => session.title,
-          ((session: null, agent: _), _) => '自动选择会话，暂无会话时新建',
-          (null, _) => '当前会话不可用',
-          _ => '绑定的会话已不可用，请重新选择',
-        };
+        final sessions = agent == null
+            ? const <OxChatSessionMeta>[]
+            : _sessionsFor(agent.id).toList();
+        final selectedSession = binding == null
+            ? chat.activeSessionId
+            : binding.session ?? '';
         return OxPageScaffold(
           title: SystemAssistantPage.title,
           onRefresh: _refreshStatus,
@@ -255,28 +227,46 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
             if (OxSystemAssistant.isAndroid) ...[
               SizedBox(height: theme.spacing.lg),
               OxCard(
-                padding: EdgeInsets.zero,
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    OxListTile(
-                      title: '绑定 Agent',
-                      subtitle: binding == null
-                          ? '跟随当前聊天'
-                          : agent?.name ?? '绑定的 Agent 已不可用，请重新选择',
-                      showChevron: true,
-                      onTap: _chooseAgent,
+                    OxSelectField(
+                      label: '绑定 Agent',
+                      options: {
+                        '': '跟随当前聊天',
+                        for (final row in providers.agents)
+                          if (!row.archived) row.id: row.name,
+                      },
+                      value: binding?.agent ?? '',
+                      placeholder: '选择 Agent',
+                      searchHint: providers.agents.length > 6
+                          ? '搜索 Agent'
+                          : null,
+                      onChanged: (id) => _chooseAgent(id, binding),
                     ),
-                    OxListTile(
-                      title: '绑定会话',
-                      subtitle: sessionLabel,
-                      showChevron: agent != null,
-                      onTap: agent == null
+                    SizedBox(height: theme.spacing.md),
+                    OxSelectField(
+                      label: '绑定会话',
+                      options: {
+                        '': '自动选择会话',
+                        for (final row in sessions) row.id: row.title,
+                      },
+                      value:
+                          sessions.any((row) => row.id == selectedSession) ||
+                              selectedSession.isEmpty
+                          ? selectedSession
+                          : null,
+                      placeholder: '选择会话',
+                      searchHint: sessions.length > 6 ? '搜索会话' : null,
+                      onChanged: agent == null
                           ? null
-                          : () => _chooseSession(agent.id),
+                          : (id) => _chooseSession(agent.id, id, binding),
                     ),
+                    SizedBox(height: theme.spacing.sm),
                     OxListTile(
                       title: '语音档案',
                       subtitle: agent?.name,
+                      horizontalPadding: 0,
                       showChevron: agent != null,
                       showDivider: false,
                       onTap: agent == null
@@ -291,6 +281,37 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                 ),
               ),
               SizedBox(height: theme.spacing.lg),
+              if (_shortcut case final shortcut?) ...[
+                OxCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      OxSelectField(
+                        label: '音量键快捷方式',
+                        options: const {
+                          'off': '关闭',
+                          'up': '长按音量加键',
+                          'down': '长按音量减键',
+                        },
+                        value: shortcut.key.name,
+                        onChanged: _actionPending ? null : _setVolumeShortcut,
+                      ),
+                      if (shortcut.key != OxAssistantVolumeKey.off &&
+                          !shortcut.enabled) ...[
+                        SizedBox(height: theme.spacing.sm),
+                        OxListTile(
+                          title: '启用 OrionekoX 音量键快捷方式',
+                          showChevron: true,
+                          showDivider: false,
+                          horizontalPadding: 0,
+                          onTap: _openShortcutSettings,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                SizedBox(height: theme.spacing.lg),
+              ],
               OxCard(
                 padding: EdgeInsets.zero,
                 child: OxListTile(

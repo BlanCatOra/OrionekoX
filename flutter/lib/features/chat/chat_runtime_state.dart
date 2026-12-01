@@ -84,7 +84,7 @@ import 'package:ox_chat/ox_chat.dart' show OxEditorialMarkdown, OxPlanQuestionna
 
 export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
 export 'package:orionekox/core/services/providers/ox_image_generation.dart'
-    show OxImageGenerationRequest, OxImageGenerationSize;
+    show OxImageContextScope, OxImageGenerationRequest, OxImageGenerationSize;
 
 part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
@@ -4742,9 +4742,13 @@ class OxChatRuntimeController extends ChangeNotifier {
       return 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}';
     }
 
-    void changed() {
+    void changed({bool streamingDelta = false}) {
       if (visible) {
-        notifyListeners();
+        if (streamingDelta) {
+          _queueStreamPaint();
+        } else {
+          _notifySafely();
+        }
       } else {
         _syncAgentTaskActivity();
       }
@@ -4928,19 +4932,17 @@ class OxChatRuntimeController extends ChangeNotifier {
         changed();
       },
       onText: (piece) {
-        if (!isCurrent()) return;
-        if (reply.deliveryState != 'streaming') return;
-        if (piece.isNotEmpty) {
-          _recordRemoteHarnessSync(reqToken);
-          observeModelStage(OxAgentTaskStage.responding);
-          reply._receivingThought = false;
-          reply._harnessAttachmentProgress = null;
-        }
+        if (!isCurrent() || reply.deliveryState != 'streaming' || piece.isEmpty) return;
+        final first = reply.text.isEmpty || reply._receivingThought == true;
+        _recordRemoteHarnessSync(reqToken);
+        observeModelStage(OxAgentTaskStage.responding);
+        reply._receivingThought = false;
+        reply._harnessAttachmentProgress = null;
         reply.text += piece;
         reply.rawMarkdown = reply.text;
         reply.branches = <String>[reply.text];
         saveContainerProgress('text', piece);
-        changed();
+        changed(streamingDelta: !first);
       },
       onEvent: (event) {
         if (!isCurrent()) return;
@@ -5001,12 +5003,13 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         if (event.type == 'thinking') {
           if (event.text.isEmpty) return;
+          final first = reply._receivingThought != true;
           observeModelStage(OxAgentTaskStage.thinking);
           reply._harnessAttachmentProgress = null;
           reply._receivingThought = true;
           reply.thinkingText += event.text;
           saveContainerProgress('thinking', event.text);
-          changed();
+          changed(streamingDelta: !first);
           return;
         }
         // 原始事件原样保留，只追加不裁剪。
@@ -7092,7 +7095,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                     for (final read in conversation.readingPages) {
                       if (ask && !read.confirmed) throw changed;
                       if (!providers.agentReading.stillReadable(read.page)) {
-                        throw const FormatException('阅读资料已更新或移出，请查看阅读清单。');
+                        throw const FormatException('阅读资料已更新或移出，请查看阅读资料。');
                       }
                     }
                   }
@@ -7177,18 +7180,18 @@ class OxChatRuntimeController extends ChangeNotifier {
             }
           },
           onDelta: (targetSid, delta) {
-            if (!accepts(targetSid)) {
-              return;
-            }
-            if (delta.isNotEmpty) {
-              reply._providerAttachmentProgress = null;
-              reply._receivingThought = false;
-              reply._markAgentTaskStage(OxAgentTaskStage.responding);
-            }
+            if (!accepts(targetSid) || delta.isEmpty) return;
+            reply._providerAttachmentProgress = null;
+            reply._receivingThought = false;
+            final changed = reply._markAgentTaskStage(OxAgentTaskStage.responding);
             reply.text += delta;
             reply.rawMarkdown = reply.text;
             reply.branches = <String>[reply.text];
-            _notifySafely();
+            if (changed) {
+              _notifySafely();
+            } else {
+              _queueStreamPaint();
+            }
           },
           onThinking: (targetSid, delta) {
             if (!accepts(targetSid)) {
@@ -7197,9 +7200,13 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (delta.isEmpty) return;
             reply._providerAttachmentProgress = null;
             reply._receivingThought = true;
-            reply._markAgentTaskStage(OxAgentTaskStage.thinking);
+            final changed = reply._markAgentTaskStage(OxAgentTaskStage.thinking);
             reply.thinkingText += delta;
-            _notifySafely();
+            if (changed) {
+              _notifySafely();
+            } else {
+              _queueStreamPaint();
+            }
           },
           onToolCall: (targetSid, delta) {
             if (!accepts(targetSid) || responsesRound != null) {
@@ -7913,7 +7920,16 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
+  Timer? _streamPaint;
+
+  void _queueStreamPaint() {
+    if (_disposed) return;
+    _streamPaint ??= Timer(const Duration(milliseconds: 12), _notifySafely);
+  }
+
   void _notifySafely() {
+    _streamPaint?.cancel();
+    _streamPaint = null;
     if (!_disposed) notifyListeners();
   }
 
@@ -9447,6 +9463,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _streamPaint?.cancel();
     _cancelChatFeedbackProbe();
     if (_activeCompactToken case OxOperitSummaryRun run) run.cancel();
     _activeHarnessPrompt?.cancel();

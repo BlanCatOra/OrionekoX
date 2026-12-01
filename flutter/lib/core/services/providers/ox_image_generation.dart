@@ -23,24 +23,36 @@ enum OxImageGenerationSize {
   String get apiValue => '${width}x$height';
 }
 
+enum OxImageContextScope {
+  description('仅图片描述'),
+  session('本会话相关记忆'),
+  agent('Agent 相关记忆');
+
+  const OxImageContextScope(this.label);
+  final String label;
+}
+
 class OxImageGenerationRequest {
   const OxImageGenerationRequest({
     required this.providerId,
     required this.prompt,
     required this.model,
     required this.size,
+    this.contextScope = OxImageContextScope.description,
   });
 
   final String providerId;
   final String prompt;
   final String model;
   final OxImageGenerationSize size;
+  final OxImageContextScope contextScope;
 
   Map<String, String> toJson() => {
     'providerId': providerId,
     'prompt': prompt,
     'model': model,
     'size': size.apiValue,
+    if (contextScope != OxImageContextScope.description) 'contextScope': contextScope.name,
   };
 
   static OxImageGenerationRequest? read(Object? json) {
@@ -61,6 +73,9 @@ class OxImageGenerationRequest {
           prompt: prompt,
           model: model,
           size: dimensions,
+          contextScope: OxImageContextScope.values
+              .where((scope) => scope.name == (json as Map)['contextScope'])
+              .firstOrNull ?? OxImageContextScope.description,
         );
       }
     }

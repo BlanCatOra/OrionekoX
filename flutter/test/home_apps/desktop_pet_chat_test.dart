@@ -169,7 +169,7 @@ void main() {
           .map((r) => r['content'])
           .join();
       expect(names(i), {'desk_pet_set_svg'});
-      expect(system, contains('`desk_pet_set_svg`'));
+      expect(system, contains('# OX.md'));
       expect(system, isNot(contains('`desk_list`')));
       expect(system, isNot(contains('`memory_search`')));
     }

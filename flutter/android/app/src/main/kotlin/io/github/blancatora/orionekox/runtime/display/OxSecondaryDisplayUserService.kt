@@ -183,8 +183,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         val target = if (task != null && top != null) task.taskId to top else null
         val app = if (task != null && top != null) {
             fun matches(opened: OpenedTask): Boolean =
-                opened.id == task.taskId && opened.app.entry.packageName == top.packageName &&
-                    (task.baseIntent?.component == opened.app.entry || task.baseActivity == opened.app.target)
+                opened.id == task.taskId && platform.matchesAppTask(task, opened.app.entry, opened.app.target)
             val opened = opening?.takeIf(::matches) ?: session.appTasks.values.firstOrNull(::matches)
             opened?.app
         } else null

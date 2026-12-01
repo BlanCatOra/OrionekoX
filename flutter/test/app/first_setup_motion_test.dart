@@ -217,10 +217,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('添加 Provider'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('自定义'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('自定义'));
-    await tester.pumpAndSettle();
+    expect(find.text('自定义'), findsOneWidget);
     final input = find.descendant(
       of: find.byWidgetPredicate((w) => w is OxTextField && w.label == '名称'),
       matching: find.byType(EditableText),
@@ -245,7 +242,11 @@ void main() {
       const Duration(milliseconds: 440),
     );
     await tester.pumpAndSettle();
-    expect(find.text('选择模型接入方式'), findsOneWidget);
+    expect(
+      find.text('选择模型接入方式'),
+      findsOneWidget,
+      reason: tester.widgetList<Text>(find.byType(Text)).map((w) => w.data).join(' | '),
+    );
     expect(find.text('Provider'), findsNothing);
     expect(tester.takeException(), isNull);
   });

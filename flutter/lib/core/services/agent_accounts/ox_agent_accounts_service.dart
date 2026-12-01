@@ -60,6 +60,80 @@ class OxAgentAccountsService extends ChangeNotifier
     return credentials;
   }
 
+  Future<OxAgentCredential> saveLocalCredential({
+    required String agentId,
+    required OxAgentAccountPlatform platform,
+    required String handle,
+    required String label,
+    required String secret,
+    String serviceAddress = '',
+    OxAgentCredential? replace,
+    required VoidCallback checkCurrent,
+  }) {
+    final identity = _localIdentity(platform, handle);
+    final alias = _connectionLabel(label, secret);
+    return _store.saveCredential(
+      agentId: agentId,
+      platform: platform,
+      origin: localOrigin(platform, address: serviceAddress),
+      identity: identity,
+      label: alias.isEmpty ? identity.handle : alias,
+      accessToken: secret,
+      replace: replace,
+      checkCurrent: () {
+        _requireAgent(agentId);
+        checkCurrent();
+      },
+    );
+  }
+
+  Future<OxAgentAccount> saveLocalAccount({
+    required String agentId,
+    required OxAgentAccountPlatform platform,
+    required String handle,
+    required String label,
+    required bool allowDrafts,
+    String serviceAddress = '',
+    OxAgentCredential? credential,
+    OxAgentAccount? replace,
+    required VoidCallback checkCurrent,
+  }) {
+    final identity = _localIdentity(platform, handle);
+    final alias = _connectionLabel(label, '');
+    return _store.saveAccount(
+      agentId: agentId,
+      platform: platform,
+      origin: localOrigin(platform, address: serviceAddress),
+      label: alias.isEmpty ? identity.handle : alias,
+      identity: identity,
+      allowRead: false,
+      allowDrafts: allowDrafts,
+      allowAutomation: allowDrafts && (replace?.allowAutomation ?? false),
+      credential: credential,
+      replace: replace,
+      checkCurrent: () {
+        _requireAgent(agentId);
+        checkCurrent();
+      },
+    );
+  }
+
+  static Uri localOrigin(OxAgentAccountPlatform platform, {String address = ''}) {
+    if (platform == OxAgentAccountPlatform.custom) {
+      return OxMastodonClient.instanceOrigin(address.trim());
+    }
+    return Uri.https(platform.host);
+  }
+
+  static OxAgentSocialIdentity _localIdentity(OxAgentAccountPlatform platform, String handle) {
+    final id = handle.trim();
+    if (platform.supportsPublishing || id.isEmpty || id.length > 120 ||
+        id.contains(RegExp(r'[\x00-\x1F\x7F]'))) {
+      throw const OxAgentAccountException('请输入有效的单行账号标识。');
+    }
+    return OxAgentSocialIdentity(remoteId: id, handle: id);
+  }
+
   @override
   Future<OxAgentCredential> createMastodonCredential({
     required String agentId,
@@ -147,6 +221,9 @@ class OxAgentAccountsService extends ChangeNotifier
     String accessToken, {
     void Function()? checkCurrent,
   }) async {
+    if (credential.platform != OxAgentAccountPlatform.mastodon) {
+      throw const OxAgentAccountException('请从凭据库更新这条凭据。');
+    }
     final token = accessToken.trim();
     _connectionLabel(credential.label, token);
 
@@ -207,6 +284,9 @@ class OxAgentAccountsService extends ChangeNotifier
     OxAgentAccount? replace,
     void Function()? checkCurrent,
   }) async {
+    if (credential.platform != OxAgentAccountPlatform.mastodon) {
+      throw const OxAgentAccountException('请选择 Mastodon 凭据。');
+    }
     if (credential.agentId != agentId) {
       throw const OxAgentAccountException('请选用当前 Agent 的凭据。');
     }
@@ -274,7 +354,7 @@ class OxAgentAccountsService extends ChangeNotifier
     final token = accessToken.trim();
     final alias = _connectionLabel(label, token);
     if (replace != null &&
-        (replace.agentId != agentId || replace.origin != origin)) {
+        (replace.agentId != agentId || !replace.platform.supportsPublishing || replace.origin != origin)) {
       throw const OxAgentAccountException('请在原实例为同一账号更新令牌。');
     }
     _checkPermissions(allowRead, allowDrafts, allowAutomation);
@@ -317,6 +397,9 @@ class OxAgentAccountsService extends ChangeNotifier
     required bool allowAutomation,
   }) {
     _requireAgent(account.agentId);
+    if (allowRead && !account.platform.supportsPublishing) {
+      throw const OxAgentAccountException('此账号支持保存草稿。');
+    }
     _checkPermissions(allowRead, allowDrafts, allowAutomation);
     return _store.updatePermissions(
       account,
@@ -356,6 +439,7 @@ class OxAgentAccountsService extends ChangeNotifier
     final draft = review.draft;
     _requireAgent(draft.agentId);
     if (account == null ||
+        !account.platform.supportsPublishing ||
         account.paused ||
         !account.credentialAvailable ||
         !account.allowDrafts) {
@@ -445,6 +529,9 @@ class OxAgentAccountsService extends ChangeNotifier
     required void Function() checkCurrent,
   }) async {
     final account = await _ownedAccount(agentId, accountId);
+    if (!account.platform.supportsPublishing) {
+      throw const OxAgentAccountException('此账号支持保存草稿。');
+    }
 
     void ensureCurrent() {
       _requireAgent(agentId);
@@ -517,10 +604,11 @@ class OxAgentAccountsService extends ChangeNotifier
     if (!account.allowDrafts) {
       throw const OxAgentAccountException('请在账号页允许准备发帖草稿。');
     }
+    final maximum = account.platform.supportsPublishing ? 500 : 8000;
     if (text.trim().isEmpty ||
-        text.runes.length > 500 ||
+        text.runes.length > maximum ||
         text.contains('\x00')) {
-      throw const OxAgentAccountException('请输入 1 到 500 字的帖子正文。');
+      throw OxAgentAccountException('请输入 1 到 $maximum 字的草稿正文。');
     }
     return _store.saveDraft(
       account: account,

@@ -32,6 +32,7 @@ class OxAuthorizationCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final sp = t.spacing;
     final buttons = [
       if (onAction != null)
         OxButton(
@@ -50,43 +51,50 @@ class OxAuthorizationCard extends StatelessWidget {
       ...actions,
     ];
     return OxCard(
-      child: Column(
+      padding: EdgeInsets.all(sp.md),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(statusIcon, size: 18, color: t.colors.contentSecondary),
-              SizedBox(width: t.spacing.sm),
-              Expanded(child: Text(label, style: t.typography.cardTitle)),
-            ],
+          Icon(
+            statusIcon,
+            size: t.components.iconMd,
+            color: t.colors.contentSecondary,
           ),
-          SizedBox(height: t.spacing.xs),
-          Semantics(
-            liveRegion: true,
-            child: OxFadeSlideIn(
-              key: ValueKey(statusLabel),
-              child: Text(statusLabel, style: t.typography.label),
+          SizedBox(width: sp.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: t.typography.cardTitle),
+                SizedBox(height: sp.xs),
+                Semantics(
+                  liveRegion: true,
+                  child: OxInlineTextMorph(
+                    text: statusLabel,
+                    style: t.typography.label,
+                  ),
+                ),
+                if (detail.isNotEmpty ||
+                    accountLabel.isNotEmpty ||
+                    workspaceLabel.isNotEmpty) ...[
+                  SizedBox(height: sp.xs),
+                  if (detail.isNotEmpty)
+                    Text(detail, style: t.typography.bodyMuted),
+                  if (accountLabel.isNotEmpty)
+                    Text('账号 · $accountLabel', style: t.typography.bodyMuted),
+                  if (workspaceLabel.isNotEmpty)
+                    Text(
+                      '工作区 · $workspaceLabel',
+                      style: t.typography.bodyMuted,
+                    ),
+                ],
+                if (buttons.isNotEmpty) ...[
+                  SizedBox(height: sp.sm),
+                  Wrap(spacing: sp.xs, runSpacing: sp.xs, children: buttons),
+                ],
+              ],
             ),
           ),
-          if (detail.isNotEmpty ||
-              accountLabel.isNotEmpty ||
-              workspaceLabel.isNotEmpty) ...[
-            SizedBox(height: t.spacing.xs),
-            if (detail.isNotEmpty) Text(detail, style: t.typography.bodyMuted),
-            if (accountLabel.isNotEmpty)
-              Text('账号 · $accountLabel', style: t.typography.bodyMuted),
-            if (workspaceLabel.isNotEmpty)
-              Text('工作区 · $workspaceLabel', style: t.typography.bodyMuted),
-          ],
-          if (buttons.isNotEmpty) ...[
-            SizedBox(height: t.spacing.sm),
-            Wrap(
-              spacing: t.spacing.xs,
-              runSpacing: t.spacing.xs,
-              children: buttons,
-            ),
-          ],
         ],
       ),
     );

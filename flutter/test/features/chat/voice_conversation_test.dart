@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
@@ -23,6 +24,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/ox_voice_conversation.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
+import 'package:orionekox/main.dart';
 
 Uint8List _samples(int count, {int amplitude = 5000}) {
   final bytes = Uint8List(count * 2);
@@ -129,6 +131,7 @@ class _Room {
     OxChatStreamService? streamService,
     OxVoiceAudio? channelAudio,
     OxAgentVoiceProfile? profile,
+    bool configureVoice = true,
   }) {
     directory = Directory.systemTemp.createTempSync('ox_voice_test_');
     final persistence = OxPersistenceService(
@@ -156,7 +159,8 @@ class _Room {
           'name': 'Agent A',
           'providerId': 'voice-source',
           'modelId': 'chat-model',
-          if (profile != null) 'voiceProfile': profile.toJson(),
+          if (configureVoice || profile != null)
+            'voiceProfile': (profile ?? const OxAgentVoiceProfile(providerId: 'voice-source')).toJson(),
         },
       ],
       'chatSessions': [
@@ -283,8 +287,95 @@ class _ToolReplyStream extends OxChatStreamService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('一个 Provider 的语音协议可独立配置，沿用端点和凭据', () async {
+    final previousNetwork = HttpOverrides.current;
+    HttpOverrides.global = _LoopbackHttp();
+    addTearDown(() => HttpOverrides.global = previousNetwork);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final audio = OxPcmAudio(_samples(20), rate: 24000);
+    final requests = <({String path, String method, String body, String? auth})>[];
+    server.listen((request) async {
+      final path = request.uri.path;
+      final body = await const Utf8Decoder(allowMalformed: true)
+          .bind(request)
+          .join();
+      requests.add((
+        path: path,
+        method: request.method,
+        body: body,
+        auth: request.headers.value('authorization'),
+      ));
+      if (path.endsWith('/tts')) {
+        request.response.add(audio.toWav());
+      } else if (path.endsWith('/asr')) {
+        request.response.write('{"text":"转写结果"}');
+      } else if (path.endsWith('/voices')) {
+        request.response.write(jsonEncode({
+          'voices': [{'name': 'voices/voice_fixture', 'displayName': '示例音色'}],
+        }));
+      } else {
+        final input = (jsonDecode(body) as Map)['input'] as List;
+        request.response.write(jsonEncode({
+          'steps': [
+            {
+              'type': 'model_output',
+              'content': [
+                if (input.any((item) => item['type'] == 'audio'))
+                  {'type': 'text', 'text': 'Gemini 转写'}
+                else
+                  {'type': 'audio', 'data': base64Encode(audio.toWav())},
+              ],
+            },
+          ],
+        }));
+      }
+      await request.response.close();
+    });
+    final provider = OxProviderConfig(
+      id: 'relay',
+      name: '测试服务',
+      endpoint: 'http://127.0.0.1:${server.port}/relay/v1/responses',
+      models: const [],
+      selectedModel: '',
+      protocol: 'openai-responses',
+      apiKey: 'test-credential',
+    );
+    final transport = OxVoiceHttp();
+    addTearDown(transport.close);
+    const profile = OxAgentVoiceProfile(
+      providerId: 'relay',
+      speechProtocol: OxSpeechProtocol.deepSeek,
+    );
+    expect(OxAgentVoiceProfile.restore(profile.toJson()), profile);
+    final deepSeek = OxSpeechSettings(provider, protocol: profile.speechProtocol, voice: 'stella');
+    expect(OxSpeechSettings.supports(provider, protocol: profile.speechProtocol), isTrue);
+    expect((await transport.synthesize(deepSeek, '请朗读')).samples, audio.samples);
+    expect(await transport.transcribe(deepSeek, audio), '转写结果');
+    expect(requests[0].path, '/relay/v1/tools/tts');
+    expect(jsonDecode(requests[0].body), {'text': '请朗读', 'voice_id': 'stella', 'format': 'wav'});
+    expect(requests[1].path, '/relay/v1/tools/asr');
+    expect(requests[1].body, contains('name="file"'));
+    expect(requests[1].body, isNot(contains('name="model"')));
+    final gemini = OxSpeechSettings(
+      provider.copyWith(endpoint: 'http://127.0.0.1:${server.port}/relay/v1beta'),
+      protocol: OxSpeechProtocol.gemini,
+      sttModel: 'gemini-audio-fixture',
+      ttsModel: 'gemini-tts-fixture',
+      voice: 'voice_fixture',
+    );
+    expect(await transport.listGeminiVoices(gemini), {'voice_fixture': '示例音色'});
+    expect((await transport.synthesize(gemini, '早上好')).rate, 24000);
+    expect(await transport.transcribe(gemini, audio), 'Gemini 转写');
+    expect(requests[2].method, 'GET');
+    expect(requests[2].path, '/relay/v1beta/voices');
+    expect(requests[3].path, '/relay/v1beta/interactions');
+    expect(jsonDecode(requests[3].body)['store'], isFalse);
+    expect(requests.every((item) => item.auth == 'Bearer test-credential'), isTrue);
+  });
+
   test('已保存档案使用指定的语音 Provider 和模型，移除后等待重新配置', () async {
-    final room = _Room('http://127.0.0.1:8020/v1');
+    final room = _Room('http://127.0.0.1:8020/v1', configureVoice: false);
     addTearDown(room.dispose);
     room.providers.upsertAgent(
       const OxAgentSummary(id: 'other', name: 'Other'),
@@ -320,7 +411,7 @@ void main() {
     expect(speech.ttsModel, 'voice-synthesizer');
     expect(speech.voice, 'host-voice');
     expect(room.providers.activeAgentById('other')!.voiceProfile, isNull);
-    expect(OxSpeechSettings.forAgent(room.providers, 'other')?.voice, 'alloy');
+    expect(OxSpeechSettings.forAgent(room.providers, 'other'), isNull);
     final saved = room.providers.persistence!.loadSync()['agents'] as List;
     final agent = saved.whereType<Map>().singleWhere(
       (item) => item['id'] == 'voice-agent',
@@ -429,6 +520,7 @@ void main() {
     final room = _Room(
       'http://127.0.0.1:8020/v1',
       streamService: _ReplyStream(),
+      configureVoice: false,
     );
     var supported = false, installed = false, chooseDirectory = false;
     final recognized = <Uint8List>[];
@@ -476,7 +568,8 @@ void main() {
 
     await tapLabel('语音档案');
     expect(find.bySemanticsLabel('本机转写'), findsNothing);
-    await tapLabel('取消');
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
 
     supported = true;
     await tapLabel('语音档案');
@@ -518,7 +611,8 @@ void main() {
     await tapLabel('语音档案');
     await tapLabel('移除模型');
     expect(find.text('SenseVoiceSmall 待导入'), findsOneWidget);
-    await tapLabel('取消');
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('导入 SenseVoiceSmall'), findsOneWidget);
     expect(
       tester.widget<OxButton>(find.widgetWithText(OxButton, '开始录音')).onPressed,
@@ -603,24 +697,16 @@ void main() {
   });
 
   testWidgets(
-    'normal composer opens voice for the current session and returns without using the microphone',
+    'chat menu opens voice for the current session and returns without using the microphone',
     (tester) async {
       final room = _Room('http://127.0.0.1:8020/v1');
+      final router = OxRouter();
+      addTearDown(router.dispose);
       await tester.pumpWidget(
-        OxThemeScope(
-          tokens: OxThemes.paperInk,
-          child: MaterialApp(
-            home: Scaffold(
-              body: ChatWorkbenchPage(
-                providers: room.providers,
-                runtime: room.chat,
-              ),
-            ),
-          ),
-        ),
+        OxApp(providers: room.providers, persistence: room.providers.persistence!, router: router),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('添加附件'));
+      await tester.tap(find.bySemanticsLabel('更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('语音对话'));
       await tester.pumpAndSettle();
@@ -630,7 +716,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('返回'));
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('添加附件'), findsOneWidget);
-      expect(room.chat.messages, isEmpty);
+      expect(tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!.messages, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
       room.dispose();
     },

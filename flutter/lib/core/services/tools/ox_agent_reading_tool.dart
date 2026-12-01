@@ -12,7 +12,7 @@ abstract final class OxAgentReadingTool {
   static const spec = OxToolSpec(
     name: name,
     description:
-        '使用当前 Agent 的阅读清单。list 查看资料、进度，指定 reading_id 时查看读后感。'
+        '使用当前 Agent 的阅读资料。list 查看资料、进度，指定 reading_id 时查看读后感。'
         'read 可选一项或继续未读完的资料。has_more 为 true 时，使用 reading_id 和上一页 page_token'
         '作为 previous_page 继续读。读完最后一页后，用 finish 提交 reading_id、末页 page_token 和读后感。'
         'save_work 可用 artifact_id 收录此 Agent 已发布的作品。',
@@ -188,10 +188,10 @@ abstract final class OxAgentReadingTool {
 
   static String traceSummary(String output) =>
       switch ((jsonDecode(output) as Map)['status']) {
-        'listed' => '已查看阅读清单',
+        'listed' => '已查看阅读资料',
         'reading' => '已打开阅读资料',
         'finished' => '已保存读后感',
-        'saved' => '已加入阅读清单',
+        'saved' => '已加入阅读资料',
         'missing' => '阅读记录已移除',
         _ => '暂无可续读资料',
       };

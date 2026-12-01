@@ -98,7 +98,7 @@ void main() {
       expect(find.text('通知与语言'), findsOneWidget);
       expect(find.text('界面语言'), findsOneWidget);
       expect(find.text('通知策略'), findsOneWidget);
-      expect(find.text('启用通知提醒'), findsOneWidget);
+      expect(find.text('应用通知'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -106,7 +106,7 @@ void main() {
       await pump(tester, const NotificationsPage());
       expect(find.text('通知与语言'), findsOneWidget);
       expect(find.text('界面语言'), findsOneWidget);
-      expect(find.text('长任务完成提醒'), findsOneWidget);
+      expect(find.text('长任务完成通知'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

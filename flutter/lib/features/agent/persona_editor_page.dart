@@ -15,7 +15,12 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 /// 编辑全局与 Agent 专用提示词模块，预览发送时的系统提示词。
 class PersonaEditorPage extends StatefulWidget {
-  const PersonaEditorPage({super.key, this.providers, this.agentId, this.sourceAvailable});
+  const PersonaEditorPage({
+    super.key,
+    this.providers,
+    this.agentId,
+    this.sourceAvailable,
+  });
 
   final OxAppProviders? providers;
   final String? agentId;
@@ -121,8 +126,9 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final variables = agent == null
         ? const <String>['{{assistant_name}}', '{{user_nickname}}']
         : widget.providers!.promptVariablesForAgent(agent).keys;
-    var category = existing?.category ?? '自定义';
+    var category = existing?.category ?? (agentId == null ? '自定义' : '人设');
     var saving = false, picking = false, enableImported = true;
+    var showAdvanced = false;
     String? importedId;
     await OxSheet.show<void>(
       context,
@@ -254,157 +260,164 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                 }
               }
 
-              return ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 460),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (existing == null &&
+                      agentId != null &&
+                      widget.providers != null &&
+                      OxWorkspaceDocuments.supported)
+                    OxListTile(
+                      title: '从 Operit 标签导入',
+                      leading: const Icon(Icons.file_upload_outlined, size: 19),
+                      horizontalPadding: 0,
+                      onTap: picking || saving ? null : importTag,
+                    ),
+                  OxTextField(label: '模块名称', controller: titleCtrl),
+                  SizedBox(height: sp.md),
+                  OxSelectField(
+                    label: '模块分类',
+                    options: {for (final value in categories) value: value},
+                    value: category,
+                    onChanged: picking || saving
+                        ? null
+                        : (value) => setSheetState(() => category = value),
+                  ),
+                  SizedBox(height: sp.md),
+                  OxTextField(
+                    label: '提示词内容',
+                    controller: contentCtrl,
+                    minLines: 4,
+                    maxLines: 8,
+                  ),
+                  SizedBox(height: sp.sm),
+                  OxListTile(
+                    title: '模块选项',
+                    horizontalPadding: 0,
+                    showDivider: false,
+                    trailing: Icon(
+                      showAdvanced
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                    ),
+                    onTap: () =>
+                        setSheetState(() => showAdvanced = !showAdvanced),
+                  ),
+                  if (showAdvanced) ...[
+                    OxSelectField(
+                      label: '插入变量',
+                      options: {
+                        for (final token in availableVariables) token: token,
+                      },
+                      value: null,
+                      placeholder: '选择变量',
+                      onChanged: (token) {
+                        final value = contentCtrl.value;
+                        final selection = value.selection;
+                        final start = selection.isValid
+                            ? selection.start
+                            : value.text.length;
+                        final end = selection.isValid
+                            ? selection.end
+                            : value.text.length;
+                      final insert = [
+                        if (start > 0 && value.text[start - 1].trim().isNotEmpty) ' ',
+                        token,
+                        if (end < value.text.length && value.text[end].trim().isNotEmpty) ' ',
+                      ].join();
+                        contentCtrl.value = TextEditingValue(
+                        text: value.text.replaceRange(start, end, insert),
+                          selection: TextSelection.collapsed(
+                          offset: start + insert.length,
+                          ),
+                        );
+                      },
+                    ),
+                    SizedBox(height: sp.md),
+                    OxTextField(label: '模块说明', controller: descriptionCtrl),
+                    SizedBox(height: sp.md),
+                    OxTextField(
+                      label: '正文 token 预算',
+                      hint: '留空时使用全文',
+                      controller: budgetCtrl,
+                      keyboardType: TextInputType.number,
+                    ),
+                  ],
+                  if (importedId != null)
+                    OxListTile(
+                      title: '保存后启用',
+                      showChevron: false,
+                      trailing: OxSwitch(
+                        value: enableImported,
+                        semanticLabel: '保存后启用',
+                        onChanged: (value) =>
+                            setSheetState(() => enableImported = value),
+                      ),
+                    ),
+                  SizedBox(height: sp.md),
+                  Row(
                     children: [
-                      if (existing == null &&
-                          agentId != null &&
-                          widget.providers != null &&
-                          OxWorkspaceDocuments.supported)
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: OxButton(
-                            label: '从 Operit 标签导入',
-                            tone: OxButtonTone.ghost,
-                            size: OxButtonSize.compact,
-                            onPressed: picking || saving ? null : importTag,
-                          ),
+                      if (existing != null && !existing.builtIn) ...[
+                        OxButton(
+                          label: '删除',
+                          tone: OxButtonTone.danger,
+                          size: OxButtonSize.compact,
+                          onPressed: saving
+                              ? null
+                              : () => submit(existing, remove: true),
                         ),
-                      OxTextField(
-                        label: '模块名称',
-                        hint: '例如：代码评审规范、写作风格资料',
-                        controller: titleCtrl,
-                      ),
-                      SizedBox(height: sp.sm),
-                      Text('模块分类', style: t.typography.label),
-                      SizedBox(height: sp.xs),
-                      OxChoiceChipGroup<String>(
-                        scrollable: false,
-                        compact: true,
-                        items: categories
-                            .map((cat) => OxSegmentItem(value: cat, label: cat))
-                            .toList(),
-                        selectedValue: category,
-                        onChanged: (cat) => setSheetState(() => category = cat),
-                      ),
-                      SizedBox(height: sp.sm),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: availableVariables
-                            .map(
-                              (token) => OxButton(
-                                label: '+ $token',
-                                tone: OxButtonTone.ghost,
-                                size: OxButtonSize.compact,
-                                onPressed: () {
-                                  final cur = contentCtrl.text;
-                                  contentCtrl.text = cur.isEmpty
-                                      ? token
-                                      : '$cur $token';
-                                  setSheetState(() {});
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: OxButton(
+                          label: '保存模块',
+                          expanded: true,
+                          onPressed: saving || picking
+                              ? null
+                              : () {
+                                  final title = titleCtrl.text.trim();
+                                  final content = contentCtrl.text.trim();
+                                  if (title.isEmpty || content.isEmpty) {
+                                    OxToast.show(ctx, '请填写模块名称与内容');
+                                    return;
+                                  }
+                                  final rawBudget = budgetCtrl.text.trim();
+                                  final limit = rawBudget.isEmpty
+                                      ? 0
+                                      : int.tryParse(rawBudget);
+                                  if (limit == null || limit < 0) {
+                                    OxToast.show(ctx, '请输入非负整数预算');
+                                    return;
+                                  }
+                                  unawaited(
+                                    submit(
+                                      OxPromptModule(
+                                        tokenBudget: limit,
+                                        id:
+                                            importedId ??
+                                            existing?.id ??
+                                            'mod_custom_${DateTime.now().millisecondsSinceEpoch}',
+                                        title: title,
+                                        category: category,
+                                        content: importedId == null
+                                            ? content
+                                            : contentCtrl.text,
+                                        description: importedId == null
+                                            ? descriptionCtrl.text.trim()
+                                            : descriptionCtrl.text,
+                                        enabled:
+                                            existing?.enabled ?? enableImported,
+                                        builtIn: existing?.builtIn ?? false,
+                                      ),
+                                    ),
+                                  );
                                 },
-                              ),
-                            )
-                            .toList(),
-                      ),
-                      SizedBox(height: sp.xs),
-                      OxTextField(
-                        label: '提示词内容',
-                        hint: '编写注入给 Agent 的人设、规则或参考资料…',
-                        controller: contentCtrl,
-                        maxLines: 5,
-                      ),
-                      SizedBox(height: sp.xs),
-                      OxTextField(label: '模块说明', controller: descriptionCtrl),
-                      SizedBox(height: sp.xs),
-                      OxTextField(
-                        label: '模块正文预算',
-                        hint: '估算 token 数，留空时使用全文',
-                        controller: budgetCtrl,
-                        keyboardType: TextInputType.number,
-                      ),
-                      if (importedId != null)
-                        OxListTile(
-                          title: '保存后启用',
-                          showChevron: false,
-                          trailing: OxSwitch(
-                            value: enableImported,
-                            semanticLabel: '保存后启用',
-                            onChanged: (value) =>
-                                setSheetState(() => enableImported = value),
-                          ),
                         ),
-                      SizedBox(height: sp.md),
-                      Row(
-                        children: [
-                          if (existing != null && !existing.builtIn) ...[
-                            OxButton(
-                              label: '删除',
-                              tone: OxButtonTone.danger,
-                              size: OxButtonSize.compact,
-                              onPressed: saving
-                                  ? null
-                                  : () => submit(existing, remove: true),
-                            ),
-                            const SizedBox(width: 10),
-                          ],
-                          Expanded(
-                            child: OxButton(
-                              label: '保存模块',
-                              expanded: true,
-                              onPressed: saving || picking
-                                  ? null
-                                  : () {
-                                      final title = titleCtrl.text.trim();
-                                      final content = contentCtrl.text.trim();
-                                      if (title.isEmpty || content.isEmpty) {
-                                        OxToast.show(ctx, '请填写模块名称与内容');
-                                        return;
-                                      }
-                                      final rawBudget = budgetCtrl.text.trim();
-                                      final limit = rawBudget.isEmpty
-                                          ? 0
-                                          : int.tryParse(rawBudget);
-                                      if (limit == null || limit < 0) {
-                                        OxToast.show(ctx, '请输入非负整数预算');
-                                        return;
-                                      }
-                                      unawaited(
-                                        submit(
-                                          OxPromptModule(
-                                            tokenBudget: limit,
-                                            id:
-                                                importedId ??
-                                                existing?.id ??
-                                                'mod_custom_${DateTime.now().millisecondsSinceEpoch}',
-                                            title: title,
-                                            category: category,
-                                            content: importedId == null
-                                                ? content
-                                                : contentCtrl.text,
-                                            description: importedId == null
-                                                ? descriptionCtrl.text.trim()
-                                                : descriptionCtrl.text,
-                                            enabled:
-                                                existing?.enabled ??
-                                                enableImported,
-                                            builtIn: existing?.builtIn ?? false,
-                                          ),
-                                        ),
-                                      );
-                                    },
-                            ),
-                          ),
-                        ],
                       ),
                     ],
                   ),
-                ),
+                ],
               );
             },
           );
@@ -473,7 +486,10 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                   tone: OxButtonTone.ghost,
                   onPressed: saving
                       ? null
-                      : () => _openModuleEditor(existing: module, agentId: agentId),
+                      : () => _openModuleEditor(
+                          existing: module,
+                          agentId: agentId,
+                        ),
                 ),
                 toggle,
               ],
@@ -508,7 +524,8 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     );
   }
 
-  void _openPreviewSheet() => showOxPromptPreview(context, _preview, name: _targetAgent?.name);
+  void _openPreviewSheet() =>
+      showOxPromptPreview(context, _preview, name: _targetAgent?.name);
 
   @override
   Widget build(BuildContext context) {
@@ -566,7 +583,10 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
             ),
           ),
           if (rows.isNotEmpty)
-            OxCard(padding: EdgeInsets.zero, child: Column(children: rows)),
+            OxCard(
+              padding: EdgeInsets.zero,
+              child: Column(children: rows),
+            ),
         ],
       );
     }
@@ -591,8 +611,12 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
           ),
           SizedBox(height: sp.md),
         ],
-        if (modules.where((module) => module.isOxMd).firstOrNull case final protocol?) ...[
-          OxCard(padding: EdgeInsets.zero, child: _moduleRow(context, protocol, showDivider: false)),
+        if (modules.where((module) => module.isOxMd).firstOrNull
+            case final protocol?) ...[
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: _moduleRow(context, protocol, showDivider: false),
+          ),
           SizedBox(height: sp.md),
         ],
         group(_shared ? null : agent),

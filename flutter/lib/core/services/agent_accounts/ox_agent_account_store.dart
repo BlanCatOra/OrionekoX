@@ -165,7 +165,7 @@ class OxAgentAccountStore extends ChangeNotifier {
         final draft = db
             .select(
               '''
-          SELECT id, agent_id, account_id, account_label, visibility, state,
+          SELECT id, agent_id, account_id, account_label, platform, visibility, state,
             created_at_ms, attempt, detail, remote_id
           FROM account_drafts
           WHERE agent_id=? AND id=? AND account_id=? AND ciphertext IS NOT NULL
@@ -222,6 +222,7 @@ class OxAgentAccountStore extends ChangeNotifier {
     required OxAgentSocialIdentity identity,
     required String accessToken,
     OxAgentCredential? replace,
+    OxAgentAccountPlatform platform = OxAgentAccountPlatform.mastodon,
     void Function()? checkCurrent,
   }) async {
     final credential = _prepareCredential(
@@ -231,6 +232,7 @@ class OxAgentAccountStore extends ChangeNotifier {
       identity: identity,
       accessToken: accessToken,
       replace: replace,
+      platform: platform,
     );
     _checkCallback(checkCurrent);
     final db = await _database();
@@ -238,6 +240,7 @@ class OxAgentAccountStore extends ChangeNotifier {
     if (replace != null) {
       if (replace.agentId != agentId ||
           replace.origin != origin ||
+          replace.platform != platform ||
           replace.identity.remoteId != identity.remoteId) {
         throw _identityChanged;
       }
@@ -356,17 +359,23 @@ class OxAgentAccountStore extends ChangeNotifier {
     required bool allowDrafts,
     required bool allowAutomation,
     OxAgentAccount? replace,
+    OxAgentAccountPlatform platform = OxAgentAccountPlatform.mastodon,
     void Function()? checkCurrent,
   }) async {
     _checkId(agentId);
     _checkId(label);
     _checkIdentity(origin, identity);
-    if ((accessToken == null) == (credential == null)) {
+    if (platform.supportsPublishing
+        ? (accessToken == null) == (credential == null)
+        : accessToken != null ||
+              allowRead ||
+              (platform != OxAgentAccountPlatform.custom &&
+                  origin != Uri.https(platform.host))) {
       throw const OxAgentAccountException('请选择一种账号授权方式。');
     }
     if (accessToken != null) _checkAccessToken(accessToken);
     if (credential != null &&
-        (credential.agentId != agentId ||
+        (credential.agentId != agentId || credential.platform != platform ||
             credential.origin != origin ||
             credential.identity.remoteId != identity.remoteId)) {
       throw _credentialMismatch;
@@ -376,6 +385,7 @@ class OxAgentAccountStore extends ChangeNotifier {
     _checkCallback(checkCurrent);
     if (replace != null) {
       if (replace.agentId != agentId ||
+          replace.platform != platform ||
           replace.origin != origin ||
           replace.identity.remoteId != identity.remoteId) {
         throw _identityChanged;
@@ -397,6 +407,7 @@ class OxAgentAccountStore extends ChangeNotifier {
       allowAutomation: allowAutomation,
       credentialId: credential?.id,
       credentialLabel: credential?.label,
+      platform: platform,
     );
     final ciphertext = accessToken == null
         ? null
@@ -533,7 +544,7 @@ class OxAgentAccountStore extends ChangeNotifier {
         db.execute(
           '''
           UPDATE agent_accounts SET revision=revision+1, token_ciphertext=NULL,
-            credential_id=NULL, paused=1, allow_read=0, allow_drafts=0, allow_automation=0
+            credential_id=NULL, local_active=0, paused=1, allow_read=0, allow_drafts=0, allow_automation=0
           WHERE agent_id=? AND id=?
           ''',
           [account.agentId, account.id],
@@ -620,6 +631,7 @@ class OxAgentAccountStore extends ChangeNotifier {
       'actor': actor.name,
       'session_id': sessionId,
       'created_at_ms': at,
+      'platform': account.platform.name,
     };
     final ciphertext = await _seal(_draftContext(fields), text);
     return _write(db, () {
@@ -631,8 +643,8 @@ class OxAgentAccountStore extends ChangeNotifier {
         '''
         INSERT INTO account_drafts(
           agent_id, id, account_id, account_label, origin, account_remote_id,
-          account_revision, visibility, actor, session_id, created_at_ms, ciphertext
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          account_revision, visibility, actor, session_id, created_at_ms, platform, ciphertext
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''',
         [...fields.values, ciphertext],
       );
@@ -675,6 +687,7 @@ class OxAgentAccountStore extends ChangeNotifier {
     final account = review.account;
     final draft = review.draft;
     if (account == null ||
+        !account.platform.supportsPublishing ||
         account.agentId != draft.agentId ||
         account.id != draft.accountId) {
       throw _accountChanged;
@@ -858,12 +871,13 @@ class OxAgentAccountStore extends ChangeNotifier {
   static const _accountSelect = '''
     SELECT a.*, c.label AS credential_label, c.token_revision AS credential_token_revision,
       c.token_ciphertext AS credential_ciphertext,
-      CASE WHEN a.credential_id IS NULL THEN a.token_ciphertext IS NOT NULL
+      CASE WHEN a.local_active=1 THEN 1
+        WHEN a.credential_id IS NULL THEN a.token_ciphertext IS NOT NULL
         ELSE c.token_ciphertext IS NOT NULL AND c.paused=0
       END AS credential_available
     FROM agent_accounts a
     LEFT JOIN agent_credentials c ON c.agent_id=a.agent_id AND c.id=a.credential_id
-      AND c.origin=a.origin AND c.remote_id=a.remote_id
+      AND c.origin=a.origin AND c.remote_id=a.remote_id AND c.platform=a.platform
     ''';
 
   static void _insertAccount(
@@ -875,8 +889,8 @@ class OxAgentAccountStore extends ChangeNotifier {
     INSERT INTO agent_accounts(
       agent_id, id, label, origin, remote_id, handle, revision,
       token_revision, token_ciphertext, paused, allow_read,
-      allow_drafts, allow_automation, credential_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+      allow_drafts, allow_automation, credential_id, platform, local_active
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
     ''',
     [
       account.agentId,
@@ -892,6 +906,8 @@ class OxAgentAccountStore extends ChangeNotifier {
       _bit(account.allowDrafts),
       _bit(account.allowAutomation),
       account.credentialId,
+      account.platform.name,
+      _bit(!account.platform.supportsPublishing),
     ],
   );
 
@@ -921,6 +937,7 @@ class OxAgentAccountStore extends ChangeNotifier {
   static bool _sameAccountIdentity(Row row, OxAgentAccount account) =>
       row['label'] == account.label &&
       row['origin'] == account.origin.toString() &&
+      row['platform'] == account.platform.name &&
       row['remote_id'] == account.identity.remoteId &&
       row['handle'] == account.identity.handle;
 
@@ -930,7 +947,7 @@ class OxAgentAccountStore extends ChangeNotifier {
             .select(
               '''
               $_accountSelect
-              WHERE a.agent_id=? AND (a.token_ciphertext IS NOT NULL OR a.credential_id IS NOT NULL)
+              WHERE a.agent_id=? AND (a.token_ciphertext IS NOT NULL OR a.credential_id IS NOT NULL OR a.local_active=1)
               ORDER BY a.rowid
               ''',
               [agentId],
@@ -942,7 +959,7 @@ class OxAgentAccountStore extends ChangeNotifier {
       row == null || !_hasAccountTokenSource(row) ? null : _readAccount(row);
 
   static bool _hasAccountTokenSource(Row row) =>
-      row['token_ciphertext'] != null || row['credential_id'] != null;
+      row['token_ciphertext'] != null || row['credential_id'] != null || row['local_active'] == 1;
 
   static OxAgentAccount _readAccount(Row row) => OxAgentAccount(
     id: row['id'] as String,
@@ -961,6 +978,7 @@ class OxAgentAccountStore extends ChangeNotifier {
     credentialId: row['credential_id'] as String?,
     credentialLabel: row['credential_label'] as String?,
     credentialAvailable: row['credential_available'] == 1,
+    platform: OxAgentAccountPlatform.values.byName(row['platform'] as String),
   );
 
   static ({String context, String? ciphertext}) _readAccountToken(
@@ -968,7 +986,8 @@ class OxAgentAccountStore extends ChangeNotifier {
     OxAgentAccount account,
   ) {
     final row = _requireCurrent(db, account);
-    if (account.paused || !account.credentialAvailable) throw _grantUnavailable;
+    if (account.paused || !account.credentialAvailable ||
+        !account.platform.supportsPublishing) throw _grantUnavailable;
     final credentialId = account.credentialId;
     if (credentialId == null) {
       return (
@@ -995,6 +1014,7 @@ class OxAgentAccountStore extends ChangeNotifier {
     required OxAgentSocialIdentity identity,
     required String accessToken,
     OxAgentCredential? replace,
+    OxAgentAccountPlatform platform = OxAgentAccountPlatform.mastodon,
   }) {
     _checkId(agentId);
     _checkId(label);
@@ -1008,6 +1028,7 @@ class OxAgentAccountStore extends ChangeNotifier {
       identity: replace?.identity ?? identity,
       revision: (replace?.revision ?? 0) + 1,
       paused: replace?.paused ?? false,
+      platform: platform,
     );
     if (credential.label.contains(accessToken) ||
         credential.identity.handle.contains(accessToken) ||
@@ -1025,8 +1046,8 @@ class OxAgentAccountStore extends ChangeNotifier {
     '''
     INSERT INTO agent_credentials(
       agent_id, id, label, origin, remote_id, handle, revision,
-      token_revision, token_ciphertext, paused
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      token_revision, token_ciphertext, paused, platform
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
     ''',
     [
       credential.agentId,
@@ -1038,6 +1059,7 @@ class OxAgentAccountStore extends ChangeNotifier {
       credential.revision,
       credential.revision,
       ciphertext,
+      credential.platform.name,
     ],
   );
 
@@ -1052,6 +1074,7 @@ class OxAgentAccountStore extends ChangeNotifier {
     ),
     revision: row['revision'] as int,
     paused: row['paused'] == 1,
+    platform: OxAgentAccountPlatform.values.byName(row['platform'] as String),
   );
 
   static Row _requireCredentialCurrent(
@@ -1068,6 +1091,7 @@ class OxAgentAccountStore extends ChangeNotifier {
         row['revision'] != credential.revision ||
         row['label'] != credential.label ||
         row['origin'] != credential.origin.toString() ||
+        row['platform'] != credential.platform.name ||
         row['remote_id'] != credential.identity.remoteId ||
         row['handle'] != credential.identity.handle ||
         row['paused'] != _bit(credential.paused)) {
@@ -1131,6 +1155,7 @@ class OxAgentAccountStore extends ChangeNotifier {
       row['account_id'] == account.id &&
       row['account_label'] == account.label &&
       row['origin'] == account.origin.toString() &&
+      row['platform'] == account.platform.name &&
       row['account_remote_id'] == account.identity.remoteId;
 
   static OxAgentAccountDraft _draft(Row row, {bool? hasContent}) =>
@@ -1139,6 +1164,7 @@ class OxAgentAccountStore extends ChangeNotifier {
         agentId: row['agent_id'] as String,
         accountId: row['account_id'] as String,
         accountLabel: row['account_label'] as String,
+        platform: OxAgentAccountPlatform.values.byName(row['platform'] as String),
         visibility: OxAgentPostVisibility.values.byName(
           row['visibility'] as String,
         ),
@@ -1508,13 +1534,23 @@ class OxAgentAccountStore extends ChangeNotifier {
       db.execute('PRAGMA secure_delete=ON');
       db.execute('PRAGMA foreign_keys=ON');
       final version = db.userVersion;
-      if (version == 0 || version == 1) {
+      if (version < 3) {
         _transaction(db, () {
           if (db.userVersion == 0) _createVersion1(db);
           if (db.userVersion == 1) _migrateVersion1(db);
+          if (db.userVersion == 2) {
+            db.execute('''
+              ALTER TABLE agent_accounts ADD COLUMN platform TEXT NOT NULL DEFAULT 'mastodon';
+              ALTER TABLE agent_accounts ADD COLUMN local_active INTEGER NOT NULL DEFAULT 0
+                CHECK(local_active IN (0, 1));
+              ALTER TABLE agent_credentials ADD COLUMN platform TEXT NOT NULL DEFAULT 'mastodon';
+              ALTER TABLE account_drafts ADD COLUMN platform TEXT NOT NULL DEFAULT 'mastodon';
+            ''');
+            db.userVersion = 3;
+          }
         });
       }
-      if (db.userVersion != 2) {
+      if (db.userVersion != 3) {
         throw const OxAgentAccountException('此版本无法读取本机账号存储。');
       }
       return db;

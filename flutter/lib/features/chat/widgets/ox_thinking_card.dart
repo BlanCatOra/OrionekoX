@@ -80,7 +80,9 @@ class _OxThinkingCardState extends State<OxThinkingCard>
       _phaseTime.start();
       _elapsedSeconds = 0;
     } else if (!widget.isStreamingThinking) {
-      _phaseTime..stop()..reset();
+      _phaseTime
+        ..stop()
+        ..reset();
     }
     if (!widget.isStreamingThinking || !onScreen) {
       _elapsedTimer?.cancel();
@@ -110,6 +112,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
+    final sp = t.spacing;
     final motion = OxMotionScope.of(context);
     final isDark = t.brightness == Brightness.dark;
     final highContrast = MediaQuery.highContrastOf(context);
@@ -118,7 +121,8 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final metaFontSize = t.typography.resolvedTimestamp.fontSize;
     final reasoningFontSize = (bodySize * 0.88).clamp(12.0, 20.0);
 
-    final charCount = widget.isStreamingThinking && !widget.expanded ? 0
+    final charCount = widget.isStreamingThinking && !widget.expanded
+        ? 0
         : (_characterCount ??= widget.thinkingText.trim().characters.length);
     final headerText = widget.isStreamingThinking
         ? '深度思考中'
@@ -143,9 +147,11 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     return AnimatedContainer(
       duration: motion.scale(OxMotionSpec.microDuration),
       curve: OxMotionSpec.microCurve,
-      margin: EdgeInsets.only(bottom: t.spacing.sm),
       decoration: BoxDecoration(
         color: surfaceBg,
+        borderRadius: t.radius.cardBorderRadius,
+      ),
+      foregroundDecoration: BoxDecoration(
         borderRadius: t.radius.cardBorderRadius,
         border: Border.all(color: borderColor, width: t.components.borderThin),
       ),
@@ -167,11 +173,13 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                 widget.onToggle();
               },
               child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: t.components.rowMinHeight),
+                constraints: BoxConstraints(
+                  minHeight: t.components.rowMinHeight,
+                ),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: sp.md,
+                    vertical: sp.sm,
                   ),
                   child: Row(
                     children: <Widget>[
@@ -182,7 +190,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                         color: statusColor,
                         size: t.components.iconMd,
                       ),
-                      const SizedBox(width: 8),
+                      SizedBox(width: sp.sm),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -200,8 +208,8 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                             ),
                             if (metaParts.isNotEmpty)
                               Wrap(
-                                spacing: 8,
-                                runSpacing: 2,
+                                spacing: sp.sm,
+                                runSpacing: sp.xxs,
                                 children: [
                                   for (final label in metaParts)
                                     Text(
@@ -219,7 +227,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                           ],
                         ),
                       ),
-                      const SizedBox(width: 4),
+                      SizedBox(width: sp.xs),
                       AnimatedRotation(
                         turns: widget.expanded ? 0.25 : 0.0,
                         duration: motion.scale(
@@ -228,7 +236,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                         curve: OxMotionSpec.microCurve,
                         child: Icon(
                           Icons.chevron_right_rounded,
-                          size: 17,
+                          size: t.components.iconSm,
                           color: c.contentSecondary,
                         ),
                       ),
@@ -242,7 +250,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
             OxCollapsible(
               expanded: widget.isStreamingThinking && !widget.expanded,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                padding: EdgeInsetsDirectional.fromSTEB(sp.md, 0, sp.md, sp.sm),
                 child: Text(
                   _snippet,
                   maxLines: 2,
@@ -267,7 +275,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                   ),
                 ),
               ),
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.sm),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[

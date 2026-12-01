@@ -42,6 +42,8 @@ class _OxImageGenerationComposerState extends State<OxImageGenerationComposer> {
       widget.providers.first;
   late OxImageGenerationSize _size =
       widget.initialRequest?.size ?? OxImageGenerationSize.square;
+  late OxImageContextScope _scope =
+      widget.initialRequest?.contextScope ?? OxImageContextScope.description;
   String? _error;
   bool _submitting = false;
 
@@ -101,6 +103,7 @@ class _OxImageGenerationComposerState extends State<OxImageGenerationComposer> {
         prompt: prompt,
         model: model,
         size: _size,
+        contextScope: _scope,
       ),
     );
     if (!mounted) return;
@@ -194,6 +197,16 @@ class _OxImageGenerationComposerState extends State<OxImageGenerationComposer> {
                 onPressed: _submitting ? null : _chooseModel,
               ),
           ],
+        ),
+        SizedBox(height: sp.md),
+        OxSelectField(
+          label: '记忆范围',
+          options: {for (final scope in OxImageContextScope.values) scope.name: scope.label},
+          value: _scope.name,
+          onChanged: _submitting ? null : (value) => setState(() {
+            _scope = OxImageContextScope.values.byName(value);
+            _error = null;
+          }),
         ),
         if (_error case final error?) ...[
           SizedBox(height: sp.sm),

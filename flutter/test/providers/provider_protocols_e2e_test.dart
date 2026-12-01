@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_openai_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
 import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -326,6 +327,61 @@ void main() {
     );
   }
 
+  test('Provider 选配联网服务复用当前连接，并按 Agent 归属启用', () async {
+    final h = await setupProtocolHarness(
+      buildProvider: (port) => OxProviderConfig(
+        id: 'web-fixture',
+        name: 'Provider 联网测试',
+        protocol: 'openai',
+        endpoint: 'http://127.0.0.1:$port/relay/v1/chat/completions',
+        apiKey: 'test-credential',
+        models: const ['test-model'],
+        selectedModel: 'test-model',
+        deepSeekWebServices: true,
+      ),
+      onRequest: (request, _, call) async {
+        request.response.write(jsonEncode(
+          call.uri.path.endsWith('/search')
+              ? {
+                  'results': [
+                    {'url': 'https://example.com', 'title': '测试文档', 'snippet': '站点内容'},
+                  ],
+                }
+              : {'title': '测试文档', 'content': '# 网页正文'},
+        ));
+        await request.response.close();
+      },
+    );
+    final app = h.providers..ensureBuiltinTools();
+    final agent = app.activeAgentById('agent_proto')!;
+    expect(app.toolsForAgent(agent).map((tool) => tool.name), contains(OxProviderWebTool.name));
+    Future<String> call(Map<String, String> args) async {
+      final result = await app.toolExecutor.execute(
+        callId: args['action']!,
+        toolName: OxProviderWebTool.name,
+        arguments: args,
+        context: (agentId: agent.id, sessionId: h.runtime.activeSessionId),
+        confirmed: true,
+      );
+      return result.ok ? result.output : result.error;
+    }
+
+    expect(await call({'action': 'search', 'query': '技术文档'}), contains('测试文档'));
+    expect(await call({'action': 'fetch', 'url': 'https://example.com'}), contains('网页正文'));
+    expect(h.recorded.map((request) => request.uri.path), [
+      '/relay/v1/tools/search',
+      '/relay/v1/tools/fetch',
+    ]);
+    expect(h.recorded.first.headers['authorization'], 'Bearer test-credential');
+    expect(h.recorded.first.body, {'query': '技术文档', 'count': 8});
+    expect(await app.saveProvider(app.resolveProviderForAgent(agent)!.copyWith(
+      deepSeekWebServices: false,
+    )), isTrue);
+    expect(app.toolsForAgent(agent).map((tool) => tool.name), isNot(contains(OxProviderWebTool.name)));
+    expect(await call({'action': 'search', 'query': '技术文档'}), contains('没有启用'));
+    expect(h.recorded, hasLength(2));
+  });
+
   void registerWorkspaceTool(
     OxAppProviders providers, {
     String name = 'read_entry',
@@ -443,7 +499,8 @@ void main() {
       expect(first, isNot(contains('previous_response_id')));
       expect(first['instructions'], contains('# OX.md'));
       expect(first['instructions'], contains('按需操作说明'));
-      expect(first['instructions'], contains('catalog_lookup'));
+      expect(first['instructions'], contains('ox-tools.md'));
+      expect(first['instructions'], isNot(contains('catalog_lookup')));
       expect(first['instructions'], isNot(contains('catalog_disabled')));
       expect(first['instructions'], isNot(contains('catalog_denied')));
       expect(first['instructions'], isNot(contains('catalog_agent_disabled')));
@@ -1492,6 +1549,18 @@ void main() {
               'version': skill.version,
             },
             {
+              'name': 'ox-tools.md',
+              'description': '工具目录、确认与回执',
+              'version': '1',
+              'source': 'module',
+            },
+            {
+              'name': 'ox-memory.md',
+              'description': '记忆分层、检索、写入与来源',
+              'version': '1',
+              'source': 'module',
+            },
+            {
               'name': 'ox-app.md',
               'description': '应用工作区、作品与桌面卡片',
               'version': '2',
@@ -1505,8 +1574,8 @@ void main() {
             },
             {
               'name': 'ox-devices.md',
-              'description': '已配对电脑、手机副屏与设备分享',
-              'version': '1',
+              'description': '已配对电脑、手机副屏与共享文件',
+              'version': '2',
               'source': 'module',
             },
           ],

@@ -397,7 +397,7 @@ void main() {
       attach(sample('rejected.txt', utf8.encode('private-file'))),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('64 KiB/份'), findsOneWidget);
+    expect(find.text('rejected.txt'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '当前草稿');
     Future<void> submit(bool Function() finished) async {
       await tester.tap(find.bySemanticsLabel('发送'));

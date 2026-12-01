@@ -157,6 +157,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> openCliPicker(WidgetTester tester) async {
+    final picker = find.bySemanticsLabel('CLI');
+    await tester.ensureVisible(picker);
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseCli(WidgetTester tester, String name) async {
+    await openCliPicker(tester);
+    await tap(tester, name);
+  }
+
+  Future<void> leaveConfig(WidgetTester tester) async {
+    await tester.tap(find.bySemanticsLabel('返回').first);
+    await tester.pumpAndSettle();
+  }
+
   Finder field(String label) => find.byWidgetPredicate(
     (widget) => widget is OxTextField && widget.label == label,
   );
@@ -480,9 +497,9 @@ void main() {
       await enter(tester, '访问令牌 (token)', 'new-sample-token');
       expect(tester.widget<OxButton>(save.first).onPressed, isNull);
       await tap(tester, '手动选择 CLI');
-      await tap(tester, 'Codex');
+      await chooseCli(tester, 'Codex');
       expect(tester.widget<OxButton>(save.first).onPressed, isNotNull);
-      await tap(tester, '取消');
+      await leaveConfig(tester);
       expect(find.byType(HarnessConnectionPage), findsNothing);
       expect(providers.currentAgent.harness, 'api');
       expect(providers.currentAgent.harnessToken, _agent.harnessToken);
@@ -535,7 +552,7 @@ void main() {
     inventory.reply.complete(['codex', 'pi']);
     await tester.pumpAndSettle();
     expect(find.text('OpenCode'), findsNothing);
-    await tap(tester, 'Codex');
+    await chooseCli(tester, 'Codex');
     expect(providers.resolveAgent(_agent.id).harness, 'api');
     await tap(tester, '保存');
     expect(providers.resolveAgent(_agent.id).harness, 'codex');
@@ -574,17 +591,20 @@ void main() {
     pending[1].reply.complete(null);
     pending[0].reply.complete(['codex']);
     await tester.pumpAndSettle();
+    await openCliPicker(tester);
     expect(find.text('Pi'), findsOneWidget);
     expect(find.text('Codex'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     expect(find.textContaining('未提供 CLI 清单'), findsNothing);
     await read();
     pending.last.reply.complete(null);
     await tester.pumpAndSettle();
     expect(find.textContaining('请手动选择'), findsOneWidget);
-    await tap(tester, 'Codex');
+    await chooseCli(tester, 'Codex');
     expect(providers.currentAgent.harness, 'api');
     await read();
-    await tap(tester, '取消');
+    await leaveConfig(tester);
     expect(pending.last.call!.isCancelled, isTrue);
     pending.last.reply.complete(['opencode']);
     await tester.pumpAndSettle();
@@ -612,7 +632,7 @@ void main() {
     expect(find.text('主机上未找到支持的 CLI。'), findsOneWidget);
     expect(find.text('测试连接'), findsNothing);
     expect(providers.currentAgent.harnessEndpoint, _agent.harnessEndpoint);
-    await tap(tester, '取消');
+    await leaveConfig(tester);
     expect(providers.currentAgent.harness, 'api');
     expect(transport.probes, isEmpty);
   });
@@ -629,7 +649,7 @@ void main() {
     await tester.ensureVisible(toggle);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    await tap(tester, '取消');
+    await leaveConfig(tester);
     expect(providers.currentAgent.harnessPermissionMode, isEmpty);
     await tester.ensureVisible(toggle);
     await tester.tap(toggle);
@@ -720,7 +740,7 @@ void main() {
     expect(request.config.keyPool, isEmpty);
     request.reply.complete(['opencode']);
     await tester.pumpAndSettle();
-    await tap(tester, 'OpenCode');
+    await chooseCli(tester, 'OpenCode');
     final toggle = find.byWidgetPredicate((w) =>
         w is OxSwitch && w.semanticLabel == '在 Ox 中审批工具');
     await tester.ensureVisible(toggle);
