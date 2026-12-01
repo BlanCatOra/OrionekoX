@@ -13,6 +13,8 @@ out vec4 fragColor;
 void main() {
   vec2 pixel = FlutterFragCoord().xy;
   vec2 samplePixel = pixel;
+  float reflection = 0.0;
+  float shade = 0.0;
   vec2 viewExpansion = u_textureSize - u_view;
   bool fullView = min(viewExpansion.x, viewExpansion.y) >= -2.0 &&
                   max(viewExpansion.x, viewExpansion.y) <= u_blurMargin;
@@ -51,6 +53,12 @@ void main() {
           : (edge.x > edge.y ? vec2(sign(point.x), 0.0) : vec2(0.0, sign(point.y)));
       float slope = 1.0 - smoothstep(0.0, band, max(depth, 0.0));
       samplePixel -= normal * (0.5 * band * slope * u_strength);
+      vec2 paneCenter = (u_bounds.xy + u_bounds.zw * 0.5) / max(u_view, vec2(1.0));
+      vec2 towardLight = normalize(vec2(-0.3, -0.9) - paneCenter * 0.4);
+      float facing = dot(normal, towardLight);
+      float rim = slope * slope * u_strength;
+      reflection = rim * (0.055 + 0.19 * max(facing, 0.0));
+      shade = rim * 0.095 * max(-facing, 0.0);
     }
   }
   vec2 uv = clamp(samplePixel / u_textureSize, vec2(0.0), vec2(1.0));
@@ -58,4 +66,6 @@ void main() {
   uv.y = 1.0 - uv.y;
 #endif
   fragColor = texture(u_backdrop, uv);
+  vec3 light = vec3(1.0, 0.965, 0.91) * fragColor.a;
+  fragColor.rgb = mix(fragColor.rgb * (1.0 - shade), light, reflection);
 }

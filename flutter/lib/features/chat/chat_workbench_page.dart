@@ -78,6 +78,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.attachmentTrayOpen,
     this.desktopContinuation,
     this.filePicker,
+    this.openWebLink,
     this.onOpenProviders,
     this.onOpenContextGov,
     this.onOpenToolChain,
@@ -103,6 +104,7 @@ class ChatWorkbenchPage extends StatefulWidget {
 
   final Widget? desktopContinuation;
   final OxFilePickerService? filePicker;
+  final Future<bool> Function(Uri)? openWebLink;
   final VoidCallback? onOpenProviders;
   final VoidCallback? onOpenContextGov;
   final void Function(String messageId, String sessionId)? onOpenToolChain;
@@ -408,7 +410,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       final box = element.findRenderObject();
       if (key.index >= messages.length ||
           messages[key.index].id != key.value ||
-          box is! RenderBox || !box.hasSize) return;
+          box is! RenderBox || !box.hasSize) {
+        return;
+      }
       final viewport = RenderAbstractViewport.maybeOf(box);
       if (viewport == null) return;
       final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
@@ -1265,8 +1269,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         final share = await OxIncomingShare.load({...data, 'id': id});
         if (!current()) return;
         if (share.error case final error?) throw FormatException(error);
-        if (!share.hasReadableFiles)
+        if (!share.hasReadableFiles) {
           throw const FormatException('文件已更改，请重新复制。');
+        }
         files = share.attachments;
       } else {
         return;
@@ -1290,7 +1295,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       try {
         await staged?.discard();
       } on FileSystemException {
-        if (current()) OxToast.show(context, '无法清理这次粘贴的临时图片。');
+        if (mounted && current()) {
+          OxToast.show(context, '无法清理这次粘贴的临时图片。');
+        }
       }
     }
   }
@@ -3136,6 +3143,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (uri == null || _runtime.multiSelect) return;
     final session = _runtime.activeSessionId;
     try {
+      if (await widget.openWebLink?.call(uri) == true) return;
+      if (!mounted || session != _runtime.activeSessionId) return;
       if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
     } on Exception {
       // 系统没有可用的网页处理程序时，仍可复制地址。
@@ -4361,7 +4370,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               ],
             ),
           ),
-        if (_buildComposerStatus(reply) case final status?) status,
+        ?_buildComposerStatus(reply),
         glassCapsule,
       ],
     );

@@ -133,7 +133,7 @@ class _DesktopBrowserSplitState extends State<DesktopBrowserSplit> {
                                   child: ColoredBox(
                                     color: focused
                                         ? colors.accent
-                                        : colors.border,
+                                        : colors.contentSecondary,
                                   ),
                                 ),
                               ),

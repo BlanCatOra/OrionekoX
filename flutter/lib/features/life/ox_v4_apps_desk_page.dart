@@ -490,7 +490,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
       onTap: () => setState(() => _addTrayOpen = !_addTrayOpen),
     );
 
-    return Wrap(
+    final controls = Wrap(
       spacing: 12,
       runSpacing: 8,
       alignment: WrapAlignment.spaceBetween,
@@ -586,6 +586,32 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                   ],
           ),
         ),
+      ],
+    );
+    final photoVisible = widget.providers.wallpaperScope != 'chat' &&
+        widget.providers.customWallpaperPath.isNotEmpty &&
+        widget.providers.effectiveBackgroundIntensity('apps') > 0;
+    if (!photoVisible) return controls;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          left: -t.spacing.xs,
+          right: -t.spacing.xs,
+          top: -t.spacing.xxs,
+          bottom: -t.spacing.xxs,
+          child: IgnorePointer(
+            child: OxGlassSurface(
+              blurSigma: (t.glass.blurSigma * .34).clamp(2, 8),
+              tintColor: c.canvas.withValues(alpha: .84),
+              fallbackColor: c.canvas,
+              borderColor: const Color(0x00000000),
+              innerHighlightColor: const Color(0x00000000),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+        controls,
       ],
     );
   }

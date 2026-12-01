@@ -339,6 +339,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final entry = widget.router.activeSubEntry;
     final depth = widget.router.currentDepth;
     if (!identical(entry, _previousRouteEntry) || depth != _previousRouteDepth) {
+      Tooltip.dismissAllToolTips();
       _overlayDirection = depth.compareTo(_previousRouteDepth);
       _previousRouteEntry = entry;
       _previousRouteDepth = depth;
@@ -348,6 +349,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final toolNow = _isTerminalFromToolCard;
 
     if (!overlayNow && (destNow != _lastDest || toolNow != _lastToolTerminal)) {
+      Tooltip.dismissAllToolTips();
       _lastDest = destNow;
       _lastToolTerminal = toolNow;
       if (reduce) {
@@ -524,6 +526,42 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     agentId: _chatRuntime.activeSession.agentId,
     sessionId: _chatRuntime.activeSessionId,
   );
+
+  Future<bool> _openChatWebLink(Uri uri) async {
+    final browser = widget.providers.desktopBrowser;
+    if (browser == null || !_isChatRoot || browser.agentControls) return false;
+    final owner = _desktopToolOwner();
+    bool isCurrent() => mounted && _isChatRoot && _desktopToolOwner() == owner;
+    try {
+      await browser.open(owner);
+    } on Exception {
+      return !isCurrent();
+    }
+    if (!isCurrent() || browser.scope != owner) return true;
+    if (browser.agentControls) return false;
+    setState(() => _desktopBrowserOwner = owner);
+    try {
+      final address = uri.toString();
+      final same = browser.tabs.where((tab) => tab.url == address).firstOrNull;
+      if (same != null) {
+        await browser.selectTab(same.id);
+      } else {
+        if (browser.activeTab?.url != 'about:blank') await browser.newTab();
+        if (isCurrent() && _desktopBrowserOwner == owner) {
+          await browser.openUrl(address);
+        }
+      }
+    } on Exception {
+      if (mounted && isCurrent() && _desktopBrowserOwner == owner) {
+        OxToast.show(
+          context,
+          '无法加载网页，请检查地址和网络。',
+          tone: OxToastTone.error,
+        );
+      }
+    }
+    return true;
+  }
 
   void _checkBrowserOwner() {
     final browser = widget.providers.desktopBrowser;
@@ -2064,6 +2102,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                               _activeDestination == OxV4NavDestination.chat,
                                                           ChatWorkbenchPage(
                                                           key: _chatPageKey,
+                                                          openWebLink: _openChatWebLink,
                                                           chatVisible: activeSub == null && !_desktopSheetOpen &&
                                                               !_drawerRequestedOpen && !_moreMenuOpen &&
                                                               _activeDestination == OxV4NavDestination.chat,
@@ -4048,7 +4087,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       return KeyEventResult.handled;
     }
 
-    if (widget.router.memoryVisit == null &&
+    final desktopBack = _desktopSearchShortcut != null &&
+        (widget.router.hasSubRoute || _isDevicesPairSubView || _isMoreMenuVisible);
+    if (!desktopBack && widget.router.memoryVisit == null &&
         !_isPairingFromChat &&
         (widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs &&
             widget.router.activeSubEntry?.params['origin'] != 'toolLog')) {

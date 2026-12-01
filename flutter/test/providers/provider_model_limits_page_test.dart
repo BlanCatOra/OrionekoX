@@ -156,6 +156,35 @@ void main() {
     expect(requests, 1);
   });
 
+  testWidgets('关闭模型选择再保存时保留目录中的未选模型', (tester) async {
+    await open(tester);
+    final fetch = find.widgetWithText(OxButton, '测试连接');
+    await tester.ensureVisible(fetch);
+    await tester.runAsync(
+      tester.widget<OxButton>(fetch).onPressed! as Future<void> Function(),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, option('catalog-small'));
+    expect(option('catalog-large'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    await tap(tester, find.widgetWithText(OxButton, '保存'));
+    expect(store.activeProvider!.selectedModel, 'catalog-small');
+    expect(store.activeProvider!.models, contains('catalog-large'));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(MaterialApp(
+      home: OxThemeHost(
+        controller: store.themeController,
+        child: ProvidersPage(providersState: store),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tap(tester, option('catalog-small'));
+    expect(option('catalog-large'), findsOneWidget);
+    expect(requests, 1);
+  });
+
   testWidgets('搜索并选择第 25 个模型，保存前当前配置保持不变', (tester) async {
     final models = [for (var i = 1; i <= 30; i++) 'book-model-${i.toString().padLeft(2, '0')}'];
     store.upsertProvider(OxProviderConfig(id: 'models', name: 'Models', isCustom: true,
