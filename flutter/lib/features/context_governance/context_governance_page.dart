@@ -21,6 +21,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   bool _refreshing = false;
   bool _compacting = false;
   String? _statusMessage;
+  ({String message, String? usage, String? summaryId})? _localOutcome;
   int _viewRevision = 0;
   int _visibleMessages = 30;
   (String, String, String?)? _owner;
@@ -78,6 +79,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     _refreshing = false;
     _compacting = false;
     _statusMessage = null;
+    _localOutcome = null;
     _visibleMessages = 30;
   }
 
@@ -95,6 +97,11 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         _resetView();
       } else if (_estimate?.isCurrent == false) {
         _clearEstimate();
+      }
+      final summaryId = _localOutcome?.summaryId;
+      if (summaryId != null &&
+          widget.runtime?.messages.any((row) => row.id == summaryId) != true) {
+        _localOutcome = null;
       }
     });
   }
@@ -142,11 +149,6 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     }
   }
 
-  int _estimateTokens(String text) {
-    if (text.isEmpty) return 0;
-    return (text.length / 2.2).ceil();
-  }
-
   Future<void> _refreshHarness() async {
     final rt = widget.runtime;
     if (rt == null || _refreshing) return;
@@ -177,6 +179,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     setState(() {
       _compacting = true;
       _statusMessage = null;
+      _localOutcome = null;
     });
     try {
       if (_usesHarness) {
@@ -185,10 +188,17 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         setState(() => _statusMessage = msg);
         OxToast.show(context, msg);
       } else {
+        final before = rt.localCompactionPreview.historyTokens;
         final res = await rt.requestLocalSessionCompaction();
         if (!mounted || revision != _viewRevision) return;
-        setState(() => _statusMessage = res.message);
-        OxToast.show(context, res.message);
+        final after = rt.localCompactionPreview.historyTokens;
+        setState(() {
+          _localOutcome = (
+            message: res.message,
+            usage: res.ok ? '正文估算 $before → $after tok' : null,
+            summaryId: res.ok ? rt.messages.firstOrNull?.id : null,
+          );
+        });
       }
     } finally {
       if (mounted && revision == _viewRevision) {
@@ -240,6 +250,8 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     final usageRatio = used != null && budget != null ? used / budget : null;
     final lastReply = messages.reversed.where((m) => !m.isUser).firstOrNull;
     final keepFromIndex = preview?.archivedRows ?? 0;
+    final estimatedAfter =
+        (preview?.retainedTokens ?? 0) + (preview?.summaryTokenBudget ?? 0);
 
     return OxPageScaffold(
       title: '上下文压缩',
@@ -381,16 +393,13 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('预计保留', style: t.typography.sectionTitle),
-                SizedBox(height: sp.xs),
-                Text(
-                  '约 ${preview?.retainedTokens ?? 0} tok · 完整轮次',
-                  style: t.typography.body,
-                ),
-                if (messages.isNotEmpty) ...[
+                Text('压缩预览', style: t.typography.sectionTitle),
+                if (keepFromIndex > 0) ...[
+                  SizedBox(height: sp.xs),
+                  Text('正文预计压至约 $estimatedAfter tok', style: t.typography.body),
                   SizedBox(height: sp.sm),
                   Text(
-                    '将收拢 $keepFromIndex / ${messages.length} 条消息',
+                    '收拢 $keepFromIndex 条 · 保留 ${messages.length - keepFromIndex} 条原文',
                     style: t.typography.label,
                   ),
                   SizedBox(height: sp.xs),
@@ -400,6 +409,9 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                     fillColor: c.brandPrimary,
                     height: 7,
                   ),
+                ] else if (_localOutcome == null) ...[
+                  SizedBox(height: sp.xs),
+                  Text('当前可压缩的历史较少', style: t.typography.bodyMuted),
                 ],
                 SizedBox(height: sp.md),
                 OxButton(
@@ -413,6 +425,16 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                       ? null
                       : _compactNow,
                 ),
+                if (_localOutcome case final outcome?) ...[
+                  SizedBox(height: sp.sm),
+                  OxStatusBanner(
+                    title: outcome.message,
+                    message: outcome.usage,
+                    tone: outcome.summaryId == null
+                        ? OxStatusTone.warning
+                        : OxStatusTone.success,
+                  ),
+                ],
               ],
             ),
           ),
@@ -458,12 +480,12 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                              '~${_estimateTokens(m.text)} tok',
+                              '~${m.estimatedHistoryTextTokens} tok',
                               style: t.typography.mono.copyWith(
                                 color: c.contentSecondary,
                               ),
                             ),
-                            if (!_usesHarness) ...[
+                            if (!_usesHarness && keepFromIndex > 0) ...[
                               const SizedBox(height: 3),
                               OxBadge(
                                 label: willKeep ? '保留' : '待压缩',

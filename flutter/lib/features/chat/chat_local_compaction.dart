@@ -34,13 +34,24 @@ typedef OxLocalCompactionPreview = ({
   int archivedRows,
   int historyTokens,
   int retainedTokens,
+  int summaryTokenBudget,
 });
 typedef _LocalCompactionPlan = ({
   int cut,
   List<OxChatMessage> recent,
   List<Map<String, dynamic>> originals,
   Set<String> replaced,
+  int? summaryTokenBudget,
 });
+
+extension OxLocalChatMessageUsage on OxChatMessage {
+  /// 正文与消息开销的本地估算。附件和工具块有各自的编码方式。
+  int get estimatedHistoryTextTokens => isModelHistory && text.trim().isNotEmpty
+      ? _localHistoryTextCost(text)
+      : 0;
+}
+
+int _localHistoryTextCost(String text) => 4 + OxCoreMemory.estimateTokens(text);
 
 extension OxLocalChatCompaction on OxChatRuntimeController {
   /// 从会话及其本机归档读取原文和摘要，不向记忆 Markdown 重复写入。
@@ -198,7 +209,7 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     return true;
   }
 
-  (OxChatSessionMeta, List<OxChatMessage>, int) _localCompactionTarget(
+  (OxChatSessionMeta, List<OxChatMessage>, int, int?) _localCompactionTarget(
     int? keepRecent,
   ) {
     if (_disposed) throw const FormatException('会话已关闭。');
@@ -209,13 +220,12 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
       throw const FormatException('当前有生成任务进行中，请稍后再压缩。');
     }
     final rows = _sessionMessages[activeSessionId] ?? const <OxChatMessage>[];
-    final keep = keepRecent == null
-        ? rows.length - _previewLocalCompaction(rows).archivedRows
-        : keepRecent.clamp(2, 30);
+    final preview = keepRecent == null ? _previewLocalCompaction(rows) : null;
+    final keep = keepRecent?.clamp(2, 30) ?? (rows.length - preview!.archivedRows);
     if (rows.length <= keep) {
-      throw const FormatException('当前没有可收拢的完整轮次。');
+      throw const FormatException('当前可压缩的历史较少。');
     }
-    return (activeSession, rows, keep);
+    return (activeSession, rows, keep, preview?.summaryTokenBudget);
   }
 
   OxLocalCompactionPreview get localCompactionPreview =>
@@ -228,8 +238,13 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     final turnStarts = <int>[0];
     for (var i = 0; i < rows.length; i++) {
       final row = rows[i];
-      if (i > 0 && row.isUser) turnStarts.add(i);
-      cumulative.add(cumulative.last + 4 + OxCoreMemory.estimateTokens(row.text));
+      if (i > 0 &&
+          row.isUser &&
+          row.isModelHistory &&
+          !row.inputSource.isBackground) {
+        turnStarts.add(i);
+      }
+      cumulative.add(cumulative.last + row.estimatedHistoryTextTokens);
     }
     final total = cumulative.last;
     final budget = total ~/ 3;
@@ -238,11 +253,18 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
       if (total - cumulative[start] > budget) break;
       cut = start;
     }
-    if (cut == 1 && rows.first.isLocalSummary) cut = 0;
+    // 为摘要本身预留开销，并使归档部分至少节省约五分之一。
+    final archivedTokens = cumulative[cut];
+    final savings = math.max<int>(1, archivedTokens ~/ 5);
+    final summaryTokenBudget = archivedTokens - savings;
+    if (summaryTokenBudget < 24 || (cut == 1 && rows.first.isLocalSummary)) {
+      cut = 0;
+    }
     return (
       archivedRows: cut,
       historyTokens: total,
       retainedTokens: total - cumulative[cut],
+      summaryTokenBudget: cut == 0 ? 0 : summaryTokenBudget,
     );
   }
 
@@ -256,12 +278,13 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
   /// 手动压缩使用当前 Agent 已授权的摘要回调，否则在本机提取摘要。
   Future<OxLocalCompactionResult> requestLocalSessionCompaction({int? keepRecent}) async {
     try {
-      final (session, rows, keep) = _localCompactionTarget(keepRecent);
+      final (session, rows, keep, summaryTokenBudget) =
+          _localCompactionTarget(keepRecent);
+      final plan = _prepareCompaction(session, rows, keep, summaryTokenBudget);
       final providers = _appProviders;
       final pipeline = providers?.operitPromptPipeline;
       final run = OxOperitSummaryRun.start(pipeline, session.agentId);
-      if (run == null) return _compactRows(session, rows, keep);
-      final plan = _prepareCompaction(session, rows, keep);
+      if (run == null) return _compactRows(session, plan);
       final agent = providers!.activeAgentById(session.agentId);
       final provider = agent == null ? null : providers.resolveProviderForAgent(agent);
       final model = activeEffectiveModel;
@@ -366,6 +389,7 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
         sessionId: session.id,
         model: model,
         systemPrompt: OxChatRuntimeController.structuredCompactionSystemPrompt,
+        summaryTokenBudget: plan.summaryTokenBudget,
         previousSummary: previous.isEmpty ? null : previous,
         chatHistory: [
           for (final row in older)
@@ -431,6 +455,7 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     OxChatSessionMeta session,
     List<OxChatMessage> list,
     int keep,
+    int? summaryTokenBudget,
   ) {
     final cut = list.length - keep;
     if (cut == 1 && list.first.isLocalSummary) {
@@ -455,23 +480,80 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
         originals.add(original);
       }
     }
-    return (cut: cut, recent: recent, originals: originals, replaced: replaced);
+    return (
+      cut: cut,
+      recent: recent,
+      originals: originals,
+      replaced: replaced,
+      summaryTokenBudget: summaryTokenBudget,
+    );
   }
 
   OxLocalCompactionResult _compactRows(
     OxChatSessionMeta session,
-    List<OxChatMessage> list,
-    int keep,
+    _LocalCompactionPlan plan,
   ) {
-    final plan = _prepareCompaction(session, list, keep);
     final List<OxChatMessage> unfolded;
     try {
       unfolded = plan.originals.map(OxChatMessage.fromJson).toList();
     } catch (_) {
       return (ok: false, message: '部分原文无法读取，已保留当前会话。', removedCount: 0);
     }
-    final body = _buildStructuredCompactionSummary(unfolded);
+    final budget = plan.summaryTokenBudget;
+    final structured = _buildStructuredCompactionSummary(unfolded);
+    final body = budget == null || _localHistoryTextCost(structured) <= budget
+        ? structured
+        : _buildBudgetedSummary(unfolded, budget);
     return _saveCompaction(session, plan, body);
+  }
+
+  static String _buildBudgetedSummary(List<OxChatMessage> older, int budget) {
+    final history = older.where(
+      (row) => row.isModelHistory &&
+          row.text.trim().isNotEmpty &&
+          !row.inputSource.isBackground &&
+          row._activitySource == null &&
+          row.deliveryState == 'sent',
+    );
+    final requests = history.where((row) => row.isUser);
+    final firstRequest = requests.firstOrNull;
+    final lastRequest = requests.lastOrNull;
+    final lastReply = history.where((row) => !row.isUser).lastOrNull;
+    final excerpts = <(String, String)>[
+      if (firstRequest != null) ('目标', firstRequest.text),
+      if (lastRequest != null && lastRequest.text != firstRequest?.text)
+        ('最近要求', lastRequest.text),
+      if (lastReply != null) ('最近回复', lastReply.text),
+    ];
+    const heading = '【结构化上下文压缩摘要】';
+    var body = heading;
+    for (var i = 0; i < excerpts.length; i++) {
+      final (label, text) = excerpts[i];
+      final prefix = '$body\n- $label ';
+      final used = _localHistoryTextCost(body);
+      final share = math.max(8, (budget - used) ~/ (excerpts.length - i));
+      final limit = math.min(budget, used + share);
+      final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (_localHistoryTextCost('$prefix$clean') <= limit) {
+        body = '$prefix$clean';
+        continue;
+      }
+      final prefixCost = _localHistoryTextCost('$prefix…');
+      if (prefixCost > limit) continue;
+      final glyphs = clean.characters;
+      var best = 0;
+      var upper = math.min(glyphs.length, 4 * (limit - prefixCost + 1));
+      while (best < upper) {
+        final middle = (best + upper + 1) ~/ 2;
+        if (_localHistoryTextCost('$prefix${glyphs.take(middle)}…') <= limit) {
+          best = middle;
+        } else {
+          upper = middle - 1;
+        }
+      }
+      if (best > 0) body = '$prefix${glyphs.take(best)}…';
+    }
+    return body == heading ? '' : body;
   }
 
   OxLocalCompactionResult _saveCompaction(
@@ -479,6 +561,15 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     _LocalCompactionPlan plan,
     String body,
   ) {
+    final budget = plan.summaryTokenBudget;
+    if (budget != null &&
+        (body.trim().isEmpty || _localHistoryTextCost(body) > budget)) {
+      return (
+        ok: false,
+        message: '摘要篇幅未达到本次压缩目标，已保留原文。',
+        removedCount: 0,
+      );
+    }
     final summary =
         OxChatMessage(
             id: 'compact_${DateTime.now().microsecondsSinceEpoch}',

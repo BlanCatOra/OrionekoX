@@ -5684,7 +5684,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (!m.isModelHistory) continue;
       final clean = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
       if (clean.isNotEmpty) {
-        final preview = clean.length > 140 ? '${clean.substring(0, 140)}…' : clean;
+        final head = clean.characters.take(140).toString();
+        final preview = head.length < clean.length ? '$head…' : clean;
         if (m.isUser) {
           userTurns.add(preview);
         } else {
@@ -5754,8 +5755,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     int? keepRecent,
   }) {
     try {
-      final (session, rows, keep) = _localCompactionTarget(keepRecent);
-      return _compactRows(session, rows, keep);
+      final (session, rows, keep, summaryTokenBudget) =
+          _localCompactionTarget(keepRecent);
+      return _compactRows(
+        session,
+        _prepareCompaction(session, rows, keep, summaryTokenBudget),
+      );
     } on FormatException catch (error) {
       return (ok: false, message: error.message, removedCount: 0);
     }

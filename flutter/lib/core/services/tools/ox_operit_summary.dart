@@ -53,6 +53,7 @@ class OxOperitSummaryRun {
     required String sessionId,
     required String model,
     required String systemPrompt,
+    int? summaryTokenBudget,
     required String? previousSummary,
     required List<Map<String, dynamic>> chatHistory,
     required OxChatStreamService stream,
@@ -106,6 +107,10 @@ class OxOperitSummaryRun {
         useEnglish
             ? 'Summarize the older conversation for a later turn. Preserve the goal, constraints, progress, decisions, tool and file details, and next steps. Use only information in the conversation.'
             : systemPrompt.trim(),
+        if (summaryTokenBudget != null)
+          useEnglish
+              ? 'Write a compact summary within about $summaryTokenBudget tokens. Omit empty sections.'
+              : '摘要控制在约 $summaryTokenBudget tok 内，略去没有内容的章节。',
         if (previousSummary != null)
           '${useEnglish ? 'Previous summary' : '上次摘要'}\n$previousSummary',
       ].join('\n\n'),

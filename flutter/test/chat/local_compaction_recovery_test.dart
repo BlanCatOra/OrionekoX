@@ -83,6 +83,51 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
+  test('按容量压缩短对话时，预估含摘要开销并保留完整最近一轮', () async {
+    final runtime = openState(storage);
+    addTearDown(runtime.dispose);
+    final messages = [
+      '把周五的混音工程移到工作盘，保留原轨道和未导出的工程。',
+      '已核对原轨道与备份，工程文件计划放在 mixing/session.yaml。',
+      '请确认同名工程是否已经存在，最后再整理本周的交付文件。',
+      '工作盘有上一版工程，计划在新目录保存这次的交付。',
+      '把上次的交付内容列一下。',
+      '上次只交付了导出的音轨。',
+    ];
+    final originals = [
+      for (var i = 0; i < messages.length; i++)
+        OxChatMessage(id: 'studio_$i', isUser: i.isEven, text: messages[i]),
+    ];
+    runtime.messages.addAll(originals);
+    final preview = runtime.localCompactionPreview;
+    expect(preview.archivedRows, 4);
+    final expectedMaximum = preview.retainedTokens + preview.summaryTokenBudget;
+    expect(expectedMaximum, lessThan(preview.historyTokens));
+
+    final result = await runtime.requestLocalSessionCompaction();
+    expect(result.ok, isTrue, reason: result.message);
+    expect(runtime.localCompactionPreview.historyTokens, lessThanOrEqualTo(expectedMaximum));
+    final summary = runtime.messages.first;
+    expect(summary.text, contains('混音工程'));
+    expect(summary.localOriginalCount, 4);
+    expect(runtime.messages.skip(1), originals.skip(4));
+    expect(restore(runtime, summary.id).ok, isTrue);
+    expect(runtime.messages.map((m) => m.toJson()), originals.map((m) => m.toJson()));
+  });
+
+  test('可压缩正文太少时保留对话', () async {
+    final runtime = openState();
+    addTearDown(runtime.dispose);
+    final messages = [
+      for (var i = 0; i < 4; i++)
+        OxChatMessage(id: 'short_$i', isUser: i.isEven, text: i.isEven ? '喝茶？' : '好。'),
+    ];
+    runtime.messages.addAll(messages);
+    expect(runtime.localCompactionPreview.archivedRows, 0);
+    expect((await runtime.requestLocalSessionCompaction()).ok, isFalse);
+    expect(runtime.messages, messages);
+  });
+
   test('多次压缩和冷启动保留完整原文、工具配对、附件、最近消息和草稿', () async {
     var runtime = openState(storage);
     final originals = List.generate(10, row);
@@ -410,7 +455,12 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    expect(find.textContaining('正文预计压至约'), findsOneWidget);
+    final before = runtime.localCompactionPreview.historyTokens;
     await press('立即压缩上下文');
+    final after = runtime.localCompactionPreview.historyTokens;
+    expect(after, lessThan(before));
+    expect(find.text('正文估算 $before → $after tok'), findsOneWidget);
     await press('查看压缩前原文');
     expect(find.textContaining(hidden), findsOneWidget);
     expect(find.text('附件 · 纸样.txt'), findsOneWidget);
@@ -421,6 +471,7 @@ void main() {
     await press('恢复 2 条原文');
     expect(runtime.messages.length, 7);
     expect(find.text('查看压缩前原文'), findsNothing);
+    expect(find.text('正文估算 $before → $after tok'), findsNothing);
     runtime.messages.insert(
       0,
       OxChatMessage(

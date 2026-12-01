@@ -817,6 +817,37 @@ exports.registerToolPkg = () => {
     }, _Loopback());
   }, skip: !Platform.isLinux || linuxWorker == null);
 
+  test('摘要回调超过用户预览的预算时保留原对话', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open(worker: linuxWorker!);
+      final installed = await summaryPackage(f);
+      f.app.operitPromptPipeline!.grants.setEnabled(
+        'a', installed, 'z-verify',
+        family: OxOperitPromptFamily.summary, enabled: true,
+      );
+      final rows = List.generate(6, (i) => OxChatMessage(
+        id: 'archive_$i',
+        isUser: i.isEven,
+        text: i < 4 ? '第 $i 份工程档案已经完成初次复核，等候提交。' : '档案编号 $i',
+      ));
+      f.chat.messages.addAll(rows);
+      f.chat.saveDraft('待提交的草稿');
+      final preview = f.chat.localCompactionPreview;
+      expect(preview.archivedRows, 4);
+      f.response = (_) => {'content': '第一份档案已在目录中逐项核对。' * 80};
+
+      final result = await f.chat.requestLocalSessionCompaction();
+      expect(result.ok, isFalse);
+      final request = _rows(f.bodies.single, 'messages');
+      expect(request.first['content'], contains('${preview.summaryTokenBudget}'));
+      expect(f.chat.messages, rows);
+      expect(f.chat.currentDraft, '待提交的草稿');
+      expect(f.chat.isCompacting, isFalse);
+    }, _Loopback());
+  }, skip: !Platform.isLinux || linuxWorker == null);
+
   test('摘要 HTTP 失败、切换后返回和撤销授权均保留当前完整会话', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
