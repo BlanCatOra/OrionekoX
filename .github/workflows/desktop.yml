@@ -171,6 +171,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python windows/desktop_control/check_fixture.py (Join-Path $build 'runner/Release/libexec/ox-desktop-control.exe') (Join-Path $build 'checks/Release/ox-windows-desktop-control-fixture.exe')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise Windows voice audio
+        working-directory: flutter
+        env:
+          OX_ARCH: ${{ matrix.arch }}
+        run: python windows/voice_audio/check_fixture.py "build/windows/$env:OX_ARCH/runner/Release/libexec/ox-voice-audio.exe"
       - name: Package Windows bundle
         run: python tools/package-desktop.py --target windows-${{ matrix.arch }} --output desktop-dist
       - uses: actions/upload-artifact@v4

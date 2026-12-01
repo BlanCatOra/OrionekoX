@@ -412,7 +412,7 @@ const _lessons = <_Lesson>[
       (
         icon: Icons.record_voice_over_outlined,
         action: '语音对话',
-        detail: '从聊天输入区的加号进入语音对话，按需选择语音档案，点开始录音。',
+        detail: '在聊天右上角打开更多操作，进入语音对话并点开始录音。可在语音档案中选择转写和朗读服务。',
       ),
       (
         icon: Icons.assistant_outlined,

@@ -150,11 +150,50 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
 
 class OxDesktopVoiceAudio implements OxVoiceAudio {
   @override
-  String? get inputDescription => '16 kHz 单声道 PCM · 系统输入';
+  String? get inputDescription => Platform.isWindows
+      ? '16 kHz 单声道 PCM · Windows 默认通信设备'
+      : '16 kHz 单声道 PCM · 系统输入';
   String? _ticket;
   Process? _record, _play;
   Future<void>? _drain;
   final _closes = <String, Future<void>>{};
+
+  static Future<Process> _startWindows(List<String> arguments) async {
+    final executable = File(Platform.resolvedExecutable).parent.uri
+        .resolve('libexec/ox-voice-audio.exe')
+        .toFilePath(windows: true);
+    try {
+      return await Process.start(executable, arguments);
+    } on ProcessException {
+      throw const FormatException('无法启动语音组件，请重新解压桌面发行包。');
+    }
+  }
+
+  static Future<Process> _startLinux(
+    String tool,
+    List<String> arguments,
+  ) async {
+    if (!Platform.isLinux) {
+      throw const FormatException('当前平台没有可用的录音与播放后端。');
+    }
+    try {
+      return await Process.start(tool, arguments);
+    } on ProcessException {
+      throw FormatException('找不到 $tool，请安装 PulseAudio 客户端工具。');
+    }
+  }
+
+  static String _deviceError(int code, {required bool capture}) {
+    if (Platform.isWindows) {
+      if (capture && code == 11) {
+        return '请在 Windows 的麦克风隐私设置中允许桌面应用访问。';
+      }
+      if (code == 10) {
+        return capture ? '请选择可用的麦克风。' : '请选择可用的扬声器或耳机。';
+      }
+    }
+    return capture ? '录音设备已断开，请检查系统输入设备。' : '播放设备不可用。';
+  }
 
   @override
   Future<void> capture(
@@ -162,16 +201,17 @@ class OxDesktopVoiceAudio implements OxVoiceAudio {
     void Function(Uint8List) frame,
     void Function(String) lost,
   ) async {
-    if (!Platform.isLinux) throw const FormatException('当前平台没有可用的录音与播放后端。');
     _ticket = ticket;
-    final proc = await Process.start('parec', [
-      '--raw',
-      '--format=s16le',
-      '--rate=16000',
-      '--channels=1',
-      '--latency-msec=40',
-      '--stream-name=OrionekoX voice',
-    ]);
+    final proc = Platform.isWindows
+        ? await _startWindows(['capture', '$pid'])
+        : await _startLinux('parec', [
+            '--raw',
+            '--format=s16le',
+            '--rate=16000',
+            '--channels=1',
+            '--latency-msec=40',
+            '--stream-name=OrionekoX voice',
+          ]);
     if (_ticket != ticket) {
       await _stop(proc);
       return;
@@ -186,12 +226,12 @@ class OxDesktopVoiceAudio implements OxVoiceAudio {
       }
     });
     unawaited(
-      proc.exitCode.then((_) {
-        const reason = '录音设备已断开，请检查系统输入设备。';
+      proc.exitCode.then((code) {
+        final reason = _deviceError(code, capture: true);
         final current = _ticket == ticket && identical(_record, proc);
         if (!ready.isCompleted) {
           if (current) {
-            ready.completeError(const FormatException(reason));
+            ready.completeError(FormatException(reason));
           } else {
             ready.complete();
           }
@@ -200,10 +240,14 @@ class OxDesktopVoiceAudio implements OxVoiceAudio {
         }
       }),
     );
-    await ready.future.timeout(
-      const Duration(seconds: 8),
-      onTimeout: () => throw const FormatException('系统输入设备尚未提供音频，请检查麦克风。'),
-    );
+    try {
+      await ready.future.timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      if (_ticket == ticket && identical(_record, proc)) {
+        await endCapture(ticket);
+      }
+      throw const FormatException('系统输入设备尚未提供音频，请检查麦克风。');
+    }
   }
 
   @override
@@ -223,13 +267,20 @@ class OxDesktopVoiceAudio implements OxVoiceAudio {
     void Function(String) lost,
   ) async {
     if (_ticket != ticket) return;
-    final proc = await Process.start('paplay', [
-      '--raw',
-      '--format=s16le',
-      '--rate=${audio.rate}',
-      '--channels=${audio.channels}',
-      '--stream-name=OrionekoX voice',
-    ]);
+    final proc = Platform.isWindows
+        ? await _startWindows([
+            'play',
+            '$pid',
+            '${audio.rate}',
+            '${audio.channels}',
+          ])
+        : await _startLinux('paplay', [
+            '--raw',
+            '--format=s16le',
+            '--rate=${audio.rate}',
+            '--channels=${audio.channels}',
+            '--stream-name=OrionekoX voice',
+          ]);
     if (_ticket != ticket) {
       await _stop(proc);
       return;
@@ -242,7 +293,7 @@ class OxDesktopVoiceAudio implements OxVoiceAudio {
       await proc.stdin.close();
       final exit = await proc.exitCode;
       if (_ticket == ticket && exit != 0) {
-        throw const FormatException('播放设备不可用。');
+        throw FormatException(_deviceError(exit, capture: false));
       }
     } finally {
       if (identical(_play, proc)) _play = null;
@@ -280,5 +331,7 @@ class OxDesktopVoiceAudio implements OxVoiceAudio {
   }
 
   @override
-  void dispose() {}
+  void dispose() {
+    if (_ticket case final ticket?) unawaited(cancel(ticket));
+  }
 }

@@ -17,6 +17,8 @@ Linux 应用使用 GTK 3、OpenSSL、zlib 与 Secret Service。在 Arch Linux �
 
 Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环境模块。Windows 模块使用 `pwsh` 和 PowerShell 语法，Linux 模块沿用所连接环境的 shell。配置远端 Harness 时，模块以目标主机提供的环境为准。 [提示词模块](prompt-profiles.md)
 
+在聊天右上角打开「更多操作 → 语音对话」即可录音和听取回复。Windows 使用系统默认通信设备，Linux 使用 PulseAudio 兼容设备。 [语音配置](VOICE.md)
+
 ## 对话旁的浏览器
 
 1. 在对话中打开「更多操作 → 浏览器」。在窗口右侧输入网址并回车。Windows 使用已安装的 Edge 或 Chrome，Linux 使用 Chromium 或 Chrome。

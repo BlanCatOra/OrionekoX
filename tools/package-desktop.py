@@ -47,7 +47,10 @@ def machine(path):
 
 def release_files(bundle, windows, expected):
     executables = (
-        ("orionekox.exe", "flutter_windows.dll", "libexec/ox-desktop-control.exe")
+        (
+            "orionekox.exe", "flutter_windows.dll",
+            "libexec/ox-desktop-control.exe", "libexec/ox-voice-audio.exe",
+        )
         if windows
         else ("orionekox", "lib/libflutter_linux_gtk.so", "libexec/ox-desktop-control")
     )

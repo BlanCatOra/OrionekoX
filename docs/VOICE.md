@@ -1,6 +1,6 @@
 # 语音对话
 
-在聊天底部点「＋ → 语音对话」。页面显示转写来源和所用会话。点「开始录音」后授权麦克风，直接说话。检测到语音后连续安静约一秒会自动结束录音，也可以点「结束录音并发送」。单次录音最长一分钟。
+在聊天右上角打开「更多操作 → 语音对话」。页面显示转写来源和所用会话。点「开始录音」后说话。检测到语音后连续安静约一秒会自动结束录音，也可以点「结束录音并发送」。单次录音最长一分钟。
 
 转写文字作为一条普通用户消息发送给该会话当前的 Agent 和模型。配置了合成服务时，应用将完成的回复按标点分句，依次合成和播放。返回聊天可查看本轮文字。编辑框里尚未发送的草稿和附件可以继续编辑。
 
@@ -40,9 +40,9 @@
 
 ## 语音服务
 
-在「模型与服务商」添加支持音频接口的 OpenAI 兼容服务商。打开语音页下方的「语音档案」，选择语音服务商，填写该服务提供的转写模型、合成模型和音色后保存。Android 助手设置可打开绑定 Agent 的同一档案。档案按 Agent 保存，应用内语音、系统面板和磁贴沿用这份配置。聊天继续使用会话已有的模型或 Harness 配置。
+在「模型与服务商」添加提供语音能力的服务。语音页的「语音档案」可选择已有 Provider 和语音协议。对兼容服务点「拉取语音模型」，从目录中选择转写或合成模型，也可以手动填写模型 ID。DeepSeek App 协议使用 Provider 的 ASR 和 TTS 接口。选好音色后可以试听。档案按 Agent 保存，应用内语音、Android 助手和磁贴共用。聊天继续使用会话里的模型或 Harness。
 
-语音服务接收两种请求。
+OpenAI 兼容协议接收两种请求。
 
 | 接口 | 请求和响应 |
 | --- | --- |
@@ -51,9 +51,9 @@
 
 语音页沿用所选服务商配置的基础地址和鉴权。应用把录音发送给该语音服务，把识别文字发送给聊天后端，并把需要朗读的回复发送给语音服务。应用在本轮结束后释放录音缓冲，会话历史保存本轮文字。
 
-默认参数为 `whisper-1`、`gpt-4o-mini-tts` 和 `alloy`。服务商自身的模型供给、语言和响应时间决定可用效果。接口和音色说明见 [OpenAI 语音转文字](https://developers.openai.com/api/docs/guides/speech-to-text) 和 [OpenAI 文字转语音](https://developers.openai.com/api/docs/guides/text-to-speech)。
+接口和音色见 [OpenAI 语音转文字](https://developers.openai.com/api/docs/guides/speech-to-text)、[OpenAI 文字转语音](https://developers.openai.com/api/docs/guides/text-to-speech) 和 [DeepSeek App 能力](https://api-docs.deepseek.com/zh-cn/guides/build_a_chatbot/)。
 
-Android 通过系统录音和播放设备处理 PCM。语音页显示系统回声消除在当前录音中是否启用。Linux 使用 PulseAudio 或 PipeWire 的 PulseAudio 兼容服务，需有 `parec` 和 `paplay`。
+Android 语音页显示当前录音的系统回声消除状态。Linux 使用 PulseAudio 或 PipeWire 的 PulseAudio 兼容服务，需有 `parec` 和 `paplay`。Windows 使用系统默认通信设备。可在「设置 → 隐私和安全性 → 麦克风」允许桌面应用访问麦克风。 [Windows 麦克风设置](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows)
 
 ## 搜索录音
 

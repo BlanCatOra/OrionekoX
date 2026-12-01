@@ -52,7 +52,11 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 add_subdirectory("desktop_control")
-add_dependencies(${BINARY_NAME} ox-desktop-control)
+add_executable(ox-voice-audio voice_audio/ox_voice_audio.cpp)
+apply_standard_settings(ox-voice-audio)
+target_compile_definitions(ox-voice-audio PRIVATE NOMINMAX _WIN32_WINNT=0x0a00)
+target_link_libraries(ox-voice-audio PRIVATE ole32 uuid)
+add_dependencies(${BINARY_NAME} ox-desktop-control ox-voice-audio)
 
 
 # Generated plugin build rules, which manage building the plugins and adding
@@ -76,7 +80,7 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
-install(TARGETS ox-desktop-control
+install(TARGETS ox-desktop-control ox-voice-audio
   RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"

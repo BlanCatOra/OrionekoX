@@ -16,6 +16,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
+import 'package:orionekox/features/life/ox_companion_page.dart';
 import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 
@@ -345,7 +346,7 @@ void main() {
     });
   });
 
-  group('应用桌面小组件网格与桌宠协议', () {
+  group('应用桌面网格与陪伴', () {
     late Directory tempDir;
 
     setUp(() async {
@@ -358,7 +359,7 @@ void main() {
       }
     });
 
-    testWidgets('添加预设、取消回滚、保存持久化与空白自定义桌宠交互', (tester) async {
+    testWidgets('添加预设、取消回滚、保存持久化与打开陪伴', (tester) async {
       final persistence = OxPersistenceService(
         filePath: '${tempDir.path}/state.json',
       );
@@ -381,30 +382,43 @@ void main() {
 
       expect(find.text('尚未添加桌面应用'), findsOneWidget);
 
-      // 点击右上 + 打开添加面板并添加倒数日、待办与空白自定义桌宠
-      await tester.tap(find.bySemanticsLabel(RegExp(r'^添加桌面应用')));
+      final addApp = find.bySemanticsLabel(RegExp(r'^添加桌面应用'));
+      final editApps = find.bySemanticsLabel('编辑桌面应用');
+      final cancelLayout = find.bySemanticsLabel('取消编辑并恢复布局');
+      final saveLayout = find.bySemanticsLabel('保存应用布局');
+
+      await tester.tap(addApp);
       await tester.pumpAndSettle();
       await tester.tap(find.text('+ 倒数日'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsLabel(RegExp(r'^添加桌面应用')));
+      await tester.tap(addApp);
       await tester.pumpAndSettle();
       await tester.tap(find.text('+ 待办'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsLabel(RegExp(r'^添加桌面应用')));
+      await tester.tap(addApp);
       await tester.pumpAndSettle();
       await tester.tap(find.text('+ 陪伴'));
       await tester.pumpAndSettle();
-
+      expect(find.byType(OxCompanionPage), findsOneWidget);
+      expect(find.byType(OxCompanionPortrait), findsOneWidget);
+      expect(find.bySemanticsLabel('陪伴设置'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('返回'));
+      await tester.pumpAndSettle();
       expect(providers.homeAppsStore.apps.length, 3);
 
-      // 进入编辑态：只保留「取消」与「保存」，不重复出现「+ 添加」
-      await tester.tap(find.text('编辑'));
+      await tester.tap(editApps);
       await tester.pumpAndSettle();
-      expect(find.text('取消'), findsOneWidget);
-      expect(find.text('保存'), findsOneWidget);
-      expect(find.text('+ 添加'), findsNothing);
+      expect(cancelLayout, findsOneWidget);
+      expect(saveLayout, findsOneWidget);
+      expect(addApp, findsOneWidget);
+
+      await tester.tap(addApp);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('+ 天气'));
+      await tester.pumpAndSettle();
+      expect(providers.homeAppsStore.apps.length, 4);
 
       // 编辑态碰撞换位后点击取消，顺序应完整回滚
       final firstIdBefore = providers.homeAppsStore.apps.first.id;
@@ -412,33 +426,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(providers.homeAppsStore.apps.first.id, isNot(firstIdBefore));
 
-      await tester.tap(find.text('取消'));
+      await tester.tap(cancelLayout);
       await tester.pumpAndSettle();
+      expect(providers.homeAppsStore.apps.length, 3);
       expect(providers.homeAppsStore.apps.first.id, firstIdBefore);
 
       // 再次进入编辑态换位并保存，验证重启后顺序持久化
-      await tester.tap(find.text('编辑'));
+      await tester.tap(editApps);
       await tester.pumpAndSettle();
       providers.homeAppsStore.moveTo(from: 0, to: 1);
-      await tester.tap(find.text('保存'));
+      await tester.tap(saveLayout);
       await tester.pumpAndSettle();
       final savedOrder = providers.homeAppsStore.apps.map((a) => a.id).toList();
 
-      // 空白自定义桌宠槽位可见，不再内置写死的奶牛猫画师
-      expect(find.bySemanticsLabel(RegExp('打开陪伴')), findsOneWidget);
-      await tester.tap(find.text('陪伴'));
+      final openCompanion = find.bySemanticsLabel(RegExp('打开陪伴'));
+      expect(openCompanion, findsOneWidget);
+      await tester.ensureVisible(openCompanion);
+      await tester.tap(openCompanion);
       await tester.pumpAndSettle();
-      expect(find.text('选择形象'), findsOneWidget);
+      expect(find.byType(OxCompanionPortrait), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('返回'));
       await tester.pumpAndSettle();
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is CustomPaint &&
-              w.painter?.runtimeType.toString() == '_CowCatPainter',
-        ),
-        findsNothing,
-      );
+      expect(find.byType(OxV4AppsDeskPage), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       providers.dispose();
