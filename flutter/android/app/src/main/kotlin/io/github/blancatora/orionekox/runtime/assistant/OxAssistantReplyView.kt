@@ -3,6 +3,7 @@ package io.github.blancatora.orionekox.runtime.assistant
 import android.content.Context
 import android.content.Intent
 import android.view.View
+import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -10,6 +11,8 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import io.github.blancatora.orionekox.R
 import io.github.blancatora.orionekox.runtime.OxWorkflowJob
 import java.util.UUID
@@ -55,13 +58,9 @@ internal class OxAssistantReplyView(
         section.visibility = View.VISIBLE
     }
 
-    fun showKeyboard() {
-        prompt.requestFocus()
-        prompt.post {
-            if (visible && prompt.isFocused && isVisible()) {
-                context.getSystemService(InputMethodManager::class.java)
-                    .showSoftInput(prompt, InputMethodManager.SHOW_IMPLICIT)
-            }
+    fun showKeyboard(window: Window) {
+        if (visible && isVisible() && prompt.requestFocus()) {
+            WindowCompat.getInsetsController(window, prompt).show(WindowInsetsCompat.Type.ime())
         }
     }
 

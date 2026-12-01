@@ -234,6 +234,38 @@ void main() {
     expect(runtime.pendingAttachments.single.name, 'note.txt');
   });
 
+  testWidgets('从键盘打开文件选择后回到原草稿并恢复输入焦点', (tester) async {
+    await showChat(tester);
+    final input = find.byType(EditableText);
+    await tester.enterText(input, '这份文件的备注');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('添加附件'));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isFalse);
+
+    await pick(tester, '文件');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    final file = File('${directory.path}/note.txt')..writeAsStringSync('note');
+    requests.single.result.complete([file.path]);
+    await waitForFiles(tester, runtime.activeSessionId, 1);
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    final editor = tester.widget<EditableText>(input);
+    expect(editor.focusNode.hasFocus, isTrue);
+    expect(editor.controller.text, '这份文件的备注');
+    expect(runtime.pendingAttachments.single.name, 'note.txt');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('取消原因和成功提示只在发起会话显示', (tester) async {
     await showChat(tester);
     final origin = runtime.activeSessionId;

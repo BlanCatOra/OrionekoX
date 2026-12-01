@@ -269,12 +269,18 @@ class _LatestReplyScrollPhysics extends ScrollPhysics {
   }
 }
 
-class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
+class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
+    with WidgetsBindingObserver {
   static const _latestTolerance = 0.5;
   static const _composerSidePadding = 6.0;
   static const _attachmentControlSize = 44.0;
   static const _attachmentControlDiameter = 36.0;
   static const _attachmentPanelBorderWidth = 0.9;
+  static const _attachmentPanelHorizontal = 14 + _attachmentPanelBorderWidth;
+  static const _attachmentPanelVertical = 18 + _attachmentPanelBorderWidth;
+  static const _attachmentPanelBottom = 14.0;
+  static const _attachmentColumnGap = 10.0;
+  static const _attachmentRowGap = 12.0;
   late final OxChatRuntimeController _runtime;
   late final bool _ownsRuntime;
   final ScrollController _scrollCtrl = ScrollController(keepScrollOffset: false);
@@ -301,6 +307,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   bool _resumeKeyboardAfterTray = false;
   Timer? _keyboardHandoff;
   double _observedKeyboardInset = 0;
+  ({String session, int selection})? _keyboardAfterPicker;
   _ChatScrollMode _scrollMode = _ChatScrollMode.following;
   bool _scrollFollowScheduled = false;
   bool _composerMeasurementScheduled = false;
@@ -354,6 +361,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ownsRuntime = widget.runtime == null;
     _runtime = widget.runtime ??
         OxChatRuntimeController(
@@ -369,7 +377,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _runtime.addListener(_onRuntimeTick);
     _detachChatEffects = _runtime.attachChatEffectViewport(_captureChatEffect);
     _chatEffectLifecycle = AppLifecycleListener(onStateChange: (state) {
-      if (mounted && state != AppLifecycleState.resumed) {
+      if (!mounted) return;
+      if (state == AppLifecycleState.resumed) {
+        _restoreKeyboardAfterPicker();
+      } else {
         setState(_clearChatEffect);
       }
     });
@@ -494,6 +505,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (sessionId != _boundSessionId) {
       _pasteEpoch++;
       _clearChatEffect();
+      _keyboardAfterPicker = null;
     }
     if ((sessionId != _boundSessionId || _runtime.pendingUserQuestion != null) &&
         (_attachmentTrayOpen || _keyboardHandoff != null)) {
@@ -578,6 +590,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       );
     }
     if (!oldWidget.chatVisible && widget.chatVisible) _scheduleFollowLatest();
+    if (!widget.chatVisible) _keyboardAfterPicker = null;
     if (widget.focusInputEpoch != oldWidget.focusInputEpoch &&
         widget.focusInputEpoch > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -669,19 +682,22 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _chatEffectRoute = ModalRoute.of(context);
     _chatEffectMotion = OxMotionScope.of(context);
     if (!_canPresentChatEffect) _clearChatEffect();
-    final inset = MediaQuery.viewInsetsOf(context).bottom;
-    if (_keyboardHandoff != null &&
-        inset != _observedKeyboardInset &&
-        inset > 0) {
-      final covered = inset - MediaQuery.viewPaddingOf(context).bottom;
-      if (covered >= _accessoryHeight - 1) {
-        _cancelKeyboardHandoff();
-      } else {
-        // 紧凑键盘停止增高后，把多出的空间还给消息列表。
-        _awaitKeyboard(const Duration(milliseconds: 120));
-      }
-    }
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted || _keyboardHandoff == null) return;
+    final view = View.of(context);
+    final inset = view.viewInsets.bottom / view.devicePixelRatio;
+    if (inset == _observedKeyboardInset) return;
     _observedKeyboardInset = inset;
+    if (inset == 0) return;
+    final covered = inset - view.viewPadding.bottom / view.devicePixelRatio;
+    if (covered >= _accessoryHeight - 1) {
+      setState(_cancelKeyboardHandoff);
+    } else {
+      _awaitKeyboard(const Duration(milliseconds: 120));
+    }
   }
 
   void _handleFocusChange() {
@@ -709,6 +725,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     setState(() {
       if (toKeyboard &&
           (platform == TargetPlatform.android || platform == TargetPlatform.iOS)) {
+        _observedKeyboardInset = 0;
         _awaitKeyboard(const Duration(milliseconds: 450));
       }
       _resumeKeyboardAfterTray = false;
@@ -725,14 +742,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       dismissAttachmentTray();
       return;
     }
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final view = View.of(context);
+    final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
     final returningToTray = _keyboardHandoff != null;
     _cancelKeyboardHandoff();
     _resumeKeyboardAfterTray = keyboard > 0 || returningToTray;
     if (keyboard > 0 && !returningToTray) {
       _trayHeight = math.max(
         0,
-        keyboard - MediaQuery.viewPaddingOf(context).bottom,
+        keyboard - view.viewPadding.bottom / view.devicePixelRatio,
       );
     }
     if (!returningToTray) _replacingKeyboard = keyboard > 0;
@@ -741,6 +759,36 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       _attachmentError = null;
       _attachmentTrayOpen = true;
     });
+  }
+
+  void _restoreKeyboardAfterPicker() {
+    final pending = _keyboardAfterPicker;
+    final binding = WidgetsBinding.instance;
+    final state = binding.lifecycleState;
+    if (pending == null || (state != null && state != AppLifecycleState.resumed)) {
+      return;
+    }
+    binding.addPostFrameCallback((_) {
+      if (!mounted || _keyboardAfterPicker != pending) return;
+      final state = binding.lifecycleState;
+      if (state != null && state != AppLifecycleState.resumed) return;
+      _keyboardAfterPicker = null;
+      if (!widget.chatVisible ||
+          _runtime.activeSessionId != pending.session ||
+          _runtime.sessionSelectionRevision != pending.selection ||
+          _runtime.pendingUserQuestion != null ||
+          ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+      if (_attachmentTrayOpen) {
+        dismissAttachmentTray();
+      } else {
+        _inputFocusNode.context
+            ?.findAncestorStateOfType<EditableTextState>()
+            ?.requestKeyboard();
+      }
+    });
+    binding.ensureVisualUpdate();
   }
 
   Future<void> _pickImageAttachment() => _pickAttachment(imagesOnly: true);
@@ -868,6 +916,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _cancelKeyboardHandoff();
     _detachChatEffects();
     _chatEffectLifecycle.dispose();
@@ -1290,12 +1339,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   Future<void> _pickAttachment({bool imagesOnly = false, bool camera = false}) async {
     if (_pickingAttachment) return;
     final owner = _runtime.activeSession;
+    final selection = _runtime.sessionSelectionRevision;
+    final resumeKeyboard = _resumeKeyboardAfterTray;
     _pickingAttachment = true;
     if (_attachmentError != null) {
       setState(() => _attachmentError = null);
     }
     try {
-      if (!imagesOnly) setState(() => _attachmentTrayOpen = false);
+      if (!imagesOnly) {
+        setState(() {
+          _attachmentTrayOpen = false;
+          _resumeKeyboardAfterTray = false;
+        });
+      }
       final picker = widget.filePicker ?? OxFilePickerService();
       final result = camera ? await picker.capturePhoto() : imagesOnly
           ? await picker.pickImages(allowMultiple: true)
@@ -1329,7 +1385,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             : '已添加 ${files.length} 个附件';
       }
       if (!mounted || !identical(owner, _runtime.activeSession)) return;
-      if (imagesOnly && selected) setState(() => _attachmentTrayOpen = false);
+      if (selected) {
+        final canResume = resumeKeyboard && widget.chatVisible &&
+            selection == _runtime.sessionSelectionRevision &&
+            _runtime.pendingUserQuestion == null &&
+            ModalRoute.of(context)?.isCurrent != false &&
+            (imagesOnly || !_attachmentTrayOpen);
+        if (canResume) {
+          _keyboardAfterPicker = (session: owner.id, selection: selection);
+          _restoreKeyboardAfterPicker();
+        } else if (imagesOnly && _attachmentTrayOpen) {
+          dismissAttachmentTray(restoreKeyboard: false);
+        }
+      }
       if (message != null) {
         if (_attachmentTrayOpen && !selected) {
           setState(() => _attachmentError = message);
@@ -1449,47 +1517,54 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         child: msgs.isEmpty
                           ? LayoutBuilder(
                               builder: (ctx, constraints) {
-                                return SingleChildScrollView(
-                                  controller: _scrollCtrl,
-                                  keyboardDismissBehavior:
-                                      ScrollViewKeyboardDismissBehavior.onDrag,
-                                  padding: EdgeInsets.fromLTRB(
-                                    sp.pageHorizontal,
-                                    topReserve,
-                                    sp.pageHorizontal,
-                                    composerReserve,
-                                  ),
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      minHeight: math.max(
-                                        0.0,
-                                        constraints.maxHeight -
-                                            composerReserve - topReserve,
-                                      ),
+                                final reserved = math.min(
+                                  composerReserve,
+                                  constraints.maxHeight,
+                                );
+                                return Padding(
+                                  padding: EdgeInsets.only(bottom: reserved),
+                                  child: SingleChildScrollView(
+                                    controller: _scrollCtrl,
+                                    keyboardDismissBehavior:
+                                        ScrollViewKeyboardDismissBehavior.onDrag,
+                                    padding: EdgeInsets.fromLTRB(
+                                      sp.pageHorizontal,
+                                      topReserve,
+                                      sp.pageHorizontal,
+                                      0,
                                     ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        _buildThreadHeader(
-                                          t,
-                                          hasMessages: false,
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        minHeight: math.max(
+                                          0.0,
+                                          constraints.maxHeight -
+                                              reserved - topReserve,
                                         ),
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 16,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          _buildThreadHeader(
+                                            t,
+                                            hasMessages: false,
                                           ),
-                                          child: _buildEmptyHeroBlock(t),
-                                        ),
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            bottom: 6,
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 16,
+                                            ),
+                                            child: _buildEmptyHeroBlock(t),
                                           ),
-                                          child: _buildEmptyQuickActions(t),
-                                        ),
-                                      ],
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 6,
+                                            ),
+                                            child: _buildEmptyQuickActions(t),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 );
@@ -1606,7 +1681,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 ],
               ),
             ),
-            _buildInputAccessory(t, readingWidth),
+            Builder(
+              builder: (context) => _buildInputAccessory(t, readingWidth, context),
+            ),
           ],
         );
 
@@ -3788,6 +3865,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     return LayoutBuilder(
       builder: (context, area) {
         final readingSpace = math.min(72.0, area.maxHeight / 3);
+        final available = area.maxHeight - readingSpace;
+        final composerWidth = math.min(
+          readingWidth,
+          math.max(0.0, area.maxWidth - 2 * t.spacing.pageHorizontal),
+        );
         return Align(
           alignment: Alignment.bottomCenter,
           child: NotificationListener<SizeChangedLayoutNotification>(
@@ -3800,14 +3882,22 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               child: RepaintBoundary(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxHeight: area.maxHeight - readingSpace,
+                    maxHeight: available,
                   ),
                   child: SingleChildScrollView(
                     key: ValueKey(question),
                     primary: false,
                     reverse: question == null,
                     child: question == null
-                        ? _buildFloatingComposerWrap(t, readingWidth)
+                        ? ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _inputCtrl,
+                            builder: (context, value, child) =>
+                                _buildFloatingComposerWrap(
+                                  t,
+                                  composerWidth,
+                                  maxLines: available < 160 ? 2 : 5,
+                                ),
+                          )
                         : _buildUserQuestionWrap(t, readingWidth, question),
                   ),
                 ),
@@ -3920,7 +4010,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       !widget.providers.highContrast &&
       !MediaQuery.highContrastOf(context);
 
-  Widget _buildFloatingComposerWrap(OxThemeTokens t, double readingWidth) {
+  Widget _buildFloatingComposerWrap(
+    OxThemeTokens t,
+    double readingWidth, {
+    required int maxLines,
+  }) {
     final c = t.colors;
     final sp = t.spacing;
     final isLight = t.brightness == Brightness.light;
@@ -4022,12 +4116,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 controller: _inputCtrl,
                 onTap: () => _closeAttachmentTray(toKeyboard: true),
                 minLines: 1,
-                maxLines: 5,
+                maxLines: maxLines,
                 textInputAction: TextInputAction.newline,
-                onChanged: (_) {
-                  _runtime.saveDraft(_draftText);
-                  setState(() {});
-                },
+                onChanged: (_) => _runtime.saveDraft(_draftText),
                 onSubmitted: (_) {
                   _handleSend();
                 },
@@ -4180,6 +4271,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final slashMatches = _matchingSlashCommands();
     final charCount = _inputCtrl.text.trim().length;
     final quote = _pendingQuote;
+    final labelSize = t.typography.label.fontSize ?? 14;
+    final labelScale = MediaQuery.textScalerOf(context).scale(labelSize) / labelSize;
+    final chipWidth = math.min(readingWidth, 210 * labelScale);
 
     final composer = Column(
       mainAxisSize: MainAxisSize.min,
@@ -4256,12 +4350,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               spacing: sp.sm,
               children: [
                 for (final att in _runtime.pendingAttachments)
-                  _buildPendingAttachmentChip(t, att),
+                  _buildPendingAttachmentChip(t, att, chipWidth),
                 for (final invitation in _draftInvitations)
                   _buildDraftItemChip(
                     t,
                     title: OxMusicInvitation.title,
                     detail: OxMusicInvitation.source,
+                    maxWidth: chipWidth,
                     leading: _buildDraftItemIcon(t, Icons.headphones_rounded),
                     onRemove: () => _removeDraftInvitation(invitation),
                   ),
@@ -4291,22 +4386,34 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   double get _accessoryHeight {
-    final viewport = MediaQuery.sizeOf(context).height;
-    final labelHeight = MediaQuery.textScalerOf(context).scale(14);
-    final preferred = _replacingKeyboard
-        ? _trayHeight
-        : math.max(140.0, 105.0 + labelHeight * 2);
-    return math.min(preferred, viewport * 0.55);
+    final t = OxThemeScope.of(context);
+    final screen = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.viewPaddingOf(context);
+    final width = screen.width - padding.horizontal -
+        2 * (t.spacing.pageHorizontal + _attachmentPanelHorizontal);
+    final grid = _attachmentGrid(t, width);
+    final contentHeight = grid.rows * grid.rowExtent +
+        (grid.rows - 1) * _attachmentRowGap +
+        2 * _attachmentPanelVertical + _attachmentPanelBottom;
+    final preferred = math.max(140.0, contentHeight);
+    return math.min(
+      math.max(preferred, _replacingKeyboard ? _trayHeight : 0.0),
+      (screen.height - padding.top) * 0.55,
+    );
   }
 
   double get _composerBorderWidth => _composerFocused ? 1.15 : 1.0;
 
-  Widget _buildInputAccessory(OxThemeTokens t, double readingWidth) {
+  Widget _buildInputAccessory(
+    OxThemeTokens t,
+    double readingWidth,
+    BuildContext context,
+  ) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     final open = _attachmentTrayOpen;
     final c = t.colors;
-    final useGlass = _usesComposerGlass(t);
+    final useGlass = _usesComposerGlass(t) && keyboard == 0 && _keyboardHandoff == null;
     final light = t.brightness == Brightness.light;
     final tint = c.glassTint.withValues(
       alpha: c.glassTint.a * (light ? 0.86 : 0.90),
@@ -4331,7 +4438,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               width: double.infinity,
               height: _accessoryHeight,
               child: Padding(
-                padding: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.only(bottom: _attachmentPanelBottom),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final width = constraints.maxWidth;
@@ -4379,6 +4486,25 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  ({int columns, int rows, double rowExtent}) _attachmentGrid(
+    OxThemeTokens t,
+    double width,
+  ) {
+    final style = t.typography.label;
+    final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize ?? 14);
+    final tileWidth = math.max(52.0, 5 * fontSize);
+    final count = Theme.of(context).platform == TargetPlatform.android ? 4 : 3;
+    final columns = ((width + _attachmentColumnGap) /
+            (tileWidth + _attachmentColumnGap))
+        .floor()
+        .clamp(1, count);
+    return (
+      columns: columns,
+      rows: (count + columns - 1) ~/ columns,
+      rowExtent: 64 + fontSize * math.max(1.5, style.height ?? 1.5),
+    );
+  }
+
   Widget _buildAttachmentTrayPanel(OxThemeTokens t) {
     final c = t.colors;
     final items = <({
@@ -4416,66 +4542,62 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
     return Padding(
       padding: const EdgeInsets.symmetric(
-        horizontal: 14 + _attachmentPanelBorderWidth,
-        vertical: 18 + _attachmentPanelBorderWidth,
+        horizontal: _attachmentPanelHorizontal,
+        vertical: _attachmentPanelVertical,
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final style = t.typography.label;
-          final fontSize = MediaQuery.textScalerOf(
-            context,
-          ).scale(style.fontSize ?? 14);
-          final tileWidth = math.max(52.0, 5 * fontSize);
-          final columns = ((constraints.maxWidth + 10) / (tileWidth + 10))
-              .floor()
-              .clamp(1, items.length);
-          return GridView.count(
-            primary: false,
-            padding: EdgeInsets.zero,
-            crossAxisCount: columns,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 10,
-            mainAxisExtent: 64 + fontSize * math.max(1.5, style.height ?? 1.5),
-            children: [
-              for (final item in items)
-                OxPressScale(
-                  pressedScale: 0.94,
-                  onTap: item.onTap,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 52,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: item.tint.withValues(
-                            alpha: t.brightness == Brightness.dark
-                                ? 0.18
-                                : 0.10,
+          final grid = _attachmentGrid(t, constraints.maxWidth);
+          return Center(
+            child: GridView.count(
+              primary: false,
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              crossAxisCount: grid.columns,
+              mainAxisSpacing: _attachmentRowGap,
+              crossAxisSpacing: _attachmentColumnGap,
+              mainAxisExtent: grid.rowExtent,
+              children: [
+                for (final item in items)
+                  OxPressScale(
+                    pressedScale: 0.94,
+                    onTap: item.onTap,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: item.tint.withValues(
+                              alpha: t.brightness == Brightness.dark
+                                  ? 0.18
+                                  : 0.10,
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: item.tint.withValues(alpha: 0.24),
+                              width: 0.9,
+                            ),
                           ),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: item.tint.withValues(alpha: 0.24),
-                            width: 0.9,
+                          alignment: Alignment.center,
+                          child: Icon(item.icon, size: 24, color: item.tint),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.label.copyWith(
+                            color: c.contentPrimary,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
-                        alignment: Alignment.center,
-                        child: Icon(item.icon, size: 24, color: item.tint),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.typography.label.copyWith(
-                          color: c.contentPrimary,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           );
         },
       ),
@@ -4804,29 +4926,33 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Widget _buildPendingAttachmentChip(OxThemeTokens t, OxChatAttachment att) {
-    final hasImageFile = att.kind == OxAttachmentKind.image &&
-        att.path.trim().isNotEmpty &&
-        File(att.path.trim()).existsSync();
-
-    final leading = hasImageFile
+  Widget _buildPendingAttachmentChip(
+    OxThemeTokens t,
+    OxChatAttachment att,
+    double maxWidth,
+  ) {
+    final path = att.path.trim();
+    final placeholder = _buildDraftItemIcon(
+      t,
+      switch (att.kind) {
+        OxAttachmentKind.image => Icons.image_outlined,
+        OxAttachmentKind.audio => Icons.audiotrack_outlined,
+        _ => Icons.description_outlined,
+      },
+    );
+    final leading = att.kind == OxAttachmentKind.image && path.isNotEmpty
         ? ClipRRect(
             borderRadius: BorderRadius.circular(7),
             child: Image.file(
-              File(att.path.trim()),
+              File(path),
               width: 34,
               height: 34,
+              cacheWidth: (34 * MediaQuery.devicePixelRatioOf(context)).ceil(),
               fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => placeholder,
             ),
           )
-        : _buildDraftItemIcon(
-            t,
-            switch (att.kind) {
-              OxAttachmentKind.image => Icons.image_outlined,
-              OxAttachmentKind.audio => Icons.audiotrack_outlined,
-              _ => Icons.description_outlined,
-            },
-          );
+        : placeholder;
     return Semantics(
       button: true,
       label: '预览附件 ${att.name}',
@@ -4840,6 +4966,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           t,
           title: att.name,
           detail: att.sizeLabel,
+          maxWidth: maxWidth,
           leading: leading,
           onRemove: () => _runtime.removePendingAttachment(att.id),
         ),
@@ -4862,12 +4989,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     OxThemeTokens t, {
     required String title,
     required String detail,
+    required double maxWidth,
     required Widget leading,
     required VoidCallback onRemove,
   }) {
     final c = t.colors;
     return Container(
-      constraints: const BoxConstraints(maxWidth: 210),
+      constraints: BoxConstraints(maxWidth: maxWidth),
       padding: const EdgeInsets.fromLTRB(6, 5, 4, 5),
       decoration: BoxDecoration(
         color: c.surfaceElevated,
@@ -4914,7 +5042,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               behavior: HitTestBehavior.opaque,
               onTap: onRemove,
               child: SizedBox(
-                width: 40,
+                width: 44,
                 height: 44,
                 child: Center(
                   child: Icon(

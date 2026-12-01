@@ -97,8 +97,8 @@ internal class OxAssistantPanel(
             window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
             @Suppress("DEPRECATION")
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            reply.showKeyboard(window)
             renderPresentation()
-            reply.showKeyboard()
         }
         if (askScreen != null) {
             screen.visibility = View.VISIBLE
