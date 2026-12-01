@@ -9,7 +9,8 @@ import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, FileSystemException, Platform;
+import 'dart:io' show Directory, File, FileSystemEntity, FileSystemEntityType, FileSystemException, Platform;
+import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
@@ -73,6 +74,10 @@ import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_capture_store.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
+import 'package:orionekox/core/services/desktop/ox_desktop_browser.dart';
+import 'package:orionekox/core/services/tools/ox_browser_tool.dart';
+import 'package:orionekox/core/services/tools/ox_desktop_window_tool.dart';
+import 'package:orionekox/core/services/desktop/ox_desktop_window_control.dart';
 import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
 import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
@@ -1132,6 +1137,7 @@ class OxAppProviders extends ChangeNotifier {
     OxThemeVariant initialTheme = OxThemeVariant.paperInk,
     this.persistence,
     OxHarnessService? harnessService,
+    this._desktopWindowControl,
     this._providedAgentAccounts,
     this._providedDeviceUsage,
     OxMcpOAuthService? mcpOAuth,
@@ -1909,6 +1915,16 @@ class OxAppProviders extends ChangeNotifier {
       toolRegistry.upsert(OxProviderWebTool.spec);
     }
     OxProviderWebTool.bind(toolExecutor, _providerWebServices);
+    if (desktopBrowser case final browser?) {
+      if (toolRegistry.byName(OxBrowserTool.name) == null) {
+        toolRegistry.upsert(OxBrowserTool.spec);
+      }
+      OxBrowserTool.bind(toolExecutor, browser);
+    }
+    if (desktopWindowControl case final control?) {
+      if (toolRegistry.byName(OxDesktopWindowTool.name) == null) toolRegistry.upsert(OxDesktopWindowTool.spec);
+      OxDesktopWindowTool.bind(toolExecutor, control);
+    }
     _builtinToolsEnabled = true;
   }
 
@@ -2036,7 +2052,7 @@ class OxAppProviders extends ChangeNotifier {
     }),
   );
 
-  Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent) {
+  Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent, {String? sessionId}) {
     final tools = toolRegistry.availableTo(agent.disabledTools).where((t) =>
         mcpChatTools.available(t, agent.id) &&
         (t.name != oxDeviceUsageToolName || t.source != OxToolSource.builtin ||
@@ -2049,6 +2065,10 @@ class OxAppProviders extends ChangeNotifier {
             t.source != OxToolSource.builtin ||
             _providerWebServices(agent.id) != null) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid) &&
+        (t.name != OxDesktopWindowTool.name || t.source != OxToolSource.builtin ||
+            _desktopWindowControl?.availableTo(agent.id, sessionId) == true) &&
+        (t.name != OxBrowserTool.name || t.source != OxToolSource.builtin ||
+            _desktopBrowser?.availableTo(agent.id, sessionId) == true) &&
         (t.name != OxMusicPlaybackTool.name ||
             t.source != OxToolSource.builtin || Platform.isAndroid) &&
         (t.name != OxPhoneSystemTool.name ||
@@ -2656,6 +2676,21 @@ class OxAppProviders extends ChangeNotifier {
     return _desktopHost ??= OxDesktopHarnessHost.fromStatePath(statePath);
   }
 
+  OxDesktopWindowControl? _desktopWindowControl;
+  OxDesktopWindowControl? get desktopWindowControl {
+    if (!OxDesktopBrowser.supported || persistence == null) return null;
+    return _desktopWindowControl ??= OxDesktopWindowControl();
+  }
+  OxDesktopBrowser? _desktopBrowser;
+
+  OxDesktopBrowser? get desktopBrowser {
+    final state = persistence?.filePath;
+    if (state == null || state.isEmpty || !OxDesktopBrowser.supported) return null;
+    return _desktopBrowser ??= OxDesktopBrowser(
+      Directory('${File(state).absolute.parent.path}/browser-profiles'),
+    );
+  }
+
   Future<String> desktopHarnessProject(OxAgentSummary agent) async {
     final host = desktopHarnessHost;
     if (host == null || !agentUsesHarness(agent) || agent.harnessEndpoint != oxDesktopHarnessEndpoint) {
@@ -3108,7 +3143,7 @@ class OxAppProviders extends ChangeNotifier {
 
       final tools =
           _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
-          ? toolsForAgent(current).where(
+          ? toolsForAgent(current, sessionId: recallSessionId).where(
                 (tool) => excludedTools?.contains(tool.name) != true && (desktopPet
                     ? tool.availableToDesktopPet
                     : groupConversation
@@ -3999,6 +4034,17 @@ class OxAppProviders extends ChangeNotifier {
     }
     return activeProvider;
   }
+
+  OxProviderConfig? companionProvider(OxAgentSummary agent) {
+    if (agent.archived || agentUsesHarness(agent)) return null;
+    final provider = resolveProviderForAgent(agent);
+    if (provider == null || !provider.isConfigured ||
+        (agent.providerId.isNotEmpty && agent.providerId != provider.id)) return null;
+    return provider;
+  }
+
+  String companionRecipient(OxProviderConfig provider) =>
+      OxHarnessDigest.sha256Hex(jsonEncode([provider.id, provider.protocol, provider.endpoint.trim()]));
 
   OxAgentDiaryShareScope? diaryShareScope(
     String agentId,
@@ -4891,6 +4937,18 @@ class OxAppProviders extends ChangeNotifier {
       } else {
         svc.deleteSlotsSync(deletedSlots, nextState);
       }
+      for (final path in homeAppsStore.takeUnusedPhotos()) {
+        final owned = OxWallpaperPhoto.managedLocation(svc.filePath, path, companion: true);
+        if (owned == null) continue;
+        try {
+          if (FileSystemEntity.typeSync(owned.root, followLinks: false) == FileSystemEntityType.directory &&
+              FileSystemEntity.typeSync(path, followLinks: false) == FileSystemEntityType.file) {
+            File(path).deleteSync();
+          }
+        } on FileSystemException {
+          // 正在被系统预览器占用的形象可以继续读取。
+        }
+      }
     } on OxVaultException catch (e) {
       _lastCredentialError = e.message;
       if (!_disposed) notifyListeners();
@@ -4951,6 +5009,7 @@ class OxAppProviders extends ChangeNotifier {
       try {
         if (plan.avatars.count > 0) await plan.avatars.write(merged);
         await plan.wallpaper.write(persistence?.filePath, merged);
+        await plan.companions.write(persistence?.filePath, merged);
         await plan.chatAssets.write(persistence?.filePath, merged);
         await plan.workspaceOriginals?.write(persistence?.filePath);
         appearanceStage = await plan.appearance?.stage(
@@ -6280,6 +6339,8 @@ class OxAppProviders extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _desktopWindowControl?.dispose();
+    _desktopBrowser?.dispose();
     removeListener(guiActivity.configurationChanged);
     guiActivity.dispose();
     for (final renewal in _mcpOAuthRenewals.values) {

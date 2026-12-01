@@ -1,0 +1,541 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/desktop/ox_chromium_session.dart';
+import 'package:orionekox/core/services/desktop/ox_desktop_browser.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart'
+    show OxToolContext;
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+class DesktopBrowserPage extends StatefulWidget {
+  const DesktopBrowserPage({
+    super.key,
+    required this.browser,
+    required this.owner,
+    required this.agentName,
+    required this.canHandOff,
+    this.onClose,
+  });
+
+  final OxDesktopBrowser browser;
+  final OxToolContext owner;
+  final String agentName;
+  final bool canHandOff;
+  final VoidCallback? onClose;
+
+  @override
+  State<DesktopBrowserPage> createState() => _DesktopBrowserPageState();
+}
+
+class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
+  final _address = TextEditingController();
+  final _typing = TextEditingController();
+  final _addressFocus = FocusNode();
+  final _webFocus = FocusNode();
+  final _tabs = ScrollController();
+  String _seenUrl = '';
+  String? _error;
+  bool _starting = true;
+  Size? _lastSize;
+  Offset _textAnchor = Offset.zero;
+
+  OxDesktopBrowser get _browser => widget.browser;
+
+  @override
+  void initState() {
+    super.initState();
+    _browser.addListener(_update);
+    _addressFocus.addListener(_updateAddress);
+    _typing.addListener(_commitText);
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    if (!_starting) setState(() => _starting = true);
+    try {
+      await _browser.open(widget.owner);
+      if (!mounted) return;
+      await _browser.setVisible(true);
+      if (!mounted) return;
+      setState(() => _error = null);
+    } on OxBrowserException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on Exception {
+      if (mounted) setState(() => _error = '无法启动浏览器，请重试。');
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  void _update() {
+    if (!mounted) return;
+    _updateAddress();
+    if (_browser.agentControls) {
+      _webFocus.unfocus();
+      _addressFocus.unfocus();
+    }
+    setState(() {});
+  }
+
+  void _updateAddress() {
+    final url = _browser.activeTab?.url ?? '';
+    if (_addressFocus.hasFocus || url == _seenUrl) return;
+    _seenUrl = url;
+    _address.text = url == 'about:blank' ? '' : url;
+  }
+
+  Future<void> _perform(Future<void> Function() action) async {
+    try {
+      await action();
+    } on OxBrowserException catch (error) {
+      if (mounted) {
+        OxToast.show(context, error.message, tone: OxToastTone.error);
+      }
+    } on Exception {
+      if (mounted) OxToast.show(context, '浏览器操作未完成。', tone: OxToastTone.error);
+    }
+  }
+
+  void _commitText() {
+    final value = _typing.value;
+    if (value.text.isEmpty || !value.composing.isCollapsed) return;
+    _typing.clear();
+    if (_webFocus.hasFocus && !_browser.agentControls) {
+      unawaited(_perform(() => _browser.userText(value.text)));
+    }
+  }
+
+  @override
+  void dispose() {
+    _browser.removeListener(_update);
+    unawaited(_browser.setVisible(false).catchError((Object _) {}));
+    _address.dispose();
+    _typing.dispose();
+    _addressFocus.dispose();
+    _webFocus.dispose();
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  void _submitAddress(String value) {
+    _addressFocus.unfocus();
+    if (value.trim().isNotEmpty) {
+      unawaited(_perform(() => _browser.openUrl(value)));
+    }
+  }
+
+  KeyEventResult _handleKeys(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (!_typing.value.composing.isCollapsed) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    final key = event.logicalKey;
+    if (keyboard.isControlPressed &&
+        key == LogicalKeyboardKey.keyL &&
+        !_browser.agentControls) {
+      _addressFocus.requestFocus();
+      _address.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _address.text.length,
+      );
+      return KeyEventResult.handled;
+    }
+    if (!_webFocus.hasFocus || _browser.agentControls) {
+      return KeyEventResult.ignored;
+    }
+    final special = <LogicalKeyboardKey, (String, int)>{
+      LogicalKeyboardKey.enter: ('Enter', 13),
+      LogicalKeyboardKey.tab: ('Tab', 9),
+      LogicalKeyboardKey.backspace: ('Backspace', 8),
+      LogicalKeyboardKey.delete: ('Delete', 46),
+      LogicalKeyboardKey.escape: ('Escape', 27),
+      LogicalKeyboardKey.arrowLeft: ('ArrowLeft', 37),
+      LogicalKeyboardKey.arrowUp: ('ArrowUp', 38),
+      LogicalKeyboardKey.arrowRight: ('ArrowRight', 39),
+      LogicalKeyboardKey.arrowDown: ('ArrowDown', 40),
+      LogicalKeyboardKey.home: ('Home', 36),
+      LogicalKeyboardKey.end: ('End', 35),
+    };
+    final command =
+        special[key] ??
+        (keyboard.isControlPressed && key == LogicalKeyboardKey.keyA
+            ? ('a', 65)
+            : null);
+    if (command == null) return KeyEventResult.ignored;
+    final modifiers =
+        (keyboard.isControlPressed ? 2 : 0) | (keyboard.isShiftPressed ? 8 : 0);
+    unawaited(
+      _perform(
+        () => _browser.userKey(command.$1, command.$2, modifiers: modifiers),
+      ),
+    );
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = OxThemeScope.of(context);
+    final manual = _browser.ready && !_browser.agentControls;
+    final actions = <Widget>[
+      if (widget.canHandOff && _browser.ready)
+        OxButton(
+          label: _browser.agentControls ? '我来接管' : '交给 Agent',
+          size: OxButtonSize.compact,
+          tone: _browser.agentControls
+              ? OxButtonTone.primary
+              : OxButtonTone.secondary,
+          icon: _browser.agentControls
+              ? Icons.pan_tool_alt_outlined
+              : Icons.arrow_forward_rounded,
+          onPressed: () => _browser.setAgentControl(!_browser.agentControls),
+        ),
+    ];
+    return ColoredBox(
+      color: theme.colors.canvas,
+      child: Focus(
+        onKeyEvent: _handleKeys,
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  theme.spacing.sm,
+                  theme.spacing.sm,
+                  theme.spacing.pageHorizontal,
+                  theme.spacing.sm,
+                ),
+                child: Row(
+                  children: [
+                    OxIconButton(
+                      icon: widget.onClose == null
+                          ? Icons.arrow_back_rounded
+                          : Icons.close_rounded,
+                      semanticLabel: '收起浏览器',
+                      onPressed:
+                          widget.onClose ??
+                          () => Navigator.of(context).maybePop(),
+                    ),
+                    SizedBox(width: theme.spacing.xs),
+                    Expanded(
+                      child: Text('浏览器', style: theme.typography.sectionTitle),
+                    ),
+                    ...actions,
+                  ],
+                ),
+              ),
+              if (_browser.ready) ...[
+                _tabStrip(theme, manual),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    theme.spacing.sm,
+                    theme.spacing.sm,
+                    theme.spacing.pageHorizontal,
+                    theme.spacing.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      OxIconButton(
+                        icon: Icons.chevron_left_rounded,
+                        semanticLabel: '后退',
+                        onPressed: manual
+                            ? () => _perform(() => _browser.userHistory(-1))
+                            : null,
+                      ),
+                      OxIconButton(
+                        icon: Icons.chevron_right_rounded,
+                        semanticLabel: '前进',
+                        onPressed: manual
+                            ? () => _perform(() => _browser.userHistory(1))
+                            : null,
+                      ),
+                      OxIconButton(
+                        icon: _browser.loading
+                            ? Icons.close_rounded
+                            : Icons.refresh_rounded,
+                        semanticLabel: _browser.loading ? '停止加载' : '刷新页面',
+                        onPressed: manual
+                            ? () => _perform(_browser.reload)
+                            : null,
+                      ),
+                      SizedBox(width: theme.spacing.xs),
+                      Expanded(
+                        child: OxTextField(
+                          hint: '输入网址',
+                          prefixIcon: Icons.language_outlined,
+                          controller: _address,
+                          focusNode: _addressFocus,
+                          enabled: manual,
+                          keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.go,
+                          onSubmitted: _submitAddress,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_browser.agentControls)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      theme.spacing.pageHorizontal,
+                      0,
+                      theme.spacing.pageHorizontal,
+                      theme.spacing.sm,
+                    ),
+                    child: Text(
+                      _browser.activity.isEmpty
+                          ? '${widget.agentName} 已接管'
+                          : '${widget.agentName} · ${_browser.activity}',
+                      style: theme.typography.label,
+                    ),
+                  ),
+              ],
+              if (_browser.loading)
+                LinearProgressIndicator(
+                  minHeight: 2,
+                  color: theme.colors.accent,
+                )
+              else
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: theme.colors.borderSubtle,
+                ),
+              Expanded(
+                child: _browser.ready && _error == null
+                    ? _webSurface(theme, manual)
+                    : _startSurface(theme),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tabStrip(OxThemeTokens tokens, bool manual) {
+    final active = _browser.activeTab?.id;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.md),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              controller: _tabs,
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final tab in _browser.tabs)
+                    Padding(
+                      padding: EdgeInsets.only(right: tokens.spacing.xs),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: tab.id == active
+                              ? tokens.colors.accentSoft
+                              : tokens.colors.surfaceSubtle,
+                          borderRadius: tokens.radius.controlBorderRadius,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 172),
+                              child: OxButton(
+                                label:
+                                    tab.url == 'about:blank' ||
+                                        tab.title.isEmpty
+                                    ? '新标签'
+                                    : tab.title,
+                                size: OxButtonSize.compact,
+                                tone: OxButtonTone.ghost,
+                                onPressed: manual
+                                    ? () => _perform(
+                                        () => _browser.selectTab(tab.id),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                            OxIconButton(
+                              icon: Icons.close_rounded,
+                              iconSize: 15,
+                              semanticLabel: '关闭标签',
+                              onPressed: manual
+                                  ? () => _perform(
+                                      () => _browser.closeTab(tab.id),
+                                    )
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          OxIconButton(
+            icon: Icons.add_rounded,
+            semanticLabel: '新建标签',
+            onPressed: manual ? () => _perform(_browser.newTab) : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _startSurface(OxThemeTokens t) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 360),
+      child: Padding(
+        padding: EdgeInsets.all(t.spacing.pageHorizontal),
+        child: _starting
+            ? const CircularProgressIndicator()
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _error ?? '浏览器已关闭',
+                    style: t.typography.body,
+                    textAlign: TextAlign.center,
+                  ),
+                  SizedBox(height: t.spacing.md),
+                  OxButton(label: '打开浏览器', onPressed: _open),
+                ],
+              ),
+      ),
+    ),
+  );
+
+  Widget _webSurface(OxThemeTokens t, bool manual) => LayoutBuilder(
+    builder: (context, bounds) {
+      final size = bounds.biggest;
+      if (size != _lastSize && !size.isEmpty) {
+        _lastSize = size;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _lastSize == size) {
+            unawaited(_browser.resize(size).catchError((Object _) {}));
+          }
+        });
+      }
+      Offset mapPoint(Offset p) => Offset(
+        p.dx * _browser.viewport.width / size.width,
+        p.dy * _browser.viewport.height / size.height,
+      );
+
+      return ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(
+              left: _textAnchor.dx
+                  .clamp(0, size.width > 2 ? size.width - 2 : 0)
+                  .toDouble(),
+              top: _textAnchor.dy
+                  .clamp(0, size.height > 24 ? size.height - 24 : 0)
+                  .toDouble(),
+              width: 2,
+              height: 24,
+              child: ExcludeSemantics(
+                child: Opacity(
+                  opacity: 0,
+                  child: EditableText(
+                    controller: _typing,
+                    focusNode: _webFocus,
+                    style: t.typography.body,
+                    cursorColor: Colors.transparent,
+                    backgroundCursorColor: Colors.transparent,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                  ),
+                ),
+              ),
+            ),
+            Listener(
+              onPointerSignal: manual
+                  ? (event) {
+                      if (event is PointerScrollEvent &&
+                          !size.isEmpty &&
+                          _browser.inputFrameReady) {
+                        unawaited(
+                          _perform(
+                            () => _browser.userScroll(
+                              mapPoint(event.localPosition),
+                              event.scrollDelta.dy,
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  : null,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: manual
+                    ? (event) {
+                        if (size.isEmpty || !_browser.inputFrameReady) return;
+                        setState(() => _textAnchor = event.localPosition);
+                        _webFocus.requestFocus();
+                        unawaited(
+                          _perform(
+                            () => _browser.userClick(
+                              mapPoint(event.localPosition),
+                            ),
+                          ),
+                        );
+                      }
+                    : null,
+                child: RepaintBoundary(
+                  child: ValueListenableBuilder<Uint8List?>(
+                    valueListenable: _browser.frames,
+                    builder: (context, frame, _) {
+                      if (frame != null) {
+                        return Image.memory(
+                          frame,
+                          fit: BoxFit.fill,
+                          gaplessPlayback: false,
+                          filterQuality: FilterQuality.low,
+                          excludeFromSemantics: true,
+                        );
+                      }
+                      return const Center(
+                        child: Icon(Icons.language_outlined, size: 44),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+            IgnorePointer(
+              child: ValueListenableBuilder<Offset?>(
+                valueListenable: _browser.pointer,
+                builder: (context, point, _) => point == null
+                    ? const SizedBox.shrink()
+                    : Stack(
+                        children: [
+                          Positioned(
+                            left:
+                                point.dx * size.width / _browser.viewport.width,
+                            top:
+                                point.dy *
+                                size.height /
+                                _browser.viewport.height,
+                            child: Icon(
+                              Icons.near_me_rounded,
+                              size: 23,
+                              color: t.colors.accentInk,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}

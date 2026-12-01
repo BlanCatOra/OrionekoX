@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/backup/ox_backup_workspace_originals.dar
 import 'package:orionekox/core/services/backup/ox_legacy_agent_backup.dart' show oxLegacyAgentSource;
 import 'package:orionekox/core/services/backup/ox_legacy_local_backup.dart';
 import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
+import 'ox_backup_companions.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -208,6 +209,7 @@ typedef OxBackupDocument = ({
   String json,
   int size,
   int missingPhotos,
+  int missingCompanionPhotos,
   bool missingWallpaper,
   int waifuFiles,
   int unavailableWaifu,
@@ -218,6 +220,7 @@ typedef OxBackupImportPlan = ({
   OxBackupAvatarPlan avatars,
   OxBackupChatAssets chatAssets,
   OxBackupWallpaperPlan wallpaper,
+  OxBackupCompanions companions,
   OxLegacySkinPresets? appearance,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
@@ -251,6 +254,7 @@ typedef _ArchiveData = ({
   OxBackupAvatarPlan avatars,
   OxBackupChatAssets chatAssets,
   OxBackupWallpaperPlan wallpaper,
+  OxBackupCompanions companions,
   OxLegacySkinPresets? appearance,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
@@ -292,6 +296,7 @@ class OxBackupService {
     _embedWaifu(snapshot, _waifu);
     _embedPhotos(snapshot, _avatars);
     OxBackupWallpaper(_avatars.statePath).embed(snapshot['data'] as Map);
+    OxBackupCompanions.embed(snapshot['data'] as Map, _avatars.statePath);
     _embedLegacyAppearance(snapshot, _appearanceSnapshot(scope), _avatars.statePath);
     return snapshot;
   }
@@ -308,6 +313,7 @@ class OxBackupService {
         workspaceFiles.isNotEmpty ||
         _avatars.hasPhotos(snapshot['data'] as Map) ||
         OxBackupWallpaper.hasPhoto(snapshot['data'] as Map) ||
+        OxBackupCompanions.hasPhotos(snapshot['data'] as Map) ||
         (scope != OxBackupScope.settingsOnly &&
             (OxWorkflowBackup.exists(_avatars.statePath) || OxBackupWaifu.hasWorkspace(_avatars.statePath)))) {
       return compute(_encodeDocument, task);
@@ -331,11 +337,13 @@ class OxBackupService {
       _embedWaifu(task.snapshot, OxWaifuStore(task.statePath));
     }
     final rules = (task.snapshot['data'] as Map)[OxBackupWaifu.key] as Map?;
+    final missingCompanions = OxBackupCompanions.embed(task.snapshot['data'] as Map, task.statePath);
     final json = jsonEncode(task.snapshot);
     return (
       json: json,
       size: utf8.encode(json).length,
       missingPhotos: missing,
+      missingCompanionPhotos: missingCompanions,
       missingWallpaper: missingWallpaper,
       waifuFiles: (rules?['files'] as Map?)?.length ?? 0,
       unavailableWaifu: (rules?['unavailable'] as Map?)?.length ?? 0,
@@ -551,6 +559,7 @@ class OxBackupService {
     late OxBackupAvatarPlan avatars;
     late OxBackupChatAssets chatAssets;
     late OxBackupWallpaperPlan wallpaper;
+    late OxBackupCompanions companions;
     OxLegacySkinPresets? appearance;
     OxWorkflowBackup? workflow;
     OxWorkflowBackupCounts? workflowCounts;
@@ -585,6 +594,7 @@ class OxBackupService {
         stagedFiles: stagedBackup?.files ?? const {},
       );
       wallpaper = OxBackupWallpaper.inspect(data);
+      companions = OxBackupCompanions.inspect(data, current);
       appearance = _appearanceImport(data, stagedBackup);
       if (wallpaper.hasImage) onWallpaper?.call(wallpaper);
       workflow = _workflows(decoded, chatSources.data);
@@ -601,7 +611,7 @@ class OxBackupService {
     } on Exception {
       return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
     }
-    var entries = avatars.count +
+    var entries = companions.images.length + avatars.count +
         chatAssets.count +
         (wallpaper.hasImage ? 1 : 0) +
         (workspace?.added ?? 0) +
@@ -609,7 +619,7 @@ class OxBackupService {
         (appearance?.count ?? 0);
     var conflicts = 0;
     var preserved = (workspace?.retainedLocal ?? 0) + (waifu?.retained ?? 0);
-    var missing = avatars.missing +
+    var missing = companions.missing + avatars.missing +
         (wallpaper.missing ? 1 : 0) +
         (waifu?.unavailable ?? 0) +
         (appearance?.unavailableAssets ?? 0);
@@ -693,6 +703,8 @@ class OxBackupService {
       message: [
         '可导入 $entries 项',
         if (wallpaper.hasImage) '含自定义壁纸',
+        if (companions.images.isNotEmpty) '含 ${companions.images.length} 张陪伴形象',
+        if (companions.missing > 0) '${companions.missing} 张陪伴图片缺少原图，保留本机形象',
         if (wallpaper.missing) '缺少壁纸原图，将保留本机壁纸',
         if (avatars.count > 0) '含 ${avatars.count} 张照片头像',
         if (appearance != null && appearance.count > 0) '含 ${appearance.count} 个外观预设',
@@ -768,6 +780,7 @@ class OxBackupService {
         stagedFiles: input.stagedBackup?.files ?? const {},
       ),
       wallpaper: OxBackupWallpaper.inspect(data),
+      companions: OxBackupCompanions.inspect(data, input.current),
       appearance: _appearanceImport(data, input.stagedBackup),
       waifu: OxBackupWaifu.inspect(parsed, data),
       workflows: _workflows(parsed, data),
@@ -888,6 +901,7 @@ class OxBackupService {
       avatars: archive.avatars,
       chatAssets: archive.chatAssets,
       wallpaper: archive.wallpaper,
+      companions: archive.companions,
       appearance: archive.appearance,
       workflows: workflows,
       restoresChatSessions: data['chatSessions'] is List && (data['chatSessions'] as List).isNotEmpty,

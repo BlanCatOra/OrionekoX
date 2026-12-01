@@ -235,6 +235,23 @@ const _lessons = <_Lesson>[
     route: OxSubRouteId.phoneDisplay,
     openLabel: '打开手机副屏',
   ),
+  _Lesson('陪伴', Icons.touch_app_outlined, [
+    (
+      icon: Icons.add_rounded,
+      action: '选一个形象',
+      detail: '在应用页添加「陪伴」，点开卡片进入全屏。打开形象设置，选择模板或自己的图片并保存。',
+    ),
+    (
+      icon: Icons.touch_app_outlined,
+      action: '和角色互动',
+      detail: '点按、长按或轻抚形象。想让 Agent 收到动作时，在设置里选好 Agent，打开「发送互动」。',
+    ),
+    (
+      icon: Icons.forum_outlined,
+      action: '接着聊天',
+      detail: '收到回复后点「查看对话」。更换 Agent 时，可以在会话列表里找回之前的对话。',
+    ),
+  ]),
   _Lesson(
     '权限与授权',
     Icons.shield_outlined,

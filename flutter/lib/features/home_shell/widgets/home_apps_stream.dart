@@ -124,7 +124,7 @@ class _OxHomeAppsStreamState extends State<OxHomeAppsStream> {
             children: [
               Expanded(
                 child: Text(
-                  app.title,
+                  app.displayTitle,
                   style: ty.label.copyWith(
                     color: c.inkSecondary,
                     letterSpacing: 0.6,

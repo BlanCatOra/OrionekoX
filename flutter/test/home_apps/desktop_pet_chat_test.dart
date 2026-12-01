@@ -255,7 +255,7 @@ void main() {
     expect(artwork('first'), svg);
     expect(artwork('second'), nextSvg);
     expect(app.homeAppsStore.apps.last.mood, '高兴');
-    expect(posts[1].body['messages'].last['content'], contains('已更新桌面宠物'));
+    expect(posts[1].body['messages'].last['content'], contains('已更新陪伴'));
     target = {'id': 'first', 'svg': nextSvg};
     await chat.sendDesktopPetEvent(gesture('second'));
     expect(artwork('first'), svg);
@@ -284,6 +284,7 @@ void main() {
     final target = chat.desktopPetSession('second', 'b')!;
     expect(chat.activeSessionId, viewer);
     expect(chat.hasPendingApproval(target.id), isTrue);
+    expect(latest('second').deliveryStatus, OxPetDeliveryStatus.awaitingApproval);
     chat.switchSession(target.id);
     final old = chat.approvalFor(chat.messages.last.id)!;
     bind('second', 'b', false);
@@ -299,8 +300,39 @@ void main() {
     fresh.decide(OxApprovalStatus.approved);
     await until(() => chat.messages.last.deliveryState == 'sent');
     expect(posts, hasLength(3));
+    expect(latest('second').deliveryStatus, OxPetDeliveryStatus.delivered);
     expect(artwork('second'), nextSvg);
     expect(artwork('first'), svg);
+  });
+
+  test('移除角色的指定服务商后不向活动服务商发送手势', () async {
+    bind('first', 'a');
+    app.removeProvider('pa');
+    await chat.sendDesktopPetEvent(gesture('first'));
+    expect(posts, isEmpty);
+    expect(latest('first').deliveryStatus, OxPetDeliveryStatus.failed);
+    expect(chat.desktopPetSession('first', 'a'), isNull);
+  });
+
+  test('形象可以更新命名区域和心情，轻抚保留画面内坐标', () async {
+    bind('second', 'b');
+    answer = (request, n) => n == 1 ? call(request, 'desk_pet_set_svg', {
+      'mood': '喜欢这朵花',
+      'regions': [{'name': '花瓣', 'x': 0.2, 'y': 0.1, 'width': 0.4, 'height': 0.3}],
+    }) : output(request, {'content': '看到了'});
+    await chat.sendDesktopPetEvent(gesture('second'));
+    final card = app.homeAppsStore.apps.singleWhere((a) => a.id == 'second');
+    expect(card.content, svg);
+    expect(card.regions.single.contains(.3, .2), isTrue);
+    final touch = app.homeAppsStore.recordPetEvent(appId: card.id,
+      type: OxPetEventType.dragEnd, part: OxPetPart.head, relative: true,
+      region: card.regions.single.name, fromX: 300, fromY: 200, toX: 330, toY: 210);
+    await chat.sendDesktopPetEvent(touch);
+    final payload = jsonDecode(posts.last.body['messages'].last['content'] as String);
+    expect(payload['region'], '花瓣');
+    expect(payload['coordinateSpace'], 'artwork_1000');
+    expect(payload['to'], [330, 210]);
+    expect(app.homeAppsStore.eventsFor(card.id).first.action, '轻抚了花瓣');
   });
 
   test('迟到的旧绑定不会绘制、续发或打断普通会话', () async {

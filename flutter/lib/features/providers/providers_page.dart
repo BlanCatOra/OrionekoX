@@ -576,6 +576,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final providerId = await OxSheet.show<String>(
       context,
       title: '添加 Provider',
+      bodyHandlesScroll: true,
       child: _AddProviderForm(
         store: _store,
         presets: _providerPresets,
@@ -1514,6 +1515,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   }
 
   Future<void> _addModelId() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final value = await OxDialog.prompt(context, title: '添加模型', label: '模型 ID');
     if (mounted && value != null && value.isNotEmpty) {
       setState(() {
@@ -1601,142 +1603,153 @@ class _AddProviderFormState extends State<_AddProviderForm> {
       child: FocusTraversalGroup(
         policy: WidgetOrderTraversalPolicy(),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            OxSelectField(
-              label: 'Provider',
-              options: {
-                for (final preset in widget.presets) preset.id: preset.label,
-              },
-              value: _preset.id,
-              searchHint: '搜索 Provider',
-              onChanged: _saving ? null : _selectPreset,
+            Expanded(
+              child: SingleChildScrollView(
+                physics: const ClampingScrollPhysics(),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.only(bottom: sp.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OxSelectField(
+                      label: 'Provider',
+                      options: {
+                        for (final preset in widget.presets)
+                          preset.id: preset.label,
+                      },
+                      value: _preset.id,
+                      searchHint: '搜索 Provider',
+                      onChanged: _saving ? null : _selectPreset,
+                    ),
+                    SizedBox(height: sp.md),
+                    OxTextField(
+                      label: '名称',
+                      controller: _name,
+                      focusNode: _nameFocus,
+                      enabled: !_saving,
+                      textInputAction: TextInputAction.next,
+                      errorText: _nameError,
+                      onChanged: (_) {
+                        if (_nameError != null)
+                          setState(() => _nameError = null);
+                      },
+                    ),
+                    SizedBox(height: sp.sm),
+                    OxTextField(
+                      label: 'Base URL',
+                      hint: 'https://api.example.com/v1',
+                      controller: _endpoint,
+                      focusNode: _endpointFocus,
+                      enabled: !_saving,
+                      mono: true,
+                      keyboardType: TextInputType.url,
+                      textInputAction: TextInputAction.next,
+                      errorText: _endpointError,
+                      onChanged: (_) => setState(() {
+                        _clearCatalog();
+                        _endpointError = null;
+                      }),
+                    ),
+                    SizedBox(height: sp.sm),
+                    OxTextField(
+                      label: 'API Key',
+                      hint: _savedConnection?.apiKey.isNotEmpty == true
+                          ? '已加密保存'
+                          : null,
+                      controller: _key,
+                      enabled: !_saving,
+                      obscureText: true,
+                      onChanged: (_) => setState(_clearCatalog),
+                    ),
+                    SizedBox(height: sp.md),
+                    OxSelectField(
+                      label: '协议',
+                      options: _protocolOptions,
+                      value: _protocol,
+                      onChanged: _saving
+                          ? null
+                          : (protocol) => setState(() {
+                              _clearCatalog();
+                              _protocol = protocol;
+                            }),
+                    ),
+                    SizedBox(height: sp.md),
+                    OxButton(
+                      label: _probe == null ? '测试连接' : '取消测试',
+                      tone: OxButtonTone.secondary,
+                      expanded: true,
+                      onPressed: _saving
+                          ? null
+                          : _probe == null
+                          ? _loadModels
+                          : () => setState(_clearCatalog),
+                    ),
+                    if (catalog != null) ...[
+                      SizedBox(height: sp.sm),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          catalog.detail,
+                          style: t.typography.bodyMuted.copyWith(
+                            color: catalog.ok
+                                ? t.colors.contentSecondary
+                                : t.colors.statusError,
+                          ),
+                        ),
+                      ),
+                    ],
+                    SizedBox(height: sp.md),
+                    OxSelectField(
+                      label: '默认模型',
+                      value: _model,
+                      options: {
+                        for (final id in _models) id: modelInfo[id]?.name ?? id,
+                      },
+                      placeholder: '选择模型',
+                      showIdentifiers: true,
+                      searchHint: '搜索模型',
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(() {
+                              _model = value;
+                              _modelError = null;
+                            }),
+                    ),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: OxButton(
+                        label: '手动添加',
+                        tone: OxButtonTone.ghost,
+                        onPressed: _saving ? null : _addModelId,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            SizedBox(height: sp.md),
-            OxTextField(
-              label: '名称',
-              controller: _name,
-              focusNode: _nameFocus,
-              enabled: !_saving,
-              textInputAction: TextInputAction.next,
-              errorText: _nameError,
-              onChanged: (_) {
-                if (_nameError != null) setState(() => _nameError = null);
-              },
-            ),
+            Divider(height: 1, color: t.colors.borderSubtle),
+            if ((_modelError ?? _saveError) case final error?)
+              Padding(
+                padding: EdgeInsets.only(top: sp.sm),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error,
+                    style: t.typography.body.copyWith(
+                      color: t.colors.statusError,
+                    ),
+                  ),
+                ),
+              ),
             SizedBox(height: sp.sm),
-            OxTextField(
-              label: 'Base URL',
-              hint: 'https://api.example.com/v1',
-              controller: _endpoint,
-              focusNode: _endpointFocus,
-              enabled: !_saving,
-              mono: true,
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.next,
-              errorText: _endpointError,
-              onChanged: (_) => setState(() {
-                _clearCatalog();
-                _endpointError = null;
-              }),
-            ),
-            SizedBox(height: sp.sm),
-            OxTextField(
-              label: 'API Key',
-              hint: _savedConnection?.apiKey.isNotEmpty == true
-                  ? '已加密保存'
-                  : null,
-              controller: _key,
-              enabled: !_saving,
-              obscureText: true,
-              onChanged: (_) => setState(_clearCatalog),
-            ),
-            SizedBox(height: sp.md),
-            OxSelectField(
-              label: '协议',
-              options: _protocolOptions,
-              value: _protocol,
-              onChanged: _saving
-                  ? null
-                  : (protocol) => setState(() {
-                      _clearCatalog();
-                      _protocol = protocol;
-                    }),
-            ),
-            SizedBox(height: sp.md),
             OxButton(
-              label: _probe == null ? '测试连接' : '取消测试',
-              tone: OxButtonTone.secondary,
+              label: _presetConfig == null ? '添加并启用' : '更新并启用',
               expanded: true,
-              onPressed: _saving
-                  ? null
-                  : _probe == null
-                  ? _loadModels
-                  : () => setState(_clearCatalog),
-            ),
-            if (catalog != null) ...[
-              SizedBox(height: sp.sm),
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  catalog.detail,
-                  style: t.typography.bodyMuted.copyWith(
-                    color: catalog.ok
-                        ? t.colors.contentSecondary
-                        : t.colors.statusError,
-                  ),
-                ),
-              ),
-            ],
-            SizedBox(height: sp.md),
-            OxSelectField(
-              label: '默认模型',
-              value: _model,
-              options: {
-                for (final id in _models) id: modelInfo[id]?.name ?? id,
-              },
-              placeholder: '选择模型',
-              showIdentifiers: true,
-              searchHint: '搜索模型',
-              onChanged: _saving
-                  ? null
-                  : (value) => setState(() {
-                      _model = value;
-                      _modelError = null;
-                    }),
-            ),
-            if ((_modelError ?? _saveError) case final error?) ...[
-              SizedBox(height: sp.sm),
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  error,
-                  style: t.typography.body.copyWith(
-                    color: t.colors.statusError,
-                  ),
-                ),
-              ),
-            ],
-            SizedBox(height: sp.lg),
-            Row(
-              children: [
-                Expanded(
-                  child: OxButton(
-                    label: '手动添加',
-                    tone: OxButtonTone.secondary,
-                    onPressed: _saving ? null : _addModelId,
-                  ),
-                ),
-                SizedBox(width: sp.sm),
-                Expanded(
-                  child: OxButton(
-                    label: _presetConfig == null ? '添加并启用' : '更新并启用',
-                    busy: _saving,
-                    onPressed: _saving ? null : _submit,
-                  ),
-                ),
-              ],
+              busy: _saving,
+              onPressed: _saving ? null : _submit,
             ),
           ],
         ),

@@ -75,11 +75,15 @@ jobs:
           fixture="$RUNNER_TEMP/ox-window-fixture"
           cc linux/desktop_control/tests/gtk_fixture.c -o "$fixture" $(pkg-config --cflags --libs gtk+-3.0)
           dbus-run-session -- xvfb-run -a bash -eu -c '
+            unset NO_AT_BRIDGE WAYLAND_DISPLAY
+            export GDK_BACKEND=x11 GIO_USE_VFS=local
             export AT_SPI_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
             /usr/libexec/at-spi2-registryd &
             registry=$!
             trap "kill $registry 2>/dev/null || true" EXIT
             python3 linux/desktop_control/tests/smoke_test.py "$1" "$2"
+            OX_TEST_WINDOW_CONTROL="$1" OX_TEST_WINDOW_FIXTURE="$2" \
+              flutter test --no-pub test/core/services/ox_desktop_window_control_test.dart
           ' bash "$PWD/build/linux/$OX_ARCH/release/bundle/libexec/ox-desktop-control" "$fixture"
       - name: Package Linux bundle
         run: python3 tools/package-desktop.py --target linux-${{ matrix.arch }} --output desktop-dist

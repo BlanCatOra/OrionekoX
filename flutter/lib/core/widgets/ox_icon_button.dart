@@ -1,6 +1,7 @@
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
 /// 统一图标按钮语义色调。
@@ -136,9 +137,7 @@ class _OxIconButtonState extends State<OxIconButton>
             : (widget.selected
                   ? c.brandPrimary.withValues(alpha: isDark ? 0.24 : 0.14)
                   : (_pressed ? c.surfaceMuted : c.surfaceTinted));
-        fg = !enabled
-            ? c.contentDisabled
-            : (widget.color ?? c.accentInk);
+        fg = !enabled ? c.contentDisabled : (widget.color ?? c.accentInk);
         borderColor = enabled && widget.selected
             ? c.brandPrimary.withValues(alpha: 0.36)
             : const Color(0x00000000);
@@ -186,10 +185,7 @@ class _OxIconButtonState extends State<OxIconButton>
         color: bg,
         borderRadius: radius,
         border: borderColor.a > 0
-            ? Border.all(
-                color: borderColor,
-                width: t.components.borderThin,
-              )
+            ? Border.all(color: borderColor, width: t.components.borderThin)
             : null,
       ),
       child: Stack(
@@ -243,20 +239,24 @@ class _OxIconButtonState extends State<OxIconButton>
       );
     }
 
+    final activate = enabled ? () => _handleTap(motion) : null;
     return Semantics(
       button: true,
       enabled: enabled,
       selected: widget.selected,
       label: widget.semanticLabel,
-      onTap: enabled ? () => _handleTap(motion) : null,
-      child: ExcludeSemantics(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: enabled ? (_) => _pressDown(motion) : null,
-          onTapUp: enabled ? (_) => _release(motion) : null,
-          onTapCancel: enabled ? () => _release(motion) : null,
-          onTap: enabled ? () => _handleTap(motion) : null,
-          child: content,
+      onTap: activate,
+      child: OxKeyboardAction(
+        onActivate: activate,
+        child: ExcludeSemantics(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: enabled ? (_) => _pressDown(motion) : null,
+            onTapUp: enabled ? (_) => _release(motion) : null,
+            onTapCancel: enabled ? () => _release(motion) : null,
+            onTap: activate,
+            child: content,
+          ),
         ),
       ),
     );

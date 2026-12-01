@@ -394,7 +394,7 @@ void main() {
 
       await tester.tap(find.bySemanticsLabel(RegExp(r'^添加桌面应用')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('+ 自定义桌宠'));
+      await tester.tap(find.text('+ 陪伴'));
       await tester.pumpAndSettle();
 
       expect(providers.homeAppsStore.apps.length, 3);
@@ -425,7 +425,12 @@ void main() {
       final savedOrder = providers.homeAppsStore.apps.map((a) => a.id).toList();
 
       // 空白自定义桌宠槽位可见，不再内置写死的奶牛猫画师
-      expect(find.textContaining('空白桌宠画布'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('打开陪伴')), findsOneWidget);
+      await tester.tap(find.text('陪伴'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择形象'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('返回'));
+      await tester.pumpAndSettle();
       expect(
         find.byWidgetPredicate(
           (w) =>

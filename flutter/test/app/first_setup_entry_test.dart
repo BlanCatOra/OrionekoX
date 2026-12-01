@@ -188,6 +188,14 @@ void main() {
     addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
+    await tester.scrollUntilVisible(
+      find.text('复制教程地址'),
+      180,
+      scrollable: find.descendant(
+        of: find.byType(OxTutorialPage),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
     await tapText(tester, '复制教程地址');
     expect(copied, oxTutorialAppUrl);
     expect(tester.takeException(), isNull);

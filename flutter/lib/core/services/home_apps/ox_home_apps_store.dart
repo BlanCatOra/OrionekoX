@@ -1,3 +1,5 @@
+import 'ox_companion_art.dart';
+
 /// 首页微应用类型。
 ///
 /// 涵盖桌面微应用目录支持的九类功能卡片。
@@ -10,7 +12,7 @@ enum OxHomeAppType {
   todo('待办'),
   note('便签'),
   memoryPortal('记忆入口'),
-  desktopPet('桌宠');
+  desktopPet('陪伴');
 
   const OxHomeAppType(this.label);
 
@@ -47,6 +49,7 @@ enum OxPetPart {
 /// 桌宠事件类型。
 enum OxPetEventType {
   tap('tap'),
+  hold('hold'),
   dragEnd('drag_end');
 
   const OxPetEventType(this.wireName);
@@ -64,6 +67,7 @@ enum OxPetEventType {
 enum OxPetDeliveryStatus {
   recorded('已记录'),
   sending('发送中'),
+  awaitingApproval('待审批'),
   delivered('已送达'),
   failed('发送失败'),
   unconfirmed('发送未确认'),
@@ -104,13 +108,22 @@ class OxHomeApp {
     this.targetDays = 0,
     this.linkedAgentId = '',
     this.deliverToAgent = false,
+    this.petProvider = '',
     this.petInteractionCount = 0,
     this.petCountPartial = false,
+    this.regions = const [],
+    this.portraitVersion = 0,
   });
 
   final String id;
   final OxHomeAppType type;
   final String title;
+  final List<OxCompanionRegion> regions;
+  final int portraitVersion;
+
+  String get displayTitle => type == OxHomeAppType.desktopPet &&
+      (title.trim().isEmpty || const {'桌宠', '自定义桌宠', '奶牛猫桌宠'}.contains(title))
+      ? '陪伴' : title;
 
   /// 外观预设名；空表示用主题默认。
   final String preset;
@@ -132,6 +145,7 @@ class OxHomeApp {
 
   /// 桌宠事件是否投递给 Agent。
   final bool deliverToAgent;
+  final String petProvider;
   final int? petInteractionCount;
   final bool petCountPartial;
 
@@ -177,8 +191,11 @@ class OxHomeApp {
     int? targetDays,
     String? linkedAgentId,
     bool? deliverToAgent,
+    String? petProvider,
     int? petInteractionCount,
     bool? petCountPartial,
+    List<OxCompanionRegion>? regions,
+    int? portraitVersion,
   }) {
     return OxHomeApp(
       id: id ?? this.id,
@@ -191,8 +208,11 @@ class OxHomeApp {
       targetDays: targetDays ?? this.targetDays,
       linkedAgentId: linkedAgentId ?? this.linkedAgentId,
       deliverToAgent: deliverToAgent ?? this.deliverToAgent,
+      petProvider: petProvider ?? this.petProvider,
       petInteractionCount: petInteractionCount ?? this.petInteractionCount,
       petCountPartial: petCountPartial ?? this.petCountPartial,
+      regions: regions ?? this.regions,
+      portraitVersion: portraitVersion ?? this.portraitVersion,
     );
   }
 
@@ -207,15 +227,24 @@ class OxHomeApp {
     'targetDays': targetDays,
     'linkedAgentId': linkedAgentId,
     'deliverToAgent': deliverToAgent,
+    if (petProvider.isNotEmpty) 'petProvider': petProvider,
     if (type == OxHomeAppType.desktopPet)
       'petInteractionCount': petInteractionCount,
     if (petCountPartial) 'petCountPartial': true,
+    if (regions.isNotEmpty) 'regions': regions.map((r) => r.toJson()).toList(),
+    if (portraitVersion != 0) 'portraitVersion': portraitVersion,
   };
 
   static OxHomeApp fromJson(Map<String, dynamic> json) {
     return OxHomeApp(
       id: json['id']?.toString() ?? '',
+      petProvider: json['petProvider'] is String ? json['petProvider'] as String : '',
       type: OxHomeAppType.fromKey(json['type']?.toString()),
+      regions: OxCompanionRegion.restore(json['regions']),
+      portraitVersion: switch (json['portraitVersion']) {
+        int version when version >= 0 => version,
+        _ => 0,
+      },
       title: json['title']?.toString() ?? '',
       preset: json['preset']?.toString() ?? '',
       span: (json['span'] as num?)?.toInt() ?? 1,
@@ -245,6 +274,9 @@ class OxPetEvent {
     required this.timeLabel,
     this.binding,
     this.deliveryNote = '',
+    this.region = '',
+    this.relative = false,
+    this.portraitVersion = 0,
     this.fromX = 0,
     this.fromY = 0,
     this.toX = 0,
@@ -262,15 +294,30 @@ class OxPetEvent {
   final OxPetDeliveryStatus deliveryStatus;
   final OxPetBinding? binding;
   final String deliveryNote;
+  final String region;
+  final bool relative;
+  final int portraitVersion;
 
-  String get action => type == OxPetEventType.dragEnd
-      ? '拖动了桌宠'
-      : switch (part) {
-          OxPetPart.head => '摸了摸头',
-          OxPetPart.leftHand => '碰了碰左手',
-          OxPetPart.rightHand => '碰了碰右手',
-          OxPetPart.body => '碰了碰身体',
-        };
+  String get action {
+    if (region.isEmpty && relative) {
+      return switch (type) {
+        OxPetEventType.hold => '按住了形象',
+        OxPetEventType.dragEnd => '轻抚了形象',
+        OxPetEventType.tap => '轻触了形象',
+      };
+    }
+    final place = region.isNotEmpty ? region : switch (part) {
+      OxPetPart.head => '头',
+      OxPetPart.leftHand => '左手',
+      OxPetPart.rightHand => '右手',
+      OxPetPart.body => '身体',
+    };
+    return switch (type) {
+      OxPetEventType.hold => '轻轻按住了$place',
+      OxPetEventType.dragEnd => relative ? '轻抚了$place' : '拖动了形象',
+      OxPetEventType.tap => region.isEmpty && part == OxPetPart.head ? '摸了摸头' : '碰了碰$place',
+    };
+  }
 
   OxPetEvent withStatus(OxPetDeliveryStatus status, [String note = '']) =>
       OxPetEvent(
@@ -282,6 +329,9 @@ class OxPetEvent {
         deliveryStatus: status,
         timeLabel: timeLabel,
         deliveryNote: note,
+        region: region,
+        relative: relative,
+        portraitVersion: portraitVersion,
         fromX: fromX,
         fromY: fromY,
         toX: toX,
@@ -301,6 +351,9 @@ class OxPetEvent {
     'appId': appId,
     'type': type.wireName,
     'part': part.wireName,
+    if (region.isNotEmpty) 'region': region,
+    if (relative) 'coordinateSpace': 'artwork_1000',
+    if (portraitVersion != 0) 'portraitVersion': portraitVersion,
     'agentId': agentId,
     'deliveryStatus': deliveryStatus.name,
     if (deliveryNote.isNotEmpty) 'deliveryNote': deliveryNote,
@@ -318,7 +371,7 @@ class OxPetEvent {
     for (final s in OxPetDeliveryStatus.values) {
       if (s.name == statusName) status = s;
     }
-    if (status == OxPetDeliveryStatus.sending ||
+    if (status == OxPetDeliveryStatus.sending || status == OxPetDeliveryStatus.awaitingApproval ||
         (status == OxPetDeliveryStatus.delivered &&
             json['acknowledged'] != true)) {
       status = OxPetDeliveryStatus.unconfirmed;
@@ -328,6 +381,12 @@ class OxPetEvent {
       appId: json['appId']?.toString() ?? '',
       type: OxPetEventType.fromWire(json['type']?.toString()),
       part: OxPetPart.fromWire(json['part']?.toString()),
+      region: json['region'] is String ? json['region'] as String : '',
+      relative: json['coordinateSpace'] == 'artwork_1000',
+      portraitVersion: switch (json['portraitVersion']) {
+        int version when version >= 0 => version,
+        _ => 0,
+      },
       agentId: json['agentId']?.toString() ?? '',
       deliveryStatus: status,
       deliveryNote: json['deliveryNote']?.toString() ?? '',
@@ -361,6 +420,21 @@ class OxHomeAppsStore {
   final List<OxHomeApp> _apps = [];
   final List<OxPetEvent> _petEvents = [];
   final _bindings = <String, OxPetBinding>{};
+
+  final _replacedPhotos = <String>{};
+
+  void _retirePhoto(String content) {
+    if (content.startsWith('image:')) _replacedPhotos.add(content.substring(6));
+  }
+
+  Iterable<String> takeUnusedPhotos() {
+    if (_isEditing) return const [];
+    final live = _apps.where((a) => a.type == OxHomeAppType.desktopPet)
+        .map((a) => a.content).toSet();
+    final unused = _replacedPhotos.where((path) => !live.contains('image:$path')).toList();
+    _replacedPhotos.clear();
+    return unused;
+  }
 
   List<OxHomeApp>? _snapshot;
   bool _isEditing = false;
@@ -415,6 +489,9 @@ class OxHomeAppsStore {
 
   /// 按 id 删除卡片；不存在时是空操作。
   void remove(String id) {
+    for (final app in _apps.where((a) => a.id == id && a.type == OxHomeAppType.desktopPet)) {
+      _retirePhoto(app.content);
+    }
     _apps.removeWhere((a) => a.id == id);
     _bindings.remove(id)?._revoke();
   }
@@ -424,9 +501,12 @@ class OxHomeAppsStore {
     final i = _apps.indexWhere((a) => a.id == updated.id);
     if (i < 0) return;
     final old = _apps[i];
+    if (old.type == OxHomeAppType.desktopPet && old.content != updated.content) _retirePhoto(old.content);
     _apps[i] = updated;
     if (old.linkedAgentId != updated.linkedAgentId ||
         old.deliverToAgent != updated.deliverToAgent ||
+        old.petProvider != updated.petProvider ||
+        old.portraitVersion != updated.portraitVersion ||
         updated.type != old.type) {
       _bindings.remove(updated.id)?._revoke();
     }
@@ -458,7 +538,8 @@ class OxHomeAppsStore {
     final i = _apps.indexWhere((a) => a.id == appId);
     if (i < 0) return;
     updateApp(
-      _apps[i].copyWith(linkedAgentId: agentId, deliverToAgent: deliver),
+      _apps[i].copyWith(linkedAgentId: agentId, deliverToAgent: deliver,
+        petProvider: _apps[i].linkedAgentId == agentId ? _apps[i].petProvider : ''),
     );
   }
 
@@ -470,6 +551,8 @@ class OxHomeAppsStore {
     required String appId,
     required OxPetEventType type,
     required OxPetPart part,
+    String region = '',
+    bool relative = false,
     int fromX = 0,
     int fromY = 0,
     int toX = 0,
@@ -501,6 +584,9 @@ class OxHomeAppsStore {
       appId: appId,
       type: type,
       part: part,
+      region: region,
+      relative: relative,
+      portraitVersion: app?.portraitVersion ?? 0,
       agentId: agentId,
       deliveryStatus: status,
       timeLabel:
@@ -563,14 +649,14 @@ class OxHomeAppsStore {
       (row) => row.eventId == event.eventId && row.appId == event.appId,
     );
     if (index >= 0 &&
-        _petEvents[index].deliveryStatus == OxPetDeliveryStatus.sending) {
+        const {OxPetDeliveryStatus.sending, OxPetDeliveryStatus.awaitingApproval}.contains(_petEvents[index].deliveryStatus)) {
       _petEvents[index] = event.withStatus(status, note);
     }
   }
 
-  void revokeUnavailablePetBindings(bool Function(String) available) {
+  void revokeUnavailablePetBindings(bool Function(String, String) available) {
     for (final b
-        in _bindings.values.where((b) => !available(b.agentId)).toList()) {
+        in _bindings.values.where((b) => !available(b.agentId, b.appId)).toList()) {
       _bindings.remove(b.appId)?._revoke();
     }
   }

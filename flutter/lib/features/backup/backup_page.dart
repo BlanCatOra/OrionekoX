@@ -276,6 +276,7 @@ class _BackupPageState extends State<BackupPage> {
             '含 ${_workspaceFiles.length} 份${_workspaceFiles.any((file) => file.ownerId.isNotEmpty) ? '工作区文本' : '共享文本'}',
           if (missing > 0) '$missing 张头像的原图不可读取',
           if (document.missingWallpaper) '缺少壁纸原图',
+          if (document.missingCompanionPhotos > 0) '${document.missingCompanionPhotos} 张陪伴形象缺少原图',
           if (document.waifuFiles > 0) '含 ${document.waifuFiles} 份切句规则',
           if (document.unavailableWaifu > 0) '跳过 ${document.unavailableWaifu} 份无效或无法读取的切句规则',
         ].join('，');

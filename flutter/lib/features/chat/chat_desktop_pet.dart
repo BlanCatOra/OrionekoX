@@ -9,7 +9,13 @@ extension OxDesktopPetChat on OxChatRuntimeController {
   void _checkPetAgents() {
     final providers = _appProviders;
     providers?.homeAppsStore.revokeUnavailablePetBindings(
-      (id) => providers.activeAgentById(id) != null,
+      (id, appId) {
+        final agent = providers.activeAgentById(id);
+        final app = providers.homeAppsStore.apps.where((a) => a.id == appId).firstOrNull;
+        final provider = agent == null ? null : providers.companionProvider(agent);
+        return app != null && provider != null &&
+          (app.petProvider.isEmpty || app.petProvider == providers.companionRecipient(provider));
+      },
     );
   }
 
@@ -19,6 +25,15 @@ extension OxDesktopPetChat on OxChatRuntimeController {
             s.desktopPetId == appId && s.agentId == agentId && appId.isNotEmpty,
       )
       .firstOrNull;
+
+  void _updatePetApproval(_PendingToolApproval pending, OxPetDeliveryStatus status, [String note = '']) {
+    final binding = pending.conversation.pet;
+    if (binding == null) return;
+    final store = _appProviders?.homeAppsStore;
+    final event = store?.eventsFor(binding.appId).where((e) =>
+      e.agentId == binding.agentId && 'pet_reply_${e.eventId}' == pending.reply.id).firstOrNull;
+    if (event != null) store!.finishPetDelivery(event, status, note);
+  }
 
   /// 只接收刚刚生成的一次手势。会话按桌宠和 Agent 归属，发送期间保留当前聊天。
   Future<void> sendDesktopPetEvent(OxPetEvent event) async {
@@ -33,7 +48,8 @@ extension OxDesktopPetChat on OxChatRuntimeController {
       providers.persistNow();
     }
 
-    if (providers.activeAgentById(binding.agentId) == null) {
+    final agent = providers.activeAgentById(binding.agentId);
+    if (agent == null) {
       finish(OxPetDeliveryStatus.failed, '绑定的 Agent 已不可用');
       return;
     }
@@ -45,12 +61,18 @@ extension OxDesktopPetChat on OxChatRuntimeController {
       return;
     }
     final app = store.apps.firstWhere((a) => a.id == binding.appId);
-    final name = app.title.trim().isEmpty ? '桌宠' : app.title.trim();
+    final provider = providers.companionProvider(agent);
+    if (provider == null || (app.petProvider.isNotEmpty &&
+        app.petProvider != providers.companionRecipient(provider))) {
+      finish(OxPetDeliveryStatus.failed, '请在陪伴设置中确认 API 服务商');
+      return;
+    }
+    final name = app.displayTitle;
     final session =
         existing ??
         OxChatSessionMeta(
           id: _allocateSessionId(),
-          title: _deduplicateSessionTitle('桌宠 · $name'),
+          title: _deduplicateSessionTitle(name == '陪伴' ? name : '陪伴 · $name'),
           agentId: binding.agentId,
           desktopPetId: app.id,
           updatedAt: '刚刚',
@@ -62,12 +84,15 @@ extension OxDesktopPetChat on OxChatRuntimeController {
       turn: 'pet_${event.eventId}',
       message: 'pet_reply_${event.eventId}',
     );
-    void revoke() => _cancelBackgroundTurn(task, OxChatInputSource.desktopPet);
+    void revoke() {
+      _cancelBackgroundTurn(task, OxChatInputSource.desktopPet);
+      finish(OxPetDeliveryStatus.unconfirmed, '互动同步已撤回');
+    }
     binding.onRevoked = revoke;
     try {
       providers.persistNow();
       final accepted = await _sendConfiguredMessage(
-        '桌宠「$name」 · ${event.action}',
+        '陪伴「$name」 · ${event.action}',
         source: OxChatInputSource.desktopPet,
         target: session,
         backgroundTask: task,
@@ -78,7 +103,9 @@ extension OxDesktopPetChat on OxChatRuntimeController {
           'name': name,
           'type': event.type.wireName,
           'part': event.part.wireName,
-          if (event.type == OxPetEventType.dragEnd) ...{
+          if (event.region.isNotEmpty) 'region': event.region,
+          if (event.relative) 'coordinateSpace': 'artwork_1000',
+          if (event.relative || event.type == OxPetEventType.dragEnd) ...{
             'from': [event.fromX, event.fromY],
             'to': [event.toX, event.toY],
           },
@@ -87,7 +114,9 @@ extension OxDesktopPetChat on OxChatRuntimeController {
       final reply = messagesOf(session.id)
           .where((row) => row.id == task.message && row.turnId == task.turn)
           .firstOrNull;
-      if (accepted && reply?.deliveryState == 'sent') {
+      if (_pendingApprovals.containsKey(task.message)) {
+        finish(OxPetDeliveryStatus.awaitingApproval);
+      } else if (accepted && reply?.deliveryState == 'sent') {
         finish(OxPetDeliveryStatus.delivered);
       } else if (!binding.active || reply?.deliveryState == 'interrupted') {
         finish(

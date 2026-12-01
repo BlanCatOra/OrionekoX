@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,13 +10,14 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/life/ox_life_store.dart';
-import 'package:orionekox/core/services/ox_file_picker_service.dart';
-import 'package:orionekox/core/widgets/ox_inline_svg_view.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_glass/ox_glass.dart';
 import 'package:ox_motion/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+import 'ox_companion_editor.dart';
+import 'ox_companion_page.dart';
 
 /// 应用桌面（Desk）：日期头、双列错落网格、编辑态拖拽换位、
 /// 精选组件、空白可自定义桌宠及真实 OX.md 能力清单。
@@ -89,12 +88,11 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
   final _deskScroll = ScrollController();
   final _deskViewport = GlobalKey();
   final _tileKeys = <String, GlobalKey>{};
+  final _photoRevisions = <String, int>{};
   final _drag = ValueNotifier<_DeskCardDrag?>(null);
   late final Ticker _edgeScroll;
   Duration _lastScrollTick = Duration.zero;
   Timer? _collisionTimer;
-  final _petDragStarts = <String, Offset>{};
-  String? _bouncingPetId;
 
   OxHomeAppsStore get _store => widget.providers.homeAppsStore;
   OxLifeStore get _lifeStore => widget.providers.lifeStore;
@@ -404,6 +402,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     final apps = _displayedApps;
     final ids = apps.map((app) => app.id).toSet();
     _tileKeys.removeWhere((id, _) => !ids.contains(id));
+    _photoRevisions.removeWhere((id, _) => !ids.contains(id));
 
     return Align(
       alignment: Alignment.topCenter,
@@ -446,7 +445,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                       ? Padding(
                           key: const ValueKey<bool>(true),
                           padding: const EdgeInsets.only(top: 12),
-                          child: _buildAddWidgetSheet(t),
+                          child: _buildAddWidgetSheet(t, offerStarterSet: apps.isEmpty),
                         )
                       : const SizedBox.shrink(key: ValueKey<bool>(false)),
                 ),
@@ -459,7 +458,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                 child: apps.isEmpty
                     ? KeyedSubtree(
                         key: const ValueKey<String>('desk_empty'),
-                        child: _buildEmptyDesk(t),
+                      child: _addTrayOpen
+                          ? const SizedBox.shrink()
+                          : _buildEmptyDesk(t),
                       )
                     : KeyedSubtree(
                         key: const ValueKey<String>('desk_grid'),
@@ -584,11 +585,11 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     );
   }
 
-  Widget _buildAddWidgetSheet(OxThemeTokens t) {
+  Widget _buildAddWidgetSheet(OxThemeTokens t, {required bool offerStarterSet}) {
     final c = t.colors;
 
     const extraCatalog = <({OxHomeAppType type, String label, IconData icon})>[
-      (type: OxHomeAppType.desktopPet, label: '自定义桌宠', icon: Icons.pets_outlined),
+      (type: OxHomeAppType.desktopPet, label: '陪伴', icon: Icons.portrait_outlined),
       (type: OxHomeAppType.weather, label: '天气', icon: Icons.wb_sunny_outlined),
       (type: OxHomeAppType.terminalPortal, label: '终端入口', icon: Icons.terminal_rounded),
     ];
@@ -704,6 +705,16 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                 ),
             ],
           ),
+          if (offerStarterSet) ...[
+            SizedBox(height: t.spacing.xs),
+            OxButton(
+              label: '添加常用应用',
+              icon: Icons.layers_outlined,
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: _addCuratedDeskSet,
+            ),
+          ],
         ],
       ),
     );
@@ -943,32 +954,20 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     OxBackdropMode? liftMode,
   }) {
     final c = t.colors;
-    final isPaper = t.id == 'paper_ink';
-
-    final Color bg;
-    final Color borderColor;
-    var isDarkCard = false;
-    var isLinedNote = false;
-
-    switch (app.type) {
-      case OxHomeAppType.countdown:
-        bg = isPaper ? const Color(0xFFF0DFD0) : c.surfaceElevated;
-        borderColor = isPaper ? const Color(0xFFE0CCB9) : c.border;
-      case OxHomeAppType.todo:
-        isDarkCard = isPaper;
-        bg = isPaper ? const Color(0xFF29271F) : c.surfaceElevated;
-        borderColor = isPaper ? const Color(0xFF3D392E) : c.border;
-      case OxHomeAppType.note:
-        isLinedNote = isPaper;
-        bg = isPaper ? const Color(0xFFFBF6E9) : c.surface;
-        borderColor = isPaper ? const Color(0xFFDDD2C4) : c.border;
-      case OxHomeAppType.calendar:
-        bg = isPaper ? const Color(0xC2F7EEDF) : c.surface;
-        borderColor = isPaper ? const Color(0xFFDDD2C4) : c.border;
-      default:
-        bg = isPaper ? const Color(0xD9FCF7EC) : c.surface;
-        borderColor = isPaper ? const Color(0xFFDDD2C4) : c.border;
-    }
+    final paper = t.id == 'paper_ink' || t.id == 'paper_ink_dark';
+    final isDarkCard = paper &&
+        t.brightness == Brightness.light &&
+        app.type == OxHomeAppType.todo;
+    final isLinedNote = paper && app.type == OxHomeAppType.note;
+    final bg = switch (app.type) {
+      OxHomeAppType.countdown => paper
+          ? Color.alphaBlend(c.accent.withValues(alpha: 0.10), c.surface)
+          : c.surfaceElevated,
+      OxHomeAppType.todo => isDarkCard ? c.inkPrimary : c.surfaceElevated,
+      OxHomeAppType.note => paper ? c.surfaceElevated : c.surface,
+      _ => c.surface,
+    };
+    final borderColor = isDarkCard ? c.inkPrimary : c.border;
 
     final Color surface;
     if (liftMode == null) {
@@ -1043,7 +1042,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                       progress: progress,
                       backgroundColor: surface,
                       fillColor: isDarkCard
-                          ? const Color(0xFF474233).withValues(alpha: 0.72)
+                          ? c.surface.withValues(alpha: 0.16)
                           : c.brandPrimary.withValues(alpha: 0.14),
                       borderColor: effectiveBorder,
                       borderRadius: BorderRadius.circular(18),
@@ -1082,9 +1081,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                             child: IgnorePointer(
                               child: CustomPaint(
                                 painter: _LinedNotePainter(
-                                  lineColor: t.brightness == Brightness.dark
-                                      ? c.borderSubtle
-                                      : const Color(0xB8E6DBC6),
+                                  lineColor: c.borderSubtle,
                                 ),
                               ),
                             ),
@@ -1738,12 +1735,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     required bool dark,
   }) {
     final c = t.colors;
-    final fg = dark ? const Color(0xFFFAF6EE) : c.contentPrimary;
-    final muted = dark ? const Color(0xFFE0D7CA) : c.contentSecondary;
-    final hintFg = dark
-        ? const Color(0xFFDAD3C8)
-        : c.contentSecondary;
-    final dotBg = dark ? const Color(0xFF514C3E) : c.surfaceSubtle;
+    final fg = dark ? c.canvas : c.contentPrimary;
+    final muted = dark ? c.surface : c.contentSecondary;
+    final hintFg = muted;
+    final dotBg = dark ? c.inkSecondary : c.surfaceSubtle;
     final todos = _lifeStore.ofModule(OxLifeModule.todos);
     final doneCount = todos.where((e) => e.done).length;
 
@@ -1973,242 +1968,81 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     );
   }
 
-  void _triggerPetBounce(BuildContext context, String appId) {
-    if (!mounted || OxMotionScope.of(context).reduceMotion) return;
-    setState(() => _bouncingPetId = appId);
-  }
-
-  void _petInteraction(BuildContext context, OxPetEvent event) {
-    _triggerPetBounce(context, event.appId);
-    final send = widget.chat?.sendDesktopPetEvent(event);
-    _persistAndRefresh();
-    if (send != null) {
-      unawaited(send.then((_) {
-        if (mounted) setState(() {});
-      }));
-    }
-  }
-
   Widget _buildCustomPetBody(
     BuildContext context,
     OxThemeTokens t,
     OxHomeApp app,
   ) {
-    final c = t.colors;
-    final isDark = t.brightness == Brightness.dark;
-    final bouncing = _bouncingPetId == app.id;
-    final latest = _store.eventsFor(app.id).firstOrNull;
-    final count = app.petInteractionCount ?? 0;
-    final session = widget.chat?.desktopPetSession(app.id, app.linkedAgentId);
-    final rawContent = app.content.trim();
-    final isSvg = rawContent.contains('<svg');
-    final isImage = rawContent.startsWith('image:') &&
-        rawContent.length > 6 &&
-        File(rawContent.substring(6)).existsSync();
-    final hasArtwork = isSvg || isImage;
-
-    Widget stageChild;
-    if (isImage) {
-      stageChild = ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Image.file(
-          File(rawContent.substring(6)),
-          height: 84,
-          fit: BoxFit.contain,
-        ),
-      );
-    } else if (isSvg) {
-      stageChild = SizedBox(
-        width: 112,
-        height: 80,
-        child: OxInlineSvgView(
-          svg: rawContent,
-          fallbackColor: c.contentPrimary,
-        ),
-      );
-    } else {
-      stageChild = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.brush_outlined,
-            size: 20,
-            color: c.contentSecondary,
-          ),
-          const SizedBox(height: 5),
-          Text(
-            '空白桌宠画布 · 点此选图、粘贴 SVG 或让 AI 绘制',
-            textAlign: TextAlign.center,
-            style: t.typography.bodyMuted.copyWith(
-              fontSize: t.typography.sp(11.8, max: 16.3),
-              color: c.contentSecondary,
+    final agent = widget.providers.activeAgentById(app.linkedAgentId);
+    final subtitle = app.mood.isNotEmpty ? app.mood : agent?.name;
+    final card = Row(
+      children: [
+        SizedBox.square(
+          dimension: 64,
+          child: Center(
+            child: OxCompanionPortrait(
+              content: app.content,
+              rasterSide: 192,
+              fileRevision: _photoRevisions[app.id] ?? 0,
             ),
           ),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: EdgeInsets.only(right: _store.isEditing ? 20 : 0),
-          child: Row(
+        ),
+        SizedBox(width: t.spacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: c.accent.withValues(alpha: isDark ? 0.16 : 0.10),
-                  borderRadius: BorderRadius.circular(7),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  Icons.pets_outlined,
-                  size: 13.5,
-                  color: c.accent,
-                ),
+              Text(
+                app.displayTitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.cardTitle,
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  app.title.isEmpty || app.title == '奶牛猫桌宠'
-                      ? '自定义桌宠'
-                      : app.title,
-                  maxLines: 1,
+              if (subtitle != null && subtitle.isNotEmpty)
+                Text(
+                  subtitle,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(14, max: 19.3)),
+                  style: t.typography.bodyMuted,
                 ),
-              ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _store.isEditing
-                    ? null
-                    : () => _configurePetSheet(context, app),
-                child: const OxBadge(
-                  label: '自定义',
-                  tone: OxBadgeTone.neutral,
-                ),
-              ),
             ],
           ),
         ),
-        const SizedBox(height: 10),
-        Builder(
-          builder: (stageContext) {
-            const stageH = 92.0;
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              dragStartBehavior: DragStartBehavior.down,
-              onTapUp: _store.isEditing
-                  ? null
-                  : (d) {
-                      if (!hasArtwork) {
-                        _configurePetSheet(context, app);
-                        return;
-                      }
-                      final box = stageContext.findRenderObject() as RenderBox?;
-                      if (box == null || !box.hasSize) return;
-                      final part = _hitTestPetPart(d.localPosition, box.size.width, stageH);
-                      final event = _store.recordPetEvent(
-                        appId: app.id, type: OxPetEventType.tap, part: part,
-                      );
-                      _petInteraction(context, event);
-                    },
-              onPanStart: _store.isEditing || !hasArtwork
-                  ? null
-                  : (d) => _petDragStarts[app.id] = d.globalPosition,
-              onPanCancel: () => _petDragStarts.remove(app.id),
-              onPanEnd: _store.isEditing || !hasArtwork
-                  ? null
-                  : (d) {
-                      final start = _petDragStarts.remove(app.id);
-                      if (start == null) return;
-                      final end = d.globalPosition;
-                      if ((end - start).distance <= 8) return;
-                      final event = _store.recordPetEvent(
-                        appId: app.id,
-                        type: OxPetEventType.dragEnd,
-                        part: OxPetPart.body,
-                        fromX: start.dx.round(),
-                        fromY: start.dy.round(),
-                        toX: end.dx.round(),
-                        toY: end.dy.round(),
-                      );
-                      _petInteraction(context, event);
-                    },
-              child: Container(
-                width: double.infinity,
-                height: stageH,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: c.surfaceSubtle.withValues(alpha: isDark ? 0.72 : 0.85),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: c.borderSubtle,
-                    width: 0.9,
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: AnimatedScale(
-                  scale: bouncing ? 1.07 : 1.0,
-                  duration: OxMotionScope.of(context)
-                      .scale(const Duration(milliseconds: 140)),
-                  curve: Curves.easeOutBack,
-                  onEnd: () {
-                    if (mounted && _bouncingPetId == app.id) {
-                      setState(() => _bouncingPetId = null);
-                    }
-                  },
-                  child: RepaintBoundary(child: stageChild),
-                ),
-              ),
-            );
-          },
-        ),
-        if (hasArtwork && (latest != null || app.mood.isNotEmpty || session != null)) ...[
-          const SizedBox(height: 6),
-          if (app.mood.isNotEmpty && app.mood != latest?.action)
-            Text(app.mood, style: t.typography.label.copyWith(color: c.inkSecondary)),
-          if (latest != null)
-            Text(
-              [
-                latest.action, latest.deliveryStatus.label,
-                if (latest.deliveryNote.isNotEmpty) latest.deliveryNote,
-              ].join(' · '),
-              style: t.typography.label.copyWith(color: c.inkSecondary),
-            ),
-          if (!_store.isEditing && (count > 0 || session != null))
-            Wrap(
-              spacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (count > 0)
-                  Text('${app.petCountPartial ? '至少 ' : ''}$count 次互动', style: t.typography.mono.copyWith(color: c.inkMuted)),
-                if (session != null && widget.onOpenChat != null)
-                  OxButton(
-                    label: '查看回复',
-                    size: OxButtonSize.compact,
-                    tone: OxButtonTone.ghost,
-                    onPressed: () {
-                      widget.chat?.switchSession(session.id);
-                      widget.onOpenChat?.call();
-                    },
-                  ),
-              ],
-            ),
-        ],
+        if (!_store.isEditing)
+          Icon(
+            Icons.chevron_right_rounded,
+            color: t.colors.contentSecondary,
+            size: 20,
+          ),
       ],
     );
-  }
-
-  OxPetPart _hitTestPetPart(Offset local, double width, double height) {
-    if (local.dy < height * 0.38) return OxPetPart.head;
-    if (local.dy > height * 0.65) {
-      if (local.dx < width * 0.4) return OxPetPart.leftHand;
-      if (local.dx > width * 0.6) return OxPetPart.rightHand;
-    }
-    return OxPetPart.body;
+    if (_store.isEditing) return card;
+    return Semantics(
+      button: true,
+      label: '打开陪伴',
+      child: OxPressScale(
+        onTap: () async {
+          await oxPushPage<void>(
+            context,
+            OxCompanionPage(
+              appId: app.id,
+              providers: widget.providers,
+              chat: widget.chat,
+              configure: _configurePetSheet,
+              openReply: widget.onOpenChat == null || widget.chat == null
+                  ? null
+                  : (id) {
+                      widget.chat!.switchSession(id);
+                      widget.onOpenChat?.call();
+                    },
+            ),
+          );
+          if (mounted) setState(() {});
+        },
+        child: card,
+      ),
+    );
   }
 
   Widget _buildWeatherBody(
@@ -2773,186 +2607,21 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     _persistAndRefresh();
   }
 
-  Future<void> _configurePetSheet(BuildContext context, OxHomeApp app) async {
-    var selectedAgent = app.linkedAgentId;
-    OxHomeApp? current() => _store.apps.where((a) => a.id == app.id).firstOrNull;
-    var deliver = app.deliverToAgent;
-
-    await OxSheet.show<void>(
+  Future<bool> _configurePetSheet(BuildContext context, OxHomeApp app) async {
+    final repairedFile = await OxSheet.show<bool>(
       context,
-      title: '自定义桌宠',
-      child: OxModalControllers(
-        create: () => <TextEditingController>[
-          TextEditingController(
-            text: app.content.startsWith('image:') ? '' : app.content,
-          ),
-        ],
-        builder: (_, ctrls) {
-          final svgCtrl = ctrls.first;
-          return StatefulBuilder(
-            builder: (ctx, setSheetState) {
-              final t = OxThemeScope.of(ctx);
-              final agents = widget.providers.agents;
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OxButton(
-                          label: '从相册选图',
-                          icon: Icons.image_outlined,
-                          tone: OxButtonTone.secondary,
-                          size: OxButtonSize.compact,
-                          expanded: true,
-                          onPressed: () async {
-                            final pick = await OxFilePickerService(
-                              useDesktopPicker: false,
-                            ).pickImages(allowMultiple: false);
-                            if (!mounted || !ctx.mounted) return;
-                            final live = current();
-                            if (live != null && pick.outcome == OxPickOutcome.selected &&
-                                pick.files.isNotEmpty) {
-                              _store.updateApp(
-                                live.copyWith(
-                                  content: 'image:${pick.files.first.path}',
-                                ),
-                              );
-                              _persistAndRefresh();
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      OxButton(
-                        label: '清空画布',
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        onPressed: () {
-                          svgCtrl.clear();
-                          final live = current();
-                          if (live != null) _store.updateApp(live.copyWith(content: ''));
-                          _persistAndRefresh();
-                          Navigator.of(ctx).pop();
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text('精选矢量模板（一键填入）', style: t.typography.label),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      OxButton(
-                        label: '小橘猫',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        onPressed: () => setSheetState(() {
-                          svgCtrl.text =
-                              '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">'
-                              '<circle cx="60" cy="66" r="36" fill="#E89A5B"/>'
-                              '<polygon points="30,44 26,18 50,34" fill="#E89A5B"/>'
-                              '<polygon points="90,44 94,18 70,34" fill="#E89A5B"/>'
-                              '<circle cx="47" cy="62" r="4.5" fill="#2A1F1A"/>'
-                              '<circle cx="73" cy="62" r="4.5" fill="#2A1F1A"/>'
-                              '<polygon points="60,68 55,74 65,74" fill="#B84B35"/>'
-                              '<path d="M51 78 Q60 85 69 78" stroke="#2A1F1A" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
-                              '</svg>';
-                        }),
-                      ),
-                      OxButton(
-                        label: '星月灵',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        onPressed: () => setSheetState(() {
-                          svgCtrl.text =
-                              '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">'
-                              '<circle cx="60" cy="60" r="40" fill="#2F4A78"/>'
-                              '<path d="M72 32 A28 28 0 1 0 72 88 A21 21 0 1 1 72 32 Z" fill="#F6D365"/>'
-                              '<circle cx="82" cy="44" r="3.5" fill="#FFF8DC"/>'
-                              '<circle cx="76" cy="66" r="2.2" fill="#FFF8DC"/>'
-                              '</svg>';
-                        }),
-                      ),
-                      OxButton(
-                        label: '青松徽章',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        onPressed: () => setSheetState(() {
-                          svgCtrl.text =
-                              '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">'
-                              '<rect x="18" y="18" width="84" height="84" rx="24" fill="#2F6F6D"/>'
-                              '<polygon points="60,30 36,78 84,78" fill="#E6F4F1"/>'
-                              '<rect x="56" y="78" width="8" height="14" rx="3" fill="#C79F6D"/>'
-                              '</svg>';
-                        }),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  OxTextField(
-                    label: 'SVG 矢量源码（也可在对话中让 AI 为你绘制）',
-                    hint: '<svg viewBox="0 0 100 100">...</svg>',
-                    controller: svgCtrl,
-                    maxLines: 4,
-                    mono: true,
-                  ),
-                  const SizedBox(height: 12),
-                  Text('互动绑定 Agent', style: t.typography.label),
-                  const SizedBox(height: 6),
-                  OxChoiceChipGroup<String>(
-                    scrollable: false,
-                    compact: true,
-                    items: [
-                      const OxSegmentItem(value: '', label: '不绑定'),
-                      for (final ag in agents)
-                        OxSegmentItem(value: ag.id, label: ag.name),
-                    ],
-                    selectedValue: selectedAgent,
-                    onChanged: (next) =>
-                        setSheetState(() => selectedAgent = next),
-                  ),
-                  const SizedBox(height: 8),
-                  OxListTile(
-                    title: '将互动事件同步给 Agent',
-                    subtitle: '新手势会发给所选 API 服务商，回复保存在桌宠的互动会话中。',
-                    showDivider: false,
-                    trailing: OxSwitch(
-                      value: deliver,
-                      semanticLabel: '传递桌宠交互事件',
-                      onChanged: (v) => setSheetState(() => deliver = v),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  OxButton(
-                    label: '保存',
-                    expanded: true,
-                    onPressed: () {
-                      final svgText = svgCtrl.text.trim();
-                      final live = current();
-                      if (live != null && svgText.isNotEmpty && svgText != app.content) {
-                        _store.updateApp(live.copyWith(content: svgText));
-                      }
-                      _store.linkPetAgent(
-                        appId: app.id,
-                        agentId: selectedAgent,
-                        deliver: deliver,
-                      );
-                      _persistAndRefresh();
-                      Navigator.of(ctx).pop();
-                    },
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      ),
+      title: '陪伴设置',
+      bodyHandlesScroll: true,
+      child: OxCompanionEditor(app: app, providers: widget.providers),
     );
+    if (mounted) {
+      setState(() {
+        if (repairedFile == true) {
+          _photoRevisions[app.id] = (_photoRevisions[app.id] ?? 0) + 1;
+        }
+      });
+    }
+    return repairedFile == true;
   }
 }
 

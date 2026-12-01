@@ -96,10 +96,10 @@ class OxWallpaperPhoto {
 
   static ({String root, String directory, String digest})? managedLocation(
     String? statePath,
-    String path,
+    String path, {bool companion = false}
   ) {
     if (statePath == null || statePath.isEmpty || path.isEmpty) return null;
-    final root = Directory('$statePath.wallpapers').absolute.path;
+    final root = Directory(companion ? '$statePath.companions' : '$statePath.wallpapers').absolute.path;
     final file = File(path);
     final directory = file.parent;
     final name = path.split(Platform.pathSeparator).last;
@@ -108,7 +108,7 @@ class OxWallpaperPhoto {
       return null;
     }
     if (directory.path != root &&
-        (directory.parent.path != root ||
+        (companion || directory.parent.path != root ||
             !_presetDirectory.hasMatch(
               directory.uri.pathSegments.where((p) => p.isNotEmpty).last,
             ))) {
@@ -123,9 +123,9 @@ class OxWallpaperPhoto {
 
   static ({String digest, Uint8List bytes})? readManagedForBackup(
     String? statePath,
-    String path,
+    String path, {bool companion = false}
   ) {
-    final source = managedLocation(statePath, path);
+    final source = managedLocation(statePath, path, companion: companion);
     if (source == null) return null;
     try {
       if (FileSystemEntity.typeSync(source.root, followLinks: false) !=
@@ -193,21 +193,22 @@ class OxWallpaperPhoto {
   }
 
   /// 备份恢复与设置页共用相同的原始字节、摘要和目标目录。
-  static Future<String> persist(String statePath, Uint8List bytes) async {
+  static Future<String> persist(String statePath, Uint8List bytes, {bool companion = false}) async {
     if (bytes.length > maxBytes) {
       throw const FormatException('壁纸图片不能超过 16 MiB。');
     }
     final copy = Uint8List.fromList(bytes);
     await validate(copy);
-    return (await _write(statePath, copy, () => true))!;
+    return (await _write(statePath, copy, () => true, null, companion))!;
   }
 
   /// 检查草稿仍属于当前页面，再将图片和对应的设置一起提交。
   Future<String?> apply(
     String? statePath,
     bool Function() current,
-    bool Function(String) publish,
-  ) async {
+    bool Function(String) publish, {
+    bool companion = false,
+  }) async {
     if (statePath == null && Platform.isAndroid) {
       final dir = await OxPersistenceService.queryNativeFilesDir();
       if (dir == null) throw const FileSystemException('壁纸目录不可用。');
@@ -218,6 +219,7 @@ class OxWallpaperPhoto {
       bytes,
       current,
       publish,
+      companion,
     );
   }
 
@@ -226,12 +228,13 @@ class OxWallpaperPhoto {
     Uint8List bytes,
     bool Function() current, [
     bool Function(String)? publish,
+    bool companion = false,
   ]) async {
     if (statePath.isEmpty) throw const FileSystemException('壁纸目录不可用。');
     if (!current()) return null;
     final hash = await Isolate.run(() => sha256.convert(bytes).toString());
     if (!current()) return null;
-    final root = Directory('$statePath.wallpapers');
+    final root = Directory(companion ? '$statePath.companions' : '$statePath.wallpapers');
     await root.create(recursive: true);
     if (await FileSystemEntity.type(root.path, followLinks: false) !=
         FileSystemEntityType.directory) {

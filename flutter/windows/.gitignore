@@ -10,6 +10,11 @@ flutter/ephemeral/
 x64/
 x86/
 
+# Flutter plugin registration is generated for the local target.
+flutter/generated_plugin_registrant.cc
+flutter/generated_plugin_registrant.h
+flutter/generated_plugins.cmake
+
 # Visual Studio cache files
 # files ending in .cache can be ignored
 *.[Cc]ache

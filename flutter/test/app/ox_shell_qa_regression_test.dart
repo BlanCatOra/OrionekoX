@@ -17,6 +17,8 @@ import 'package:orionekox/core/services/providers/ox_provider_probe.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_search_field.dart';
+import 'package:orionekox/features/about/about_page.dart';
+import 'package:orionekox/features/about/accessibility_page.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -28,6 +30,38 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('OxShell QA 回归契约', () {
+    testWidgets('设置二级页向前推入，返回时从原位置反向进入', (tester) async {
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      router.switchTab(OxMainTab.settings);
+      router.pushSubRoute(OxSubRouteId.about);
+      await tester.pumpAndSettle();
+      final about = find.byType(AboutPage);
+      final originX = tester.getTopLeft(about).dx;
+      router.pushSubRoute(OxSubRouteId.accessibility);
+      await tester.pump();
+      final detail = find.byType(AccessibilityPage);
+      final enteringX = tester.getTopLeft(detail).dx;
+      expect(enteringX, greaterThan(originX + 12));
+      expect(about.hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(tester.getTopLeft(detail).dx, lessThan(enteringX - 4));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(detail).dx, closeTo(originX, .5));
+
+      expect(router.pop(), isTrue);
+      await tester.pump();
+      expect(tester.getTopLeft(about).dx, lessThan(originX - 12));
+      expect(detail.hitTestable(), findsNothing);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(about).dx, closeTo(originX, .5));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('聊天顶栏的阅读状态进入原 Agent 的个人空间，停止后收回', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 760);
@@ -492,6 +526,10 @@ void main() {
       final endpoint = field('Base URL');
       final key = field('API Key');
       final submit = find.widgetWithText(OxButton, '添加并启用');
+      expect(submit.hitTestable(), findsOneWidget);
+      final submitBeforeScroll = tester.getRect(submit);
+      await tester.ensureVisible(key);
+      expect(tester.getRect(submit), submitBeforeScroll);
 
       await tester.ensureVisible(name);
       await tester.enterText(name, '测试接口');

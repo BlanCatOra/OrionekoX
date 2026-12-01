@@ -8,6 +8,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
+import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 
 const _image =
     'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAIElEQVR4nGN0KW9kwAaYsIoSIXFwQhd2CfuCMmrZgQkAPbQETBr7MykAAAAASUVORK5CYII=';
@@ -28,6 +29,35 @@ void main() {
     source.dispose();
     other.dispose();
     root.deleteSync(recursive: true);
+  });
+
+  test('陪伴全量备份带走图像，异机恢复后按最后一处引用回收', () async {
+    final bytes = base64Decode(_image);
+    final selected = await OxWallpaperPhoto.persist(path('source'), bytes, companion: true);
+    for (final id in ['moon', 'sun']) {
+      source.homeAppsStore.add(OxHomeApp(id:id, type:OxHomeAppType.desktopPet, title:id, content:'image:$selected'));
+    }
+    source.persistNow();
+    final document = await source.backupService.exportDocument(OxBackupScope.all);
+    expect(document.missingCompanionPhotos, 0);
+    expect(document.json, isNot(contains(selected)));
+    expect(jsonDecode(document.json)['data']['companionImages'], hasLength(1));
+    await File(selected).delete();
+    final preview = await other.backupService.preflightDocument(document.json);
+    expect(preview.ok, isTrue, reason:preview.message);
+    await other.importBackupJson(document.json);
+    final cards = other.homeAppsStore.apps;
+    expect(cards, hasLength(2));
+    expect(cards.first.content, equals(cards.last.content));
+    final managed = File(cards.first.content.substring(6));
+    expect(managed.readAsBytesSync(), bytes);
+    expect(managed.path, startsWith('${path('other')}.companions'));
+    other.homeAppsStore.remove('sun');
+    other.persistNow();
+    expect(managed.existsSync(), isTrue);
+    other.homeAppsStore.remove('moon');
+    other.persistNow();
+    expect(managed.existsSync(), isFalse);
   });
 
   for (final scope in [OxBackupScope.settingsOnly, OxBackupScope.all]) {

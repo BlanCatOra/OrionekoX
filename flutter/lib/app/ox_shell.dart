@@ -15,6 +15,9 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart' show OxToolContext;
+import 'package:orionekox/features/desktop/desktop_browser_page.dart';
+import 'package:orionekox/features/desktop/desktop_window_picker.dart';
 import 'package:orionekox/core/services/harness/harness.dart'
     show OxGuiActivityStatus;
 import 'package:orionekox/core/services/harness/harness_types.dart';
@@ -165,6 +168,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final GlobalKey<OxV4DevicesPageState> _devicesPageKey =
       GlobalKey<OxV4DevicesPageState>();
   final _chatPageKey = GlobalKey<ChatWorkbenchPageState>();
+  OxToolContext? _desktopBrowserOwner;
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   final _drawerTitleFocus = FocusNode(debugLabel: 'OrionekoX');
   final _drawerFocus = FocusScopeNode(debugLabel: '主导航');
@@ -192,6 +196,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late OxV4NavDestination _lastDest;
   late bool _lastToolTerminal;
   late bool _wasOverlaySecondary;
+  late int _previousRouteDepth;
+  int _overlayDirection = 0;
+  OxRouteEntry? _previousRouteEntry;
   Widget? _cachedOverlayWidget;
   bool _cachedSearchExpansion = false;
   (OxRouteEntry, OxSearchOrigin)? _searchExpansion;
@@ -223,6 +230,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _groupChats = OxGroupChatController(widget.providers);
     _openWorkflows();
     _chatRuntime.addListener(_updateRunningFromRoot);
+    _chatRuntime.addListener(_checkBrowserOwner);
     _chatRuntime.addListener(_checkMemoryVisit);
     widget.providers.addListener(_checkMemoryVisit);
     FocusManager.instance.addEarlyKeyEventHandler(_handleNavigationKey);
@@ -255,6 +263,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _drawerCtrl = AnimationController(vsync: this)
       ..addListener(_updateDrawerProgress);
     _wasOverlaySecondary = _isOverlaySecondaryView;
+    _previousRouteDepth = widget.router.currentDepth;
+    _previousRouteEntry = widget.router.activeSubEntry;
     _subRouteCtrl = AnimationController.unbounded(
       vsync: this,
       value: _wasOverlaySecondary ? 1.0 : 0.0,
@@ -313,7 +323,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _handleRouterChanged() {
     if (!mounted) return;
-    if (!_isChatRoot) _assistantInputTarget = null;
+    if (!_isChatRoot) {
+      _assistantInputTarget = null;
+      widget.providers.desktopWindowControl?.release();
+    }
     if (widget.router.activeSubEntry?.subRoute != OxSubRouteId.crossPlatform) {
       _devicesInPairMode = false;
     }
@@ -322,6 +335,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final reduce = !motion.enabled || motion.reduceMotion;
 
     final overlayNow = _isOverlaySecondaryView;
+    final entry = widget.router.activeSubEntry;
+    final depth = widget.router.currentDepth;
+    if (!identical(entry, _previousRouteEntry) || depth != _previousRouteDepth) {
+      _overlayDirection = depth.compareTo(_previousRouteDepth);
+      _previousRouteEntry = entry;
+      _previousRouteDepth = depth;
+    }
+
     final destNow = _activeDestination;
     final toolNow = _isTerminalFromToolCard;
 
@@ -405,6 +426,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _chatRuntime.removeListener(_checkBrowserOwner);
     widget.providers.guiActivity.setForeground(false);
     widget.router.removeListener(_handleRouterChanged);
     widget.providers.removeListener(_syncTerminalSettings);
@@ -451,6 +473,120 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   void _updateRunningFromRoot() {
     _runningFromRoot.value = _chatRuntime.phase == OxStreamPhase.streaming ||
         _chatRuntime.phase == OxStreamPhase.reconnecting;
+  }
+
+  Widget _switchOverlayPage(BuildContext context, OxMotionConfig motion) {
+    final current = _cachedOverlayWidget!;
+    final direction = _overlayDirection *
+        (Directionality.of(context) == TextDirection.rtl ? -1 : 1);
+    final lateral = direction != 0;
+    return AnimatedSwitcher(
+      duration: lateral
+          ? motion.pageTransitionDuration
+          : motion.scale(OxMotionSpec.exitDuration),
+      reverseDuration: lateral
+          ? motion.pageReturnDuration
+          : motion.scale(OxMotionSpec.exitDuration),
+      switchInCurve: OxMotionSpec.pageTransitionCurve,
+      switchOutCurve: OxMotionSpec.standardCurve,
+      layoutBuilder: (active, previous) => Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final page in previous)
+            ExcludeSemantics(
+              child: ExcludeFocus(
+                child: IgnorePointer(
+                  child: TickerMode(enabled: false, child: page),
+                ),
+              ),
+            ),
+          if (active != null) active,
+        ],
+      ),
+      transitionBuilder: (page, progress) {
+        final incoming = page.key == current.key;
+        final offset = direction * (incoming ? 0.18 : -0.10);
+        final slide = Tween<Offset>(
+          begin: Offset(offset, 0),
+          end: Offset.zero,
+        ).animate(progress);
+        return FadeTransition(
+          opacity: progress,
+          child: SlideTransition(position: slide, child: page),
+        );
+      },
+      child: current,
+    );
+  }
+
+  OxToolContext _desktopToolOwner() => (
+    agentId: _chatRuntime.activeSession.agentId,
+    sessionId: _chatRuntime.activeSessionId,
+  );
+
+  void _checkBrowserOwner() {
+    final browser = widget.providers.desktopBrowser;
+    final owner = _desktopToolOwner();
+    final windows = widget.providers.desktopWindowControl;
+    if (windows?.owner case final scope? when scope != owner) windows!.release();
+    if (browser?.scope case final scope? when scope != owner) {
+      unawaited(browser!.close().catchError((Object _) {}));
+    }
+    if (mounted && _desktopBrowserOwner != null && _desktopBrowserOwner != owner) {
+      setState(() => _desktopBrowserOwner = null);
+    }
+  }
+
+  Widget _withDesktopBrowser(Widget chat, {required bool canShow, required OxThemeTokens tokens}) {
+    final windows = canShow ? widget.providers.desktopWindowControl : null;
+    final chatOwner = canShow ? _desktopToolOwner() : null;
+    final chatPanel = windows == null || chatOwner == null ? chat : Column(children: [
+      DesktopWindowStatus(control: windows, owner: chatOwner, agentName: widget.providers.resolveAgent(chatOwner.agentId).name),
+      Expanded(child: chat),
+    ]);
+    final owner = canShow ? _desktopBrowserOwner : null;
+    final browser = owner == null ? null : widget.providers.desktopBrowser;
+    return LayoutBuilder(builder: (context, constraints) {
+      final split = browser != null && constraints.maxWidth >= 1010;
+      final stacked = browser != null && !split && constraints.maxHeight >= 600;
+      final panelHeight = stacked ? constraints.maxHeight * .52 : constraints.maxHeight;
+      final panelWidth = split ? constraints.maxWidth * 0.45 : constraints.maxWidth;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            right: split ? panelWidth : 0,
+            top: stacked ? panelHeight : 0,
+            child: ExcludeFocus(excluding: browser != null && !split && !stacked, child: chatPanel),
+          ),
+          if (browser != null && owner != null)
+            Positioned(
+              right: 0,
+              top: 0,
+              height: panelHeight,
+              width: panelWidth,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(left: BorderSide(color: tokens.colors.borderDefault)),
+                ),
+                child: DesktopBrowserPage(
+                  key: ValueKey(owner),
+                  browser: browser,
+                  owner: owner,
+                  agentName: widget.providers.resolveAgent(owner.agentId).name,
+                  canHandOff: !widget.providers.agentUsesHarness(
+                    widget.providers.resolveAgent(owner.agentId),
+                  ) && widget.providers.resolveAgent(owner.agentId).allowsAppToolCalls,
+                  onClose: () {
+                    browser.setAgentControl(false);
+                    setState(() => _desktopBrowserOwner = null);
+                  },
+                ),
+              ),
+            ),
+        ],
+      );
+    });
   }
 
   void _scheduleTerminalReplyRetry() {
@@ -1867,47 +2003,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                                       ],
                                                                     )
                                                                   : const BoxDecoration(),
-                                                              child:
-                                                                  AnimatedSwitcher(
-                                                                duration: motion
-                                                                    .expandDuration,
-                                                                switchInCurve:
-                                                                    OxMotionSpec
-                                                                        .expandCollapseCurve,
-                                                                switchOutCurve:
-                                                                    Curves
-                                                                        .easeIn,
-                                                                transitionBuilder:
-                                                                    (
-                                                                  childWidget,
-                                                                  animation,
-                                                                ) {
-                                                                  final slide = Tween<
-                                                                      Offset>(
-                                                                    begin:
-                                                                        const Offset(
-                                                                      0.05,
-                                                                      0,
-                                                                    ),
-                                                                    end: Offset
-                                                                        .zero,
-                                                                  ).animate(
-                                                                    animation,
-                                                                  );
-                                                                  return FadeTransition(
-                                                                    opacity:
-                                                                        animation,
-                                                                    child:
-                                                                        SlideTransition(
-                                                                      position:
-                                                                          slide,
-                                                                      child:
-                                                                          childWidget,
-                                                                    ),
-                                                                  );
-                                                                },
-                                                                child:
-                                                                    _cachedOverlayWidget!,
+                                                              child: _switchOverlayPage(
+                                                                context,
+                                                                motion,
                                                               ),
                                                             ),
                                                           ),
@@ -1971,7 +2069,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                     child: IndexedStack(
                                                       index: rootIndex,
                                                       children: [
-                                                        ChatWorkbenchPage(
+                                                        _withDesktopBrowser(
+                                                          canShow: activeSub == null &&
+                                                              _activeDestination == OxV4NavDestination.chat,
+                                                          tokens: t,
+                                                          ChatWorkbenchPage(
                                                           key: _chatPageKey,
                                                           chatVisible: activeSub == null && !_desktopSheetOpen &&
                                                               !_drawerRequestedOpen && !_moreMenuOpen &&
@@ -2057,6 +2159,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                                       .pushSubRoute(
                                                             OxSubRouteId
                                                                 .chatSessionSettings,
+                                                          ),
                                                           ),
                                                         ),
                                                         Padding(
@@ -2997,6 +3100,19 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, 'Agent 资料', '', itemFg, () {
           _openChatAgentProfile(_chatRuntime.activeSession.agentId);
         }, icon: Icons.person_outline_rounded),
+        if (widget.providers.desktopWindowControl case final control?)
+          if (!widget.providers.agentUsesHarness(widget.providers.resolveAgent(_chatRuntime.activeSession.agentId)) &&
+              widget.providers.resolveAgent(_chatRuntime.activeSession.agentId).allowsAppToolCalls)
+            _popoverMenuItem(t, '共享窗口', '', itemFg, () {
+              final owner = _desktopToolOwner();
+              OxSheet.show<void>(context, title: '共享窗口', child: DesktopWindowPicker(
+                control: control, owner: owner, agentName: widget.providers.resolveAgent(owner.agentId).name,
+              ));
+            }, icon: Icons.desktop_windows_outlined),
+        if (widget.providers.desktopBrowser != null)
+          _popoverMenuItem(t, '浏览器', '', itemFg, () {
+            setState(() => _desktopBrowserOwner = _desktopToolOwner());
+          }, icon: Icons.language_rounded),
         if (_chatRuntime.desktopTarget case final target?)
           _popoverMenuItem(t, '在电脑上继续', '', itemFg,
             () => _reviewDesktopContinuation(target), icon: Icons.computer_rounded),

@@ -31,7 +31,8 @@ abstract final class OxSharedAttachmentDocuments {
   static bool get supported =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.linux);
+          defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows);
 
   static Future<bool> save({
     required String path,
@@ -71,7 +72,7 @@ abstract final class OxSharedAttachmentDocuments {
         onChunk: data.add,
       );
       if (actual != sha256 ||
-          await File(source.path).resolveSymbolicLinks() != source.path) {
+          !_samePath(await File(source.path).resolveSymbolicLinks(), source.path)) {
         throw const FormatException('附件已更改，请重新打开预览。');
       }
       final verified = data.takeBytes();
@@ -92,7 +93,8 @@ abstract final class OxSharedAttachmentDocuments {
         throw const FormatException('系统未返回有效的保存位置。');
       }
       final parent = await destination.parent.resolveSymbolicLinks();
-      if (parent == source.staging || parent.startsWith('${source.staging}/')) {
+      if (_samePath(parent, source.staging) ||
+          _pathKey(parent).startsWith('${_pathKey(source.staging)}${Platform.pathSeparator}')) {
         throw const FormatException('请选择附件暂存目录之外的保存位置。');
       }
       final basename = destination.uri.pathSegments.lastOrNull;
@@ -102,7 +104,7 @@ abstract final class OxSharedAttachmentDocuments {
           basename == '..') {
         throw const FormatException('系统未返回有效的保存位置。');
       }
-      await OxLinuxDocumentWriter.write('$parent/$basename', verified);
+      await OxLinuxDocumentWriter.write(_join(parent, basename), verified);
       return true;
     } on PlatformException catch (error) {
       final message = error.message?.trim();
@@ -115,6 +117,10 @@ abstract final class OxSharedAttachmentDocuments {
       throw const FormatException('无法保存附件副本，请核对原件和保存位置。');
     }
   }
+
+  static String _join(String base, String name) => '$base${Platform.pathSeparator}$name';
+  static String _pathKey(String value) => Platform.isWindows ? value.replaceAll('/', r'\').toLowerCase() : value;
+  static bool _samePath(String a, String b) => _pathKey(a) == _pathKey(b);
 
   static Future<Directory> _applicationDirectory(bool android) async {
     if (android) {
@@ -140,15 +146,15 @@ abstract final class OxSharedAttachmentDocuments {
       throw _invalidSource;
     }
     final canonicalRoot = await application.resolveSymbolicLinks();
-    final staging = '$canonicalRoot/$_stageName';
+    final staging = _join(canonicalRoot, _stageName);
     final parent = preview.parent.path;
-    if (parent != '${application.path}/$_stageName' && parent != staging) {
+    if (!_samePath(parent, _join(application.path, _stageName)) && !_samePath(parent, staging)) {
       throw _invalidSource;
     }
-    final expected = '$staging/$name/content';
+    final expected = _join(_join(staging, name), 'content');
     if (await FileSystemEntity.type(path, followLinks: false) !=
             FileSystemEntityType.file ||
-        await file.resolveSymbolicLinks() != expected) {
+        !_samePath(await file.resolveSymbolicLinks(), expected)) {
       throw _invalidSource;
     }
     return (path: expected, staging: staging);

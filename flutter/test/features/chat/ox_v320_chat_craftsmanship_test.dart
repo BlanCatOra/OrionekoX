@@ -45,7 +45,7 @@ void main() {
 
     test('OxToolPresentation 与审批状态文案完全本地化且语义清晰', () {
       expect(OxToolPresentation.resolve('memory_search').title, '检索记忆');
-      expect(OxToolPresentation.resolve('desk_pet_set_svg').title, '绘制桌宠形象');
+      expect(OxToolPresentation.resolve('desk_pet_set_svg').title, '更新陪伴形象');
       expect(OxToolPresentation.resolve('shell_exec').title, '执行终端命令');
       expect(
         OxToolPresentation.resolve('mcp__github__list_issues').title,

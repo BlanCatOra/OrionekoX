@@ -65,6 +65,8 @@ import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
+import 'package:orionekox/core/services/tools/ox_browser_tool.dart';
+import 'package:orionekox/core/services/tools/ox_desktop_window_tool.dart';
 import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
@@ -3974,7 +3976,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         return false;
       }
       if (inputSource == OxChatInputSource.desktopPet) {
-        _setSessionError(session.id, '桌宠互动需要使用 API 服务商的 Agent。');
+        _setSessionError(session.id, '陪伴互动需要使用 API 服务商的 Agent。');
         _notifySafely();
         return false;
       }
@@ -6734,7 +6736,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final supportsToolCalls = prepared?.supportsToolCalls ?? true;
         final registeredTools = <String, OxToolSpec>{
           if (supportsToolCalls && agent != null && agent.allowsAppToolCalls)
-            for (final tool in providers!.toolsForAgent(agent))
+            for (final tool in providers!.toolsForAgent(agent, sessionId: toolContext.sessionId))
               if ((!workflow || tool.availableToWorkflow) &&
                   (conversation.pet == null || tool.availableToDesktopPet) &&
                   (!group || tool.availableToGroupChat) &&
@@ -6808,7 +6810,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         void checkOfferedTools() {
           final currentAgent = providers!.activeAgentById(toolContext.agentId)!;
           final currentTools = currentAgent.allowsAppToolCalls
-              ? providers.toolsForAgent(currentAgent)
+              ? providers.toolsForAgent(currentAgent, sessionId: toolContext.sessionId)
               : const <OxToolSpec>[];
           final active = {for (final tool in currentTools) tool.name: tool};
           if (offeredTools.entries.any(
@@ -7010,7 +7012,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         conversation.imageRecipient?.hasSameChatDestination(
                           providers.resolveProviderForAgent(current),
                         ) != true ||
-                        !providers.toolsForAgent(current).any((tool) =>
+                        !providers.toolsForAgent(current, sessionId: toolContext.sessionId).any((tool) =>
                           tool.source == OxToolSource.builtin && tool.name == OxPhoneDisplayTools.spec.name,
                         )) {
                       throw const FormatException('手机副屏授权已变化，画面未发送。');
@@ -7032,7 +7034,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         conversation.imageRecipient?.hasSameChatDestination(
                           providers.resolveProviderForAgent(current),
                         ) != true ||
-                        !providers.toolsForAgent(current).any((tool) =>
+                        !providers.toolsForAgent(current, sessionId: toolContext.sessionId).any((tool) =>
                           tool.source == OxToolSource.builtin && tool.name == oxDeviceUsageToolName,
                         ) ||
                         conversation.deviceUsageReads.any((read) =>
@@ -7098,7 +7100,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         ) != true) {
                       throw changed;
                     }
-                    final active = providers.toolsForAgent(current)
+                    final active = providers.toolsForAgent(current, sessionId: toolContext.sessionId)
                         .map((tool) => tool.registration).toSet();
                     for (final result in conversation.agentActivityResults) {
                       if (!active.contains(result.registration) ||
@@ -7141,7 +7143,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         conversation.imageRecipient?.hasSameChatDestination(
                           providers.resolveProviderForAgent(current),
                         ) != true ||
-                        !providers.toolsForAgent(current).any((tool) =>
+                        !providers.toolsForAgent(current, sessionId: toolContext.sessionId).any((tool) =>
                           tool.source == OxToolSource.builtin && tool.name == OxAgentReadingTool.name)) {
                       throw changed;
                     }
@@ -7945,6 +7947,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     for (final key in keys) {
       final pending = _pendingApprovals.remove(key);
       if (pending == null) continue;
+      _updatePetApproval(pending, OxPetDeliveryStatus.unconfirmed, '审批已过期');
       pending.conversation.pet?.onRevoked = null;
       final reply = pending.reply;
       if (reply.approvalStatus == OxApprovalStatus.pending) {
@@ -8564,7 +8567,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (pet != null) {
       if (!pet.active || pet.agentId != context.agentId || !spec.availableToDesktopPet ||
           (arguments.containsKey('id') && arguments['id'] != pet.appId)) {
-        const reason = '桌宠互动只能更新当前绑定的桌宠。';
+        const reason = '这次互动只能更新当前绑定的陪伴形象。';
         return OxToolExecutionResult(callId: trace.callId, toolName: trace.toolName,
             ok: false, error: reason, deniedReason: reason);
       }
@@ -8615,7 +8618,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
         ? OxOperitLinuxTrial() : null;
     if (linuxRun != null) _activeOperitRun = linuxRun;
-    final canCancel = spec.source == OxToolSource.mcp ||
+    final usesDesktopControl = spec.source == OxToolSource.builtin &&
+        const {OxBrowserTool.name, OxDesktopWindowTool.name}.contains(spec.name);
+    final canCancel = usesDesktopControl || spec.source == OxToolSource.mcp ||
         (spec.source == OxToolSource.builtin && spec.name == OxPhoneDisplayTools.spec.name);
     final toolCancellation = canCancel ? OxToolCancellation() : null;
     if (toolCancellation != null) {
@@ -8671,7 +8676,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
                 readsDiary || usesReading || readsSkill || readsWorkspace || usesAccount || readsDeviceUsage ||
                 schedulesReminder || schedulesFollowUp || usesAgentActivity ||
-                usesMcpConnection || needsCredential || usesChatEffect ||
+                usesMcpConnection || needsCredential || usesChatEffect || usesDesktopControl ||
                 assistantRequestId != null
             ? OxChatToolInvocation(
                 turnId: reply.turnId,
@@ -9160,6 +9165,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _notifySafely();
 
     final pet = pending.conversation.pet;
+    _updatePetApproval(pending, OxPetDeliveryStatus.sending);
     final revoke = pet?.onRevoked;
     await _runSseLoopWithLifecycle(
       reply: pending.reply,
@@ -9182,6 +9188,13 @@ class OxChatRuntimeController extends ChangeNotifier {
       resumedAssistantText: pending.roundAssistantText,
       resumedContentBlocks: pending.roundContentBlocks,
     );
+    if (pet != null && pet.active) {
+      final waiting = _pendingApprovals.containsKey(pending.reply.id);
+      _updatePetApproval(pending, waiting ? OxPetDeliveryStatus.awaitingApproval :
+          pending.reply.deliveryState == 'sent' ? OxPetDeliveryStatus.delivered : OxPetDeliveryStatus.unconfirmed);
+      _appProviders?.persistNow();
+      _notifySafely();
+    }
     if (pet != null && !_pendingApprovals.containsKey(pending.reply.id) && identical(pet.onRevoked, revoke)) {
       pet.onRevoked = null;
     }
@@ -9312,7 +9325,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         );
     if (questionIndex < 0) return reject('这条回复的原始提问已移除。');
     if (messages[questionIndex].inputSource == OxChatInputSource.desktopPet) {
-      return reject('请回到应用桌面与这只桌宠重新互动。');
+      return reject('请打开陪伴并重新互动。');
     }
     if (messages[questionIndex].attachments.any(
       (a) => !a.hasLocalFile || !File(a.path).existsSync(),

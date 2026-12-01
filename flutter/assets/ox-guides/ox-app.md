@@ -13,10 +13,16 @@
 
 ## 桌面与记忆
 
-- 用 `desk_list` 查看已有卡片和条目 ID。`desk_note_add` 新建便签，`desk_todo_add` 新建待办，`desk_pet_set_svg` 更新桌宠外观。修改前核对目标条目。
+- 用 `desk_list` 查看已有卡片和条目 ID。`desk_note_add` 新建便签，`desk_todo_add` 新建待办，`desk_pet_set_svg` 更新陪伴形象。修改前核对目标条目。
 - 用 `memory_search` 检索当前 Agent 的记忆。需要原文时按结果中的 `id` 和 `layer` 阅读，继续读取时沿用 `next_cursor`。用 `memory_add` 保存明确需要长期保留的笔记。
 
 <!-- chat_effect -->
 ## 聊天动效
 
 用 `chat_effect` 在本轮所属的聊天中触发一次文字动效。`glyph` 接受 1–8 个用户可见字符（字素簇）。`mode` 可选 `fall` 或 `burst`，默认 `fall`。`tone` 可选 `accent` 或 `secondary`，默认 `accent`。`duration_ms` 为 600–2200 的整数，默认 1300。根据执行回执确认呈现状态。
+
+## 陪伴
+
+用户在应用页打开形象，可以点按、轻抚或长按。用户在陪伴设置中选择 Agent 并开启「发送互动」后，动作进入该形象与 Agent 的专属会话。动作数据包含 `type` 和 `part`，命中自定义区域时还有 `region`。`coordinateSpace: artwork_1000` 表示位置相对于形象本身，横纵坐标各为 0 到 1000。
+
+使用 `desk_pet_set_svg` 绘制形象。使用带 viewBox 的 SVG，图元可用 circle、rect、ellipse、line、polygon、polyline、path。举例，给形象添加一个「手心」区域时，可传 `{"id":"<组件 ID>","regions":[{"name":"手心","x":0.16,"y":0.59,"width":0.22,"height":0.19}]}`。区域使用 0 到 1 的比例。只改变心情时传 id 和 mood，保留现有画面。收到一次互动，可以用文字回应，也可以更新形象或心情。

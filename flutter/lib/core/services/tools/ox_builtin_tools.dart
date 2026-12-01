@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_document_index.
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
+import 'package:orionekox/core/services/home_apps/ox_companion_art.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
@@ -125,7 +126,7 @@ abstract final class OxBuiltinTools {
     ),
     OxToolSpec(
       name: 'desk_list',
-      description: '读取应用桌面上的全部组件卡片（便签、待办、日历、倒数日、桌宠等）。',
+      description: '读取应用桌面上的全部组件卡片（便签、待办、日历、倒数日、陪伴等）。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
@@ -175,27 +176,41 @@ abstract final class OxBuiltinTools {
     ),
     OxToolSpec(
       name: 'desk_pet_set_svg',
-      description: '用 SVG 更新桌宠外观与心情。多只桌宠时指定组件 id；桌宠互动会话自动定位到本只。',
+      description: '更新陪伴形象、心情和触碰区域。多个形象时指定 id。互动会话自动使用当前形象。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
         'type': 'object',
         'properties': <String, dynamic>{
-          'id': <String, dynamic>{'type': 'string', 'description': '目标桌宠组件 id'},
+          'id': <String, dynamic>{'type': 'string', 'description': '目标陪伴组件 id'},
           'svg': <String, dynamic>{
             'type': 'string',
             'description': '完整的 <svg ...>...</svg> 矢量图形代码',
           },
           'name': <String, dynamic>{
             'type': 'string',
-            'description': '桌宠名称（可选）',
+            'description': '形象名称（可选）',
           },
           'mood': <String, dynamic>{
             'type': 'string',
             'description': '当前心情或状态（可选）',
           },
+          'regions': {
+            'type': 'array', 'maxItems': 24,
+            'description': '画面内的触碰区域。归一化坐标，重叠时排在前面的区域优先。',
+            'items': {
+              'type': 'object',
+              'properties': {
+                'name': {'type': 'string', 'maxLength': 48},
+                'x': {'type': 'number', 'minimum': 0, 'maximum': 1},
+                'y': {'type': 'number', 'minimum': 0, 'maximum': 1},
+                'width': {'type': 'number', 'minimum': 0, 'maximum': 1},
+                'height': {'type': 'number', 'minimum': 0, 'maximum': 1},
+              },
+              'required': ['name', 'x', 'y', 'width', 'height'],
+            },
+          },
         },
-        'required': <String>['svg'],
       },
     ),
     OxToolSpec(
@@ -634,41 +649,49 @@ abstract final class OxBuiltinTools {
 
     executor.registerHandler('desk_pet_set_svg', (args) async {
       final svg = (args['svg']?.toString() ?? '').trim();
-      if (svg.isEmpty || !svg.toLowerCase().contains('<svg')) {
-        throw const OxToolExecutionError('请提供有效的 SVG 代码。');
-      }
       final name = (args['name']?.toString() ?? '').trim();
       final mood = (args['mood']?.toString() ?? '').trim();
+      List<OxCompanionRegion>? regions;
+      try {
+        if (svg.isNotEmpty) OxCompanionArt.validate(svg);
+        if (args.containsKey('regions')) regions = OxCompanionRegion.parse(args['regions']);
+        if (name.length > 64 || mood.length > 160) throw const FormatException('名称最多 64 个字符，心情最多 160 个字符。');
+        if (svg.isEmpty && name.isEmpty && mood.isEmpty && regions == null) throw const FormatException('请提供形象、互动区域、名称或心情。');
+      } on FormatException catch (e) {
+        throw OxToolExecutionError(e.message.toString());
+      }
       final id = args['id']?.toString().trim() ?? '';
       final pets = homeAppsStore.apps.where((a) => a.type == OxHomeAppType.desktopPet);
       if (id.isEmpty && pets.length > 1) {
-        throw const OxToolExecutionError('有多只桌宠，请提供目标桌宠的 id。');
+        throw const OxToolExecutionError('请指定要修改的陪伴形象 id。');
       }
       final existing = id.isEmpty ? pets.firstOrNull : pets.where((a) => a.id == id).firstOrNull;
       if (id.isNotEmpty && existing == null) {
-        throw const OxToolExecutionError('目标桌宠已不存在。');
+        throw const OxToolExecutionError('这个陪伴形象已移除。');
       }
       if (existing != null) {
         homeAppsStore.updateApp(
           existing.copyWith(
             title: name.isNotEmpty ? name : existing.title,
-            content: svg,
+            content: svg.isEmpty ? existing.content : svg,
+            regions: regions ?? (svg.isNotEmpty && svg != existing.content ? const [] : existing.regions),
             mood: mood.isNotEmpty ? mood : existing.mood,
           ),
         );
         onMutated();
-        return '已更新桌面宠物外观（SVG ${svg.length} 字符）。';
+        return '已更新陪伴「${existing.displayTitle}」。';
       }
+      if (svg.isEmpty) throw const OxToolExecutionError('新建陪伴形象时请提供 SVG。');
       final app = OxHomeApp.create(
         type: OxHomeAppType.desktopPet,
-        title: name.isNotEmpty ? name : '桌宠',
+        title: name.isNotEmpty ? name : '陪伴',
         content: svg,
         mood: mood,
         span: 2,
       );
-      homeAppsStore.add(app);
+      homeAppsStore.add(app.copyWith(regions: regions));
       onMutated();
-      return '已在应用桌面创建并绘制桌宠「${app.title}」（SVG ${svg.length} 字符）。';
+      return '已添加陪伴「${app.title}」。';
     });
 
     executor.registerCancellableLocalHandler('workspace_list', (

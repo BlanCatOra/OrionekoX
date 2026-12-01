@@ -293,6 +293,7 @@ class _OxButtonState extends State<OxButton>
       constraints: BoxConstraints(minHeight: minTouchHeight),
       child: Center(
         widthFactor: widget.expanded ? null : 1.0,
+        heightFactor: 1.0,
         child: AnimatedBuilder(
           animation: _scaleCtrl,
           builder: (context, child) {

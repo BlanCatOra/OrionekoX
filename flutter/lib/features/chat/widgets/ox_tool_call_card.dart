@@ -253,7 +253,7 @@ class OxToolPresentation {
         );
       case 'desk_pet_set_svg':
         return const OxToolPresentation(
-          title: '绘制桌宠形象',
+          title: '更新陪伴形象',
           icon: Icons.pets_outlined,
           category: '桌面',
         );

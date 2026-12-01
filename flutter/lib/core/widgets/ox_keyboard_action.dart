@@ -18,39 +18,64 @@ class OxKeyboardAction extends StatefulWidget {
 }
 
 class _OxKeyboardActionState extends State<OxKeyboardAction> {
-  bool _highlight = false;
+  bool _hasFocus = false;
+  late FocusHighlightMode _mode;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = FocusManager.instance.highlightMode;
+    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
+  }
+
+  void _onHighlightMode(FocusHighlightMode mode) {
+    if (mounted) setState(() => _mode = mode);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    return FocusableActionDetector(
-      enabled: widget.onActivate != null,
-      shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
-        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+    final enabled = widget.onActivate != null;
+    return Focus(
+      canRequestFocus: enabled,
+      skipTraversal: !enabled,
+      onFocusChange: (focused) => setState(() => _hasFocus = focused),
+      onKeyEvent: (_, event) {
+        if (!enabled || event is! KeyDownEvent) return KeyEventResult.ignored;
+        const keys = [
+          LogicalKeyboardKey.enter,
+          LogicalKeyboardKey.numpadEnter,
+          LogicalKeyboardKey.space,
+        ];
+        if (!keys.contains(event.logicalKey)) return KeyEventResult.ignored;
+        widget.onActivate!();
+        return KeyEventResult.handled;
       },
-      actions: {
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (_) {
-            widget.onActivate?.call();
-            return null;
-          },
-        ),
-      },
-      onShowFocusHighlight: (value) => setState(() => _highlight = value),
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          borderRadius: t.radius.controlBorderRadius,
-          border: _highlight && widget.onActivate != null
-              ? Border.all(
-                  color: t.colors.accent,
-                  width: t.components.borderFocus,
-                )
-              : null,
-        ),
-        child: widget.child,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          widget.child,
+          if (_hasFocus && enabled && _mode == FocusHighlightMode.traditional)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: t.radius.controlBorderRadius,
+                    border: Border.all(
+                      color: t.colors.accent,
+                      width: t.components.borderFocus,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
