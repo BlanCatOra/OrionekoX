@@ -63,7 +63,7 @@ Android 语音页显示当前录音的系统回声消除状态。Linux 使用 Pu
 
 点「停止转写」可保留当前已完成的片段。重开原件，选择「继续转写」沿用同一引擎。在「全局搜索 → 便签与文件」输入词语，打开正文命中后从相应位置播放。音频原件和转写索引按工作区显示，导出可取回原格式。
 
-Android 使用系统媒体组件。Linux 需有 FFmpeg 的 `ffmpeg`、`ffprobe` 和 PulseAudio 兼容的 `pacat`。
+Android 使用系统媒体组件。桌面端使用 `ffmpeg` 和 `ffprobe` 读取录音与制作索引。Windows 通过系统媒体组件播放，Linux 通过 PulseAudio 兼容的 `pacat` 播放。 [FFmpeg 下载](https://ffmpeg.org/download.html)
 
 ## 搜索视频
 
@@ -73,4 +73,4 @@ Android 使用系统媒体组件。Linux 需有 FFmpeg 的 `ffmpeg`、`ffprobe` 
 
 在视频预览点「识别画面」。应用分段抽取画面，优先读取变化处，按时间保存识别出的文字。暂停后可接着识别。安装本机图片检索模型后，可以按描述或参考图查找视频画面。已经读过画面文字的视频，可点「补充画面内容」加入语义索引。搜索结果显示「画面文字」「画面内容」或「相似画面」，点开可从命中时间播放。抽取图片在本轮识别期间读取，工作区保存可重建的文字和向量索引。
 
-Android 使用系统支持的视频解码器，当前读取 MP4 和 MOV 中的 `tx3g` 字幕。Linux 用 FFmpeg 读取视频信息、文字字幕和音轨，画面播放使用系统 libmpv。
+Android 使用系统视频解码器，可读取 MP4 与 MOV 中的 `tx3g` 字幕。桌面端用 FFmpeg 读取视频信息、文字字幕和音轨。Windows 通过 Media Foundation 播放，Linux 通过系统 libmpv 播放。

@@ -5,11 +5,12 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'ox_workspace_desktop_tools.dart';
 import 'ox_workspace_store.dart' show OxWorkspaceOriginal;
 import 'ox_workspace_vision_pixels.dart' show decodeWorkspaceVideoJpeg;
 
-/// Linux 本地文字识别。页图和文字框共用同一光栅方向。
-abstract final class OxWorkspaceOcrLinux {
+/// 桌面本地文字识别。页图和文字框共用同一光栅方向。
+abstract final class OxWorkspaceDesktopOcr {
   static Future<Map<String, Object?>> read({
     required String path,
     required bool pdf,
@@ -132,8 +133,8 @@ _FileVersion _version(FileStat stat) =>
     (size: stat.size, modified: stat.modified, changed: stat.changed);
 
 Future<_Original> _openOriginal(String path, {required bool pdf}) async {
-  if (!Platform.isLinux) {
-    throw const FormatException('本机文字识别适用于 Linux。');
+  if (!Platform.isLinux && !Platform.isWindows) {
+    throw const FormatException('当前平台没有桌面文字识别组件。');
   }
   if (path.trim().isEmpty) throw _changed;
   final file = File(path).absolute;
@@ -409,7 +410,7 @@ Future<Uint8List> _run(
   final Process process;
   try {
     process = await Process.start(
-      executable,
+      await workspaceDesktopTool(executable),
       arguments,
       environment: {'LC_ALL': 'C', 'OMP_THREAD_LIMIT': '1'},
     );

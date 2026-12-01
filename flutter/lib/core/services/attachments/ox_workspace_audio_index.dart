@@ -189,6 +189,7 @@ String _audioKey(OxWorkspaceFile file) {
 
 OxWorkspaceAudioMedia _audioMedia(_Source source) => OxWorkspaceAudioMedia(
   path: source.path,
+  name: source.name,
   digest: source.digest,
   byteCount: source.bytes,
   video: source.video,

@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'ox_workspace_audio_linux.dart';
+import 'ox_workspace_ffmpeg_audio.dart';
 import 'ox_workspace_subtitles.dart';
 
-abstract final class OxWorkspaceVideoLinux {
+abstract final class OxWorkspaceFfmpegVideo {
   static Future<Map<String, Object?>> info(String path) async {
-    final source = await OxWorkspaceLinuxMediaSource.open(path, kind: '视频');
+    final source = await OxWorkspaceMediaSource.open(path, kind: '视频');
     final video = await _inspect(source);
     return {
       'durationMs': video.durationMs,
@@ -28,7 +28,7 @@ abstract final class OxWorkspaceVideoLinux {
     String path, {
     required int trackId,
   }) async {
-    final source = await OxWorkspaceLinuxMediaSource.open(path, kind: '视频');
+    final source = await OxWorkspaceMediaSource.open(path, kind: '视频');
     final video = await _inspect(source);
     if (!video.tracks.any((track) => track.id == trackId)) {
       throw const FormatException('找不到可读取的文字字幕轨。');
@@ -72,7 +72,7 @@ abstract final class OxWorkspaceVideoLinux {
     if (startMs < 0 || endMs <= startMs || endMs - startMs > 30000) {
       throw const FormatException('请选择 30 秒以内的有效视频片段。');
     }
-    final source = await OxWorkspaceLinuxMediaSource.open(path, kind: '视频');
+    final source = await OxWorkspaceMediaSource.open(path, kind: '视频');
     final video = await _inspect(source);
     if (endMs > video.durationMs) {
       throw const FormatException('所选片段超出视频范围。');
@@ -127,7 +127,7 @@ abstract final class OxWorkspaceVideoLinux {
     if (limit < 1 || limit > 8) {
       throw const FormatException('一次可读取 1 到 8 帧视频画面。');
     }
-    final source = await OxWorkspaceLinuxMediaSource.open(path, kind: '视频');
+    final source = await OxWorkspaceMediaSource.open(path, kind: '视频');
     final video = await _inspect(source);
     if (endMs > video.durationMs) {
       throw const FormatException('所选片段超出视频范围。');
@@ -170,9 +170,9 @@ const _decodeOptions = [
   '1',
 ];
 
-final _inputOptions = OxWorkspaceLinuxMediaSource.inputOptions(_formats);
+final _inputOptions = OxWorkspaceMediaSource.inputOptions(_formats);
 final _inspections =
-    <String, ({OxWorkspaceLinuxMediaVersion version, Future<_Video> video})>{};
+    <String, ({OxWorkspaceMediaVersion version, Future<_Video> video})>{};
 
 List<String> _input({String? format, int seekMs = 0}) => [
   ..._inputOptions,
@@ -185,7 +185,7 @@ List<String> _input({String? format, int seekMs = 0}) => [
   'cache:pipe:0',
 ];
 
-Future<_Video> _inspect(OxWorkspaceLinuxMediaSource source) async {
+Future<_Video> _inspect(OxWorkspaceMediaSource source) async {
   final path = source.file.path;
   final previous = _inspections.remove(path);
   if (previous != null && previous.version == source.version) {
@@ -206,7 +206,7 @@ Future<_Video> _inspect(OxWorkspaceLinuxMediaSource source) async {
   }
 }
 
-Future<_Video> _probe(OxWorkspaceLinuxMediaSource source) async {
+Future<_Video> _probe(OxWorkspaceMediaSource source) async {
   final data = await source.capture(
     'ffprobe',
     [
@@ -223,7 +223,7 @@ Future<_Video> _probe(OxWorkspaceLinuxMediaSource source) async {
       'json',
       ..._input(),
     ],
-    limit: OxWorkspaceLinuxMediaSource.probeLimit,
+    limit: OxWorkspaceMediaSource.probeLimit,
     timeout: const Duration(seconds: 16),
     failure: _invalid.message,
   );
@@ -325,7 +325,7 @@ final class _FrameWindow {
       endUs = endMs * 1000,
       seekMs = math.max(0, startMs - 1000);
 
-  final OxWorkspaceLinuxMediaSource source;
+  final OxWorkspaceMediaSource source;
   final _Video video;
   final int startUs, endUs, seekMs;
   final _clock = Stopwatch()..start();
@@ -556,7 +556,7 @@ Uint8List _jpegBytes(Uint8List bytes) {
 }
 
 Future<int> _measure(
-  OxWorkspaceLinuxMediaSource source,
+  OxWorkspaceMediaSource source,
   String format,
   int video,
   int? audio,
@@ -578,7 +578,7 @@ Future<int> _measure(
       'null',
       '-',
     ],
-    limit: OxWorkspaceLinuxMediaSource.probeLimit,
+    limit: OxWorkspaceMediaSource.probeLimit,
     timeout: const Duration(seconds: 30),
     failure: _invalid.message,
   );

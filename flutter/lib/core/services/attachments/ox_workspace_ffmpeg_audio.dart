@@ -4,12 +4,13 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'ox_workspace_desktop_tools.dart';
 import 'ox_workspace_store.dart' show OxWorkspaceOriginal;
 
-/// Linux 工作区录音的时长、PCM 切片和本机播放。
-abstract final class OxWorkspaceAudioLinux {
+/// 通过 FFmpeg 读取桌面工作区录音。Linux 输出使用 PulseAudio。
+abstract final class OxWorkspaceFfmpegAudio {
   static Future<int> durationMs(String path) async {
-    final source = await OxWorkspaceLinuxMediaSource.open(path);
+    final source = await OxWorkspaceMediaSource.open(path);
     return (await _inspect(source)).durationMs;
   }
 
@@ -22,7 +23,7 @@ abstract final class OxWorkspaceAudioLinux {
     if (startMs < 0 || length <= 0 || length > 30000) {
       throw const FormatException('请选择 30 秒以内的有效录音片段。');
     }
-    final source = await OxWorkspaceLinuxMediaSource.open(path);
+    final source = await OxWorkspaceMediaSource.open(path);
     final audio = await _inspect(source);
     if (startMs >= audio.durationMs || endMs > audio.durationMs + _tailMs) {
       throw _outside;
@@ -50,8 +51,9 @@ abstract final class OxWorkspaceAudioLinux {
     required int startMs,
     required int durationMs,
   }) async {
+    if (!Platform.isLinux) throw _playError;
     if (durationMs <= 0 || startMs < 0 || startMs >= durationMs) throw _outside;
-    final source = await OxWorkspaceLinuxMediaSource.open(path);
+    final source = await OxWorkspaceMediaSource.open(path);
     final audio = await _inspect(source);
     if (startMs >= audio.durationMs) throw _outside;
     final scratch = await Directory.systemTemp.createTemp('ox-audio-play-');
@@ -109,7 +111,7 @@ const _playRate = 48000;
 const _playChannels = 2;
 const _playBytesPerMs = _playRate * _playChannels * 2 ~/ 1000;
 const _maxDurationMs = 0x7fffffff;
-const _probeLimit = OxWorkspaceLinuxMediaSource.probeLimit;
+const _probeLimit = OxWorkspaceMediaSource.probeLimit;
 const _formatWhitelist = 'wav,flac,mp3,aac,ogg,mov,mp4,m4a,3gp,3g2,mj2';
 const _codecs = {
   'aac',
@@ -140,19 +142,19 @@ const _tooMuch = FormatException('本机音频工具的输出超过上限。');
 const _invalid = FormatException('无法确认录音容器、音轨或有效时长。');
 const _playError = FormatException('本机音频输出已中断。');
 
-typedef OxWorkspaceLinuxMediaVersion = ({
+typedef OxWorkspaceMediaVersion = ({
   int bytes,
   DateTime changed,
   DateTime modified,
 });
-OxWorkspaceLinuxMediaVersion _version(FileStat stat) =>
+OxWorkspaceMediaVersion _version(FileStat stat) =>
     (bytes: stat.size, changed: stat.changed, modified: stat.modified);
 
 /// 将受限的工作区原件送入 FFmpeg 标准输入，不将文件路径交给子进程。
-final class OxWorkspaceLinuxMediaSource {
-  const OxWorkspaceLinuxMediaSource._(this.file, this.version, this._kind);
+final class OxWorkspaceMediaSource {
+  const OxWorkspaceMediaSource._(this.file, this.version, this._kind);
   final File file;
-  final OxWorkspaceLinuxMediaVersion version;
+  final OxWorkspaceMediaVersion version;
   final String _kind;
 
   static const probeLimit = 128 * 1024;
@@ -169,11 +171,13 @@ final class OxWorkspaceLinuxMediaSource {
     '-1',
   ];
 
-  static Future<OxWorkspaceLinuxMediaSource> open(
+  static Future<OxWorkspaceMediaSource> open(
     String path, {
     String kind = '录音',
   }) async {
-    if (!Platform.isLinux) throw FormatException('此$kind组件适用于 Linux。');
+    if (!Platform.isLinux && !Platform.isWindows) {
+      throw FormatException('当前平台没有桌面$kind解码组件。');
+    }
     if (path.trim().isEmpty) throw FormatException('$kind原件已变更，请重新导入。');
     final file = File(path).absolute;
     if (!await _isCanonicalFile(file)) {
@@ -185,7 +189,7 @@ final class OxWorkspaceLinuxMediaSource {
         stat.size > OxWorkspaceOriginal.documentFileLimit) {
       throw FormatException('请选择非空且不超过 128 MiB 的$kind原件。');
     }
-    return OxWorkspaceLinuxMediaSource._(file, _version(stat), kind);
+    return OxWorkspaceMediaSource._(file, _version(stat), kind);
   }
 
   static Future<bool> _isCanonicalFile(File file) async {
@@ -194,7 +198,11 @@ final class OxWorkspaceLinuxMediaSource {
       return false;
     }
     try {
-      return await file.resolveSymbolicLinks() == file.path;
+      final resolved = await file.resolveSymbolicLinks();
+      return Platform.isWindows
+          ? resolved.replaceAll('/', '\\').toLowerCase() ==
+                file.path.replaceAll('/', '\\').toLowerCase()
+          : resolved == file.path;
     } on FileSystemException {
       return false;
     }
@@ -263,13 +271,11 @@ final class OxWorkspaceLinuxMediaSource {
 
 typedef _Audio = ({int index, int durationMs, String format});
 final _inspections =
-    <String, ({OxWorkspaceLinuxMediaVersion version, Future<_Audio> audio})>{};
+    <String, ({OxWorkspaceMediaVersion version, Future<_Audio> audio})>{};
 
-final _inputOptions = OxWorkspaceLinuxMediaSource.inputOptions(
-  _formatWhitelist,
-);
+final _inputOptions = OxWorkspaceMediaSource.inputOptions(_formatWhitelist);
 
-Future<_Audio> _inspect(OxWorkspaceLinuxMediaSource source) async {
+Future<_Audio> _inspect(OxWorkspaceMediaSource source) async {
   final path = source.file.path;
   final previous = _inspections.remove(path);
   if (previous != null && previous.version == source.version) {
@@ -290,7 +296,7 @@ Future<_Audio> _inspect(OxWorkspaceLinuxMediaSource source) async {
   }
 }
 
-Future<_Audio> _probe(OxWorkspaceLinuxMediaSource source) async {
+Future<_Audio> _probe(OxWorkspaceMediaSource source) async {
   final result = await source.capture(
     'ffprobe',
     [
@@ -371,7 +377,7 @@ Future<_Audio> _probe(OxWorkspaceLinuxMediaSource source) async {
 }
 
 Future<int> _measure(
-  OxWorkspaceLinuxMediaSource source,
+  OxWorkspaceMediaSource source,
   int index,
   String format,
 ) async {
@@ -480,22 +486,29 @@ Future<Process> _launch(
   List<String> args, {
   Directory? scratch,
 }) async {
-  final started = Process.start(
-    command,
-    args,
-    includeParentEnvironment: scratch == null,
-    environment: {
-      'LC_ALL': 'C',
-      if (scratch != null) ...{
-        'TMPDIR': scratch.path,
-        'PATH': ?Platform.environment['PATH'],
-      },
-    },
-  );
+  Future<Process>? started;
   try {
+    started = Process.start(
+      await workspaceDesktopTool(command),
+      args,
+      workingDirectory: scratch?.path,
+      includeParentEnvironment: scratch == null,
+      environment: {
+        'LC_ALL': 'C',
+        if (scratch != null) ...{
+          'TMPDIR': scratch.path,
+          'PATH': ?Platform.environment['PATH'],
+          if (Platform.isWindows) ...{
+            'TEMP': scratch.path,
+            'TMP': scratch.path,
+            'SystemRoot': ?Platform.environment['SystemRoot'],
+          },
+        },
+      },
+    );
     return await started.timeout(const Duration(seconds: 4));
   } on TimeoutException {
-    unawaited(started.then<void>(_reap, onError: (Object _, StackTrace _) {}));
+    unawaited(started?.then<void>(_reap, onError: (Object _, StackTrace _) {}));
     throw _timeout;
   } on ProcessException {
     throw FormatException('无法启动 $command，请检查本机音频组件。');
@@ -557,7 +570,7 @@ final class OxWorkspaceAudioLinuxPlayback {
     _finished = _run();
   }
 
-  final OxWorkspaceLinuxMediaSource _source;
+  final OxWorkspaceMediaSource _source;
   final Process _decoder;
   final Process _player;
   final Directory _scratch;

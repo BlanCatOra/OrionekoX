@@ -1,10 +1,12 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <flutter/plugin_registrar_windows.h>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "ox_terminal_channel.h"
 #include "ox_windows.h"
+#include "ox_workspace_media_channel.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -31,6 +33,11 @@ bool FlutterWindow::OnCreate() {
   ox::RegisterFilePicker(messenger, GetHandle());
   ox::RegisterVault(messenger);
   terminal_ = std::make_unique<ox::TerminalChannel>(messenger, GetHandle());
+  auto* registrar = flutter::PluginRegistrarManager::GetInstance()
+      ->GetRegistrar<flutter::PluginRegistrarWindows>(
+          flutter_controller_->engine()->GetRegistrarForPlugin("OxWorkspaceMedia"));
+  workspace_media_ = std::make_unique<ox::WorkspaceMediaChannel>(
+      messenger, registrar->texture_registrar());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -46,6 +53,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  workspace_media_.reset();
   terminal_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

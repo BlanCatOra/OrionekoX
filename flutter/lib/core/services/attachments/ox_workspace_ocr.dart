@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-import 'ox_workspace_ocr_linux.dart';
+import 'ox_workspace_desktop_ocr.dart';
 import 'ox_workspace_vision_pixels.dart' show checkWorkspaceVideoJpeg;
 
 final class OxWorkspaceOcrLine {
@@ -125,8 +125,8 @@ abstract final class OxWorkspaceOcr {
         'pdf': pdf,
         'pages': ?pages,
       });
-    } else if (Platform.isLinux) {
-      result = await OxWorkspaceOcrLinux.read(
+    } else if (Platform.isLinux || Platform.isWindows) {
+      result = await OxWorkspaceDesktopOcr.read(
         path: path,
         pdf: pdf,
         pages: pages,
@@ -143,8 +143,8 @@ abstract final class OxWorkspaceOcr {
     if (Platform.isAndroid) {
       checkWorkspaceVideoJpeg(jpeg);
       result = await _invoke<Map>('readWorkspaceFrameOcr', {'jpeg': jpeg});
-    } else if (Platform.isLinux) {
-      result = await OxWorkspaceOcrLinux.readVideoJpeg(jpeg);
+    } else if (Platform.isLinux || Platform.isWindows) {
+      result = await OxWorkspaceDesktopOcr.readVideoJpeg(jpeg);
     } else {
       throw const FormatException('当前平台没有本机文字识别组件。');
     }
@@ -195,8 +195,8 @@ abstract final class OxWorkspaceOcr {
         'page': page,
       });
       if (bytes != null && bytes.isNotEmpty) return bytes;
-    } else if (Platform.isLinux) {
-      return OxWorkspaceOcrLinux.renderPdfPage(path: path, page: page);
+    } else if (Platform.isLinux || Platform.isWindows) {
+      return OxWorkspaceDesktopOcr.renderPdfPage(path: path, page: page);
     }
     throw const FormatException('无法预览这一页原件。');
   }

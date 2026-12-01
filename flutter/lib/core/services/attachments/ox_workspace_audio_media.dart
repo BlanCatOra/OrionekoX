@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-import 'ox_workspace_audio_linux.dart';
-import 'ox_workspace_video_linux.dart';
+import 'ox_workspace_ffmpeg_audio.dart';
+import 'ox_workspace_ffmpeg_video.dart';
 
 typedef OxWorkspaceAudioPlaybackStatus = ({
   int positionMs,
@@ -104,6 +104,7 @@ final class OxWorkspaceVideoInfo {
 final class OxWorkspaceAudioMedia {
   const OxWorkspaceAudioMedia({
     required this.path,
+    required this.name,
     required this.digest,
     required this.byteCount,
     this.video = false,
@@ -111,16 +112,18 @@ final class OxWorkspaceAudioMedia {
 
   static const _channel = MethodChannel('orionekox/file_picker');
   static const _linuxVideo = MethodChannel('orionekox/workspace-video');
+  static const _windowsMedia = MethodChannel('orionekox/workspace-media');
   static int _serial = 0;
-  final String path, digest;
+  final String path, name, digest;
   final int byteCount;
   final bool video;
 
   Map<String, Object> get _source => {'digest': digest, 'byteCount': byteCount};
+  static bool get _usesFfmpeg => Platform.isLinux || Platform.isWindows;
 
   Future<int> durationMs() async {
-    if (Platform.isLinux) {
-      if (!video) return OxWorkspaceAudioLinux.durationMs(path);
+    if (_usesFfmpeg) {
+      if (!video) return OxWorkspaceFfmpegAudio.durationMs(path);
       final info = await videoInfo();
       if (!info.hasAudio) throw const FormatException('视频没有可转写的音轨。');
       return info.audioDurationMs ?? info.durationMs;
@@ -136,10 +139,14 @@ final class OxWorkspaceAudioMedia {
     if (startMs < 0 || endMs <= startMs || endMs - startMs > 30000) {
       throw const FormatException('音频片段超出转写范围。');
     }
-    final data = Platform.isLinux
+    final data = _usesFfmpeg
         ? await (video
-              ? OxWorkspaceVideoLinux.pcm(path, startMs: startMs, endMs: endMs)
-              : OxWorkspaceAudioLinux.pcm(path, startMs: startMs, endMs: endMs))
+              ? OxWorkspaceFfmpegVideo.pcm(path, startMs: startMs, endMs: endMs)
+              : OxWorkspaceFfmpegAudio.pcm(
+                  path,
+                  startMs: startMs,
+                  endMs: endMs,
+                ))
         : await _invoke<Uint8List>('workspaceAudioPcm', {
             ..._source,
             'startMs': startMs,
@@ -152,14 +159,14 @@ final class OxWorkspaceAudioMedia {
   }
 
   Future<OxWorkspaceVideoInfo> videoInfo() async => OxWorkspaceVideoInfo.read(
-    Platform.isLinux
-        ? await OxWorkspaceVideoLinux.info(path)
+    _usesFfmpeg
+        ? await OxWorkspaceFfmpegVideo.info(path)
         : await _invoke<Map>('workspaceVideoInfo', _source),
   );
 
   Future<List<OxWorkspaceVideoCue>> subtitles(int trackId) async {
-    final values = Platform.isLinux
-        ? await OxWorkspaceVideoLinux.subtitles(path, trackId: trackId)
+    final values = _usesFfmpeg
+        ? await OxWorkspaceFfmpegVideo.subtitles(path, trackId: trackId)
         : await _invoke<List>('workspaceVideoSubtitles', {
             ..._source,
             'trackId': trackId,
@@ -201,8 +208,11 @@ final class OxWorkspaceAudioMedia {
     if (startMs < 0 || startMs >= durationMs) {
       throw const FormatException('播放位置超出原件时长。');
     }
+    if (Platform.isWindows) {
+      return _playWindows(startMs: startMs, durationMs: durationMs);
+    }
     if (Platform.isLinux && !video) {
-      final handle = await OxWorkspaceAudioLinux.play(
+      final handle = await OxWorkspaceFfmpegAudio.play(
         path,
         startMs: startMs,
         durationMs: durationMs,
@@ -293,6 +303,92 @@ final class OxWorkspaceAudioMedia {
     }
   }
 
+  Future<OxWorkspaceAudioPlayback> _playWindows({
+    required int startMs,
+    required int durationMs,
+  }) async {
+    final ticket =
+        'workspace-${DateTime.now().microsecondsSinceEpoch}-${++_serial}';
+    final owner = {'ticket': ticket};
+    const channel = _windowsMedia;
+    Future<void> stop() => _invoke<void>('stop', owner, channel: channel);
+    Future<Map?> read() => _invoke<Map>('status', owner, channel: channel);
+    try {
+      await _invoke<void>('play', {
+        ..._source,
+        ...owner,
+        'path': path,
+        'extension': name.split('.').last.toLowerCase(),
+        'video': video,
+        'startMs': startMs,
+        'durationMs': durationMs,
+      }, channel: channel);
+      final clock = Stopwatch()..start();
+      Map? state = await read();
+      while (state?['ready'] == false &&
+          clock.elapsed < const Duration(seconds: 12)) {
+        await Future<void>.delayed(const Duration(milliseconds: 45));
+        state = await read();
+      }
+      if (state?['ready'] != true) {
+        throw const FormatException('无法开始播放该媒体。');
+      }
+      var latest = _status(state);
+      int? texture;
+      double? ratio;
+      if (video) {
+        if (state
+            case {
+              'textureId': final int id,
+              'width': final int width,
+              'height': final int height,
+            }
+            when id >= 0 && width > 0 && height > 0) {
+          texture = id;
+          ratio = width / height;
+        } else {
+          throw const FormatException('无法读取视频画面。');
+        }
+      }
+      Future<OxWorkspaceAudioPlaybackStatus> status() async {
+        final current = await read();
+        if (current != null) return latest = _status(current);
+        return (
+          positionMs: latest.positionMs,
+          durationMs: latest.durationMs,
+          playing: false,
+        );
+      }
+
+      return OxWorkspaceAudioPlayback._(
+        status,
+        stop,
+        textureId: texture,
+        aspectRatio: ratio,
+        setPaused: !video
+            ? null
+            : (paused) async {
+                var current = await _invoke<Map>('setPaused', {
+                  ...owner,
+                  'paused': paused,
+                }, channel: channel);
+                final timer = Stopwatch()..start();
+                while (current != null &&
+                    current['paused'] != paused &&
+                    current['positionMs'] != current['durationMs'] &&
+                    timer.elapsed < const Duration(seconds: 1)) {
+                  await Future<void>.delayed(const Duration(milliseconds: 25));
+                  current = await read();
+                }
+                return current == null ? status() : latest = _status(current);
+              },
+      );
+    } catch (_) {
+      await stop().onError((_, _) {});
+      rethrow;
+    }
+  }
+
   static OxWorkspaceAudioPlaybackStatus _status(Map? value) {
     if (value
         case {
@@ -311,7 +407,9 @@ final class OxWorkspaceAudioMedia {
     Map<String, Object> args, {
     MethodChannel channel = _channel,
   }) async {
-    if (!Platform.isAndroid && !Platform.isLinux) {
+    if (!Platform.isAndroid &&
+        !Platform.isLinux &&
+        !(Platform.isWindows && channel == _windowsMedia)) {
       throw const FormatException('当前平台暂不支持工作区媒体。');
     }
     try {

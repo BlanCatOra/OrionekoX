@@ -6,7 +6,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:orionekox/core/services/attachments/ox_workspace_audio_linux.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_ffmpeg_audio.dart';
 
 Uint8List _wave(int durationMs) {
   final bytes = Uint8List(44 + durationMs * 32);
@@ -65,15 +65,15 @@ void main() {
     const duration = 4207;
     final wave = _wave(duration);
     final path = put('original', wave);
-    expect(await OxWorkspaceAudioLinux.durationMs(path), duration);
-    final pcm = await OxWorkspaceAudioLinux.pcm(
+    expect(await OxWorkspaceFfmpegAudio.durationMs(path), duration);
+    final pcm = await OxWorkspaceFfmpegAudio.pcm(
       path,
       startMs: 1379,
       endMs: 1831,
     );
     expect(pcm, Uint8List.sublistView(wave, 44 + 1379 * 32, 44 + 1831 * 32));
 
-    final tail = await OxWorkspaceAudioLinux.pcm(
+    final tail = await OxWorkspaceFfmpegAudio.pcm(
       path,
       startMs: duration - 37,
       endMs: duration + 5,
@@ -83,7 +83,7 @@ void main() {
     expect(tail.sublist(37 * 32), everyElement(0));
 
     await expectLater(
-      OxWorkspaceAudioLinux.pcm(
+      OxWorkspaceFfmpegAudio.pcm(
         path,
         startMs: duration - 50,
         endMs: duration + 500,
@@ -91,7 +91,7 @@ void main() {
       throwsFormatException,
     );
     await expectLater(
-      OxWorkspaceAudioLinux.pcm(path, startMs: 0, endMs: 30001),
+      OxWorkspaceFfmpegAudio.pcm(path, startMs: 0, endMs: 30001),
       throwsFormatException,
     );
   });
@@ -114,11 +114,11 @@ void main() {
       ),
     );
     await expectLater(
-      OxWorkspaceAudioLinux.durationMs(local),
+      OxWorkspaceFfmpegAudio.durationMs(local),
       throwsFormatException,
     );
     await expectLater(
-      OxWorkspaceAudioLinux.durationMs(http),
+      OxWorkspaceFfmpegAudio.durationMs(http),
       throwsFormatException,
     );
   });

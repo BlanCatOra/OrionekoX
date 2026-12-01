@@ -29,8 +29,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Linux build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y clang cmake ninja-build pkg-config \
+          options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25)
+          sudo apt-get "${options[@]}" update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get "${options[@]}" install --no-install-recommends -y clang cmake ninja-build pkg-config \
             libgtk-3-dev libatspi2.0-dev at-spi2-core dbus-x11 libsecret-1-dev libssl-dev zlib1g-dev libmpv-dev \
             libgl1-mesa-dri libegl1 xvfb xdotool
       - name: Set up Flutter
@@ -181,6 +182,21 @@ jobs:
         env:
           OX_TEST_DESKTOP_BROWSER: 1
         run: flutter test --no-pub test/core/services/ox_desktop_browser_test.dart
+      - name: Play and seek a workspace video on Windows 11
+        if: matrix.arch == 'arm64'
+        working-directory: flutter
+        run: |
+          $build = 'build/windows/arm64'
+          cmake --build $build --config Release --target ox-windows-workspace-player-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $original = Get-Item 'test/fixtures/media/workspace-player.mp4'
+          $digest = (Get-FileHash -Algorithm SHA256 $original.FullName).Hash.ToLowerInvariant()
+          $output = Join-Path $env:RUNNER_TEMP 'oxworkspace-documents'
+          $null = New-Item -ItemType Directory -Force -Path $output
+          $managed = Join-Path $output $digest
+          Copy-Item -LiteralPath $original.FullName -Destination $managed
+          & (Join-Path $build 'checks/Release/ox-windows-workspace-player-test.exe') $managed $digest $original.Length
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package Windows bundle
         run: python tools/package-desktop.py --target windows-${{ matrix.arch }} --output desktop-dist
       - uses: actions/upload-artifact@v4

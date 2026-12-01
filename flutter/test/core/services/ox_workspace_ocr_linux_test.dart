@@ -9,7 +9,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_ocr.dart';
-import 'package:orionekox/core/services/attachments/ox_workspace_ocr_linux.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_desktop_ocr.dart';
 
 typedef _Wire = Map<String, Object?>;
 List<_Wire> _rows(Object? value) => (value as List).cast<_Wire>();
@@ -145,7 +145,7 @@ void main() {
     }
     final path = original(await _image(960, 440, caption: 'HARBOR REVIEW'))
         .path;
-    final content = await OxWorkspaceOcrLinux.read(path: path, pdf: false);
+    final content = await OxWorkspaceDesktopOcr.read(path: path, pdf: false);
     expect(content['pageCount'], 1);
     final page = _rows(content['pages']).single;
     expect(page['page'], 1);
@@ -201,7 +201,7 @@ void main() {
   test('超限图片在调用识别工具前返回错误', () async {
     final path = original(await _image(6001, 1)).path;
     await expectLater(
-      OxWorkspaceOcrLinux.read(path: path, pdf: false),
+      OxWorkspaceDesktopOcr.read(path: path, pdf: false),
       throwsA(
         isA<FormatException>().having(
           (error) => error.message,
@@ -220,11 +220,11 @@ void main() {
       return;
     }
     final path = original(_pdf(9)).path;
-    final initial = await OxWorkspaceOcrLinux.read(path: path, pdf: true);
+    final initial = await OxWorkspaceDesktopOcr.read(path: path, pdf: true);
     expect(initial['pageCount'], 9);
     expect(initial['partial'], isTrue);
     expect(_rows(initial['pages']).map((page) => page['page']), [1, 2, 3, 4]);
-    final rest = await OxWorkspaceOcrLinux.read(
+    final rest = await OxWorkspaceDesktopOcr.read(
       path: path,
       pdf: true,
       pages: [9, 10, 9],
@@ -235,12 +235,12 @@ void main() {
     expect(page['page'], 9);
     expect(_rows(page['lines']).single['text'], startsWith('LOCAL '));
     final preview = ByteData.sublistView(
-      await OxWorkspaceOcrLinux.renderPdfPage(path: path, page: 9),
+      await OxWorkspaceDesktopOcr.renderPdfPage(path: path, page: 9),
     );
     expect(preview.getUint32(16), page['width']);
     expect(preview.getUint32(20), page['height']);
     await expectLater(
-      OxWorkspaceOcrLinux.renderPdfPage(path: path, page: 10),
+      OxWorkspaceDesktopOcr.renderPdfPage(path: path, page: 10),
       throwsFormatException,
     );
   });

@@ -19,6 +19,8 @@ Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环�
 
 在聊天右上角打开「更多操作 → 语音对话」即可录音和听取回复。Windows 使用系统默认通信设备，Linux 使用 PulseAudio 兼容设备。 [语音配置](VOICE.md)
 
+工作区用 FFmpeg 提取录音、字幕和视频画面。Windows 可将 `ffmpeg.exe` 与 `ffprobe.exe` 所在目录加入 `PATH`，然后重新打开应用。图片和扫描件的本机识别使用 Tesseract。PDF 页图另需 Poppler 的 `pdfinfo` 与 `pdftoppm`。 [FFmpeg 下载](https://ffmpeg.org/download.html) · [Tesseract 安装说明](https://tesseract-ocr.github.io/tessdoc/Installation.html)
+
 ## 对话旁的浏览器
 
 1. 在对话中打开「更多操作 → 浏览器」。在窗口右侧输入网址并回车。Windows 使用已安装的 Edge 或 Chrome，Linux 使用 Chromium 或 Chrome。

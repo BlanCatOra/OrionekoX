@@ -15,6 +15,8 @@ add_executable(${BINARY_NAME} WIN32
   "ox_vault.cpp"
   "ox_pty_session.cpp"
   "ox_terminal_channel.cpp"
+  "ox_workspace_player.cpp"
+  "ox_workspace_media_channel.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -39,6 +41,8 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX" "_WIN32_WINNT=0x0a0
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE dwmapi crypt32 ole32 uuid version)
+target_link_libraries(${BINARY_NAME} PRIVATE mfplat mfuuid oleaut32 windowscodecs bcrypt delayimp)
+target_link_options(${BINARY_NAME} PRIVATE /DELAYLOAD:mfplat.dll)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 set(OX_TERMINAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../TMessagesProj_Terminal/src/main/cpp")
@@ -55,6 +59,18 @@ target_compile_definitions(ox-windows-pty-test PRIVATE NOMINMAX UNICODE _UNICODE
 target_include_directories(ox-windows-pty-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ox-windows-pty-test PRIVATE ox_vterm version)
 set_target_properties(ox-windows-pty-test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
+
+add_executable(ox-windows-workspace-player-test EXCLUDE_FROM_ALL
+  "tests/workspace_player_test.cpp" "ox_workspace_player.cpp")
+apply_standard_settings(ox-windows-workspace-player-test)
+target_compile_definitions(ox-windows-workspace-player-test PRIVATE NOMINMAX _WIN32_WINNT=0x0a00)
+target_compile_options(ox-windows-workspace-player-test PRIVATE /utf-8)
+target_include_directories(ox-windows-workspace-player-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ox-windows-workspace-player-test PRIVATE
+  mfplat mfuuid ole32 oleaut32 windowscodecs bcrypt delayimp)
+target_link_options(ox-windows-workspace-player-test PRIVATE /DELAYLOAD:mfplat.dll)
+set_target_properties(ox-windows-workspace-player-test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
 
 # Run the Flutter tool portions of the build. This must not be removed.

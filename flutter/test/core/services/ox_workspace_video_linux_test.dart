@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:orionekox/core/services/attachments/ox_workspace_video_linux.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_ffmpeg_video.dart';
 import 'package:orionekox/core/services/voice/ox_voice_pcm.dart';
 
 const _framesPerMs = 16;
@@ -191,7 +191,7 @@ void main() {
 
   test('从内容识别 MP4、AAC、MovText 以及无声音轨的视频', () async {
     if (!needTools()) return;
-    final info = await OxWorkspaceVideoLinux.info(mp4);
+    final info = await OxWorkspaceFfmpegVideo.info(mp4);
     expect(info['durationMs'], 4000);
     expect(info['hasAudio'], isTrue);
     expect(info['audioDurationMs'] as int, closeTo(2750, 64));
@@ -199,76 +199,76 @@ void main() {
     expect(info['tracks'], [
       {'id': 2, 'label': '字幕轨 3 · eng'},
     ]);
-    expect(await OxWorkspaceVideoLinux.subtitles(mp4, trackId: 2), [
+    expect(await OxWorkspaceFfmpegVideo.subtitles(mp4, trackId: 2), [
       {'startMs': 1125, 'endMs': 2500, 'text': 'Harbor signal'},
     ]);
-    final onlyVideo = await OxWorkspaceVideoLinux.info(silent);
+    final onlyVideo = await OxWorkspaceFfmpegVideo.info(silent);
     expect(onlyVideo['hasAudio'], isFalse);
     expect(onlyVideo['durationMs'], 4000);
     expect((onlyVideo['tracks'] as List).single['id'], 1);
     expect(
-      await OxWorkspaceVideoLinux.subtitles(silent, trackId: 1),
+      await OxWorkspaceFfmpegVideo.subtitles(silent, trackId: 1),
       hasLength(1),
     );
     await expectLater(
-      OxWorkspaceVideoLinux.pcm(silent, startMs: 0, endMs: 100),
+      OxWorkspaceFfmpegVideo.pcm(silent, startMs: 0, endMs: 100),
       throwsFormatException,
     );
   });
 
   test('Matroska 两条字幕保持各自位置，PCM 保留音轨偏移和尾部静音', () async {
     if (!needTools()) return;
-    final info = await OxWorkspaceVideoLinux.info(mkv);
+    final info = await OxWorkspaceFfmpegVideo.info(mkv);
     expect(info['durationMs'], 4000);
     expect(info['audioDurationMs'], 2750);
     expect(info['tracks'], [
       {'id': 2, 'label': '字幕轨 3'},
       {'id': 3, 'label': '中文'},
     ]);
-    expect(await OxWorkspaceVideoLinux.subtitles(mkv, trackId: 2), [
+    expect(await OxWorkspaceFfmpegVideo.subtitles(mkv, trackId: 2), [
       {'startMs': 1125, 'endMs': 2500, 'text': 'Harbor signal'},
     ]);
-    expect(await OxWorkspaceVideoLinux.subtitles(mkv, trackId: 3), [
+    expect(await OxWorkspaceFfmpegVideo.subtitles(mkv, trackId: 3), [
       {'startMs': 1310, 'endMs': 2900, 'text': '航道信号'},
     ]);
     await expectLater(
-      OxWorkspaceVideoLinux.subtitles(mkv, trackId: 1),
+      OxWorkspaceFfmpegVideo.subtitles(mkv, trackId: 1),
       throwsFormatException,
     );
 
     Uint8List expected(int start, int end) =>
         sourcePcm.sublist(start * _bytesPerMs, end * _bytesPerMs);
-    final onset = await OxWorkspaceVideoLinux.pcm(
+    final onset = await OxWorkspaceFfmpegVideo.pcm(
       mkv,
       startMs: 500,
       endMs: 850,
     );
     expect(onset, [...Uint8List(250 * _bytesPerMs), ...expected(0, 100)]);
     expect(
-      await OxWorkspaceVideoLinux.pcm(mkv, startMs: 1379, endMs: 1831),
+      await OxWorkspaceFfmpegVideo.pcm(mkv, startMs: 1379, endMs: 1831),
       expected(629, 1081),
     );
-    expect(await OxWorkspaceVideoLinux.pcm(mkv, startMs: 2500, endMs: 3050), [
+    expect(await OxWorkspaceFfmpegVideo.pcm(mkv, startMs: 2500, endMs: 3050), [
       ...expected(1750, 2000),
       ...Uint8List(300 * _bytesPerMs),
     ]);
     expect(
-      await OxWorkspaceVideoLinux.pcm(mkv, startMs: 3500, endMs: 4000),
+      await OxWorkspaceFfmpegVideo.pcm(mkv, startMs: 3500, endMs: 4000),
       Uint8List(500 * _bytesPerMs),
     );
     await expectLater(
-      OxWorkspaceVideoLinux.pcm(mkv, startMs: 3500, endMs: 4001),
+      OxWorkspaceFfmpegVideo.pcm(mkv, startMs: 3500, endMs: 4001),
       throwsFormatException,
     );
     await expectLater(
-      OxWorkspaceVideoLinux.pcm(mkv, startMs: 0, endMs: 30001),
+      OxWorkspaceFfmpegVideo.pcm(mkv, startMs: 0, endMs: 30001),
       throwsFormatException,
     );
   });
 
   test('无音轨视频选取首帧、改色、短时局部变化与稀疏样本', () async {
     if (!needTools()) return;
-    final frames = await OxWorkspaceVideoLinux.frames(
+    final frames = await OxWorkspaceFfmpegVideo.frames(
       scenes,
       startMs: 0,
       endMs: 4000,
@@ -294,7 +294,7 @@ void main() {
 
   test('非零容器起点与 seek 均保持原播放轴，窗口末点排除', () async {
     if (!needTools()) return;
-    final frames = await OxWorkspaceVideoLinux.frames(
+    final frames = await OxWorkspaceFfmpegVideo.frames(
       shifted,
       startMs: 1176,
       endMs: 3000,
@@ -305,14 +305,14 @@ void main() {
     expect(times.first, 1200);
     expect(times, containsAllInOrder([1700, 2600]));
     expect(times, everyElement(inInclusiveRange(1176, 2999)));
-    final first = await OxWorkspaceVideoLinux.frames(
+    final first = await OxWorkspaceFfmpegVideo.frames(
       shifted,
       startMs: 1176,
       endMs: 1250,
       limit: 1,
     );
     expect(first.single.timeMs, 1200);
-    final empty = await OxWorkspaceVideoLinux.frames(
+    final empty = await OxWorkspaceFfmpegVideo.frames(
       shifted,
       startMs: 1201,
       endMs: 1250,
@@ -332,7 +332,7 @@ void main() {
       (start: 0, end: 1000, limit: 9),
     ]) {
       await expectLater(
-        OxWorkspaceVideoLinux.frames(
+        OxWorkspaceFfmpegVideo.frames(
           scenes,
           startMs: range.start,
           endMs: range.end,
@@ -371,7 +371,7 @@ void main() {
       if (!displayRotation) ...['-metadata:s:v:0', 'rotate=90'],
       portrait,
     ]);
-    final frames = await OxWorkspaceVideoLinux.frames(
+    final frames = await OxWorkspaceFfmpegVideo.frames(
       portrait,
       startMs: 0,
       endMs: 1000,
@@ -404,7 +404,7 @@ void main() {
       '1',
       noise,
     ]);
-    final frames = await OxWorkspaceVideoLinux.frames(
+    final frames = await OxWorkspaceFfmpegVideo.frames(
       noise,
       startMs: 0,
       endMs: 1000,
@@ -438,11 +438,11 @@ void main() {
       );
     for (final candidate in [outside, throughAlias, sound, local, remote]) {
       await expectLater(
-        OxWorkspaceVideoLinux.info(candidate.path),
+        OxWorkspaceFfmpegVideo.info(candidate.path),
         throwsFormatException,
       );
       await expectLater(
-        OxWorkspaceVideoLinux.frames(
+        OxWorkspaceFfmpegVideo.frames(
           candidate.path,
           startMs: 0,
           endMs: 1000,

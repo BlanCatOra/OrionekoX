@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-import 'ox_workspace_video_linux.dart';
+import 'ox_workspace_ffmpeg_video.dart';
 
 typedef OxWorkspaceVideoFrame = ({int timeMs, Uint8List jpeg});
 
@@ -19,8 +19,8 @@ abstract final class OxWorkspaceVideoFrames {
     required int limit,
   }) async {
     final List<OxWorkspaceVideoFrame> values;
-    if (Platform.isLinux) {
-      values = await OxWorkspaceVideoLinux.frames(
+    if (Platform.isLinux || Platform.isWindows) {
+      values = await OxWorkspaceFfmpegVideo.frames(
         file.path,
         startMs: startMs,
         endMs: endMs,
