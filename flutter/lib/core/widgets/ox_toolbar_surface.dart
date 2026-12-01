@@ -1,5 +1,4 @@
-import 'dart:ui' as ui;
-
+import 'package:flutter/rendering.dart' show ImageFilterConfig;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_image_tint.dart';
@@ -51,7 +50,11 @@ class OxToolbarSurface extends StatelessWidget {
             child: ClipRect(
               child: BackdropFilter(
                 enabled: scrolledUnder && !opaque,
-                filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                filterConfig: ImageFilterConfig.blur(
+                  sigmaX: blur,
+                  sigmaY: blur,
+                  bounded: true,
+                ),
                 child: AnimatedContainer(
                   duration: motion.microDuration,
                   curve: OxMotionSpec.standardCurve,

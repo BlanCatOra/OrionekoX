@@ -94,9 +94,11 @@ class OxPaperBackdrop extends StatelessWidget {
             if (hasCustomFile)
               Positioned.fill(
                 child: IgnorePointer(
-                  child: Opacity(
-                    opacity: (0.95 * effective).clamp(0.0, 1.0),
-                    child: _buildCustomImageLayer(context),
+                  child: RepaintBoundary(
+                    child: Opacity(
+                      opacity: (0.95 * effective).clamp(0.0, 1.0),
+                      child: _buildCustomImageLayer(context),
+                    ),
                   ),
                 ),
               )

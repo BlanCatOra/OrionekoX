@@ -1463,7 +1463,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           math.max(44.0, room - 55),
         );
         final titleRoom = math.max(0.0, room - leadingWidth);
-        final activityRoom = (titleRoom - 55).clamp(44.0, 76.0);
+        // 窄窗先给收起后的会话名留一行，状态图标保留完整点击区域。
+        final activityRoom = (titleRoom - 108).clamp(44.0, 76.0);
         final canCollapse =
             pinNavigation && msgs.isNotEmpty && titleRoom - activityRoom >= 55;
         final titleWidth = canCollapse
