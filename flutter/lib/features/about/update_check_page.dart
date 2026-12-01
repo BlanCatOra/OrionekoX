@@ -1,137 +1,101 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
-import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/services/settings/ox_release_check.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:ox_glass/ox_glass.dart';
+import 'package:orionekox/features/settings/tutorial_page.dart'
+    show openOxHelpLink;
 
-/// 检查更新。
-///
-/// 显示真实构建版本。当前没有远端更新源：Flutter 侧没有可用的发布
-/// 清单地址，因此不假装「已是最新」，而是如实说明未接入检查通道。
 class UpdateCheckPage extends StatefulWidget {
-  const UpdateCheckPage({super.key});
-
+  const UpdateCheckPage({super.key, this.check});
+  final Future<OxPublishedVersion?> Function()? check;
   @override
   State<UpdateCheckPage> createState() => _UpdateCheckPageState();
 }
 
 class _UpdateCheckPageState extends State<UpdateCheckPage> {
-  /// 是否已点过检查；点过才显示结果说明。
-  bool _checked = false;
+  bool _checking = false;
+  OxPublishedVersion? _release;
+  String _status = '';
+
+  Future<void> _check() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _release = null;
+      _status = '';
+    });
+    OxPublishedVersion? release;
+    String status;
+    try {
+      release = await (widget.check ?? OxReleaseCheck().latest)();
+      status = switch (release?.compareWith(oxAppVersion)) {
+        null => '本平台尚无正式版本',
+        > 0 => '可更新至 v${release!.version}',
+        0 => '当前已是最新版本',
+        _ => '正式发布版本为 v${release!.version}',
+      };
+    } on Exception {
+      status = '暂时无法读取发布列表';
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _release = release;
+      _status = status;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final sp = t.spacing;
-
+    final theme = OxThemeScope.of(context);
+    final upgrade = _release != null && _release!.compareWith(oxAppVersion) > 0;
     return OxPageScaffold(
       title: '检查更新',
-      subtitle: '离线构建校验与版本信息',
       children: [
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: c.accentSoft,
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Icon(
-                      Icons.system_update_alt_rounded,
-                      size: 20,
-                      color: c.accent,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '当前版本 $oxAppVersionLabel',
-                          style: t.typography.cardTitle,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '本地离线构建 · 无后台静默拉取',
-                          style: t.typography.bodyMuted.copyWith(fontSize: t.typography.sp(12.0, max: 16.6)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const OxBadge(
-                    label: '本地构建',
-                    tone: OxBadgeTone.neutral,
-                  ),
-                ],
-              ),
-              SizedBox(height: sp.sm),
-              Divider(height: 1, color: c.borderDefault.withValues(alpha: 0.6)),
-              SizedBox(height: sp.sm),
               Text(
-                '尚未接入远端更新源，无法在线比对是否有新版本。'
-                '需要更新时请从发布渠道获取新构建。',
-                style: t.typography.bodyMuted,
+                '当前版本 $oxAppVersionLabel',
+                style: theme.typography.cardTitle,
               ),
-              OxAnimatedSize(
-                duration: OxMotionScope.of(context)
-                    .scale(OxMotionSpec.expandCollapseDuration),
-                child: _checked
-                    ? Padding(
-                        padding: EdgeInsets.only(top: sp.sm),
-                        child: OxMaterialBevelFrame(
-                          backgroundColor: c.surfaceSubtle,
-                          borderRadius: 10,
-                          isDark: t.brightness == Brightness.dark,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(top: 1),
-                                child: Icon(
-                                  Icons.info_outline_rounded,
-                                  size: 16,
-                                  color: c.contentSecondary,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '已检查：没有可用的更新源，未做任何网络请求。',
-                                  style: t.typography.bodyMuted.copyWith(
-                                    color: c.contentPrimary,
-                                    fontSize: t.typography.sp(12.5, max: 17.2),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              SizedBox(height: sp.md),
+              if (_status.isNotEmpty) ...[
+                SizedBox(height: theme.spacing.sm),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(_status, style: theme.typography.body),
+                ),
+              ],
+              SizedBox(height: theme.spacing.lg),
               OxButton(
-                label: '立即检查',
-                icon: Icons.refresh_rounded,
+                label: _checking
+                    ? '检查中…'
+                    : upgrade
+                    ? '查看新版'
+                    : '立即检查',
+                icon: upgrade
+                    ? Icons.open_in_new_rounded
+                    : Icons.refresh_rounded,
                 expanded: true,
-                onPressed: () => setState(() => _checked = true),
+                onPressed: _checking
+                    ? null
+                    : upgrade
+                    ? () => openOxHelpLink(context, _release!.pageUrl)
+                    : _check,
               ),
             ],
           ),
+        ),
+        SizedBox(height: theme.spacing.md),
+        OxListTile(
+          title: '所有版本',
+          leading: const Icon(Icons.history_rounded),
+          showDivider: false,
+          showChevron: true,
+          onTap: () => openOxHelpLink(context, oxReleasesWebUrl),
         ),
       ],
     );

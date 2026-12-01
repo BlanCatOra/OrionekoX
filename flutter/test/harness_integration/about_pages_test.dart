@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
+import 'package:orionekox/core/services/settings/ox_release_check.dart';
 import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/about/feedback_logs_page.dart';
@@ -47,8 +49,8 @@ void main() {
           .firstMatch(pubspec)
           ?.group(1);
       expect(version, isNotNull);
-      expect(oxAppVersion, version);
-      expect(oxAppVersionLabel, 'v$version');
+      expect(oxAndroidVersion, version);
+      expect(oxAppVersionLabel, 'v$oxAppVersion');
     });
 
     test('诊断服务注入真实版本', () {
@@ -64,20 +66,34 @@ void main() {
       expect(find.textContaining('v0.9.4'), findsNothing);
     });
 
-    testWidgets('如实说明未接入更新源', (tester) async {
-      await pump(tester, const UpdateCheckPage());
-      expect(find.textContaining('尚未接入远端更新源'), findsOneWidget);
-      // 不能假装「已是最新」。
-      expect(find.textContaining('已是最新版本'), findsNothing);
+    testWidgets('用户发起检查后显示结果，可在发布页打开新版本', (tester) async {
+      final pending = Completer<OxPublishedVersion?>();
+      await pump(tester, UpdateCheckPage(check: () => pending.future));
+      expect(find.text('所有版本'), findsOneWidget);
+      await tester.tap(find.text('立即检查'));
+      await tester.pump();
+      expect(find.text('检查中…'), findsOneWidget);
+      pending.complete(const OxPublishedVersion('desktop-v99.0.0', '99.0.0'));
+      await tester.pumpAndSettle();
+      expect(find.text('可更新至 v99.0.0'), findsOneWidget);
+      expect(find.text('查看新版'), findsOneWidget);
     });
 
-    testWidgets('点击检查后显示结果说明', (tester) async {
-      await pump(tester, const UpdateCheckPage());
-      expect(find.textContaining('已检查'), findsNothing);
+    testWidgets('查询失败后可重试并打开发布页', (tester) async {
+      var attempts = 0;
+      await pump(tester, UpdateCheckPage(check: () async {
+        if (attempts++ == 0) throw const HttpException('unavailable');
+        return OxPublishedVersion('v$oxAppVersion', oxAppVersion);
+      }));
       await tester.tap(find.text('立即检查'));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.textContaining('已检查'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('暂时无法读取发布列表'), findsOneWidget);
+      await tester.tap(find.text('立即检查'));
+      await tester.pumpAndSettle();
+      expect(find.text('当前已是最新版本'), findsOneWidget);
     });
+
+
   });
 
   group('反馈与日志页', () {
