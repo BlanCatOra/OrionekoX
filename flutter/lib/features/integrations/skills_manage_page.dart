@@ -161,51 +161,53 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     return OxCard(
       padding: EdgeInsets.zero,
       child: Column(
-        children: [
-          for (final (index, skill) in entries.indexed)
-            OxListTile(
-              title: skill.source == OxSkillSource.official
+        children: entries.indexed
+            .map((entry) {
+              final (index, skill) = entry;
+              final catalog = skill.source == OxSkillSource.official
                   ? _skillCatalog
-                            .where((item) => item.name == skill.name)
-                            .firstOrNull
-                            ?.title ??
-                        skill.name
-                  : skill.name,
-              subtitle: [
-                if (!skill.hasBody) ...[
-                  '尚无正文',
-                  if (skill.version.isNotEmpty) skill.version,
-                ] else if (skill.description.isNotEmpty)
-                  skill.description,
-              ].join(' · '),
-              leading: Icon(
-                skill.hasBody ? Icons.description_outlined : Icons.history,
-                size: 20,
-                color: skill.hasBody && skill.enabled
-                    ? t.colors.accent
-                    : t.colors.contentSecondary,
-              ),
-              showDivider: index + 1 < entries.length,
-              onTap: _busy
-                  ? null
-                  : () => _perform((app) => _details(app, skill)),
-              trailing: skill.hasBody
-                  ? OxSwitch(
-                      value: skill.enabled,
-                      semanticLabel: '启用 ${skill.name}',
-                      onChanged: _busy
-                          ? null
-                          : (enabled) => _perform(
-                              (app) => app.replaceSkill(
-                                skill,
-                                skill.copyWith(enabled: enabled),
+                        .where((item) => item.name == skill.name)
+                        .firstOrNull
+                  : null;
+              return OxListTile(
+                title: catalog?.title ?? skill.name,
+                subtitle: [
+                  if (!skill.hasBody) ...[
+                    '尚无正文',
+                    if (skill.version.isNotEmpty) skill.version,
+                  ] else
+                    catalog?.description ?? skill.description,
+                ].join(' · '),
+                subtitleMaxLines: 2,
+                leading: Icon(
+                  skill.hasBody ? Icons.description_outlined : Icons.history,
+                  size: 20,
+                  color: skill.hasBody && skill.enabled
+                      ? t.colors.accent
+                      : t.colors.contentSecondary,
+                ),
+                showDivider: index + 1 < entries.length,
+                onTap: _busy
+                    ? null
+                    : () => _perform((app) => _details(app, skill)),
+                trailing: skill.hasBody
+                    ? OxSwitch(
+                        value: skill.enabled,
+                        semanticLabel: '启用 ${skill.name}',
+                        onChanged: _busy
+                            ? null
+                            : (enabled) => _perform(
+                                (app) => app.replaceSkill(
+                                  skill,
+                                  skill.copyWith(enabled: enabled),
+                                ),
                               ),
-                            ),
-                    )
-                  : null,
-              showChevron: !skill.hasBody,
-            ),
-        ],
+                      )
+                    : null,
+                showChevron: !skill.hasBody,
+              );
+            })
+            .toList(growable: false),
       ),
     );
   }
@@ -224,14 +226,12 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
       children: [
         if (store == null) Text('尚未导入技能', style: t.typography.bodyMuted),
         if (canImport)
-          SizedBox(
-            width: double.infinity,
-            child: OxButton(
-              label: '导入 SKILL.md',
-              icon: Icons.file_open_outlined,
-              tone: OxButtonTone.secondary,
-              onPressed: _busy ? null : () => _perform(_import),
-            ),
+          OxButton(
+            label: '导入 SKILL.md',
+            icon: Icons.file_open_outlined,
+            tone: OxButtonTone.secondary,
+            expanded: true,
+            onPressed: _busy ? null : () => _perform(_import),
           ),
         if (documents.isNotEmpty) ...[
           OxSectionHeader(title: '我的技能', topPadding: t.spacing.lg),

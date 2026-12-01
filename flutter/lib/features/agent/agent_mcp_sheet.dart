@@ -72,6 +72,7 @@ Future<void> showOxAgentMcp(
             label: '添加远端',
             icon: Icons.add_rounded,
             tone: OxButtonTone.secondary,
+            expanded: true,
             onPressed: () => showOxMcpRemotePicker(context, providers, agentId),
           ),
         ],
@@ -253,6 +254,7 @@ class _ServerAccessState extends State<_ServerAccess> {
                       ? '确认授权'
                       : '读取工具',
                   tone: OxButtonTone.secondary,
+                  expanded: true,
                   busy: _busy || catalog?.pending != null,
                   onPressed: _busy || catalog?.pending != null
                       ? null
