@@ -10,6 +10,28 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/core/services/desktop/ox_chromium_session.dart';
 import 'package:orionekox/core/services/desktop/ox_desktop_browser.dart';
 
+Future<bool> _showsNewPage(OxDesktopBrowser browser) async {
+  final frame = browser.frames.value;
+  if (!browser.inputFrameReady || frame == null) return false;
+  final codec = await instantiateImageCodec(frame);
+  try {
+    final image = (await codec.getNextFrame()).image;
+    try {
+      final pixels = await image.toByteData();
+      final offset =
+          (image.width * (image.height * 3 ~/ 4) + image.width ~/ 2) * 4;
+      return pixels != null &&
+          pixels.getUint8(offset) > 200 &&
+          pixels.getUint8(offset + 1) < 130 &&
+          pixels.getUint8(offset + 2) < 95;
+    } finally {
+      image.dispose();
+    }
+  } finally {
+    codec.dispose();
+  }
+}
+
 void main() {
   test(
     'Chromium 网页预览、控件点击和用户接管使用同一个标签',
@@ -18,12 +40,18 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
         request.response.headers.contentType = ContentType.html;
-        request.response.write('''
+        request.response.write(
+          request.uri.path == '/next'
+              ? '''<!doctype html><title>Another page</title>
+<style>html{background:#e46334;margin:0}</style><h1>Another page</h1>'''
+              : '''
 <!doctype html><html lang="en"><meta charset="utf-8"><title>Browser test</title>
-<h1>Workspace form</h1>
+<a href="/next" style="position:absolute;left:8px;top:8px;padding:4px">Next page</a>
+<h1 style="margin-top:44px">Workspace form</h1>
 <label for="note">Note</label><input id="note" />
 <button onclick="document.querySelector('h1').textContent = document.querySelector('#note').value">Apply note</button>
-''');
+''',
+        );
         await request.response.close();
       });
       final browser = OxDesktopBrowser(root);
@@ -83,6 +111,24 @@ void main() {
         browser.agentAction(owner, click, () => true),
         throwsA(isA<OxBrowserException>()),
       );
+      final navigation = Stopwatch()..start();
+      while (!browser.inputFrameReady &&
+          navigation.elapsed < const Duration(seconds: 4)) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(browser.inputFrameReady, isTrue);
+      await browser.userClick(const Offset(25, 18));
+      final deadlinePreview = Stopwatch()..start();
+      var newPage = false;
+      while (deadlinePreview.elapsed < const Duration(seconds: 6)) {
+        if (browser.activeTab?.url.endsWith('/next') == true &&
+            await _showsNewPage(browser)) {
+          newPage = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 45));
+      }
+      expect(newPage, isTrue, reason: '普通链接应刷新实际预览，无需调整分栏');
       final initial = browser.activeTab!.id;
       await browser.newTab();
       expect(browser.activeTab!.id, isNot(initial));

@@ -89,6 +89,36 @@ void main() {
   Finder option(String label) => find.widgetWithText(OxListTile, label).last;
   Finder field(String label) => find.widgetWithText(OxTextField, label);
 
+  testWidgets('添加 Provider 后在短弹层中同时看到结构化回执和模型选择', (tester) async {
+    tester.view.physicalSize = const Size(400, 648);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: OxThemeHost(
+        controller: store.themeController,
+        child: ProvidersPage(providersState: store),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tap(tester, find.widgetWithText(OxButton, '添加 Provider'));
+    final endpoint = field('Base URL');
+    await tester.ensureVisible(endpoint);
+    await tester.enterText(endpoint, 'http://127.0.0.1:${host.port}/v1');
+    final fetch = find.widgetWithText(OxButton, '测试连接');
+    await tester.ensureVisible(fetch);
+    await tester.runAsync(
+      tester.widget<OxButton>(fetch).onPressed! as Future<void> Function(),
+    );
+    await tester.pumpAndSettle();
+    final result = find.textContaining('发现 3 个模型').hitTestable();
+    final model = find.widgetWithText(OxSelectField, '默认模型').hitTestable();
+    expect(result, findsOneWidget);
+    expect(model, findsOneWidget);
+    expect(tester.getBottomLeft(result).dy,
+        lessThan(tester.getTopLeft(find.widgetWithText(OxButton, '添加并启用')).dy));
+    expect(requests, 1);
+  });
+
   testWidgets('拉取能力和限制，逐模型修改后按各自设置发起请求', (tester) async {
     await open(tester);
     final fetch = find.widgetWithText(OxButton, '测试连接');

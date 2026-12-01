@@ -31,12 +31,15 @@ class OxDesktopBrowser extends ChangeNotifier {
   final _frameTime = Stopwatch()..start();
   OxChromiumSession? _browser;
   StreamSubscription<Map<String, dynamic>>? _events;
+  Timer? _navigationFrame;
   OxToolContext? _scope;
-  String? _target, _pageSession;
+  String? _target, _pageSession, _mainFrame;
   bool _agentControls = false;
   bool _opening = false, _visible = false, _loading = false, _disposed = false;
   int _lease = 0, _snapshot = 0, _lastFrame = 0;
   int _inputEpoch = 0;
+  int _documentRevision = 0;
+  bool _awaitingDocumentFrame = false;
   bool _wantsPreview = false;
   Size? _awaitedViewport;
   Size _viewport = const Size(1120, 760);
@@ -51,6 +54,7 @@ class OxDesktopBrowser extends ChangeNotifier {
       _wantsPreview &&
       _visible &&
       frames.value != null &&
+      !_awaitingDocumentFrame &&
       _awaitedViewport == null;
   bool get opening => _opening;
   bool get ready => _pageSession != null;
@@ -163,6 +167,7 @@ class OxDesktopBrowser extends ChangeNotifier {
         _tabs.remove(params['targetId']);
         if (params['targetId'] == _target) {
           _target = _pageSession = null;
+          _resetDocument();
           frames.value = null;
           setAgentControl(false);
           final owner = _scope;
@@ -184,17 +189,34 @@ class OxDesktopBrowser extends ChangeNotifier {
       default:
         if (event['sessionId'] != _pageSession || _pageSession == null) return;
         switch (event['method']) {
-          case 'Page.frameNavigated' || 'Page.navigatedWithinDocument':
-            _inputEpoch++;
-            _elements.clear();
-            _snapshot++;
-            pointer.value = null;
+          case 'Page.frameNavigated':
+            _invalidateElements();
+            if (params['frame'] case {'id': final String id}) {
+              final frame = params['frame'] as Map;
+              if (frame['parentId'] == null) {
+                _mainFrame = id;
+                _documentChanged();
+              }
+            }
+          case 'Page.navigatedWithinDocument':
+            _invalidateElements();
+            if (_mainFrame == null || params['frameId'] == _mainFrame) {
+              _documentChanged();
+              _requestNavigationFrame();
+            }
           case 'Page.frameStartedLoading':
-            _loading = true;
-            _notify();
+            if (_mainFrame == null || params['frameId'] == _mainFrame) {
+              _loading = true;
+              _notify();
+            }
           case 'Page.frameStoppedLoading':
-            _loading = false;
-            _notify();
+            if (_mainFrame == null || params['frameId'] == _mainFrame) {
+              _loading = false;
+              _requestNavigationFrame();
+              _notify();
+            }
+          case 'Page.loadEventFired':
+            _requestNavigationFrame();
           case 'Page.screencastFrame':
             final id = params['sessionId'];
             if (id is int) {
@@ -209,6 +231,7 @@ class OxDesktopBrowser extends ChangeNotifier {
             }
             final time = _frameTime.elapsedMilliseconds;
             if (!_visible ||
+                _awaitingDocumentFrame ||
                 (_awaitedViewport == null &&
                     frames.value != null &&
                     time - _lastFrame < 40) ||
@@ -226,6 +249,55 @@ class OxDesktopBrowser extends ChangeNotifier {
             }
         }
     }
+  }
+
+  void _invalidateElements() {
+    _inputEpoch++;
+    _elements.clear();
+    _snapshot++;
+    pointer.value = null;
+  }
+
+  void _documentChanged() {
+    _navigationFrame?.cancel();
+    _documentRevision++;
+    _awaitingDocumentFrame = _visible;
+  }
+
+  void _resetDocument() {
+    _navigationFrame?.cancel();
+    _documentRevision++;
+    _mainFrame = null;
+    _awaitingDocumentFrame = false;
+  }
+
+  void _requestNavigationFrame() {
+    if (!_awaitingDocumentFrame || !_visible) return;
+    final document = _documentRevision;
+    _navigationFrame?.cancel();
+    _navigationFrame = Timer(const Duration(milliseconds: 34), () {
+      _ignore(
+        _run<void>(() async {
+          if (!_visible ||
+              !_wantsPreview ||
+              document != _documentRevision ||
+              !_awaitingDocumentFrame ||
+              !ready) {
+            return;
+          }
+          try {
+            await _freshFrame();
+          } on Exception {
+            if (document == _documentRevision) frames.value = null;
+          } finally {
+            if (document == _documentRevision && _awaitingDocumentFrame) {
+              if (_awaitedViewport == null) frames.value = null;
+              _awaitingDocumentFrame = false;
+            }
+          }
+        }),
+      );
+    });
   }
 
   void _ignore(Future<Object?> operation) {
@@ -299,6 +371,7 @@ class OxDesktopBrowser extends ChangeNotifier {
 
   Future<void> _freshFrame() async {
     final target = _pageSession, requested = _viewport;
+    final document = _documentRevision;
     final response = await _page('Page.captureScreenshot', {
       'format': 'jpeg',
       'quality': 84,
@@ -306,6 +379,7 @@ class OxDesktopBrowser extends ChangeNotifier {
       'captureBeyondViewport': false,
     });
     if (_pageSession != target ||
+        document != _documentRevision ||
         !_visible ||
         _viewport != requested ||
         (_awaitedViewport != null && _awaitedViewport != requested)) {
@@ -317,6 +391,7 @@ class OxDesktopBrowser extends ChangeNotifier {
         encoded.length <= 3 * 1024 * 1024) {
       final decoded = base64Decode(encoded);
       _awaitedViewport = null;
+      _awaitingDocumentFrame = false;
       frames.value = decoded;
     }
   }
@@ -335,6 +410,7 @@ class OxDesktopBrowser extends ChangeNotifier {
     await browser.command('Target.activateTarget', {'targetId': id});
     final prior = _pageSession;
     _pageSession = null;
+    _resetDocument();
     if (prior != null) {
       await browser.command('Target.detachFromTarget', {'sessionId': prior});
     }
@@ -742,6 +818,7 @@ class OxDesktopBrowser extends ChangeNotifier {
     _browser = null;
     _scope = null;
     _pageSession = _target = null;
+    _resetDocument();
     _tabs.clear();
     _elements.clear();
     _visible = _loading = false;

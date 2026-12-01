@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -45,7 +44,7 @@ class _PermissionsPageState extends State<PermissionsPage>
   void initState() {
     super.initState();
     widget.providers?.addListener(_onChanged);
-    if (defaultTargetPlatform == TargetPlatform.android) {
+    if (OxAndroidPermissionPanel.supported) {
       WidgetsBinding.instance.addObserver(this);
       _shizukuEvents = _phoneDisplay.shizukuStateChanges.listen(
         (_) => unawaited(_refreshShizuku()),
@@ -189,6 +188,7 @@ class _PermissionsPageState extends State<PermissionsPage>
     final pairing = p?.wirelessPairing;
     final permMode = p?.toolPermissionMode ?? OxToolPermissionMode.readOnly;
     final shizukuConnection = _shizuku?.connection;
+    final shizukuReady = shizukuConnection == OxPhoneDisplayConnection.ready;
 
     return OxPageScaffold(
       title: '权限',
@@ -279,29 +279,32 @@ class _PermissionsPageState extends State<PermissionsPage>
             ],
           ),
         ),
-        SizedBox(height: sp.md),
-        const OxSectionHeader(title: '无线调试与 Shizuku'),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              OxListTile(
-                leading: Icon(
-                  Icons.wifi_tethering_rounded,
-                  size: 20,
-                  color: _wireless?.paired == true ||
-                          pairing?.state == OxWirelessState.connected
-                      ? c.statusSuccess
-                      : c.contentSecondary,
+        if (OxAndroidPermissionPanel.supported) ...[
+          SizedBox(height: sp.md),
+          const OxSectionHeader(title: '无线调试与 Shizuku'),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                OxListTile(
+                  leading: Icon(
+                    Icons.wifi_tethering_rounded,
+                    size: 20,
+                    color:
+                        _wireless?.paired == true ||
+                            pairing?.state == OxWirelessState.connected
+                        ? c.statusSuccess
+                        : c.contentSecondary,
+                  ),
+                  title: '无线调试配对',
+                  subtitle:
+                      _wireless?.label ??
+                      (pairing?.hasTarget == true
+                          ? pairing!.state.label
+                          : '未配对'),
+                  showChevron: true,
+                  onTap: _openWirelessAdbSheet,
                 ),
-                title: '无线调试配对',
-                subtitle:
-                    _wireless?.label ??
-                    (pairing?.hasTarget == true ? pairing!.state.label : '未配对'),
-                showChevron: true,
-                onTap: _openWirelessAdbSheet,
-              ),
-              if (defaultTargetPlatform == TargetPlatform.android)
                 OxListTile(
                   leading: Icon(
                     Icons.admin_panel_settings_outlined,
@@ -316,29 +319,30 @@ class _PermissionsPageState extends State<PermissionsPage>
                     _ => '未连接',
                   },
                   showDivider: false,
-                  showChevron: _shizuku?.supported != false,
+                  showChevron: shizukuReady
+                      ? widget.onOpenPhoneDisplay != null
+                      : _shizuku?.supported != false,
                   onTap: _requestingShizuku || _shizuku?.supported == false
                       ? null
-                      : shizukuConnection == OxPhoneDisplayConnection.ready
+                      : shizukuReady
                       ? widget.onOpenPhoneDisplay
                       : _requestShizuku,
                 ),
-            ],
-          ),
-        ),
-        if (_wireless?.paired ?? (pairing?.hasTarget == true)) ...[
-          SizedBox(height: sp.xs),
-          Align(
-            alignment: Alignment.centerRight,
-            child: OxButton(
-              label: '清除无线调试记录',
-              tone: OxButtonTone.danger,
-              size: OxButtonSize.compact,
-              onPressed: _clearWirelessRecord,
+              ],
             ),
           ),
-        ],
-        if (OxAndroidPermissionPanel.supported) ...[
+          if (_wireless?.paired ?? (pairing?.hasTarget == true)) ...[
+            SizedBox(height: sp.xs),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OxButton(
+                label: '清除无线调试记录',
+                tone: OxButtonTone.danger,
+                size: OxButtonSize.compact,
+                onPressed: _clearWirelessRecord,
+              ),
+            ),
+          ],
           SizedBox(height: sp.lg),
           OxCard(
             padding: EdgeInsets.zero,

@@ -410,9 +410,12 @@ void main() {
       OxPetDeliveryStatus.recorded,
     );
     expect(find.text('收到你的互动。'), findsNothing);
+    expect(find.textContaining('发送中'), findsOneWidget);
+    expect(find.textContaining('聊天正忙'), findsNothing);
     gate.complete();
     await tester.pumpAndSettle();
     expect(find.text('收到你的互动。'), findsOneWidget);
+    expect(find.textContaining('已送达'), findsOneWidget);
     expect(tester.getRect(portrait), before);
     final reply = tester.getRect(find.text('收到你的互动。'));
     expect(reply.top - before.bottom, inInclusiveRange(0, 30));

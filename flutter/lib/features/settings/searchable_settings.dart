@@ -50,10 +50,14 @@ enum OxSearchSetting {
   final String aliases;
 
   double score(String term) {
-    if ((this == systemAssistant || this == phoneDisplay) && !OxSystemAssistant.isAndroid) return 0;
+    final android = OxSystemAssistant.isAndroid;
+    if ((this == systemAssistant || this == phoneDisplay) && !android) return 0;
     final name = title.toLowerCase();
     if (name == term) return 1;
     if (name.contains(term)) return 0.91;
-    return aliases.toLowerCase().contains(term) ? 0.75 : 0;
+    final keywords = this == permissions && !android
+        ? 'permission 工具权限'
+        : aliases.toLowerCase();
+    return keywords.contains(term) ? 0.75 : 0;
   }
 }

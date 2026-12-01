@@ -174,9 +174,12 @@ class _OxCompanionPageState extends State<OxCompanionPage>
       OxSheet.show<void>(
         context,
         title: '互动回复',
-        child: SelectableText(
-          text,
-          style: OxThemeScope.of(context).typography.resolvedBodyReading,
+        bodyHandlesScroll: true,
+        child: SingleChildScrollView(
+          child: SelectableText(
+            text,
+            style: OxThemeScope.of(context).typography.resolvedBodyReading,
+          ),
         ),
       );
 
@@ -356,7 +359,9 @@ class _OxCompanionPageState extends State<OxCompanionPage>
         value.deliveryStatus == OxPetDeliveryStatus.pendingNoAgent
             ? '仅本地记录'
             : value.deliveryStatus.label,
-        if (value.deliveryNote.isNotEmpty) value.deliveryNote,
+        if (value.deliveryStatus != OxPetDeliveryStatus.recorded &&
+            value.deliveryNote.isNotEmpty)
+          value.deliveryNote,
       ].join(' · '),
       null when !hasEventMood => app.mood,
       _ => '',
@@ -466,24 +471,22 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                     },
                   )
                   .firstOrNull;
-              final reply =
-                  session == null ||
-                      app?.deliverToAgent != true ||
-                      latestDelivery == null
+              final delivery = app?.deliverToAgent == true
+                  ? latestDelivery
+                  : null;
+              final reply = session == null || delivery == null
                   ? null
-                  : chat!.hasPendingApproval(session.id)
-                  ? '有一项操作等待审批'
-                  : chat
+                  : chat!
                         .messagesOf(session.id)
                         .where(
                           (m) =>
-                              m.id == 'pet_reply_${latestDelivery.eventId}' &&
+                              m.id == 'pet_reply_${delivery.eventId}' &&
                               m.text.trim().isNotEmpty,
                         )
                         .firstOrNull
                         ?.text;
               final waiting =
-                  latestDelivery?.deliveryStatus == OxPetDeliveryStatus.sending;
+                  delivery?.deliveryStatus == OxPetDeliveryStatus.sending;
 
               final page = Scaffold(
                 backgroundColor: t.colors.canvas,
@@ -545,7 +548,7 @@ class _OxCompanionPageState extends State<OxCompanionPage>
                               _footer(
                                 context,
                                 app: app,
-                                event: current,
+                                event: delivery ?? current,
                                 showEventAction: reply != null || waiting,
                                 hasEventMood: events.any(
                                   (e) => e.action == app.mood,

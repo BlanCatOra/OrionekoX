@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/desktop/ox_desktop_browser.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -45,10 +46,14 @@ class OxTutorialPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final android = OxSystemAssistant.isAndroid;
     final lessons = [
       for (final lesson in _lessons)
-        if (lesson.route != OxSubRouteId.phoneDisplay || OxSystemAssistant.isAndroid)
-          lesson,
+        if (android || lesson.route != OxSubRouteId.phoneDisplay)
+          !android && lesson.route == OxSubRouteId.systemAssistant
+              ? _voiceLesson
+              : lesson,
+      if (OxDesktopBrowser.supported) _desktopLesson,
     ];
     return OxPageScaffold(
       title: '使用教程',
@@ -141,10 +146,7 @@ class OxLegalNotice extends StatelessWidget {
           SizedBox(height: t.spacing.sm),
           Text('免责声明', style: t.typography.sectionTitle),
           SizedBox(height: t.spacing.xs),
-          Text(
-            '软件按现状提供。担保与责任条款见开源许可第 15、16 节。',
-            style: t.typography.body,
-          ),
+          Text('软件按现状提供。担保与责任条款见开源许可第 15、16 节。', style: t.typography.body),
           SizedBox(height: t.spacing.md),
           Text('发送消息', style: t.typography.sectionTitle),
           SizedBox(height: t.spacing.xs),
@@ -211,6 +213,32 @@ class _Lesson {
   final String? figure;
 }
 
+const _recordVoice = (
+  icon: Icons.record_voice_over_outlined,
+  action: '语音对话',
+  detail: '在聊天右上角打开更多操作，进入语音对话并点开始录音。可在语音档案中选择转写和朗读服务。',
+);
+
+const _voiceLesson = _Lesson('语音对话', Icons.mic_none_rounded, [_recordVoice]);
+
+const _desktopLesson = _Lesson('浏览器与窗口共享', Icons.desktop_windows_outlined, [
+  (
+    icon: Icons.language_outlined,
+    action: '打开浏览器',
+    detail: '在聊天的「更多操作」中打开浏览器，输入网址并回车。浏览器与聊天同屏时，可以拖动分隔线。',
+  ),
+  (
+    icon: Icons.touch_app_outlined,
+    action: '交给 Agent',
+    detail: '在支持工具的 API 对话里，点「交给 Agent」就能让它操作当前网页。点「我来接管」继续手动操作。',
+  ),
+  (
+    icon: Icons.select_all_rounded,
+    action: '共享应用窗口',
+    detail: '从聊天的「更多操作」选择共享窗口。选中应用后，Agent 可以读取该窗口的控件。通过聊天顶部的共享状态可停止。',
+  ),
+]);
+
 const _lessons = <_Lesson>[
   _Lesson(
     '手机副屏',
@@ -239,7 +267,7 @@ const _lessons = <_Lesson>[
     (
       icon: Icons.add_rounded,
       action: '选一个形象',
-      detail: '在应用页添加「陪伴」，点开卡片进入全屏。打开形象设置，选择模板或自己的图片并保存。',
+      detail: '在应用页添加「陪伴」即可打开全屏形象。通过右上角的陪伴设置选择其他形象或自己的图片。',
     ),
     (
       icon: Icons.touch_app_outlined,
@@ -409,11 +437,7 @@ const _lessons = <_Lesson>[
     '语音与助手',
     Icons.mic_none_rounded,
     [
-      (
-        icon: Icons.record_voice_over_outlined,
-        action: '语音对话',
-        detail: '在聊天右上角打开更多操作，进入语音对话并点开始录音。可在语音档案中选择转写和朗读服务。',
-      ),
+      _recordVoice,
       (
         icon: Icons.assistant_outlined,
         action: 'Android 助手',

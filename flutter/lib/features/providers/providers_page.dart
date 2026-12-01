@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -366,8 +367,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
   void _chooseModel(String model) {
     if (model == _draftModel) return;
     setState(() {
-      if (_draftModel.isNotEmpty)
+      if (_draftModel.isNotEmpty) {
         _modelSettingsDraft[_draftModel] = _modelDraft;
+      }
       _draftModel = model;
       _readModelDraft();
     });
@@ -544,8 +546,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
         ),
       );
-      if (!mounted || save == null || _draftProviderId != original)
+      if (!mounted || save == null || _draftProviderId != original) {
         return false;
+      }
       if (save && !await _saveCurrentProvider()) return false;
       return mounted && _draftProviderId == original;
     } finally {
@@ -1070,8 +1073,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
                             title: '添加模型',
                             label: '模型 ID',
                           );
-                          if (mounted && id != null && id.isNotEmpty)
+                          if (mounted && id != null && id.isNotEmpty) {
                             _chooseModel(id);
+                          }
                         },
                 ),
               ),
@@ -1391,6 +1395,8 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   final _key = TextEditingController();
   final _nameFocus = FocusNode();
   final _endpointFocus = FocusNode();
+  final _keyFocus = FocusNode();
+  final _modelControls = GlobalKey();
   String _model = '';
   String? _nameError;
   String? _endpointError;
@@ -1445,6 +1451,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     _key.dispose();
     _nameFocus.dispose();
     _endpointFocus.dispose();
+    _keyFocus.dispose();
     super.dispose();
   }
 
@@ -1513,6 +1520,28 @@ class _AddProviderFormState extends State<_AddProviderForm> {
       _probe = null;
       _catalog = result;
     });
+    if (result.ok && result.models.isNotEmpty) {
+      _revealModelControls();
+    }
+  }
+
+  void _revealModelControls() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _nameFocus.hasFocus ||
+          _endpointFocus.hasFocus ||
+          _keyFocus.hasFocus) {
+        return;
+      }
+      if (_modelControls.currentContext case final controls?) {
+        unawaited(Scrollable.ensureVisible(
+          controls,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          duration: OxMotionScope.of(context).scale(OxMotionSpec.enterDuration),
+          curve: OxMotionSpec.enterCurve,
+        ));
+      }
+    });
   }
 
   Future<void> _addModelId() async {
@@ -1536,7 +1565,9 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     }
     if (!_validEndpoint()) return;
     if (_model.isEmpty) {
+      FocusManager.instance.primaryFocus?.unfocus();
       setState(() => _modelError = '请选择或填写模型。');
+      _revealModelControls();
       return;
     }
 
@@ -1599,6 +1630,9 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     final catalog = _catalog;
     final modelInfo =
         catalog?.modelInfo ?? _savedConnection?.modelCatalog ?? const {};
+    final error = _modelError ?? _saveError;
+    final feedback =
+        error ?? catalog?.detail ?? (_probe == null ? null : '正在读取模型');
     return PopScope(
       canPop: !_saving,
       child: FocusTraversalGroup(
@@ -1634,8 +1668,9 @@ class _AddProviderFormState extends State<_AddProviderForm> {
                       textInputAction: TextInputAction.next,
                       errorText: _nameError,
                       onChanged: (_) {
-                        if (_nameError != null)
+                        if (_nameError != null) {
                           setState(() => _nameError = null);
+                        }
                       },
                     ),
                     SizedBox(height: sp.sm),
@@ -1661,6 +1696,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
                           ? '已加密保存'
                           : null,
                       controller: _key,
+                      focusNode: _keyFocus,
                       enabled: !_saving,
                       obscureText: true,
                       onChanged: (_) => setState(_clearCatalog),
@@ -1688,20 +1724,6 @@ class _AddProviderFormState extends State<_AddProviderForm> {
                           ? _loadModels
                           : () => setState(_clearCatalog),
                     ),
-                    if (catalog != null) ...[
-                      SizedBox(height: sp.sm),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          catalog.detail,
-                          style: t.typography.bodyMuted.copyWith(
-                            color: catalog.ok
-                                ? t.colors.contentSecondary
-                                : t.colors.statusError,
-                          ),
-                        ),
-                      ),
-                    ],
                     SizedBox(height: sp.md),
                     OxSelectField(
                       label: '默认模型',
@@ -1720,6 +1742,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
                             }),
                     ),
                     Align(
+                      key: _modelControls,
                       alignment: AlignmentDirectional.centerStart,
                       child: OxButton(
                         label: '手动添加',
@@ -1732,15 +1755,21 @@ class _AddProviderFormState extends State<_AddProviderForm> {
               ),
             ),
             Divider(height: 1, color: t.colors.borderSubtle),
-            if ((_modelError ?? _saveError) case final error?)
+            if (feedback != null)
               Padding(
                 padding: EdgeInsets.only(top: sp.sm),
                 child: Semantics(
                   liveRegion: true,
                   child: Text(
-                    error,
-                    style: t.typography.body.copyWith(
-                      color: t.colors.statusError,
+                    feedback,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.bodyMuted.copyWith(
+                      color: error != null || catalog?.ok == false
+                          ? t.colors.statusError
+                          : catalog?.ok == true
+                          ? t.colors.statusSuccess
+                          : t.colors.contentSecondary,
                     ),
                   ),
                 ),
