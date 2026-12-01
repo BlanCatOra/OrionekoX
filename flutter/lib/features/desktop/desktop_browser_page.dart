@@ -42,6 +42,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
   final _tabKeys = <String, GlobalKey>{};
   String? _seenTab;
   String _seenUrl = '';
+  bool _editingAddress = false;
   String? _error;
   bool _starting = true;
   Size? _lastSize;
@@ -68,7 +69,9 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
       if (!mounted) return;
       _updateAddress();
       setState(() => _error = null);
-      if (_browser.activeTab?.url == 'about:blank' && !_browser.agentControls) {
+      if (_browser.activeTab?.url == 'about:blank' &&
+          !_browser.loading &&
+          !_browser.agentControls) {
         _addressFocus.requestFocus();
       }
     } on OxBrowserException catch (error) {
@@ -115,8 +118,12 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
       }
     }
     final url = tab?.url ?? '';
-    if (!tabChanged && (_addressFocus.hasFocus || url == _seenUrl)) return;
+    if (!tabChanged &&
+        ((_addressFocus.hasFocus && _editingAddress) || url == _seenUrl)) {
+      return;
+    }
     _seenUrl = url;
+    _editingAddress = false;
     _address.text = url == 'about:blank' ? '' : url;
   }
 
@@ -155,6 +162,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
   }
 
   void _submitAddress(String value) {
+    _editingAddress = false;
     _addressFocus.unfocus();
     if (value.trim().isNotEmpty) {
       unawaited(_perform(() => _browser.openUrl(value)));
@@ -355,6 +363,11 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                           enabled: manual,
                           keyboardType: TextInputType.url,
                           textInputAction: TextInputAction.go,
+                          onChanged: (value) {
+                            _editingAddress =
+                                value !=
+                                (_seenUrl == 'about:blank' ? '' : _seenUrl);
+                          },
                           onSubmitted: _submitAddress,
                         ),
                       ),
