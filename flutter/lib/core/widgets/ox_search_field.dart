@@ -13,6 +13,8 @@ class OxSearchOrigin {
   final Size viewport;
   bool _keepsToolbarPosition = false;
 
+  bool get keepsToolbarPosition => _keepsToolbarPosition;
+
   void keepToolbarPosition() => _keepsToolbarPosition = true;
 
   static OxSearchOrigin? capture(
@@ -112,7 +114,7 @@ class _OxSearchFieldState extends State<OxSearchField> {
   Rect? _localOrigin(BuildContext context) {
     final origin = widget.origin;
     if (origin == null ||
-        origin._keepsToolbarPosition ||
+        origin.keepsToolbarPosition ||
         origin.viewport != MediaQuery.sizeOf(context)) {
       return null;
     }

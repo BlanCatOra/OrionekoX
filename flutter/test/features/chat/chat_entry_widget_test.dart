@@ -303,20 +303,13 @@ void main() {
 
       await tester.binding.handlePopRoute();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 55));
       expect(tester.getRect(input), searchInputBounds);
-      await tester.pump(const Duration(milliseconds: 115));
       final resultsFade = find.descendant(
         of: page,
         matching: find.byType(SliverFadeTransition),
       );
-      expect(tester.widget<SliverFadeTransition>(resultsFade).opacity.value,
-          inExclusiveRange(0.0, 1.0));
-      final chatLayers = tester.widgetList<Opacity>(find.ancestor(
-        of: chat,
-        matching: find.byType(Opacity),
-      ));
-      expect(chatLayers.any((layer) => layer.opacity == 0), isTrue);
+      expect(tester.widget<SliverFadeTransition>(resultsFade).opacity.value, 1.0);
+      expect(chat, findsNothing);
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(input).controller?.text, '岸线');
       expect(find.text('12 条消息'), findsOneWidget);

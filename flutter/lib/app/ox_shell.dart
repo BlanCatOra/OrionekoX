@@ -1910,7 +1910,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   final sourceOpacity = fadeOnly
                                       ? 1.0 - (p / handoff).clamp(0.0, 1.0)
                                       : 1.0;
-                                  final overlayOpacity = searchExpansion
+                                  final morphingSearch = searchExpansion &&
+                                      _searchExpansion?.$2.keepsToolbarPosition != true;
+                                  final overlayOpacity = morphingSearch
                                       ? 1.0
                                       : ((p - handoff) / (1.0 - handoff)).clamp(0.0, 1.0);
                                   final clipsSource = !fadeOnly && p > 0.001;
@@ -4191,8 +4193,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       sessionId: hit.sessionId,
       returnLabel: returnLabel,
       onReturn: () {
-        if (!mounted ||
-            _chatRuntime.activeSessionId != hit.sessionId ||
+        if (!mounted) return;
+        if (originRoute == OxSubRouteId.search &&
+            identical(router.activeSubEntry, entry)) {
+          // 恢复保留的结果页，避免用会话根页重新播放进场。
+          _subRouteCtrl.value = 1.0;
+        }
+        if (_chatRuntime.activeSessionId != hit.sessionId ||
             widget.providers.activeAgentById(originAgent) == null ||
             !_chatRuntime.sessions.any((s) => s.id == origin.id && s.agentId == originAgent)) {
           return;
