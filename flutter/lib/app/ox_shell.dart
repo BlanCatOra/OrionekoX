@@ -1904,14 +1904,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   final searchExpansion = motion.physicsEnabled &&
                                       _cachedOverlayWidget != null &&
                                       _cachedSearchExpansion;
+                                  final morphingSearch = searchExpansion &&
+                                      _searchExpansion?.$2.keepsToolbarPosition != true;
                                   final fadeOnly =
-                                      !motion.physicsEnabled || searchExpansion;
+                                      !motion.physicsEnabled || morphingSearch;
                                   const handoff = OxPageScaffold.contentFadeHandoff;
                                   final sourceOpacity = fadeOnly
                                       ? 1.0 - (p / handoff).clamp(0.0, 1.0)
                                       : 1.0;
-                                  final morphingSearch = searchExpansion &&
-                                      _searchExpansion?.$2.keepsToolbarPosition != true;
                                   final overlayOpacity = morphingSearch
                                       ? 1.0
                                       : ((p - handoff) / (1.0 - handoff)).clamp(0.0, 1.0);
@@ -1988,11 +1988,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                   visible: showOverlay,
                                                   active: overlaySecondary,
                                                   modalOpen: modalOpen,
-                                                  child: fadeOnly
-                                                      ? Opacity(
-                                                          opacity: overlayOpacity,
-                                                          child:
-                                                              _cachedOverlayWidget!,
+                                                  child: fadeOnly || searchExpansion
+                                                      ? Transform.translate(
+                                                          offset: fadeOnly
+                                                              ? Offset.zero
+                                                              : Offset(screenW * (1.0 - visualP), 0),
+                                                          child: Opacity(
+                                                            opacity: fadeOnly ? overlayOpacity : 1.0,
+                                                            child: _cachedOverlayWidget!,
+                                                          ),
                                                         )
                                                       : Transform.translate(
                                                           offset: Offset(
