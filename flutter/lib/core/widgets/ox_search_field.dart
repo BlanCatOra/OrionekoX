@@ -7,10 +7,13 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 
 /// 屏幕内触发搜索的控件边界。
 class OxSearchOrigin {
-  const OxSearchOrigin._(this.bounds, this.viewport);
+  OxSearchOrigin._(this.bounds, this.viewport);
 
   final Rect bounds;
   final Size viewport;
+  bool _keepsToolbarPosition = false;
+
+  void keepToolbarPosition() => _keepsToolbarPosition = true;
 
   static OxSearchOrigin? capture(
     BuildContext context, {
@@ -108,7 +111,9 @@ class _OxSearchFieldState extends State<OxSearchField> {
 
   Rect? _localOrigin(BuildContext context) {
     final origin = widget.origin;
-    if (origin == null || origin.viewport != MediaQuery.sizeOf(context)) {
+    if (origin == null ||
+        origin._keepsToolbarPosition ||
+        origin.viewport != MediaQuery.sizeOf(context)) {
       return null;
     }
     final render = _layout.currentContext?.findRenderObject();

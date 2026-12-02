@@ -4180,6 +4180,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final restoreReading = _searchRestoresReading[entry] == true
         ? null
         : _chatPageKey.currentState?.rememberReadingPosition();
+    if (_searchExpansion case (final searchEntry, final origin)
+        when identical(entry, searchEntry)) {
+      origin.keepToolbarPosition();
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     _chatRuntime.switchSession(hit.sessionId);
     final visit = router.visitMemoryChat(

@@ -275,6 +275,7 @@ void main() {
       expect(readingRows.length, greaterThan(1));
 
       await openSearch();
+      final searchInputBounds = tester.getRect(input);
       final result = find.descendant(of: page, matching: find.text('正文第 2 段 · 岸线', findRichText: true));
       Future<void> openOldResult() async {
         await tester.scrollUntilVisible(
@@ -302,7 +303,9 @@ void main() {
 
       await tester.binding.handlePopRoute();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 170));
+      await tester.pump(const Duration(milliseconds: 55));
+      expect(tester.getRect(input), searchInputBounds);
+      await tester.pump(const Duration(milliseconds: 115));
       final resultsFade = find.descendant(
         of: page,
         matching: find.byType(SliverFadeTransition),
