@@ -1,10 +1,51 @@
 part of 'chat_runtime_state.dart';
 
 typedef OxChatQuotePreview = ({
+  String sourceMessageId,
   String author,
   String excerpt,
   String timestamp,
 });
+
+class OxChatSentQuote {
+  const OxChatSentQuote({
+    required this.sourceMessageId,
+    required this.author,
+    required this.excerpt,
+  });
+
+  final String sourceMessageId;
+  final String author;
+  final String excerpt;
+
+  String get markdown => '> $author: ${excerpt.replaceAll('\n', '\n> ')}';
+
+  String? bodyOf(String text) {
+    final quote = markdown;
+    if (text == quote) return '';
+    final prefix = '$quote\n\n';
+    return text.startsWith(prefix) ? text.substring(prefix.length) : null;
+  }
+
+  Map<String, String> toJson() => {
+    'sourceMessageId': sourceMessageId,
+    'author': author,
+    'excerpt': excerpt,
+  };
+
+  static OxChatSentQuote? read(Object? json) => switch (json) {
+    {
+      'sourceMessageId': String source,
+      'author': String author,
+      'excerpt': String excerpt,
+    } when source.isNotEmpty && excerpt.trim().isNotEmpty => OxChatSentQuote(
+      sourceMessageId: source,
+      author: author,
+      excerpt: excerpt,
+    ),
+    _ => null,
+  };
+}
 
 /// 引用绑定原消息。划选引用保留屏幕上选中的排版文字和原文校验值。
 class _QuoteDraft {
@@ -83,9 +124,16 @@ class _QuoteDraft {
 }
 
 class OxChatComposerTurn {
-  OxChatComposerTurn._(this.session, this.agent, this._quote, this.onAccepted);
+  OxChatComposerTurn._(
+    this.session,
+    this.agent,
+    this._quote,
+    this.sentQuote,
+    this.onAccepted,
+  );
   final String session, agent;
   final _QuoteDraft? _quote;
+  final OxChatSentQuote? sentQuote;
   final VoidCallback onAccepted;
 }
 
@@ -129,6 +177,7 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
             : _appProviders?.activeAgentById(greeting.agentId)?.name ??
                   greeting.name);
     return (
+      sourceMessageId: draft.message,
       author: author,
       excerpt: excerpt,
       timestamp: message.timestampLabel,
@@ -257,12 +306,17 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
       return false;
     }
     var accepted = false;
-    final quoted = preview == null
-        ? ''
-        : '> ${preview.author}: ${preview.excerpt.replaceAll('\n', '\n> ')}\n\n';
+    final sentQuote = preview == null
+        ? null
+        : OxChatSentQuote(
+            sourceMessageId: preview.sourceMessageId,
+            author: preview.author,
+            excerpt: preview.excerpt,
+          );
+    final quoted = sentQuote == null ? '' : '${sentQuote.markdown}\n\n';
     await _sendConfiguredMessage(
       '$quoted$raw',
-      composer: OxChatComposerTurn._(session.id, session.agentId, quote, () {
+      composer: OxChatComposerTurn._(session.id, session.agentId, quote, sentQuote, () {
         accepted = true;
         onAccepted();
       }),

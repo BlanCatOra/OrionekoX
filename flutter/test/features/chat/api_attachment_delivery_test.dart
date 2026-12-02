@@ -437,5 +437,21 @@ void main() {
     expect(jsonEncode(server.received.last), contains('当班记录'));
     expect(jsonEncode(server.received.last), isNot(contains('private-file')));
     expect(chat.pendingAttachments, isEmpty);
+
+    final sent = chat.messages.lastWhere((message) => message.isUser);
+    final restored = OxChatMessage.fromJson(sent.toJson());
+    expect(restored.sentQuote?.sourceMessageId, source.id);
+    expect(restored.sentQuote?.bodyOf(restored.text), '当前草稿');
+    expect(find.text('当前草稿'), findsWidgets);
+    final quoteLink = find.byTooltip('查看引用原文').last;
+    expect(quoteLink, findsOneWidget);
+    await tester.ensureVisible(quoteLink);
+    await tester.tap(quoteLink);
+    await tester.pumpAndSettle();
+    expect(chat.highlightedMessageId, source.id);
+    await tester.tap(find.bySemanticsLabel('返回原位置'));
+    await tester.pumpAndSettle();
+    expect(chat.highlightedMessageId, isNull);
+    expect(find.text('当前草稿'), findsWidgets);
   });
 }

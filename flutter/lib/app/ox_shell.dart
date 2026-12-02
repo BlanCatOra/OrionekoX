@@ -2158,6 +2158,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                             origin,
                                                             session: _chatRuntime.activeSessionId,
                                                           ),
+                                                          onOpenQuotedMessage: _openQuotedMessage,
                                                           onOpenTerminalFromToolCard:
                                                               _openTerminalFromToolCard,
                                                           followUpDetailsAction:
@@ -4129,6 +4130,17 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     unawaited(Navigator.of(context).maybePop());
     return KeyEventResult.handled;
+  }
+
+  void _openQuotedMessage(String message) {
+    if (!_isChatRoot) return;
+    if (widget.router.memoryVisit != null) {
+      _chatRuntime.revealMessage(message);
+    } else {
+      final owner = _chatRuntime.activeSession;
+      _revealMemoryMessage(owner.agentId, owner.id, message, '原位置');
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   void _revealMemoryMessage(String agent, String session, String message, String returnLabel) {

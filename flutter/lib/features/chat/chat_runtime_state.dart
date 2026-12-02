@@ -968,6 +968,7 @@ class OxChatMessage {
     required this.id,
     required this.isUser,
     required this.text,
+    this._sentQuote,
     this.inputSource = OxChatInputSource.chat,
     this.cardGreeting,
     this.fromTranscript = false,
@@ -1013,6 +1014,17 @@ class OxChatMessage {
        createdAtMs = createdAtMs ?? DateTime.now().millisecondsSinceEpoch;
 
   final String id;
+  final OxChatSentQuote? _sentQuote;
+  OxChatSentQuote? get sentQuote {
+    final quote = _sentQuote;
+    return isUser &&
+            quote != null &&
+            quote.sourceMessageId != id &&
+            quote.bodyOf(text) != null
+        ? quote
+        : null;
+  }
+
   ({String emoji, String digest})? _reaction;
   String? get reaction {
     final stamp = _reaction;
@@ -1304,6 +1316,7 @@ class OxChatMessage {
         (isUser && inputSource != OxChatInputSource.chat))
       'inputSource': inputSource.name,
     'text': text,
+    if (sentQuote case final quote?) 'sentQuote': quote.toJson(),
     if (_deliveredChatFeedback.isNotEmpty) 'deliveredChatFeedback': _deliveredChatFeedback,
     if (_reaction case final stamp?)
       'localReaction': {'emoji': stamp.emoji, 'digest': stamp.digest},
@@ -1388,6 +1401,7 @@ class OxChatMessage {
       },
       inputSource: OxChatInputSource.values.where((value) => value.name == json['inputSource']).firstOrNull ?? OxChatInputSource.chat,
       text: json['text'] as String? ?? '',
+      sentQuote: OxChatSentQuote.read(json['sentQuote']),
       rawMarkdown: json['rawMarkdown'] as String? ?? '',
       thinkingText: json['thinkingText'] as String? ?? '',
       characterBookSources: json['characterBookSources'] is List
@@ -4313,6 +4327,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           isUser: true,
           text: prompt,
           rawMarkdown: prompt,
+          sentQuote: composer?.sentQuote,
           inputSource: inputSource,
           backend: config.harness,
           model: config.model.trim(),
@@ -6264,6 +6279,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           isUser: true,
           text: trimmed,
           rawMarkdown: trimmed,
+          sentQuote: composer?.sentQuote,
           inputSource: inputSource,
           model: model?.trim() ?? '',
           attachments: verified,

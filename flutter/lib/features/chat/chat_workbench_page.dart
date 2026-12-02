@@ -86,6 +86,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenSessionSettings,
     this.onOpenAgentProfile,
     this.onOpenConversationSearch,
+    this.onOpenQuotedMessage,
     this.onOpenTerminalFromToolCard,
     this.followUpDetailsAction,
     this.toolCardOriginMessageId,
@@ -113,6 +114,7 @@ class ChatWorkbenchPage extends StatefulWidget {
   final VoidCallback? onOpenSessionSettings;
   final ValueChanged<String>? onOpenAgentProfile;
   final ValueChanged<OxSearchOrigin?>? onOpenConversationSearch;
+  final ValueChanged<String>? onOpenQuotedMessage;
   final void Function(String messageId, String sessionId)?
       onOpenTerminalFromToolCard;
   final VoidCallback? Function(String ruleId, OxChatTaskRef origin)?
@@ -2661,7 +2663,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     }
 
     if (m.isUser) {
-      final content = OxMusicInvitation.splitMessage(m.text);
+      final quote = m.sentQuote;
+      final content = OxMusicInvitation.splitMessage(
+        quote?.bodyOf(m.text) ?? m.text,
+      );
       return GestureDetector(
         onLongPress: () => _openMessageActionsSheet(m),
         onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
@@ -2720,15 +2725,31 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   crossAxisAlignment: CrossAxisAlignment.end,
                   spacing: sp.sm,
                   children: [
-                    if (content.text.isNotEmpty ||
+                    if (quote != null ||
+                        content.text.isNotEmpty ||
                         m.attachments.isNotEmpty ||
                         content.invitations.isEmpty)
                       paintBubble(
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: sp.sm,
                           children: [
+                            if (quote != null)
+                              OxQuoteBanner(
+                                excerpt: quote.excerpt,
+                                author: quote.author,
+                                surfaceColor: c.surfaceElevated,
+                                borderColor: c.borderDefault,
+                                accentColor: c.brandPrimary,
+                                textColor: c.contentPrimary,
+                                mutedColor: c.inkMuted,
+                                labelStyle: t.typography.label,
+                                bodyStyle: t.typography.bodyMuted,
+                                maxLines: 2,
+                                onTap: _quoteAction(quote.sourceMessageId),
+                              ),
                             if (content.text.isNotEmpty ||
-                                m.attachments.isEmpty)
+                                (quote == null && m.attachments.isEmpty))
                               Text(
                                 content.text.isEmpty ? '…' : content.text,
                                 style: t.typography.resolvedBodyReading
@@ -2738,11 +2759,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                           : bubbleInk ?? c.contentPrimary,
                                     ),
                               ),
-                            if (m.attachments.isNotEmpty) ...[
-                              if (content.text.isNotEmpty)
-                                SizedBox(height: t.spacing.sm),
+                            if (m.attachments.isNotEmpty)
                               _buildAttachmentsWrap(m),
-                            ],
                           ],
                         ),
                       ),
@@ -3170,6 +3188,22 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ],
       ),
     );
+  }
+
+  VoidCallback? _quoteAction(String sourceMessageId) {
+    bool hasSource() =>
+        !_runtime.multiSelect &&
+        _runtime.messages.any((message) => message.id == sourceMessageId);
+    if (!hasSource()) return null;
+    final selection = _runtime.sessionSelectionRevision;
+    return () {
+      if (_runtime.sessionSelectionRevision != selection || !hasSource()) return;
+      if (widget.onOpenQuotedMessage case final open?) {
+        open(sourceMessageId);
+      } else {
+        _runtime.revealMessage(sourceMessageId);
+      }
+    };
   }
 
   static final _invalidWebTarget = RegExp(r'[\x00-\x1f\x7f\\]');
@@ -4432,6 +4466,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             labelStyle: t.typography.label,
             bodyStyle: t.typography.bodyMuted,
             maxLines: 2,
+            onTap: _quoteAction(quote.sourceMessageId),
             onDismiss: () {
               final error = _runtime.dismissQuote();
               if (error != null) OxToast.show(context, error);

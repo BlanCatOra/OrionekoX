@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Icons;
+import 'package:material_ui/material_ui.dart'
+    show Icons, InkWell, Tooltip, TooltipTriggerMode;
 
 /// 书刊级消息引用与回复条（[OxQuoteBanner]）。
 ///
@@ -77,8 +78,8 @@ class OxQuoteBanner extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       if ((author != null && author!.trim().isNotEmpty) ||
-                          (metaLabel != null &&
-                              metaLabel!.trim().isNotEmpty)) ...<Widget>[
+                          (metaLabel != null && metaLabel!.trim().isNotEmpty) ||
+                          onTap != null) ...<Widget>[
                         Row(
                           children: <Widget>[
                             Icon(
@@ -112,6 +113,12 @@ class OxQuoteBanner extends StatelessWidget {
                                 ),
                               ),
                             ],
+                            if (onTap != null)
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                size: 16,
+                                color: mutedColor,
+                              ),
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -152,10 +159,17 @@ class OxQuoteBanner extends StatelessWidget {
     );
 
     if (onTap == null) return inner;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: inner,
+    return Tooltip(
+      message: '查看引用原文',
+      triggerMode: TooltipTriggerMode.manual,
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(borderRadius),
+          onTap: onTap,
+          child: inner,
+        ),
+      ),
     );
   }
 }
