@@ -90,7 +90,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.64"
+BRIDGE_VERSION = "0.61.65"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 KIRO_MIN_VERSION = (2, 36, 0)
@@ -1646,10 +1646,9 @@ def find_cli_on_path(command, *, mode=None):
     return None
 
 
-def find_cli(command, *, mode=None):
-    binary = find_cli_on_path(command, mode=mode)
-    if binary or command not in ("codex", "claude", "opencode"):
-        return binary
+def find_managed_cli(command, mode):
+    if command not in ("codex", "claude", "opencode"):
+        return None
     installer = desktop_module("ox_backend_install")
     if installer is not None:
         selected = installer.read_managed_backend(command)
@@ -1659,54 +1658,155 @@ def find_cli(command, *, mode=None):
 
 
 WINDOWS_NPM_BINS = {
-    "dsh": ("@deepseek-ai/dsh", "lib/bin.js"),
-    "pi": ("@earendil-works/pi-coding-agent", "dist/bundle/cli.js"),
+    "codex": (("@openai/codex",), "bin/codex.js"),
+    "claude": (("@anthropic-ai/claude-code",), "bin/claude.exe"),
+    "opencode": (("@opencode/cli", "opencode-ai"), "bin/opencode.exe"),
+    "dsh": (("@deepseek-ai/dsh",), "lib/bin.js"),
+    "pi": (("@earendil-works/pi-coding-agent",), "dist/bundle/cli.js"),
 }
 
 
-def windows_npm_command(command, mode):
-    package_name, bin_path = WINDOWS_NPM_BINS[command]
-    search = [Path(folder.strip('"')) for folder in os.get_exec_path()]
-    search = [folder for folder in search if folder.is_absolute()]
-    for folder in search:
-        try:
-            # 用 npm shim 定位安装目录，再直接运行包声明的入口。
-            if not (folder / (command + ".cmd")).is_file():
-                continue
-            package = folder.resolve(strict=True) / "node_modules" / package_name
-            manifest_path = package / "package.json"
-            if (not manifest_path.is_file() or
-                    manifest_path.resolve(strict=True) != manifest_path):
-                continue
-            with manifest_path.open("rb") as source:
-                payload = source.read(64 * 1024 + 1)
-            if len(payload) > 64 * 1024:
-                continue
-            manifest = json.loads(payload)
-            if not isinstance(manifest, dict) or manifest.get("name") != package_name:
-                continue
-            bins = manifest.get("bin")
-            if not isinstance(bins, dict) or bins.get(command) != bin_path:
-                continue
-            entry = package / bin_path
-            if not entry.is_file() or entry.resolve(strict=True) != entry:
-                continue
-        except (OSError, ValueError, RuntimeError):
-            continue
-        for node_dir in (folder, *search):
-            node = find_cli(str(node_dir / "node.exe"), mode=mode)
-            if node:
-                return [node, str(entry)]
+def windows_shell_launcher(command):
+    if sys.platform != "win32":
+        return None
+    for folder in windows_npm_prefixes(windows_path_folders()):
+        for extension in (".cmd", ".bat", ".ps1"):
+            path = folder / (command + extension)
+            if path.is_file():
+                return str(path)
     return None
+
+
+def windows_path_folders():
+    folders = [Path(folder.strip('"')) for folder in os.get_exec_path()]
+    return [folder for folder in folders if folder.is_absolute()]
+
+
+def windows_npm_prefixes(search):
+    prefix = Path(os.environ.get("NPM_CONFIG_PREFIX", ""))
+    appdata = Path(os.environ.get("APPDATA", ""))
+    return dict.fromkeys([*search, *(folder for folder in (prefix, appdata / "npm")
+                                     if folder.is_absolute())])
+
+
+def windows_npm_entry(folder, package_name, command, bin_path):
+    try:
+        package = folder.resolve(strict=True) / "node_modules" / package_name
+        manifest_path = package / "package.json"
+        if (not manifest_path.is_file() or
+                manifest_path.resolve(strict=True) != manifest_path):
+            return None
+        with manifest_path.open("rb") as source:
+            payload = source.read(64 * 1024 + 1)
+        if len(payload) > 64 * 1024:
+            return None
+        manifest = json.loads(payload)
+        if not isinstance(manifest, dict) or manifest.get("name") != package_name:
+            return None
+        bins = manifest.get("bin")
+        if not isinstance(bins, dict):
+            return None
+        declared = bins.get(command)
+        if not isinstance(declared, str) or declared.removeprefix("./") != bin_path:
+            return None
+        entry = package / bin_path
+        if not entry.is_file() or entry.resolve(strict=True) != entry:
+            return None
+        return entry
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def windows_npm_command(command, mode):
+    packages, bin_path = WINDOWS_NPM_BINS[command]
+    search = windows_path_folders()
+    program_files = Path(os.environ.get("ProgramFiles", ""))
+    node_dirs = [*search, *([program_files / "nodejs"] if program_files.is_absolute() else [])]
+    for folder in windows_npm_prefixes(search):
+        # 用 npm 启动器定位已安装的包，实际执行包声明的入口。
+        if not any((folder / (command + ext)).is_file() for ext in (".cmd", ".ps1")):
+            continue
+        for package_name in packages:
+            entry = windows_npm_entry(folder, package_name, command, bin_path)
+            if entry is None:
+                continue
+            if bin_path.endswith(".exe"):
+                binary = find_cli_on_path(str(entry), mode=mode)
+                if binary:
+                    try:
+                        with entry.open("rb") as source:
+                            if source.read(2) == b"MZ":
+                                return [binary]
+                    except OSError:
+                        continue
+            else:
+                for node_dir in dict.fromkeys((folder, *node_dirs)):
+                    node = find_cli_on_path(str(node_dir / "node.exe"), mode=mode)
+                    if node:
+                        return [node, str(entry)]
+    return None
+
+
+def windows_native_cli(command, mode):
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    program_files = Path(os.environ.get("ProgramFiles", ""))
+    folders = []
+    if command == "codex":
+        folders.append(Path(os.environ.get("CODEX_INSTALL_DIR", "")))
+        if local.is_absolute():
+            folders.append(local / "Programs/OpenAI/Codex/bin")
+    elif command == "claude":
+        folders.append(Path.home() / ".local/bin")
+    elif command == "opencode":
+        folders.append(Path.home() / ".opencode/bin")
+    else:
+        return None
+    if local.is_absolute():
+        folders.append(local / "Microsoft/WinGet/Links")
+    if program_files.is_absolute():
+        folders.append(program_files / "WinGet/Links")
+    for folder in folders:
+        if folder.is_absolute():
+            binary = find_cli_on_path(str(folder / (command + ".exe")), mode=mode)
+            if binary:
+                return binary
+    return None
+
+
+def find_external_cli_command(command, *, mode=None):
+    binary = find_cli_on_path(command, mode=mode)
+    if binary:
+        return [binary]
+    if sys.platform == "win32" and command in WINDOWS_NPM_BINS:
+        npm = windows_npm_command(command, mode)
+        if npm:
+            return npm
+        if binary := windows_native_cli(command, mode):
+            return [binary]
+    return None
+
+
+def find_cli(command, *, mode=None):
+    external = find_external_cli_command(command, mode=mode)
+    if external:
+        return external[0] if len(external) == 1 else None
+    return find_managed_cli(command, mode)
 
 
 def find_cli_command(command, *, mode=None):
-    binary = find_cli(command, mode=mode)
-    if binary:
-        return [binary]
-    if os.name == "nt" and command in WINDOWS_NPM_BINS:
-        return windows_npm_command(command, mode)
-    return None
+    external = find_external_cli_command(command, mode=mode)
+    if external:
+        return external
+    binary = find_managed_cli(command, mode)
+    return [binary] if binary else None
+
+
+def unavailable_cli_reason(command):
+    if find_cli_command(command, mode=os.F_OK):
+        return "not_executable"
+    if windows_shell_launcher(command):
+        return "shell_launcher"
+    return ""
 
 
 def backend_binary_name(harness):
@@ -2924,10 +3024,11 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
 
 
 class CodexConnection(StdioRpcConnection):
-    def __init__(self, binary, cwd, timeout, on_idle=None, *, provider_config=None, env=None):
+    def __init__(self, command, cwd, timeout, on_idle=None, *, provider_config=None, env=None):
+        self.command = tuple(command)
         self.provider_config = provider_config or {}
         provider = self.provider_config.get("model_provider")
-        args = [binary, "app-server", "--listen", "stdio://"]
+        args = [*self.command, "app-server", "--listen", "stdio://"]
         if provider:
             quoted = json.dumps(provider)
             args += ["-c", f"model_provider={quoted}"]
@@ -2936,7 +3037,6 @@ class CodexConnection(StdioRpcConnection):
                 # Supply the full definition only in the private thread RPC.
                 args += ["-c", f'model_providers={{{quoted}={{name={quoted},base_url="http://127.0.0.1:0"}}}}']
         super().__init__(args, cwd, timeout, jsonrpc=False, on_idle=on_idle, env=env)
-        self.binary = binary
 
     def initialize(self):
         self.call("initialize", {
@@ -2947,7 +3047,7 @@ class CodexConnection(StdioRpcConnection):
     def open_thread(self, sess: Session) -> str:
         self.initialize()
         if sess.native_adopted:
-            capability = codex_workspace_capabilities(self.binary)
+            capability = codex_workspace_capabilities(self.command)
             require_workspace_capability(capability)
             self.frame_limit = 8 * 1024 * 1024
             try:
@@ -3087,10 +3187,10 @@ class CodexTurnUsage:
         return turn_token_fields(self.inputs, self.outputs)
 
 
-def codex_session_connection(binary, sess, timeout, on_idle=None):
+def codex_session_connection(command, sess, timeout, on_idle=None):
     profile = session_provider_file(sess)
     if not profile:
-        return CodexConnection(binary, sess.cwd, timeout, on_idle)
+        return CodexConnection(command, sess.cwd, timeout, on_idle)
     try:
         config = desktop_module("ox_native_profiles").codex_provider_overrides(profile)
     except (OSError, ValueError, TypeError, RuntimeError):
@@ -3105,20 +3205,20 @@ def codex_session_connection(binary, sess, timeout, on_idle=None):
             config, env = gateway.managed_codex_config(config, credentials.ENV_NAME, helper)
         except ValueError as exc:
             raise SessionOperationError(409, "profile_unavailable", str(exc)) from None
-    return CodexConnection(binary, sess.cwd, timeout, on_idle, provider_config=config, env=env)
+    return CodexConnection(command, sess.cwd, timeout, on_idle, provider_config=config, env=env)
 
 
 def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                on_idle=None, approve=None):
-    binary = find_cli("codex")
-    if not binary:
+    command = find_cli_command("codex")
+    if not command:
         yield {"type": "error", "message": "Codex CLI is not installed on the host"}
         return
     connection = None
     thread_id = turn_id = ""
     active = False
     try:
-        connection = codex_session_connection(binary, sess, timeout, on_idle)
+        connection = codex_session_connection(command, sess, timeout, on_idle)
         fresh_thread = not sess.native
         thread_id = connection.open_thread(sess)
         turn_usage = CodexTurnUsage(fresh_thread)
@@ -3286,12 +3386,12 @@ def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int
 def codex_compact(sess: Session, timeout: int) -> dict:
     if not sess.native:
         return {"ok": False, "message": "请先完成一轮 Codex 对话"}
-    binary = find_cli("codex")
-    if not binary:
+    command = find_cli_command("codex")
+    if not command:
         return {"ok": False, "message": "Codex CLI is not installed on the host"}
     connection = None
     try:
-        connection = codex_session_connection(binary, sess, timeout)
+        connection = codex_session_connection(command, sess, timeout)
         thread_id = connection.open_thread(sess)
         request_id = connection.request("thread/compact/start", {"threadId": thread_id})
         accepted = False
@@ -3477,7 +3577,7 @@ def claude_models(command, cwd, timeout):
 
 
 def codex_models(command, cwd, timeout):
-    connection = CodexConnection(command[0], cwd, timeout)
+    connection = CodexConnection(command, cwd, timeout)
     try:
         connection.initialize()
         params = {"limit": 100, "includeHidden": False}
@@ -3818,9 +3918,10 @@ def backend_discovery(peer_closed) -> dict:
     diagnostics = [issue for _, issue in results.values() if issue is not None]
     for harness in HARNESSES:
         if harness not in ("fake", "generic") and harness not in commands:
-            if find_cli_command(backend_binary_name(harness), mode=os.F_OK):
+            binary = backend_binary_name(harness)
+            if reason := unavailable_cli_reason(binary):
                 diagnostics.append({"backend": harness, "state": "startup_failed",
-                                    "reason": "not_executable"})
+                                    "reason": reason})
     return {"ok": True,
             "backends": [harness for harness, (available, _) in results.items() if available],
             "diagnostics": diagnostics}
@@ -3847,8 +3948,8 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
                 version, startup = probe_cli_startup(harness, command)
                 if harness == "kiro":
                     found = startup["state"] == "ready"
-            elif find_cli_command(binary or harness, mode=os.F_OK):
-                startup = {"state": "failed", "reason": "not_executable"}
+            elif reason := unavailable_cli_reason(binary or harness):
+                startup = {"state": "failed", "reason": reason}
         cap.update({
             "found": found,
             "version": version,
@@ -3905,13 +4006,13 @@ def require_workspace_capability(capabilities):
 
 
 @functools.lru_cache(maxsize=4)
-def codex_workspace_schema(binary, identity):
+def codex_workspace_schema(command, identity):
     # Some older servers silently ignore an unknown list filter. Inspect the installed
-    # executable's schema before allowing its first workspace history request.
+    # App Server's schema before allowing its first workspace history request.
     with tempfile.TemporaryDirectory(prefix="ox-codex-schema-") as directory:
-        result = cli_run([binary, "app-server", "generate-json-schema", "--out", directory],
-                                cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=12, check=False)
+        result = cli_run([*command, "app-server", "generate-json-schema", "--out", directory],
+                         cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, timeout=12, check=False)
         if result.returncode:
             return False, False, False
         def schema(name):
@@ -3932,11 +4033,12 @@ def codex_workspace_schema(binary, identity):
         return lists, load, scoped and resume
 
 
-def codex_workspace_capabilities(binary):
-    stat = os.stat(binary)
+def codex_workspace_capabilities(command):
+    command = tuple(command)
+    identity = tuple(native_file_stamp(os.stat(part)) for part in command)
     try:
         lists, load, scoped = codex_workspace_schema(
-            binary, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, int(time.monotonic() // 600)))
+            command, (identity, int(time.monotonic() // 600)))
     except subprocess.TimeoutExpired:
         raise SessionOperationError(504, "native_timeout", "Codex protocol lookup timed out")
     if not lists or not load:
@@ -7006,13 +7108,12 @@ class Bridge:
                 "state": "available", "list": True, "load": True, "adopt": pi_can_adopt(command, cwd),
             }
             return
-        binary = command[0]
         if backend == "codex":
-            capability = codex_workspace_capabilities(binary)
+            capability = codex_workspace_capabilities(command)
             if capability["state"] != "available":
                 yield None, capability
                 return
-            connection = CodexConnection(binary, cwd, 25)
+            connection = CodexConnection(command, cwd, 25)
         else:
             connection = AcpConnection(command, backend, cwd, 25)
         with closing(connection):

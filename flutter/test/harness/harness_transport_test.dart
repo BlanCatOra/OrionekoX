@@ -75,6 +75,7 @@ class _FakeBridge {
 
   /// 是否返回 401。
   bool rejectAuth = false;
+  bool cliFound = true;
   String cliVersion = '1.2.3';
   Map<String, dynamic>? cliStartup;
   Object? cliAuthentication;
@@ -164,7 +165,7 @@ class _FakeBridge {
         'harnesses': <String, dynamic>{
           'claude': <String, dynamic>{
             'label': 'Claude Code',
-            'found': true,
+            'found': cliFound,
             'version': cliVersion,
             if (cliStartup != null) 'startup': cliStartup,
             if (cliAuthentication != null) 'authentication': cliAuthentication,
@@ -605,17 +606,26 @@ void main() {
           'reason': 'exit',
           'exitCode': '127',
         },
+        {
+          'backend': 'codebuddy',
+          'state': 'startup_failed',
+          'reason': 'shell_launcher',
+          'exitCode': 1,
+          'signal': 9,
+        },
       ];
 
-      final discovery = await OxHarnessTransport().discoverBackends(configFor());
+      final discovery = (await OxHarnessTransport().discoverBackends(configFor()))!;
+      expect(discovery.backends, isNot(contains('codebuddy')));
       expect(
-        discovery!.diagnostics.map((row) => (row.backend, row.reason, row.exitCode, row.signal)),
+        discovery.diagnostics.map((row) => (row.backend, row.reason, row.exitCode, row.signal)),
         [
           ('opencode', 'exit', 127, null),
           ('claude', 'signal', null, 6),
           ('codex', '', null, null),
           ('hermes', 'signal', null, null),
           ('pi', 'exit', null, null),
+          ('codebuddy', 'shell_launcher', null, null),
         ],
       );
     });
@@ -896,6 +906,23 @@ void main() {
         expect(result.capability.state, OxHarnessCapabilityState.failed);
         expect(result.capability.error, contains(message));
       }
+    });
+
+    test('发现 Windows 启动脚本时提示补全现有 CLI 安装', () async {
+      bridge.cliFound = false;
+      bridge.cliVersion = '';
+      bridge.cliStartup = {'state': 'failed', 'reason': 'shell_launcher'};
+
+      final result = await OxHarnessTransport().health(configFor());
+
+      expect(result.ok, isFalse);
+      expect(result.capability.state, OxHarnessCapabilityState.failed);
+      expect(
+        result.message,
+        'Claude Code 仅找到 Windows 启动脚本（.cmd、.bat 或 .ps1）。'
+        '请在主机修复 CLI 安装，补全程序文件后重试。',
+      );
+      expect(result.capability.error, result.message);
     });
 
     test('未配置地址时不发请求', () async {

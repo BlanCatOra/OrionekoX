@@ -236,6 +236,7 @@ class OxHarnessTransport {
                   const {
                     'timeout',
                     'not_executable',
+                    'shell_launcher',
                     'cannot_start',
                     'signal',
                     'exit',

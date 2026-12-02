@@ -432,10 +432,15 @@ def backend_command(bridge, args):
         return inventory.login_backend(bridge, args.backend, cwd=Path.cwd())
     version = getattr(args, "backend_version", None)
     if args.action == "install" and not args.managed and version is None:
-        binary = bridge.find_cli_on_path(args.backend)
-        if binary:
-            path = os.path.abspath(binary)
-            installed_version, startup = bridge.probe_cli_startup(args.backend, [path])
+        command = bridge.find_external_cli_command(args.backend)
+        if not command and bridge.windows_shell_launcher(args.backend):
+            managed = bridge.find_managed_cli(args.backend, None)
+            if not managed:
+                raise ValueError(f"已找到 {args.backend} 的脚本启动器。请补全现有安装，或用 --managed 安装独立版本。")
+            command = [managed]
+        if command:
+            path = os.path.abspath(command[-1])
+            installed_version, startup = bridge.probe_cli_startup(args.backend, command)
             if startup["state"] != "ready":
                 diagnostic = inventory._diagnostic(args.backend, startup, "unknown")
                 raise ValueError(bridge.terminal_text(
@@ -451,8 +456,8 @@ def backend_command(bridge, args):
     print(bridge.terminal_text(f'{result["backend"]} {result["version"]} · {status[result["status"]]}'))
     print(bridge.terminal_text(str(result["path"])))
     selected = bridge.find_cli_command(args.backend)
-    if selected and Path(selected[0]).resolve() != Path(result["path"]).resolve():
-        print(bridge.terminal_text(f"当前仍使用 {selected[0]}"))
+    if selected and Path(selected[-1]).resolve() != Path(result["path"]).resolve():
+        print(bridge.terminal_text(f"当前仍使用 {selected[-1]}"))
     return 0
 
 

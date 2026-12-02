@@ -66,6 +66,55 @@ class WindowsBackendLoginTest(unittest.TestCase):
                     ox_backends.login_backend(bridge, "codex")
                 run.assert_not_called()
 
+    def test_windows_npm_packages_resolve_to_their_published_entries(self):
+        with tempfile.TemporaryDirectory(prefix="ox npm location ") as directory:
+            root = Path(directory).resolve()
+            custom = root / "package prefix"
+            appdata = root / "roaming"
+            default = appdata / "npm"
+            program_files = root / "Program Files"
+            node = program_files / "nodejs/node.exe"
+            node.parent.mkdir(parents=True)
+            node.touch(mode=0o700)
+
+            def package(folder, backend, name, bin_path):
+                path = folder / "node_modules" / name
+                entry = path / bin_path
+                entry.parent.mkdir(parents=True)
+                entry.write_bytes(b"MZ" if entry.suffix == ".exe" else b"// fixture\n")
+                entry.chmod(0o700)
+                (path / "package.json").write_text(json.dumps({"name": name, "bin": {backend: bin_path}}))
+                (folder / (backend + ".ps1")).touch()
+                return entry
+
+            codex = package(custom, "codex", "@openai/codex", "bin/codex.js")
+            claude = package(default, "claude", "@anthropic-ai/claude-code", "bin/claude.exe")
+            opencode = package(default, "opencode", "opencode-ai", "bin/opencode.exe")
+            env = {"PATH": str(custom), "HOME": str(root), "USERPROFILE": str(root),
+                   "APPDATA": str(appdata), "ProgramFiles": str(program_files)}
+
+            def executable(command, *, mode=None):
+                path = Path(command)
+                if path.is_absolute() and path.is_file() and os.access(path, os.X_OK if mode is None else mode):
+                    return str(path)
+                return None
+
+            with (mock.patch.object(sys, "platform", "win32"),
+                  mock.patch.dict(os.environ, env, clear=True),
+                  mock.patch.object(bridge, "find_cli_on_path", side_effect=executable),
+                  mock.patch.object(bridge, "find_managed_cli", return_value=None)):
+                self.assertEqual(bridge.find_cli_command("codex"), [str(node), str(codex)])
+                self.assertEqual(bridge.find_cli_command("claude"), [str(claude)])
+                self.assertEqual(bridge.find_cli_command("opencode"), [str(opencode)])
+                self.assertEqual(bridge.find_cli("opencode"), str(opencode))
+                claude.write_bytes(b"incomplete package")
+                info = bridge.harness_status(False, "claude")["claude"]
+                self.assertFalse(info["found"])
+                self.assertEqual(info["startup"], {"state": "failed", "reason": "shell_launcher"})
+                manifest = codex.parents[1] / "package.json"
+                manifest.write_text(json.dumps({"name": "@openai/codex", "bin": {"codex": "../../custom.js"}}))
+                self.assertIsNone(bridge.find_cli_command("codex"))
+
 
 @unittest.skipUnless(os.name == "posix", "uses temporary POSIX executables")
 class BackendInventoryTest(unittest.TestCase):
@@ -122,6 +171,31 @@ print("fixture 1.2.3")
                 self.assertIn(f"{backend} 1.2.3", output)
                 self.assertIn(str(binary), output)
                 manage.assert_not_called()
+
+    def test_install_reuses_npm_argv_and_does_not_download_for_incomplete_shim(self):
+        command = [str(self.bin / "node.exe"), str(self.root / "bin/codex.js")]
+        with (mock.patch.object(bridge, "find_external_cli_command", return_value=command) as locate,
+              mock.patch.object(bridge, "windows_shell_launcher", return_value=str(self.bin / "codex.cmd")),
+              mock.patch.object(bridge, "find_managed_cli", return_value=None) as managed_binary,
+              mock.patch.object(bridge, "probe_cli_startup", return_value=("0.170.0", {"state": "ready"})) as probe):
+            code, output, errors, manage = self.backend_command("install", "codex")
+            self.assertEqual(code, 0, errors)
+            self.assertIn(command[-1], output)
+            probe.assert_called_once_with("codex", command)
+            manage.assert_not_called()
+
+            locate.return_value = None
+            code, _, errors, manage = self.backend_command("install", "codex")
+            self.assertEqual(code, 2)
+            self.assertIn("--managed", errors)
+            manage.assert_not_called()
+
+            managed_binary.return_value = str(self.root / "managed/codex.exe")
+            code, output, errors, manage = self.backend_command("install", "codex")
+            self.assertEqual(code, 0, errors)
+            self.assertIn(managed_binary.return_value, output)
+            probe.assert_called_with("codex", [managed_binary.return_value])
+            manage.assert_not_called()
 
     def test_kiro_inventory_and_explicit_login_use_existing_executable(self):
         binary = self.executable(self.bin / "kiro-cli", '''

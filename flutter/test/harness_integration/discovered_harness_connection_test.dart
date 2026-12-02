@@ -874,6 +874,53 @@ void main() {
     expect(providers.currentAgent.harnessEndpoint, oxDesktopHarnessEndpoint);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('Windows CLI 扫描与连接测试提示补全启动入口', (tester) async {
+    const issue = OxHarnessBackendIssue(
+      backend: 'codex',
+      state: 'startup_failed',
+      reason: 'shell_launcher',
+    );
+    const message = 'Codex 仅找到 Windows 启动脚本（.cmd、.bat 或 .ps1）。'
+        '请在主机修复 CLI 安装，补全程序文件后重试。';
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await tap(tester, '本机 Windows');
+    await discoverClis(tester, ['opencode'], diagnostics: [issue]);
+
+    final notice = find.text(message);
+    expect(notice, findsOneWidget);
+    expect(find.text('缺少启动入口'), findsOneWidget);
+    expect(find.text('保存配置'), findsOneWidget);
+    expect(transport.probes, isEmpty);
+
+    await openCliPicker(tester);
+    expect(find.text('OpenCode'), findsOneWidget);
+    final codexOption = find.widgetWithText(OxListTile, 'Codex').last;
+    expect(
+      tester.widget<OxListTile>(codexOption).subtitle,
+      '缺少启动入口',
+    );
+    await tester.ensureVisible(codexOption);
+    await tester.tap(codexOption);
+    await tester.pumpAndSettle();
+    transport.probeResults['codex'] = OxHarnessHealthResult(
+      ok: false,
+      message: message,
+      capability: OxHarnessCapability.failed('codex', message),
+    );
+    await tap(tester, '测试连接');
+    expect(transport.probes.single.usesDesktop, isTrue);
+    expect(notice, findsOneWidget);
+    expect(find.text('连接失败'), findsOneWidget);
+    expect(find.text('保存配置'), findsOneWidget);
+
+    transport.probeResults.remove('codex');
+    await discoverClis(tester, ['codex', 'opencode']);
+    expect(transport.probes, hasLength(2));
+    expect(notice, findsNothing);
+    expect(find.text('就绪'), findsOneWidget);
+    expect(find.text('保存'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('桌面从 Host 清单选用 Kiro，未登录时显示登录入口', (tester) async {
     const issues = [
       OxHarnessBackendIssue(

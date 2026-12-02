@@ -69,6 +69,8 @@ Ox Host 0.61.62 起，连接页的「读取已安装 CLI」和项目路由的后
 
 Ox Host 0.61.63 会在探测确认后显示启动退出码、超时或文件执行权限问题。选择暂未就绪的后端时，可以先保存配置，处理提示的问题后再检测。
 
+Ox Host 0.61.65 起，Windows 会识别 Codex、Claude Code 和 OpenCode 的官方独立安装、WinGet 默认链接和标准 npm 包入口。Ox 优先选择 PATH 中的原生程序，并沿用所选 CLI 的配置和登录。若连接页显示「缺少启动入口」，请先修复已有安装。也可通过 `ox backend install <后端> --managed` 安装独立的托管版本。 [Codex Windows 安装](https://learn.chatgpt.com/docs/enterprise/windows-deployment#set-the-installation-context) · [Claude Code 安装](https://code.claude.com/docs/en/setup#install-with-npm) · [OpenCode 安装](https://opencode.ai/docs/)
+
 `ox backend login` 打开对应 CLI 的登录流程。使用 OpenCode 时，可在原生选择器连接 Provider。OpenCode 项目中已配置的自定义 Provider 可用 `provider/model` 格式指定模型。Codex 和 Claude Code 沿用各自的配置与登录状态。 [Codex 登录](https://learn.chatgpt.com/docs/auth) · [Claude Code 设置](https://code.claude.com/docs/en/settings) · [OpenCode Provider](https://opencode.ai/docs/providers/)
 
 ## 项目路由

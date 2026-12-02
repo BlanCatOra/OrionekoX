@@ -1,7 +1,6 @@
 """桌面终端的后端清单与原生登录入口。"""
 
 import os
-from pathlib import Path
 import subprocess
 import sys
 
@@ -46,19 +45,6 @@ def resolve_backend_command(bridge, backend, *, mode=None):
     return None
 
 
-def _windows_launcher(backend):
-    if sys.platform != "win32":
-        return None
-    for directory in os.get_exec_path():
-        if not directory:
-            continue
-        for extension in (".cmd", ".bat", ".ps1"):
-            path = Path(directory.strip('"')) / (backend + extension)
-            if os.path.isfile(path):
-                return str(path.absolute())
-    return None
-
-
 def _installation(path, source, version, *, selected):
     return {"path": path, "resolvedPath": os.path.realpath(path) if path else None,
             "source": source, "version": version,
@@ -77,7 +63,7 @@ def _diagnostic(backend, startup, authentication):
     if reason == "shell_launcher":
         if backend == "kiro":
             return "请将 Kiro CLI 的原生可执行文件加入 PATH。"
-        return f"找到脚本启动器。请将原生 .exe 加入 PATH，或运行 ox backend install {backend}。"
+        return "找到脚本启动器。请补全现有 CLI 安装后重新检测。"
     if reason == "unsupported_version" and backend == "kiro":
         return f'Kiro 的 V2 ACP 需要 Kiro CLI {startup.get("minimumVersion", "2.36.0")} 或更新版本。'
     if reason == "timeout":
@@ -111,13 +97,13 @@ def list_backends(bridge, *, managed_lookup=None):
         managed = managed_lookup(backend) if managed_lookup and native else None
         version, authentication = "", "unknown"
         if command:
-            path = command[0]
+            path = command[-1]
             version, startup = bridge.probe_cli_startup(backend, command)
             if startup["state"] == "ready" and backend in LOGIN_COMMANDS:
                 authentication = bridge.probe_cli_login(backend, command)
         else:
             present = resolve_backend_command(bridge, backend, mode=os.F_OK)
-            path = present[0] if present else _windows_launcher(bridge.backend_binary_name(backend))
+            path = present[-1] if present else bridge.windows_shell_launcher(bridge.backend_binary_name(backend))
             startup = {"state": "missing"}
             if path:
                 startup = {"state": "failed",
@@ -129,6 +115,8 @@ def list_backends(bridge, *, managed_lookup=None):
             selected_managed = managed_path and os.path.normcase(path) == os.path.normcase(managed_path)
             source = "managed" if selected_managed else "path"
         current = _installation(path, source, version, selected=command is not None)
+        if command and len(command) > 1:
+            current["architecture"] = binary_architecture(command[0])
         installations = [current] if path else []
         if managed_path and source != "managed":
             installations.append(_installation(managed_path, "managed", managed["version"],

@@ -25,6 +25,8 @@ String oxHarnessStartupFailureDetail(String reason, {int? exitCode, int? signal}
     switch (reason) {
       'timeout' => '版本检查超时，请在主机终端确认 CLI 能正常启动。',
       'not_executable' => '当前文件无法执行，请检查执行权限。',
+      'shell_launcher' => '仅找到 Windows 启动脚本（.cmd、.bat 或 .ps1）。'
+          '请在主机修复 CLI 安装，补全程序文件后重试。',
       'cannot_start' => '无法启动，请检查安装包架构及所需的解释器或运行库。',
       'signal' when signal != null => '启动时被信号 $signal 终止，请在主机终端检查安装。',
       'exit' when exitCode != null => '启动时退出（退出码 $exitCode），请在主机终端检查安装。',

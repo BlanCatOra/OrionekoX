@@ -347,6 +347,8 @@ import time
 from pathlib import Path
 
 assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+sys.stdin.reconfigure(encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8")
 thread = "codex-thread-fixture"
 
 def send(**fields):
@@ -5127,6 +5129,18 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         self.assertTrue(compact["ok"])
         self.assertEqual(context["context"]["prompt_tokens"], 18)
 
+    def test_codex_interpreter_command_supports_turn_and_compaction(self):
+        with tempfile.TemporaryDirectory(prefix="codex npm ", dir=self.tmp.name) as cwd:
+            entry = Path(cwd, "codex.js")
+            entry.write_text(CODEX_FIXTURE, encoding="utf-8")
+            command = [sys.executable, str(entry)]
+            with mock.patch.object(bridge, "find_cli_command", return_value=command):
+                sid = self.create(harness="codex", model="fixture-model", cwd=cwd)["session_id"]
+                reply = self.turn(sid, "begin")[-1]
+                self.assertEqual((reply["type"], reply["text"]), ("done", "Codex 回复"))
+                _, compact = self.request("POST", f"/v1/sessions/{sid}/compact", {})
+                self.assertTrue(compact["ok"], compact)
+
     def test_memory_context_is_opt_in_per_turn_and_stays_out_of_registry(self):
         _, health = self.request("GET", "/v1/health")
         self.assertEqual(health["memory_context"], 1)
@@ -5473,7 +5487,8 @@ print('  - sample-fast')"""
                 self.assertEqual(events[-1]["type"], "done", events)
 
     def test_codex_catalog_uses_model_id_and_paginates_without_opening_threads(self):
-        with mock.patch.object(bridge.shutil, "which", return_value="/cli"), \
+        command = [sys.executable, str(Path(self.tmp.name, "Codex CLI", "codex.js"))]
+        with mock.patch.object(bridge, "find_cli_command", return_value=command), \
                 mock.patch.object(bridge, "CodexConnection") as client:
             rpc = client.return_value
             rpc.call.side_effect = [{"data": [{"id": "picker-id", "model": "chat-id", "displayName": "Chat"},
@@ -5481,6 +5496,7 @@ print('  - sample-fast')"""
                                     {"data": [{"model": "chat-id"}, {"id": "second"}], "nextCursor": None}]
             rows = bridge.backend_models("codex", self.tmp.name)
             self.assertEqual(rows, [{"id": "chat-id", "label": "Chat"}, {"id": "second", "label": "second"}])
+            client.assert_called_once_with(command, self.tmp.name, 12)
             self.assertEqual([call.args[0] for call in rpc.call.call_args_list], ["model/list", "model/list"])
             self.assertEqual(rpc.call.call_args_list[1].args[1]["cursor"], "more")
             rpc.open_thread.assert_not_called()
@@ -5510,18 +5526,23 @@ print('  - sample-fast')"""
         self.assertEqual(code, status, body)
         return body
 
-    def codex_native_fixture(self, *, account_filter=True):
+    def codex_native_fixture(self, *, account_filter=True, interpreter=False):
         temp = tempfile.TemporaryDirectory(dir=self.tmp.name)
         self.addCleanup(temp.cleanup)
         cwd = Path(temp.name)
-        name = "codex-workspace-" + cwd.name
-        binary = self.executable_fixture(name, CODEX_WORKSPACE_FIXTURE)
-        binary.start()
-        self.addCleanup(binary.stop)
+        name = f"codex workspace {cwd.name}.js" if interpreter else f"codex-workspace-{cwd.name}"
+        entry = Path(self.tmp.name, name)
+        if interpreter:
+            entry.write_text(CODEX_WORKSPACE_FIXTURE, encoding="utf-8")
+            lookup = mock.patch.object(bridge, "find_cli_command", return_value=[sys.executable, str(entry)])
+        else:
+            lookup = self.executable_fixture(name, CODEX_WORKSPACE_FIXTURE)
+        lookup.start()
+        self.addCleanup(lookup.stop)
         listing = ["cwd", "sourceKinds", "archived", "modelProviders", "limit", "cursor"]
         if account_filter:
             listing.append("currentAccountOnly")
-        (Path(self.tmp.name) / name).with_suffix(".schema").write_text(json.dumps({
+        entry.with_suffix(".schema").write_text(json.dumps({
             "ThreadListParams": listing, "ThreadReadParams": ["threadId", "includeTurns"],
             "ThreadResumeParams": ["threadId", "excludeTurns"], "ThreadReadResponse": ["id", "cwd", "source", "ephemeral"],
             "ThreadListResponse": ["id", "cwd", "source", "ephemeral"]}))
@@ -5557,7 +5578,7 @@ print('  - sample-fast')"""
         self.assertFalse((cwd / "codex-rpc.log").exists())
 
     def test_native_codex_reads_only_visible_items_and_resumes_without_overrides(self):
-        cwd, data = self.codex_native_fixture()
+        cwd, data = self.codex_native_fixture(interpreter=True)
         current = data["thread"]
         count = self.bridge.registry.count()
         caps = self.native_request(cwd, "capabilities", backend="codex")
@@ -5599,6 +5620,23 @@ print('  - sample-fast')"""
         methods = [json.loads(line)[0] for line in (cwd / "codex-rpc.log").read_text().splitlines()]
         self.assertEqual(methods.count("turn/start"), 1)
         self.assertNotIn("thread/start", methods)
+
+    def test_codex_workspace_schema_cache_tracks_each_command_file(self):
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as directory:
+            runtime = Path(directory, "node.exe")
+            entry = Path(directory, "codex.js")
+            runtime.touch()
+            entry.touch()
+            command = [str(runtime), str(entry)]
+            with mock.patch.object(bridge, "cli_run", return_value=subprocess.CompletedProcess(command, 1)) as run, \
+                    mock.patch.object(bridge, "time") as clock:
+                clock.monotonic.return_value = 0
+                for count, changed in enumerate((None, entry, runtime), 1):
+                    if changed is not None:
+                        changed.write_bytes(b"updated")
+                    for _ in range(2):
+                        self.assertEqual(bridge.codex_workspace_capabilities(command)["state"], "unsupported")
+                    self.assertEqual(run.call_count, count)
 
     def test_native_codex_rechecks_metadata_before_loading_private_turns(self):
         cwd, data = self.codex_native_fixture()

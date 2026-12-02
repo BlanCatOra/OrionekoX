@@ -16,6 +16,7 @@ String? oxHarnessBackendIssueStatus(OxHarnessBackendIssue issue) =>
       'unsupported_version' => issue.version.isEmpty ? '版本未确认' : '版本过旧',
       'startup_failed' => switch (issue.reason) {
         'not_executable' => '缺少执行权限',
+        'shell_launcher' => '缺少启动入口',
         'timeout' => '版本检查超时',
         _ => '启动失败',
       },
