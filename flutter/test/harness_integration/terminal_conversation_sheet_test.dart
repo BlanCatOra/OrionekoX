@@ -11,6 +11,8 @@ import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 
 import '../data_migration/synthetic_keyed_vault.dart';
@@ -32,6 +34,7 @@ void main() {
   late List<String> requests, opened;
   Completer<void>? waitForPage, pageReached;
   bool available = true;
+  bool includeActivity = false;
   int completeTurns = 3;
 
   setUp(() async {
@@ -40,6 +43,7 @@ void main() {
     requests = [];
     opened = [];
     available = true;
+    includeActivity = false;
     completeTurns = 3;
     waitForPage = null;
     pageReached = null;
@@ -129,8 +133,24 @@ void main() {
                   'finished_at': 1700000001 + 2 * index,
                   'user_text': exchanges[index].$1,
                   'assistant_text': index < completeTurns
-                      ? exchanges[index].$2
+                      ? (includeActivity && index == 1
+                            ? ''
+                            : exchanges[index].$2)
                       : '',
+                  if (includeActivity && index == 0)
+                    'activity': [
+                      {
+                        'kind': 'tool',
+                        'name': 'terminal',
+                        'status': 'completed',
+                      },
+                      {'kind': 'approval', 'status': 'approved'},
+                      {'kind': 'approval', 'status': 'denied'},
+                    ],
+                  if (includeActivity && index == 1)
+                    'activity': [
+                      {'kind': 'tool', 'name': 'read', 'status': 'unconfirmed'},
+                    ],
                 },
             ],
           }),
@@ -245,6 +265,128 @@ void main() {
     expect(tester.widget<OxListTile>(secondRow).selected, isTrue);
     expect(tester.widget<OxListTile>(firstRow).selected, isFalse);
     expect(requests, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('接入后在工具卡查看电脑的历史工具和审批结果', (tester) async {
+    includeActivity = true;
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    providers.upsertAgent(reader);
+    await show(tester);
+    await input(tester);
+    await networkAction(tester, '预览会话');
+    await networkAction(tester, '接入并打开');
+
+    final replies = chat.messages.where(
+      (message) => message.terminalActivity.isNotEmpty,
+    );
+    expect(replies, hasLength(2));
+    final original = replies.first;
+    expect(original.text, '书名是《城市地图》。');
+    expect(original.toolChain, isEmpty);
+    expect(original.approvalStatus, isNull);
+    final toolsOnly = replies.last;
+    expect(toolsOnly.text, isEmpty);
+    expect(toolsOnly.isModelHistory, isFalse);
+    final restored = OxChatMessage.fromJson(original.toJson());
+    expect(restored.terminalActivity.map((entry) => entry.status.name), [
+      'completed',
+      'approved',
+      'denied',
+    ]);
+
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: ChatWorkbenchPage(
+              providers: providers,
+              runtime: chat,
+              onOpenTerminalFromToolCard: (_, _) => fail('历史摘要不能进入实时终端'),
+              onOpenToolChain: (_, _) => fail('历史摘要没有原始执行链'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byWidgetPredicate(
+      (widget) => widget is OxToolCallCard && widget.message.id == original.id,
+    );
+    if (card.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        card,
+        -160,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+    }
+    final header = find.descendant(
+      of: card,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == 'terminal，已完成，2 条审批',
+      ),
+    );
+    expect(
+      header,
+      findsOneWidget,
+      reason: tester
+          .widgetList<Semantics>(
+            find.descendant(of: card, matching: find.byType(Semantics)),
+          )
+          .map((widget) => widget.properties.label)
+          .join(' / '),
+    );
+    await Scrollable.ensureVisible(tester.element(header), alignment: 0.35);
+    await tester.pumpAndSettle();
+    final control = find.descendant(of: header, matching: find.byType(InkWell));
+    expect(control.hitTestable(), findsOneWidget);
+    expect(tester.widget<OxToolCallCard>(card).expanded, isFalse);
+    await tester.tap(control.hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxToolCallCard>(card).expanded, isTrue);
+    expect(find.text('2. 工具审批'), findsOneWidget);
+    expect(find.text('3. 工具审批'), findsOneWidget);
+    expect(find.text('已批准'), findsOneWidget);
+    expect(find.text('已拒绝'), findsOneWidget);
+    expect(find.byTooltip('打开终端'), findsNothing);
+    expect(find.textContaining('查看执行链详情'), findsNothing);
+    final toolsOnlyCard = find.byWidgetPredicate(
+      (widget) => widget is OxToolCallCard && widget.message.id == toolsOnly.id,
+    );
+    if (toolsOnlyCard.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        toolsOnlyCard,
+        160,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+    }
+    await Scrollable.ensureVisible(
+      tester.element(toolsOnlyCard),
+      alignment: 0.35,
+    );
+    await tester.pumpAndSettle();
+    expect(toolsOnlyCard, findsOneWidget);
+    expect(find.text('未收到正文'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

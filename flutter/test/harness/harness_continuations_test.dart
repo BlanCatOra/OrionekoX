@@ -438,6 +438,51 @@ void main() {
     expect(page('running', 12).nextAfter, 0);
   });
 
+  test('终端历史只读取完成轮次中有界的工具名与审批状态', () {
+    const rows = [
+      {
+        'kind': 'tool',
+        'name': 'terminal',
+        'status': 'completed',
+        'arguments': 'private command parameters',
+        'result': 'private result',
+      },
+      {'kind': 'approval', 'status': 'denied', 'title': 'private title'},
+      {'kind': 'tool', 'name': 'bad\n', 'status': 'completed'},
+      {'kind': 'tool', 'name': 'read', 'status': 'approved'},
+      {'kind': 'approval', 'status': 'pending'},
+    ];
+    final wire = receipt([
+      {...turn(1), 'activity': rows},
+      turn(2),
+      {...turn(3, status: 'running'), 'activity': rows},
+    ]);
+    OxHarnessContinuationPage decode(String nativeSession) =>
+        OxHarnessContinuationPage.fromJson(
+          wire,
+          owner: owner,
+          binding: 'linked',
+          bridge: bridge,
+          nativeSession: nativeSession,
+          harness: 'opencode',
+          after: 0,
+        );
+    final page = decode(native);
+    expect(page.turns.first.activity.map((entry) => entry.toJson()), [
+      {'kind': 'tool', 'name': 'terminal', 'status': 'completed'},
+      {'kind': 'approval', 'status': 'denied'},
+    ]);
+    expect(
+      page.turns.skip(1).map((turn) => turn.activity),
+      everyElement(isEmpty),
+    );
+    expect(decode('').turns.first.activity, isEmpty);
+    expect(
+      OxHarnessContinuationActivity.read(List.filled(60, rows.first)),
+      hasLength(32),
+    );
+  });
+
   test('接续附件解码保留正文，只有原会话可携带匹配的本机文件', () {
     final id = 'a' * 64, sha256 = 'b' * 64;
     final file = '.ox-attachments/$bridge/$id/input.png';

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/harness/harness.dart'
+    show OxHarnessContinuationActivity, OxHarnessContinuationActivityStatus;
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
@@ -494,7 +496,43 @@ class OxToolCallCard extends StatelessWidget {
 
   static bool showsFor(OxChatMessage message) =>
       message.approvalStatus != null ||
+      message.terminalActivity.isNotEmpty ||
       message.toolChain.any((trace) => trace.showsInToolCallCard);
+
+  static OxToolCallTrace _historyStep(
+    int index,
+    OxHarnessContinuationActivity activity,
+  ) {
+    final outcome = switch (activity.status) {
+      OxHarnessContinuationActivityStatus.completed ||
+      OxHarnessContinuationActivityStatus.approved => OxToolCallOutcome.success,
+      OxHarnessContinuationActivityStatus.failed => OxToolCallOutcome.failed,
+      OxHarnessContinuationActivityStatus.denied => OxToolCallOutcome.rejected,
+      OxHarnessContinuationActivityStatus.expired => OxToolCallOutcome.timeout,
+      OxHarnessContinuationActivityStatus.unconfirmed =>
+        OxToolCallOutcome.unconfirmed,
+    };
+    return OxToolCallTrace(
+      id: 'history-$index',
+      toolName: activity.toolName ?? '工具审批',
+      argsSummary: '',
+      outputSummary: '',
+      durationMs: 0,
+      success: outcome == OxToolCallOutcome.success,
+      outcome: outcome,
+    );
+  }
+
+  static String? _approvalLabel(OxHarnessContinuationActivity? activity) =>
+      switch (activity?.status) {
+        OxHarnessContinuationActivityStatus.approved => '已批准',
+        OxHarnessContinuationActivityStatus.denied => '已拒绝',
+        OxHarnessContinuationActivityStatus.expired => '已过期',
+        OxHarnessContinuationActivityStatus.unconfirmed
+            when activity!.isApproval =>
+          '审批结果未确认',
+        _ => null,
+      };
 
   VoidCallback? _followUpAction(OxToolCallTrace step) {
     final id = step.followUpRuleId;
@@ -515,12 +553,26 @@ class OxToolCallCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final steps = message.toolChain
-        .where((trace) => trace.showsInToolCallCard)
-        .toList(growable: false);
+    final history = message.terminalActivity;
+    final summarized = history.isNotEmpty;
+    final steps = summarized
+        ? [
+            for (final (index, entry) in history.indexed)
+              _historyStep(index, entry),
+          ]
+        : message.toolChain
+              .where((trace) => trace.showsInToolCallCard)
+              .toList(growable: false);
     if (steps.isEmpty && message.approvalStatus == null) {
       return const SizedBox.shrink();
     }
+    final toolSteps = summarized
+        ? [
+            for (final (index, entry) in history.indexed)
+              if (!entry.isApproval) steps[index],
+          ]
+        : steps;
+    final statusSteps = toolSteps.isEmpty ? steps : toolSteps;
 
     final t = OxThemeScope.of(context);
     final c = t.colors;
@@ -539,17 +591,17 @@ class OxToolCallCard extends StatelessWidget {
     final inProgress = running || waitingApproval
         ? steps.where((step) => !step.resolvedOutcome.isTerminal).firstOrNull
         : null;
-    final headingStep = pendingTool ?? inProgress ?? steps.firstOrNull;
+    final headingStep = pendingTool ?? inProgress ?? statusSteps.firstOrNull;
     final heading = headingStep == null
         ? '工具审批'
         : OxToolPresentation.forTrace(headingStep).title;
-    final title = steps.length > 1 && pendingTool == null
-        ? '$heading 等 ${steps.length} 步'
+    final title = toolSteps.length > 1 && pendingTool == null
+        ? '$heading 等 ${toolSteps.length} 步'
         : heading;
-    final settled = steps
+    final settled = statusSteps
         .where((step) => step.resolvedOutcome.isTerminal)
         .length;
-    final outcomes = steps.map((step) => step.resolvedOutcome);
+    final outcomes = statusSteps.map((step) => step.resolvedOutcome);
     final approvalReceipt = switch (message.approvalStatus) {
       null || OxApprovalStatus.pending => null,
       OxApprovalStatus.approved
@@ -557,7 +609,11 @@ class OxToolCallCard extends StatelessWidget {
         '已批准，执行前权限检查未通过',
       final OxApprovalStatus status => oxApprovalStatusLabel(status),
     };
-    final canExpand = steps.isNotEmpty || approvalReceipt != null;
+    final canExpand = summarized
+        ? steps.length > 1 ||
+              OxToolPresentation.forTrace(steps.first)
+                  .showIdentifier(steps.first.toolName)
+        : steps.isNotEmpty || approvalReceipt != null;
     final detailsExpanded = expanded && canExpand;
     final failures = outcomes.where((outcome) => outcome.isFailure).toList();
     final failure =
@@ -567,7 +623,7 @@ class OxToolCallCard extends StatelessWidget {
         failures.firstOrNull;
     final (phase, label, tone) = switch ((
       waitingApproval,
-      settled == steps.length,
+      settled == statusSteps.length,
     )) {
       (true, _) => (OxStatusPhase.waitingApproval, '等待审批', c.statusWarning),
       (false, _) when steps.isEmpty => (
@@ -591,7 +647,8 @@ class OxToolCallCard extends StatelessWidget {
           OxToolCallOutcome.cancelled => OxStatusPhase.cancelled,
           _ => OxStatusPhase.failure,
         },
-        steps.length == 1 || outcomes.every((outcome) => outcome == failure)
+        statusSteps.length == 1 ||
+                outcomes.every((outcome) => outcome == failure)
             ? failure.label
             : '${failures.length} 步未完成',
         oxToolOutcomeColor(failure, c),
@@ -609,11 +666,20 @@ class OxToolCallCard extends StatelessWidget {
       (false, true) => (OxStatusPhase.success, '已完成', c.statusSuccess),
     };
     final durationMs = steps.length == 1 ? steps.single.durationMs : 0;
-    final progress = steps.length > 1 && settled < steps.length
+    final progress = !summarized && steps.length > 1 && settled < steps.length
         ? '$settled/${steps.length} 步已结束'
         : null;
     final durationLabel = durationMs > 0 ? '${durationMs}ms' : null;
-    final metadata = [?progress, ?durationLabel];
+    final approvalCount = history.length - toolSteps.length;
+    final historyReceipt =
+        summarized && toolSteps.isNotEmpty && approvalCount > 0
+        ? '$approvalCount 条审批'
+        : null;
+    final statusLabel = summarized
+        ? _approvalLabel(history.singleOrNull) ??
+              (toolSteps.isEmpty ? '$approvalCount 条回执' : label)
+        : label;
+    final metadata = [?progress, ?durationLabel, ?historyReceipt];
     final statusColor = highContrast ? c.contentPrimary : tone;
     final titleStyle = t.typography.body.copyWith(
       fontWeight: FontWeight.w600,
@@ -705,6 +771,7 @@ class OxToolCallCard extends StatelessWidget {
           )
         : harnessApproval;
     final canOpenTerminal =
+        !summarized &&
         onOpenTerminal != null &&
         steps.any(
           (step) => OxToolPresentation.canInspectTerminal(message, step),
@@ -742,7 +809,7 @@ class OxToolCallCard extends StatelessWidget {
                   button: canExpand,
                   expanded: canExpand ? detailsExpanded : null,
                   onTap: toggleDetails,
-                  label: [title, label, ...metadata].join('，'),
+                  label: [title, statusLabel, ...metadata].join('，'),
                   excludeSemantics: true,
                   child: Material(
                     type: MaterialType.transparency,
@@ -788,7 +855,7 @@ class OxToolCallCard extends StatelessWidget {
                                       runSpacing: sp.xxs,
                                       children: [
                                         OxInlineTextMorph(
-                                          text: label,
+                                          text: statusLabel,
                                           style: metaStyle,
                                           animated: animate,
                                         ),
@@ -802,6 +869,11 @@ class OxToolCallCard extends StatelessWidget {
                                           Text(
                                             durationLabel,
                                             style: durationStyle,
+                                          ),
+                                        if (historyReceipt != null)
+                                          Text(
+                                            historyReceipt,
+                                            style: metaStyle,
                                           ),
                                       ],
                                     ),
@@ -842,7 +914,7 @@ class OxToolCallCard extends StatelessWidget {
                 ),
             ],
           ),
-          if (steps.length > 1)
+          if (!summarized && steps.length > 1)
             Padding(
               padding: EdgeInsetsDirectional.fromSTEB(sp.md, 0, sp.md, sp.sm),
               child: OxSpringProgressBar(
@@ -910,6 +982,9 @@ class OxToolCallCard extends StatelessWidget {
                               showConnector: index < steps.length - 1,
                               awaitingApproval: pendingTool?.id == step.id,
                               animate: detailsExpanded && animate,
+                              statusOverride: summarized
+                                  ? _approvalLabel(history[index])
+                                  : null,
                             ),
                           );
                         }),
@@ -925,7 +1000,9 @@ class OxToolCallCard extends StatelessWidget {
                             ),
                             child: Text(approvalReceipt, style: metaStyle),
                           ),
-                        if (steps.isNotEmpty && onOpenToolChain != null)
+                        if (!summarized &&
+                            steps.isNotEmpty &&
+                            onOpenToolChain != null)
                           Align(
                             alignment: AlignmentDirectional.centerEnd,
                             child: OxButton(
@@ -990,6 +1067,7 @@ class OxToolCallCard extends StatelessWidget {
     required bool showConnector,
     required bool awaitingApproval,
     required bool animate,
+    String? statusOverride,
   }) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
@@ -1004,7 +1082,8 @@ class OxToolCallCard extends StatelessWidget {
         : oxToolOutcomeColor(outcome, c);
     final args = step.argsSummary;
     final output = awaitingApproval ? '' : step.outputSummary;
-    final status = awaitingApproval ? '等待审批' : outcome.label;
+    final status =
+        statusOverride ?? (awaitingApproval ? '等待审批' : outcome.label);
     final showName = presentation.showIdentifier(step.toolName);
     final followUp = index == null ? null : _followUpAction(step);
 

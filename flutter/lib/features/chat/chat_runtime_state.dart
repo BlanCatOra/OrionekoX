@@ -996,6 +996,7 @@ class OxChatMessage {
     this.transcriptAuthor,
     this.isTranscriptSummary = false,
     this.isHistoricalOnly = false,
+    this.terminalActivity = const [],
     this.rawMarkdown = '',
     this.thinkingText = '',
     this.characterBookSources = const [],
@@ -1083,6 +1084,7 @@ class OxChatMessage {
   final String? transcriptAuthor;
   final bool isTranscriptSummary;
   final bool isHistoricalOnly;
+  final List<OxHarnessContinuationActivity> terminalActivity;
   final OxImageGenerationRequest? imageGenerationRequest;
   bool get isImageGenerationReply => !isUser && imageGenerationRequest != null;
   String _imageGenerationError = '';
@@ -1329,6 +1331,8 @@ class OxChatMessage {
     if (transcriptAuthor != null) 'transcriptAuthor': transcriptAuthor,
     if (isTranscriptSummary) 'transcriptSummary': true,
     if (isHistoricalOnly) 'historicalOnly': true,
+    if (fromTranscript && !isUser && terminalActivity.isNotEmpty)
+      'terminalActivity': [for (final entry in terminalActivity) entry.toJson()],
     if (cardGreeting case final source?)
       'cardGreeting': {
         'agentId': source.agentId,
@@ -1416,6 +1420,9 @@ class OxChatMessage {
       isTranscriptSummary: json['fromTranscript'] == true && json['transcriptSummary'] == true,
       isHistoricalOnly: json['fromTranscript'] == true &&
           json['historicalOnly'] == true,
+      terminalActivity: json['fromTranscript'] == true && json['isUser'] != true
+          ? OxHarnessContinuationActivity.read(json['terminalActivity'])
+          : const [],
       transcriptAuthor: json['fromTranscript'] == true && json['transcriptAuthor'] is String
           ? json['transcriptAuthor'] as String : null,
       cardGreeting: switch (json['cardGreeting']) {

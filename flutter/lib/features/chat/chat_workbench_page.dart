@@ -3633,7 +3633,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final label = _replyEndLabel(message) ??
         (message.deliveryState == 'sent' &&
                 message.thinkingText.trim().isEmpty &&
-                message.toolChain.isEmpty
+                message.toolChain.isEmpty &&
+                message.terminalActivity.isEmpty
             ? '未收到正文'
             : null);
     if (label == null) return null;

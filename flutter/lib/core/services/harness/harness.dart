@@ -9,6 +9,8 @@ export 'harness_event_row.dart' show OxHarnessEventRow;
 export 'harness_continuations.dart'
     show
         OxHarnessContinuation,
+        OxHarnessContinuationActivity,
+        OxHarnessContinuationActivityStatus,
         OxHarnessContinuationAttachment,
         OxHarnessContinuationPage,
         OxHarnessReceivedAttachment;

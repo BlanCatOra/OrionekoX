@@ -322,8 +322,9 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
         call: call,
         received: received,
       );
-      if (result.attachments > 0)
+      if (result.attachments > 0) {
         onAttachmentsRestored?.call(result.attachments);
+      }
       return result.turns;
     } finally {
       _desktopSaving = false;
@@ -523,7 +524,11 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       var addedTurn = false;
       for (final user in [true, false]) {
         final text = user ? turn.userText : turn.assistantText;
-        if (text.trim().isEmpty) continue;
+        final activity = user
+            ? const <OxHarnessContinuationActivity>[]
+            : turn.activity;
+        final hasText = text.trim().isNotEmpty;
+        if (!hasText && activity.isEmpty) continue;
         final role = user ? 'user' : 'assistant';
         final id = '${prefix}_$role';
         final digest = OxHarnessHistoryRow(
@@ -531,7 +536,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
           role: role,
           content: text,
         ).digest;
-        digests[id] = digest;
+        if (hasText) digests[id] = digest;
         if (ids.contains(id) || turn.seq <= seenThrough) continue;
         final attachment = user && fromPhone ? turn.attachment : null;
         final at = user ? turn.createdAtMs : turn.finishedAtMs!;
@@ -551,6 +556,8 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
                 nativeSession: target.native,
                 remoteOrigin: origin,
                 fromTranscript: true,
+                isHistoricalOnly: !hasText,
+                terminalActivity: activity,
                 attachments: [
                   if (attachment != null)
                     await _desktopContinuationAttachment(attachment, project),

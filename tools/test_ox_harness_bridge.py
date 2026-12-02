@@ -179,9 +179,9 @@ session_open = False
 def send(**fields):
     print(json.dumps({'jsonrpc': '2.0', **fields}, ensure_ascii=False), flush=True)
 
-def update(kind, session=native, **fields):
+def update(event_type, session=native, **fields):
     send(method='session/update', params={'sessionId': session,
-         'update': {'sessionUpdate': kind, **fields}})
+         'update': {'sessionUpdate': event_type, **fields}})
 
 for line in sys.stdin:
     msg = json.loads(line)
@@ -1677,6 +1677,8 @@ class ManagedSharingTest(unittest.TestCase):
         _, owner_history = self.request("GET", sid + "/continuations", token=self.token)
         self.assertEqual([(row["seq"], row["user_text"], row["assistant_text"]) for row in owner_history["continuations"]],
                          [(1, private_turn["text"], "Codex 回复"), (2, "", "")])
+        self.assertNotIn("activity", finished_turn)
+        self.assertNotIn("activity", owner_history["continuations"][1])
         _, renewed = self.request("POST", sid + "/gui-share", token=self.token)
         self.assertNotEqual(renewed["session"]["session_id"], share["session_id"])
         self.assertEqual(self.gui_activity(renewed["session"], phone)["turns"], [])
@@ -2026,7 +2028,10 @@ emit(type="result", session_id=native, result="fixture " + prompt, is_error=Fals
         _, owner_page = owner("GET", desk_history)
         self.assertNotIn("recent_messages", owner_page)
         self.assertEqual([row["seq"] for row in owner_page["continuations"]], [1, 2, 3, 4])
-        self.assertEqual(owner_page["continuations"][1], page["continuations"][0])
+        self.assertTrue(all("activity" not in row for row in page["continuations"]))
+        self.assertEqual(owner_page["continuations"][1], {
+            **page["continuations"][0], "activity": [{"kind": "tool", "name": "echo", "status": "completed"}],
+        })
         original, = json.loads((self.state / "sessions.json").read_text())["sessions"]
         self.assertNotIn("桌面可见", json.dumps(original, ensure_ascii=False))
         self.assertEqual({key: original[key] for key in config}, config)
@@ -3104,21 +3109,43 @@ class BridgeHttpTest(unittest.TestCase):
             def isatty(self):
                 return True
 
+        fixture = KIRO_ACP_FIXTURE.replace(
+            "title='Read sample', status='pending'",
+            "title='pwd', status='pending', name='read_file' if prompt == 'named' else None, "
+            "kind='execute' if prompt in ('approve', 'named') else 'unregistered'",
+        )
         with tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd, \
-                self.executable_fixture("kiro-cli", KIRO_ACP_FIXTURE):
+                self.executable_fixture("kiro-cli", fixture):
             args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}",
                                       "--harness", "kiro", "--workdir", cwd, "--live-sync"])
             output, status = io.StringIO(), io.StringIO()
-            bridge.chat_from_terminal(args, self.token, Keyboard("approve\ny\ncontinue\nn\n"), output, status)
-            self.assertEqual(output.getvalue().splitlines(), ["收到 approve", "收到 continue"], status.getvalue())
+            bridge.chat_from_terminal(args, self.token, Keyboard("approve\ny\ncontinue\nn\nnamed\nn\n"), output, status)
+            self.assertEqual(output.getvalue().splitlines(), ["收到 approve", "收到 continue", "收到 named"],
+                             status.getvalue())
             sid = re.search(r"会话 (oxs_[0-9a-f]{16})", status.getvalue())[1]
-            _, page = self.request("GET", f"/v1/sessions/{sid}/continuations?after=0")
-            self.assertEqual([e["status"] for e in page["continuations"]], ["completed", "completed"])
+            path = f"/v1/sessions/{sid}"
+            _, page = self.request("GET", path + "/continuations?after=0")
+            self.assertEqual([row["status"] for row in page["continuations"]], ["completed"] * 3)
+            self.assertEqual([row["activity"] for row in page["continuations"]], [
+                [{"kind": "tool", "name": name, "status": "completed"}, {"kind": "approval", "status": choice}]
+                for name, choice in (("execute", "approved"), ("tool", "denied"), ("read_file", "denied"))
+            ])
+            first = page["continuations"][0]["turn_id"]
+            _, raw = self.request("GET", path + f"/turns/{first}?after=0", raw=True)
+            live = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            call = next(event for event in live if event["type"] == "tool_call")
+            self.assertEqual(set(call), {"type", "id", "name", "arguments", "session_id", "event_seq"})
+            self.assertEqual((call["name"], json.loads(call["arguments"])), ("pwd", {"path": "sample.txt"}))
+            approval = next(event for event in live if event["type"] == "permission_request")
+            wire = json.dumps(page, ensure_ascii=False)
+            for detail in ("pwd", "sample.txt", '"sample"', "call-1", "检查", approval["approval_id"]):
+                self.assertNotIn(detail, wire)
             info = self.bridge.session_info(self.bridge.registry.get(sid))
             self.assertEqual(info["native_session"], "kiro-fixture-native")
             self.assertFalse(info["terminal_settings"]["ready"])
             self.assertEqual((Path(cwd) / "kiro-rpc").read_text().splitlines(), [
                 "initialize", "session/new", "session/prompt", "initialize", "session/load", "session/prompt",
+                "initialize", "session/load", "session/prompt",
             ])
 
     @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
@@ -4015,6 +4042,7 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         row, = page["continuations"]
         self.assertEqual((row["status"], row["seq"], row["user_text"], row["assistant_text"]),
                          ("completed", 1, "保存这句", "fake:保存这句"))
+        self.assertEqual(row["activity"], [{"kind": "tool", "name": "echo", "status": "completed"}])
         self.assertRegex(row["turn_id"], "^[a-f0-9]{32}$")
         self.assertLessEqual(row["created_at"], row["finished_at"])
         self.assertEqual(self.request("GET", path + "?after=0")[1], page)
@@ -4028,6 +4056,72 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         deleted.exception.close()
         with self.bridge.continuations.connection() as db:
             self.assertFalse(db.execute("SELECT 1 FROM turns WHERE sid=?", (sid,)).fetchone())
+
+    def test_continuation_activity_uses_paired_events_in_first_seen_order(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/continuations"
+        filler_names = [f"tool-{i}" for i in range(25)]
+
+        def events(*args, **kwargs):
+            yield from (
+                {"type": "tool_result", "id": "orphan", "name": "read", "is_error": False},
+                {"type": "tool_result", "id": "shared-id", "is_error": True},
+                {"type": "tool_call", "id": "shared-id", "name": "mcp.read:notes",
+                 "arguments": "sample input data"},
+                {"type": "permission_request", "approval_id": "shared-id", "title": "Review sample",
+                 "detail": "/tmp/notes"},
+                {"type": "tool_call", "id": "shared-id", "name": "duplicate"},
+                {"type": "tool_result", "id": "other-id", "name": "mcp.read:notes", "is_error": True},
+                {"type": "tool_result", "id": "shared-id", "is_error": "false"},
+                {"type": "permission_answered", "approval_id": "other-id", "allowed": False},
+                {"type": "permission_answered", "approval_id": "shared-id", "allowed": 1},
+                {"type": "permission_request", "approval_id": "shared-id", "title": "Duplicate review"},
+                {"type": "tool_call", "id": "invalid-path", "name": "./sample.txt"},
+                {"type": "tool_result", "id": "invalid-path", "name": "read", "is_error": False},
+                {"type": "tool_call", "id": "invalid-length", "name": "a" * 97},
+                {"type": "tool_call", "id": "invalid-name", "name": "工具"},
+                {"type": "tool_call", "id": ["invalid-id"], "name": "read"},
+                {"type": "permission_request", "approval_id": " "},
+                {"type": "tool_call", "id": "failed-id", "name": "write"},
+                {"type": "permission_request", "approval_id": "denied-id"},
+                {"type": "tool_call", "id": "pending-id", "name": "search"},
+                {"type": "permission_request", "approval_id": "expired-id"},
+                {"type": "permission_request", "approval_id": "pending-id"},
+                {"type": "tool_result", "id": "failed-id", "is_error": True},
+                {"type": "tool_result", "id": "pending-id", "content": "sample result data"},
+                {"type": "permission_answered", "approval_id": "denied-id", "allowed": False},
+                {"type": "permission_expired", "approval_id": "expired-id"},
+                {"type": "status", "state": "permission_allowed"},
+                {"type": "thinking", "text": "sample intermediate thought"},
+            )
+            for name in (*filler_names, "over-limit"):
+                yield {"type": "tool_call", "id": name, "name": name}
+            yield {"type": "permission_request", "approval_id": "over-limit"}
+            yield {"type": "tool_result", "id": "shared-id", "is_error": False}
+            yield {"type": "tool_result", "id": "shared-id", "is_error": True}
+            yield {"type": "permission_answered", "approval_id": "shared-id", "allowed": True}
+            yield {"type": "permission_expired", "approval_id": "shared-id"}
+            yield {"type": "done", "text": "answer", "session_id": sid}
+
+        with mock.patch.object(self.bridge, "run_turn", events):
+            _, raw = self.request("POST", path, {"text": "query", "after": 0, "turn_id": "a" * 32}, raw=True)
+            self.assertEqual(json.loads(raw.splitlines()[-1])["type"], "done")
+        row, = self.request("GET", path)[1]["continuations"]
+        expected = [
+            {"kind": "tool", "name": "mcp.read:notes", "status": "completed"},
+            {"kind": "approval", "status": "approved"},
+            {"kind": "tool", "name": "write", "status": "failed"},
+            {"kind": "approval", "status": "denied"},
+            {"kind": "tool", "name": "search", "status": "unconfirmed"},
+            {"kind": "approval", "status": "expired"},
+            {"kind": "approval", "status": "unconfirmed"},
+            *({"kind": "tool", "name": name, "status": "unconfirmed"} for name in filler_names),
+        ]
+        self.assertEqual(row["activity"], expected)
+        with self.bridge.continuations.connection() as db:
+            stored, size = db.execute("SELECT activity, bytes FROM turns WHERE sid=?", (sid,)).fetchone()
+        self.assertEqual(json.loads(stored), expected)
+        self.assertEqual(size, len(stored.encode()) + len(b'"query"') + len(b'"answer"'))
 
     def test_gui_publication_expiry_capacity_and_native_identity(self):
         self.bridge.set_gui_sharing(True)
@@ -4307,14 +4401,16 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
             root = Path(directory)
             sess = bridge.Session("oxs_" + "0"*16, "opencode", directory)
             store = bridge.Continuations(root)
+            activity = [{"kind": "tool", "name": "read", "status": "completed"}]
+            origin = "terminal:" + "1" * 64
             other = bridge.Continuations(root / "unused")
             self.assertEqual(other.page(sess, 0)["continuations"], [])
             self.assertFalse(other.path.exists())
             for i in range(9):
-                store.reserve(sess.id, i, f"{i:032x}", "hash", "input")
-                store.finish(sess.id, f"{i:032x}", "completed", "result")
+                store.reserve(sess.id, i, f"{i:032x}", origin, "input")
+                store.finish(sess.id, f"{i:032x}", "completed", "result", activity=activity)
             store.reserve(sess.id, 9, "b"*32, "hash", "large reply")
-            store.finish(sess.id, "b"*32, "completed", "x"*store.text_limit)
+            store.finish(sess.id, "b"*32, "completed", "x"*store.text_limit, activity=activity)
             store.reserve(sess.id, 10, "c"*32, "hash", "unfinished")
             store.close()
             restored = bridge.Continuations(root)
@@ -4325,6 +4421,11 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
                 rest = restored.page(sess, 8)
                 self.assertEqual([row["status"] for row in rest["continuations"]],
                                  ["completed", "overflow", "interrupted"])
+                self.assertEqual(rest["continuations"][0]["activity"], activity)
+                self.assertTrue(all("activity" not in row for row in rest["continuations"][1:]))
+                received = restored.page(sess, 8, terminal_origin=origin)["continuations"][0]
+                self.assertEqual((received["seq"], received["user_text"], received["assistant_text"]), (9, "", ""))
+                self.assertNotIn("activity", received)
                 self.assertEqual(rest["continuations"][1]["user_text"], "large reply")
                 self.assertEqual(rest["continuations"][1]["assistant_text"], "")
                 self.assertEqual((rest["next_after"], rest["has_more"]), (11, False))
@@ -4350,10 +4451,12 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
                     db.execute("""CREATE TEMP TRIGGER delay_finish BEFORE UPDATE ON turns
                                   BEGIN SELECT RAISE(FAIL, 'temporarily unavailable'); END""")
                 with self.assertRaises(bridge.SessionOperationError):
-                    owner.finish(sess.id, "1"*32, "completed", "final response")
+                    owner.finish(sess.id, "1"*32, "completed", "final response",
+                                 activity=[{"kind": "approval", "status": "denied"}])
                 owner.db.execute("DROP TRIGGER delay_finish")
                 page = owner.page(sess, 0)
                 self.assertEqual((page["next_after"], page["continuations"][0]["assistant_text"]), (1, "final response"))
+                self.assertEqual(page["continuations"][0]["activity"], [{"kind": "approval", "status": "denied"}])
             finally:
                 duplicate.close()
                 owner.close()
@@ -4387,6 +4490,7 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
                                  ("interrupted", (created + 4) * 1000))
                 self.assertGreaterEqual(interrupted["updated_at_ms"], interrupted["started_at_ms"])
                 self.assertEqual(store.page(sess, 0, share=share)["continuations"][0]["assistant_text"], "reply")
+                self.assertTrue(all("activity" not in row for row in store.page(sess, 0)["continuations"]))
                 store.reserve(sess.id, 2, "3"*32, share.alias + ":" + "c"*64, "new input")
                 active = store.gui_activity(share)[0]
                 self.assertEqual((active["seq"], active["status"]), (3, "running"))
@@ -4438,6 +4542,7 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         reached = threading.Event()
         def events(sess, body, on_idle):
             yield {"type": "text", "text": "partial only", "session_id": sid}
+            yield {"type": "tool_call", "id": "current", "name": "read", "session_id": sid}
             if body["text"] == "stop":
                 reached.set()
                 while True:
@@ -4458,6 +4563,9 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         page = self.request("GET", path)[1]
         self.assertEqual([(r["status"], r["assistant_text"]) for r in page["continuations"]],
                          [("stopped", ""), ("failed", ""), ("completed", "partial only")])
+        self.assertTrue(all("activity" not in row for row in page["continuations"][:2]))
+        self.assertEqual(page["continuations"][2]["activity"],
+                         [{"kind": "tool", "name": "read", "status": "unconfirmed"}])
         self.assertNotIn("private", json.dumps(page))
 
     def test_terminal_sender_reconnects_from_last_event_without_a_second_turn(self):
@@ -4962,6 +5070,28 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
                 self.assertEqual(next(e for e in events if e["type"] == "tool_result")["outcome"], "success")
                 self.assertEqual(events[-1]["type"], "done")
             conn.close()
+
+    def test_codex_terminal_continuation_projects_real_tool_and_permission_events(self):
+        class Keyboard(io.StringIO):
+            def isatty(self):
+                return True
+
+        args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}",
+                                  "--harness", "codex", "--model", "fixture-model", "--sync"])
+        output, status = io.StringIO(), io.StringIO()
+        with self.executable_fixture("codex-fixture", CODEX_FIXTURE):
+            bridge.chat_from_terminal(args, self.token, Keyboard("codex approval\ny\n"), output, status)
+        self.assertEqual(output.getvalue().splitlines(), ["Codex 回复"], status.getvalue())
+        sid = re.search(r"会话 (oxs_[0-9a-f]{16})", status.getvalue())[1]
+        _, page = self.request("GET", f"/v1/sessions/{sid}/continuations")
+        row, = page["continuations"]
+        self.assertEqual(row["activity"], [
+            {"kind": "tool", "name": "terminal", "status": "completed"},
+            {"kind": "approval", "status": "approved"},
+        ])
+        wire = json.dumps(page, ensure_ascii=False)
+        for private in ("cli-1", "pwd", "运行命令", "整理", "accept"):
+            self.assertNotIn(private, wire)
 
     def test_codex_owns_thread_and_turn_streams_summary_tools_and_local_image(self):
         with self.executable_fixture("codex-fixture", CODEX_FIXTURE):

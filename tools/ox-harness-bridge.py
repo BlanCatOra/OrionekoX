@@ -90,7 +90,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.63"
+BRIDGE_VERSION = "0.61.64"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 KIRO_MIN_VERSION = (2, 36, 0)
@@ -127,6 +127,8 @@ CLI_TEMPLATES = {
     },
 }
 MAX_TEXT = 1_000_000
+CONTINUATION_ACTIVITY_LIMIT = 32
+CONTINUATION_TOOL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,96}")
 MAX_UPLOAD_IMAGE = 16 * 1024 * 1024
 MAX_UPLOAD_FILE = 64 * 1024 * 1024
 MAX_UPLOAD_TOTAL = 128 * 1024 * 1024
@@ -2655,6 +2657,24 @@ class AcpConnection(StdioRpcConnection):
             super().close(exit_grace=0.5 if self.harness == "kiro" else 0)
 
 
+class AcpToolCall(dict):
+    def __init__(self, tool_id, title, update):
+        super().__init__(type="tool_call", id=tool_id, name=title,
+                         arguments=clip(json.dumps(update.get("rawInput") or {}, ensure_ascii=False), 12_000))
+        # 历史摘要使用程序化名称，实时事件继续显示工具标题。
+        meta = update.get("_meta")
+        grok_tool = meta.get("x.ai/tool") if isinstance(meta, dict) else None
+        grok_name = grok_tool.get("name") if isinstance(grok_tool, dict) else None
+        for name in (update.get("name"), grok_name):
+            if isinstance(name, str) and CONTINUATION_TOOL_NAME.fullmatch(name):
+                self.activity_name = name
+                return
+        kind = update.get("kind")
+        self.activity_name = kind if kind in (
+            "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other",
+        ) else "tool"
+
+
 def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
              on_idle=None, approve=None):
     binary = sess.binary_override if sess.harness in ("hermes", "dsh") else ""
@@ -2848,9 +2868,7 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                         if tool_id not in tool_names:
                             name = update.get("title") or update.get("kind") or "tool"
                             tool_names[tool_id] = name
-                            yield {"type": "tool_call", "id": tool_id, "name": name,
-                                   "arguments": clip(json.dumps(update.get("rawInput") or {},
-                                                                ensure_ascii=False), 12_000)}
+                            yield AcpToolCall(tool_id, name, update)
                         if update.get("status") in ("completed", "failed"):
                             finished_tools.add(tool_id)
                             blocks = update.get("content") or []
@@ -5473,6 +5491,38 @@ def local_gui_replay_event(line):
     return line
 
 
+def record_continuation_activity(activity, event):
+    event_type = event.get("type")
+    if event_type in ("tool_call", "tool_result"):
+        kind, event_id = "tool", event.get("id")
+    elif event_type in ("permission_request", "permission_answered", "permission_expired"):
+        kind, event_id = "approval", event.get("approval_id")
+    else:
+        return
+    if not isinstance(event_id, str) or not event_id.strip():
+        return
+    key = (kind, event_id)
+    item = activity.get(key)
+    if item is None:
+        if len(activity) >= CONTINUATION_ACTIVITY_LIMIT:
+            return
+        if event_type == "tool_call":
+            name = event.activity_name if isinstance(event, AcpToolCall) else event.get("name")
+            if isinstance(name, str) and CONTINUATION_TOOL_NAME.fullmatch(name):
+                activity[key] = {"kind": "tool", "name": name, "status": "unconfirmed"}
+        elif event_type == "permission_request":
+            activity[key] = {"kind": "approval", "status": "unconfirmed"}
+        return
+    if item["status"] != "unconfirmed":
+        return
+    if event_type == "tool_result" and type(event.get("is_error")) is bool:
+        item["status"] = "failed" if event["is_error"] else "completed"
+    elif event_type == "permission_answered" and type(event.get("allowed")) is bool:
+        item["status"] = "approved" if event["allowed"] else "denied"
+    elif event_type == "permission_expired":
+        item["status"] = "expired"
+
+
 class Continuations:
     """Store terminal handoffs and recoverable turn requests."""
     text_limit = 512 * 1024
@@ -5535,12 +5585,13 @@ class Continuations:
                             sid TEXT NOT NULL, seq INTEGER NOT NULL, turn_id TEXT NOT NULL, request_hash TEXT NOT NULL,
                             status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER,
                             user_text TEXT NOT NULL, assistant_text TEXT NOT NULL, bytes INTEGER NOT NULL,
-                            started_ms INTEGER, finished_ms INTEGER,
+                            started_ms INTEGER, finished_ms INTEGER, activity TEXT,
                             PRIMARY KEY(sid, seq), UNIQUE(sid, turn_id))""")
                         columns = {column["name"] for column in db.execute("PRAGMA table_info(turns)")}
-                        for column in ("started_ms", "finished_ms"):
+                        for column, column_type in (("started_ms", "INTEGER"), ("finished_ms", "INTEGER"),
+                                                    ("activity", "TEXT")):
                             if column not in columns:
-                                db.execute(f"ALTER TABLE turns ADD COLUMN {column} INTEGER")
+                                db.execute(f"ALTER TABLE turns ADD COLUMN {column} {column_type}")
                         db.execute("""CREATE TABLE IF NOT EXISTS turn_requests (
                             sid TEXT NOT NULL, request_id TEXT NOT NULL, turn_id TEXT NOT NULL,
                             finished_at INTEGER, sequence INTEGER NOT NULL DEFAULT 0,
@@ -5559,11 +5610,11 @@ class Continuations:
                         raise
                     self.db = db
                 with self.db:
-                    for (sid, turn_id), (status, answer, ended_ms, size) in self.pending_finishes.items():
+                    for (sid, turn_id), (status, answer, ended_ms, size, activity) in self.pending_finishes.items():
                         self.db.execute("""UPDATE turns SET status=?, finished_at=MAX(created_at,?), assistant_text=?,
                                            finished_ms=MAX(COALESCE(started_ms,created_at*1000),?),
-                                           bytes=bytes+? WHERE sid=? AND turn_id=? AND status='running'""",
-                                        (status, ended_ms // 1000, answer, ended_ms, size, sid, turn_id))
+                                           bytes=bytes+?, activity=? WHERE sid=? AND turn_id=? AND status='running'""",
+                                        (status, ended_ms // 1000, answer, ended_ms, size, activity, sid, turn_id))
                     yield self.db
                 self.pending_finishes.clear()
             except (OSError, sqlite3.Error):
@@ -5655,14 +5706,17 @@ class Continuations:
                     received = self.received_attachments(db, sess, after)
                     size = self.wire_size(received)
                 rows = db.execute(f"""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text,
-                                      request_hash
+                                      request_hash, activity
                                       FROM turns WHERE {selection} AND seq>? ORDER BY seq LIMIT 9""", (*args, cursor))
                 for row in rows:
                     record = dict(row)
+                    activity = record.pop("activity")
                     if share is None and (row["request_hash"].endswith(":owner") or
                                           row["request_hash"] == terminal_origin):
                         # Keep the sequence while skipping the sender's existing messages.
                         record["user_text"] = record["assistant_text"] = ""
+                    elif share is None and row["status"] == "completed" and activity is not None:
+                        record["activity"] = json.loads(activity)
                     attachment = self.attachment_receipt(sess, record, local_attachments and share is None)
                     if attachment is not None:
                         record["attachment"] = attachment
@@ -5721,12 +5775,14 @@ class Continuations:
             row = db.execute("SELECT request_hash FROM turns WHERE sid=? AND turn_id=?", (sid, turn_id)).fetchone()
             return row["request_hash"] if row else None
 
-    def finish(self, sid, turn_id, status, answer="", *, last_activity_ms=0):
+    def finish(self, sid, turn_id, status, answer="", *, last_activity_ms=0, activity=()):
         if len(answer) > self.text_limit or self.wire_size(answer) > self.text_limit:
             status, answer = "overflow", ""
+        saved_activity = json.dumps(activity, separators=(",", ":")) if status == "completed" and activity else None
+        size = self.wire_size(answer) + len(saved_activity or "")
         with self.lock:
             ended_ms = max(last_activity_ms, time.time_ns() // 1_000_000)
-            self.pending_finishes[(sid, turn_id)] = (status, answer, ended_ms, self.wire_size(answer))
+            self.pending_finishes[(sid, turn_id)] = (status, answer, ended_ms, size, saved_activity)
             with self.connection() as db:
                 self.prune(db)
 
@@ -6691,6 +6747,7 @@ class Bridge:
         has_result = False
         reported_failure = False
         text_buffer = bytearray()
+        activity = {}
         text_overflow = False
         interrupted = False
         try:
@@ -6723,11 +6780,14 @@ class Bridge:
                     if replay.gui_approval is not None and event["type"] == "permission_request":
                         with self.permission_lock:
                             pending = self.pending_permissions.get((sess.id, event["approval_id"]))
-                            if pending is not None and pending["gui_scope"] is replay.gui_approval:
-                                replay.publish(event)
-                                pending["published"] = True
+                            if pending is None or pending["gui_scope"] is not replay.gui_approval:
+                                continue
+                            replay.publish(event)
+                            pending["published"] = True
                     else:
                         replay.publish(event)
+                    if sync:
+                        record_continuation_activity(activity, event)
         except ClientDisconnected:
             terminal["message"] = "turn stopped"
             interrupted = True
@@ -6754,7 +6814,8 @@ class Bridge:
                     answer = ""
                 try:
                     self.continuations.finish(sess.id, replay.id, status, answer,
-                                              last_activity_ms=replay.gui_updated_at_ms)
+                                              last_activity_ms=replay.gui_updated_at_ms,
+                                              activity=list(activity.values()))
                 except SessionOperationError:
                     if replay.gui_owner:
                         log("Host could not save the published GUI turn")

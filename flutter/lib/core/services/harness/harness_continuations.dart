@@ -78,6 +78,68 @@ class OxHarnessContinuationAttachment {
   }
 }
 
+enum OxHarnessContinuationActivityStatus {
+  completed,
+  failed,
+  approved,
+  denied,
+  expired,
+  unconfirmed,
+}
+
+/// 从电脑接收的已结束活动，只包含工具名与确认到的结果。
+class OxHarnessContinuationActivity {
+  const OxHarnessContinuationActivity._(this.toolName, this.status);
+
+  final String? toolName;
+  final OxHarnessContinuationActivityStatus status;
+
+  bool get isApproval => toolName == null;
+
+  static final _toolName = RegExp(r'^[A-Za-z0-9_.:-]{1,96}$');
+  static final _statuses = {
+    for (final status in OxHarnessContinuationActivityStatus.values)
+      status.name: status,
+  };
+
+  static List<OxHarnessContinuationActivity> read(Object? raw) {
+    if (raw is! List) return const [];
+    final activity = <OxHarnessContinuationActivity>[];
+    for (final row in raw.take(32)) {
+      if (row is! Map) continue;
+      final status = _statuses[row['status']];
+      if (status == null) continue;
+      final name = row['name'];
+      switch (row['kind']) {
+        case 'tool'
+            when name is String &&
+                _toolName.matchAsPrefix(name)?.end == name.length &&
+                const {
+                  OxHarnessContinuationActivityStatus.completed,
+                  OxHarnessContinuationActivityStatus.failed,
+                  OxHarnessContinuationActivityStatus.unconfirmed,
+                }.contains(status):
+          activity.add(OxHarnessContinuationActivity._(name, status));
+        case 'approval'
+            when const {
+              OxHarnessContinuationActivityStatus.approved,
+              OxHarnessContinuationActivityStatus.denied,
+              OxHarnessContinuationActivityStatus.expired,
+              OxHarnessContinuationActivityStatus.unconfirmed,
+            }.contains(status):
+          activity.add(OxHarnessContinuationActivity._(null, status));
+      }
+    }
+    return List.unmodifiable(activity);
+  }
+
+  Map<String, String> toJson() => {
+    'kind': isApproval ? 'approval' : 'tool',
+    'name': ?toolName,
+    'status': status.name,
+  };
+}
+
 /// 在同一原生会话中登记的一轮问答。
 class OxHarnessContinuation {
   const OxHarnessContinuation._(
@@ -90,6 +152,7 @@ class OxHarnessContinuation {
     this.assistantText,
     this.liveView,
     this.attachment,
+    this.activity,
   );
 
   final int seq, createdAtMs;
@@ -97,6 +160,7 @@ class OxHarnessContinuation {
   final String turnId, status, userText, assistantText;
   final String? liveView;
   final OxHarnessContinuationAttachment? attachment;
+  final List<OxHarnessContinuationActivity> activity;
   bool get isTerminal => status != 'running';
 }
 
@@ -307,6 +371,11 @@ class OxHarnessContinuationPage {
           item['attachment'],
           localBridge: nativeSession.isEmpty ? null : bridge,
         ),
+        status == 'completed' &&
+                nativeSession.isNotEmpty &&
+                (user.isNotEmpty || assistant.isNotEmpty)
+            ? OxHarnessContinuationActivity.read(item['activity'])
+            : const [],
       );
       turns.add(turn);
       if (turn.isTerminal) {
