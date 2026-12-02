@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -103,7 +105,7 @@ Future<bool> showMemoryEditor(
       }
     }
   }
-  return await OxSheet.show<bool>(
+  return await OxSheet.showWithHeader<bool>(
         context,
         title: reviseFromMessage
             ? '用消息校订记忆'
@@ -112,8 +114,8 @@ Future<bool> showMemoryEditor(
             : source == null
             ? '新增记忆'
             : '存为记忆',
-        bodyHandlesScroll: true,
-        child: _MemoryEditor(
+        bodyBuilder: (header) => _MemoryEditor(
+          header: header,
           providers: providers,
           agentId: agentId,
           ownerName: providers?.activeAgentById(agentId)?.name ?? agentId,
@@ -131,6 +133,7 @@ Future<bool> showMemoryEditor(
 
 class _MemoryEditor extends StatefulWidget {
   const _MemoryEditor({
+    required this.header,
     required this.providers,
     required this.agentId,
     required this.ownerName,
@@ -142,6 +145,7 @@ class _MemoryEditor extends StatefulWidget {
     required this.validate,
   });
 
+  final Widget header;
   final OxAppProviders? providers;
   final String agentId;
   final String ownerName;
@@ -157,6 +161,8 @@ class _MemoryEditor extends StatefulWidget {
 }
 
 class _MemoryEditorState extends State<_MemoryEditor> {
+  final _headerKey = GlobalKey();
+  final _footerKey = GlobalKey();
   late OxMemoryRecord? _opened = widget.existing;
   late OxMemoryLayer _layer = _opened?.layer ?? OxMemoryLayer.l2;
   late OxMemorySection _section = _opened?.effectiveSection ?? OxMemorySection.general;
@@ -172,13 +178,23 @@ class _MemoryEditorState extends State<_MemoryEditor> {
   bool _reviewingDeletion = false;
   bool _missingContent = false;
   String? _error;
+  late String? _ownerLabel;
   OxMemoryEditConflict? _conflict;
+  ({BoxConstraints constraints, bool pinned, TextScaler scaler})? _layout;
 
   String _initialSourceLabel(OxMemoryRecord? record) =>
       widget.useManualSource ? '手动录入' : record?.sourceSession ?? '手动录入';
 
   @override
+  void initState() {
+    super.initState();
+    _ownerLabel = _currentOwnerLabel();
+    widget.providers?.addListener(_updateOwnerLabel);
+  }
+
+  @override
   void dispose() {
+    widget.providers?.removeListener(_updateOwnerLabel);
     _body.dispose();
     _source.dispose();
     super.dispose();
@@ -259,6 +275,20 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
       setState(() => _missingContent = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final footer = _footerKey.currentContext;
+        if (!mounted ||
+            !_missingContent ||
+            _layout?.pinned != false ||
+            _conflict != null ||
+            footer == null) {
+          return;
+        }
+        Scrollable.ensureVisible(
+          footer,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+      });
       return;
     }
     final content = text == opened?.content ? text : trimmed;
@@ -457,19 +487,46 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     );
   }
 
-  Widget _ownerHint() {
+  String? _currentOwnerLabel() {
     final providers = widget.providers;
-    if (providers == null) return const SizedBox.shrink();
-    return ListenableBuilder(
-      listenable: providers,
-      builder: (ctx, _) => providers.currentAgentId == widget.agentId
-          ? const SizedBox.shrink()
-          : Text(
-              '保存到「${widget.ownerName}」',
-              textAlign: TextAlign.center,
-              style: OxThemeScope.of(ctx).typography.bodyMuted,
-            ),
+    if (providers == null || providers.currentAgentId == widget.agentId) {
+      return null;
+    }
+    return '保存到「${widget.ownerName}」';
+  }
+
+  void _updateOwnerLabel() {
+    final label = _currentOwnerLabel();
+    if (_ownerLabel != label) setState(() => _ownerLabel = label);
+  }
+
+  Widget _ownerHint(String label) {
+    return Text(
+      label,
+      textAlign: TextAlign.center,
+      style: OxThemeScope.of(context).typography.bodyMuted,
     );
+  }
+
+  void _keepCaretVisible(
+    BoxConstraints constraints,
+    bool pinned,
+    TextScaler scaler,
+  ) {
+    final layout = (constraints: constraints, pinned: pinned, scaler: scaler);
+    if (layout == _layout) return;
+    _layout = layout;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final field = FocusManager.instance.primaryFocus?.context;
+      if (field == null || !field.mounted) return;
+      final editor = field.findAncestorStateOfType<EditableTextState>();
+      if (editor == null) return;
+      final controller = editor.widget.controller;
+      if (controller != _body && controller != _source) return;
+      final selection = controller.selection;
+      if (selection.isValid) editor.bringIntoView(selection.extent);
+    });
   }
 
   List<Widget> _conflictActions(OxMemoryEditConflict conflict) {
@@ -521,7 +578,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
       if (_detachCopySource)
         Text('副本独立记录来源，可在上方填写新的来源标注。', style: t.typography.bodyMuted),
       SizedBox(height: sp.sm),
-      _ownerHint(),
+      if (_ownerLabel case final label?) _ownerHint(label),
       Wrap(
         spacing: sp.sm,
         runSpacing: sp.xs,
@@ -559,7 +616,8 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     final source = widget.source;
     final revising = widget.reviseFromMessage;
     final showL0 = opened?.layer == OxMemoryLayer.l0;
-    final fields = <Widget>[
+    final bodyError = _missingContent ? '请输入记忆内容。' : null;
+    List<Widget> fields(String? errorText) => <Widget>[
       if (revising) ...[
         Text(
           '已保存正文 · ${opened!.layer.key} · 第 ${opened.version} 版',
@@ -604,7 +662,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         hint: '输入要长期保存的事实、偏好或要点',
         controller: _body,
         maxLines: 4,
-        errorText: _missingContent ? '请输入记忆内容。' : null,
+        errorText: errorText,
         onChanged: (text) {
           if (_missingContent && text.trim().isNotEmpty) {
             setState(() => _missingContent = false);
@@ -660,50 +718,135 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         ..._conflictActions(conflict),
       ],
     ];
-    return Column(
+    final error = _error;
+    final showActions = _conflict == null;
+    final ownerLabel = showActions ? _ownerLabel : null;
+    final showDelete = opened != null && source == null;
+    Widget errorNotice(String message) => Semantics(
+      liveRegion: true,
+      child: Text(
+        message,
+        style: t.typography.body.copyWith(color: t.colors.statusError),
+      ),
+    );
+
+    Widget buildFooter(String? contentError) => Column(
+      key: _footerKey,
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Flexible(
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: fields,
-            ),
-          ),
-        ),
-        if (_error != null) ...[
+        if (error != null) ...[
           SizedBox(height: sp.sm),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _error!,
-              style: t.typography.body.copyWith(color: t.colors.statusError),
-            ),
-          ),
+          errorNotice(error),
         ],
-        if (_conflict == null) ...[
-          SizedBox(height: sp.md),
+        if (showActions) ...[
+          if (ownerLabel != null) ...[
+            SizedBox(height: sp.sm),
+            _ownerHint(ownerLabel),
+          ],
+          if (contentError == null)
+            SizedBox(height: sp.md)
+          else
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: sp.xs),
+              child: errorNotice(contentError),
+            ),
           Row(
+            mainAxisAlignment: showDelete
+                ? MainAxisAlignment.spaceBetween
+                : MainAxisAlignment.end,
             children: [
-              if (opened != null && source == null)
-                OxButton(
-                  label: '删除',
-                  tone: OxButtonTone.danger,
-                  size: OxButtonSize.compact,
-                  onPressed: () => _delete(opened),
+              if (showDelete)
+                Flexible(
+                  child: OxButton(
+                    label: '删除',
+                    tone: OxButtonTone.danger,
+                    size: OxButtonSize.compact,
+                    onPressed: () => _delete(opened),
+                  ),
                 ),
-              Expanded(child: _ownerHint()),
-              OxButton(
-                label: revising ? '确认校订为新版本' : '保存',
-                tone: OxButtonTone.primary,
-                size: OxButtonSize.compact,
-                onPressed: _save,
+              Flexible(
+                child: OxButton(
+                  label: revising ? '确认校订为新版本' : '保存',
+                  tone: OxButtonTone.primary,
+                  size: OxButtonSize.compact,
+                  onPressed: _save,
+                ),
               ),
             ],
           ),
         ],
       ],
+    );
+    final scaler = MediaQuery.textScalerOf(context);
+    double lineHeight(TextStyle style) =>
+        scaler.scale(style.fontSize ?? 16) * (style.height ?? 1.35);
+    final buttonHeight = t.components.buttonMinHeight;
+    final fieldsReserve = math.max(
+      2 * buttonHeight,
+      lineHeight(t.typography.body) + lineHeight(t.typography.label) + 30,
+    );
+    // 标题包含拖拽标记、关闭按钮及最多两行文字。
+    final headerReserve =
+        sp.md +
+        16.5 +
+        math.max(44.0, 2 * lineHeight(t.typography.sectionTitle));
+    final actionsReserve = showActions
+        ? sp.md + math.max(buttonHeight, lineHeight(t.typography.body) + 20)
+        : 0.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        double noticeHeight(String? text, TextStyle style) {
+          if (text == null) return 0;
+          final painter = TextPainter(
+            text: TextSpan(text: text, style: style),
+            textDirection: Directionality.of(context),
+            textScaler: scaler,
+          )..layout(maxWidth: constraints.maxWidth);
+          final height = painter.height;
+          painter.dispose();
+          return sp.sm + height;
+        }
+
+        final pinnedHeight =
+            fieldsReserve +
+            headerReserve +
+            actionsReserve +
+            noticeHeight(error, t.typography.body) +
+            noticeHeight(ownerLabel, t.typography.bodyMuted);
+        final pinned = constraints.maxHeight >= pinnedHeight;
+        _keepCaretVisible(constraints, pinned, scaler);
+        final showErrorNearSave = !pinned && showActions;
+        final header = KeyedSubtree(key: _headerKey, child: widget.header);
+        final footer = buildFooter(showErrorNearSave ? bodyError : null);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (pinned) header,
+            // 键盘开合时保留同一滚动区和字段子树，持续持有输入连接。
+            Flexible(
+              key: const ValueKey('memory-editor-scroll'),
+              child: SingleChildScrollView(
+                physics: const ClampingScrollPhysics(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!pinned) header,
+                    Column(
+                      key: const ValueKey('memory-editor-fields'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: fields(showErrorNearSave ? null : bodyError),
+                    ),
+                    if (!pinned) footer,
+                  ],
+                ),
+              ),
+            ),
+            if (pinned) footer,
+          ],
+        );
+      },
     );
   }
 }
