@@ -117,6 +117,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   late final bool _ownsController;
   bool _v4ExtraKeysExpanded = false;
   final _mainKeysScroll = ScrollController();
+  final _keyboardFocusRequests = ValueNotifier(0);
   ({TextStyle style, TextScaler scaler, TextDirection direction})? _keyTextLayout;
   final _keyWidths = <String, double>{};
   OxPtySessionEntry? _installerSession;
@@ -225,6 +226,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   @override
   void dispose() {
     _mainKeysScroll.dispose();
+    _keyboardFocusRequests.dispose();
     _controller.removeListener(_reportInstallerReady);
     if (_ownsController) {
       widget.providers?.removeListener(_syncSettings);
@@ -323,6 +325,12 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   }
 
   Future<void> _triggerShortcutItem(OxTerminalShortcutItem item) async {
+    if (item.sequence != '__SECRET__' &&
+        _controller.activeSession?.alive == true &&
+        const {TargetPlatform.linux, TargetPlatform.windows}
+            .contains(defaultTargetPlatform)) {
+      _keyboardFocusRequests.value++;
+    }
     if (item.sequence == '__CTRL__') {
       _controller.tapModifier('Ctrl');
       return;
@@ -392,6 +400,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                               ),
                               wallpaperBehind: wallpaper,
                               navigationOverlayVisible: widget.navigationOverlayVisible,
+                              keyboardFocusRequests: _keyboardFocusRequests,
                               controller: _controller,
                             ),
                     ),
@@ -456,6 +465,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                               v4FullBleed: true,
                               wallpaperBehind: wallpaper,
                               navigationOverlayVisible: widget.navigationOverlayVisible,
+                              keyboardFocusRequests: _keyboardFocusRequests,
                             ),
                           ),
                   ),

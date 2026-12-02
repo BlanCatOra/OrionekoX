@@ -19,12 +19,14 @@ class OxTerminalCanvas extends StatefulWidget {
     this.v4FullBleed = false,
     this.wallpaperBehind = false,
     this.navigationOverlayVisible,
+    this.keyboardFocusRequests,
   });
 
   final OxTerminalController controller;
   final bool v4FullBleed;
   final bool wallpaperBehind;
   final ValueListenable<bool>? navigationOverlayVisible;
+  final ValueListenable<int>? keyboardFocusRequests;
 
   @override
   State<OxTerminalCanvas> createState() => _OxTerminalCanvasState();
@@ -69,12 +71,17 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
       onNewline: _handleEnter,
     );
     widget.navigationOverlayVisible?.addListener(_scheduleEntryFocus);
+    widget.keyboardFocusRequests?.addListener(_focusKeyboard);
     _scheduleEntryFocus();
   }
 
   @override
   void didUpdateWidget(OxTerminalCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.keyboardFocusRequests != widget.keyboardFocusRequests) {
+      oldWidget.keyboardFocusRequests?.removeListener(_focusKeyboard);
+      widget.keyboardFocusRequests?.addListener(_focusKeyboard);
+    }
     if (oldWidget.navigationOverlayVisible != widget.navigationOverlayVisible) {
       oldWidget.navigationOverlayVisible?.removeListener(_scheduleEntryFocus);
       if (_awaitingEntryFocus) {
@@ -117,6 +124,15 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     widget.navigationOverlayVisible?.removeListener(_scheduleEntryFocus);
   }
 
+  void _focusKeyboard() {
+    if (!_isBindingCurrent ||
+        widget.navigationOverlayVisible?.value == true ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    _focusNode.requestFocus();
+  }
+
   bool get _isBindingCurrent =>
       _boundSessionId.isNotEmpty &&
       widget.controller.activeSession?.id == _boundSessionId &&
@@ -126,6 +142,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   void dispose() {
     _gridSettlement?.cancel();
     widget.navigationOverlayVisible?.removeListener(_scheduleEntryFocus);
+    widget.keyboardFocusRequests?.removeListener(_focusKeyboard);
     _imeController.dispose();
     _focusNode.dispose();
     _hardwareFocus.dispose();

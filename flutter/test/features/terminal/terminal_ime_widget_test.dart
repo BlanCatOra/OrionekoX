@@ -840,6 +840,23 @@ void main() {
       [OxPtyKeyCode.arrowLeft, 0, false, id],
       [OxPtyKeyCode.arrowLeft, 0, false, id],
     ]);
+
+    final input = tester.widget<EditableText>(
+      find.byWidgetPredicate((widget) => widget is EditableText),
+    );
+    input.focusNode.unfocus();
+    await tester.pump();
+    expect(input.focusNode.hasFocus, isFalse);
+    final pasteButton = find.text('粘贴');
+    await tester.ensureVisible(pasteButton);
+    await tester.tap(pasteButton);
+    await tester.pumpAndSettle();
+    expect(bridge.pastes, [text, text, text]);
+    expect(input.focusNode.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(keys.last['key'], OxPtyKeyCode.enter);
+    expect(keys.last['sessionId'], id);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('Linux 剪贴板返回前切会话、移开画布焦点或关页均撤销粘贴', (tester) async {
