@@ -139,6 +139,24 @@ Responses 转换支持消息、函数调用、函数回执和用量。使用转�
 
 Ox Host 0.61.59 起，带 Codex 对话与轮次标识的 Responses 请求可按同一步的原始请求正文恢复。同轮新增的工具回执会继续转发。客户端收到明确的 429 限流时可按原有节奏重试。
 
+### 给桌面和终端共用 Codex 网关配置
+
+Ox Host 0.61.60 起，在 `gateway.json` 中可选用 `"tokenSource": "managed"`。使用此配置时省略 `tokenEnv`，并为网关设置固定端口。上游 Provider 的 `keyEnv` 由运行 `ox gateway serve` 的进程读取。首次启动时，Ox 在当前用户目录生成本机网关令牌。
+
+```text
+ox gateway serve
+```
+
+从另一个终端为 `work` 路由生成命名配置。若路由有多个模型，用 `--model` 选一个别名。
+
+```text
+ox gateway profile review --provider work
+ox route set review --backend codex --profile review --default
+ox chat --route review
+```
+
+桌面在「项目路由」里也可以选 `review`。支持命令式认证的 Codex 会向 Ox 读取当前端口、当前路由专用的令牌。项目 Host 可以从桌面或终端先启动，两边继续使用同一份命名配置。 [Codex Provider 认证](https://learn.chatgpt.com/docs/config-file/config-reference)
+
 ## 对话旁的浏览器
 
 1. 点击对话里的网页链接，或打开「更多操作 → 浏览器」输入网址。Windows 使用已安装的 Edge 或 Chrome，Linux 使用 Chromium 或 Chrome。

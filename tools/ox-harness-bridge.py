@@ -88,7 +88,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.59"
+BRIDGE_VERSION = "0.61.60"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -2851,7 +2851,7 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
 
 
 class CodexConnection(StdioRpcConnection):
-    def __init__(self, binary, cwd, timeout, on_idle=None, *, provider_config=None):
+    def __init__(self, binary, cwd, timeout, on_idle=None, *, provider_config=None, env=None):
         self.provider_config = provider_config or {}
         provider = self.provider_config.get("model_provider")
         args = [binary, "app-server", "--listen", "stdio://"]
@@ -2862,8 +2862,7 @@ class CodexConnection(StdioRpcConnection):
                 # Older App Servers compare the thread's Provider against the startup selection.
                 # Supply the full definition only in the private thread RPC.
                 args += ["-c", f'model_providers={{{quoted}={{name={quoted},base_url="http://127.0.0.1:0"}}}}']
-        super().__init__(args, cwd, timeout,
-                         jsonrpc=False, on_idle=on_idle)
+        super().__init__(args, cwd, timeout, jsonrpc=False, on_idle=on_idle, env=env)
         self.binary = binary
 
     def initialize(self):
@@ -3024,7 +3023,16 @@ def codex_session_connection(binary, sess, timeout, on_idle=None):
     except (OSError, ValueError, TypeError, RuntimeError):
         raise SessionOperationError(409, "profile_unavailable",
                                     "无法读取 Codex 的 TOML Provider 配置。") from None
-    return CodexConnection(binary, sess.cwd, timeout, on_idle, provider_config=config)
+    env = None
+    gateway = desktop_module("ox_model_gateway")
+    credentials = desktop_module("ox_gateway_credentials")
+    if gateway and credentials:
+        try:
+            helper = Path(__file__).absolute().with_name("ox-cli.py")
+            config, env = gateway.managed_codex_config(config, credentials.ENV_NAME, helper)
+        except ValueError as exc:
+            raise SessionOperationError(409, "profile_unavailable", str(exc)) from None
+    return CodexConnection(binary, sess.cwd, timeout, on_idle, provider_config=config, env=env)
 
 
 def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,

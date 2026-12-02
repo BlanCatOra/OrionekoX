@@ -521,6 +521,60 @@ def show_chat_context(bridge, view, uri, token, args, cwd, route):
                  attachments=len(args.attach), approvals=approvals)
 
 
+def gateway_command(bridge, args):
+    module = bridge.desktop_module("ox_model_gateway")
+    credentials = bridge.desktop_module("ox_gateway_credentials")
+    if not (module and credentials):
+        raise ValueError("找不到模型网关组件。请重新解压完整的桌面包。")
+    if args.action == "init-token":
+        created = credentials.init_token()
+        print("已创建本机网关令牌。" if created else "本机网关令牌已就绪。")
+        return 0
+    if args.action == "auth-token":
+        if sys.stdout.isatty():
+            raise ValueError("令牌由 Codex 认证程序读取。")
+        print(module.codex_route_token(args.url, credentials.read_token))
+        return 0
+    args.config = args.config or module.config_path()
+    if args.action == "profile":
+        profiles = bridge.desktop_module("ox_native_profiles")
+        if profiles is None or not profiles.PROFILE_NAME.fullmatch(args.name) or args.name == "official":
+            raise ValueError("请输入有效的 Codex 配置名称，official 用于原生默认配置。")
+        config = module.load_config(args.config, profile_only=True)
+        content = module.codex_profile(config, args.provider, args.model, credentials.ENV_NAME)
+        directory = profiles.profile_directory("codex")
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        destination = directory / (args.name + ".config.toml")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                                         dir=directory, delete=False) as stream:
+            draft = Path(stream.name)
+            try:
+                stream.write(content)
+                stream.close()
+                os.link(draft, destination)
+            except FileExistsError:
+                if (destination.is_symlink() or not destination.is_file()
+                        or destination.stat().st_size != len(content.encode("utf-8"))
+                        or destination.read_bytes() != content.encode("utf-8")):
+                    raise ValueError("同名 Codex 配置已存在。请选择其他名称。") from None
+            finally:
+                stream.close()
+                draft.unlink(missing_ok=True)
+        print(f"Codex 配置 {args.name} 已就绪。")
+        return 0
+    protocol = bridge.desktop_module("ox_gateway_protocol")
+    replay = bridge.desktop_module("ox_gateway_replay")
+    if not (protocol and replay):
+        raise ValueError("找不到模型网关组件。请重新解压完整的桌面包。")
+
+    def read_token():
+        if args.action == "serve":
+            credentials.init_token()
+        return credentials.read_token()
+
+    return module.run(args, protocol=protocol, receipts=replay.ReplayStore(), read_token=read_token)
+
+
 def main(argv=None):
     if sys.version_info < (3, 10):
         print("Ox 需要 Python 3.10 或更新版本。", file=sys.stderr)
@@ -561,9 +615,19 @@ def main(argv=None):
     route_set.add_argument("--profile", help="配置名称，用 ox route profiles 查看")
     route_set.add_argument("--default", dest="make_default", action=argparse.BooleanOptionalAction)
     routes.add_parser("remove", help="移除项目路由").add_argument("name")
-    gateway = commands.add_parser("gateway", help="检查或启动本机模型网关")
-    gateway.add_argument("action", choices=("check", "serve"))
+    gateway = commands.add_parser("gateway", help="管理本机模型网关")
     gateway.add_argument("--config", type=Path, metavar="文件")
+    gateway_actions = gateway.add_subparsers(dest="action", required=True)
+    for action in ("check", "serve"):
+        gateway_actions.add_parser(action).add_argument(
+            "--config", type=Path, metavar="文件", default=argparse.SUPPRESS)
+    gateway_actions.add_parser("init-token", help="生成当前用户的网关令牌")
+    gateway_profile = gateway_actions.add_parser("profile", help="从网关路由生成命名 Codex 配置")
+    gateway_profile.add_argument("name")
+    gateway_profile.add_argument("--provider", required=True, metavar="路由")
+    gateway_profile.add_argument("--model", metavar="别名")
+    gateway_profile.add_argument("--config", type=Path, metavar="文件", default=argparse.SUPPRESS)
+    gateway_actions.add_parser("auth-token").add_argument("--url", required=True)
     chat = commands.add_parser("chat", help="开始或恢复项目会话")
     chat.add_argument("-b", "--backend", dest="harness", help="选择 CLI，例如 codex、claude、opencode")
     chat.add_argument("--model", help="选择新会话的模型 ID")
@@ -591,13 +655,7 @@ def main(argv=None):
         if args.command == "backend":
             return backend_command(bridge, args)
         if args.command == "gateway":
-            module = bridge.desktop_module("ox_model_gateway")
-            protocol = bridge.desktop_module("ox_gateway_protocol")
-            replay = bridge.desktop_module("ox_gateway_replay")
-            if not (module and protocol and replay):
-                raise ValueError("找不到模型网关组件。请重新解压完整的桌面包。")
-            args.config = args.config or module.config_path()
-            return module.run(args, protocol=protocol, receipts=replay.ReplayStore())
+            return gateway_command(bridge, args)
         if args.command not in ("chat", "route"):
             parser.print_help()
             return 0

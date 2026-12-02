@@ -75,6 +75,7 @@ def release_files(bundle, windows, expected):
         "libexec/ox_backend_install.py",
         "libexec/ox_native_profiles.py",
         "libexec/ox_model_gateway.py",
+        "libexec/ox_gateway_credentials.py",
         "libexec/ox_gateway_protocol.py",
         "libexec/ox_gateway_replay.py",
         "libexec/ox_tui.py",

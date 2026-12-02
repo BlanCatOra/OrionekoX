@@ -1,6 +1,7 @@
 import http.client
 from collections import deque
 from contextlib import ExitStack
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -97,6 +98,26 @@ class ModelGatewayTest(unittest.TestCase):
         self.assertEqual(self.call("native/v1/messages", {"model": "local"})[0], 404)
         self.assertEqual(self.call("messages/v1/messages?beta=false", {"model": "local"})[0], 400)
         self.assertEqual(self.call("native/v1/responses", {"model": "other"})[0], 400)
+        self.assertEqual(self.upstream.requests, [])
+
+    def test_managed_credential_matches_only_verified_port_and_route(self):
+        self.server.config = replace(self.server.config, managed=True)
+        port = self.server.server_port
+        base = f"http://127.0.0.1:{port}/providers/native/v1"
+        key = gateway.codex_route_token(base, lambda: self.local)
+        self.assertEqual(key, gateway.scoped_token(self.local, port, "native"))
+        self.assertEqual(self.call("native/v1/models", Authorization="Bearer " + key)[0], 200)
+        self.assertEqual(self.call("native/v1/models")[0], 401)
+        self.assertEqual(self.call("convert/v1/models", Authorization="Bearer " + key)[0], 401)
+        other_port = port - 1 if port > 1 else port + 1
+        other = gateway.scoped_token(self.local, other_port, "native")
+        self.assertEqual(self.call("native/v1/models", Authorization="Bearer " + other)[0], 401)
+        with self.assertRaisesRegex(ValueError, "路由未通过验证"):
+            gateway.codex_route_token(base.replace("/native/", "/messages/"), lambda: self.local)
+        with self.assertRaisesRegex(ValueError, "路由未通过验证"):
+            gateway.codex_route_token(base, lambda: "different-fixture")
+        with self.assertRaisesRegex(ValueError, "只用于"):
+            gateway.codex_route_token(base.replace("127.0.0.1", "example.invalid"), lambda: self.local)
         self.assertEqual(self.upstream.requests, [])
 
     def test_native_stream_alias_credentials_and_idempotent_replay(self):
