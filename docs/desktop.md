@@ -27,7 +27,7 @@ Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环�
 
 ## 从项目目录运行 ox
 
-Linux 执行 `./install-desktop.sh` 后，命令入口为 `~/.local/bin/ox`。安装器会在需要时为当前用户的 shell 注册路径。使用 `./install-desktop.sh --uninstall` 移除安装的桌面应用和命令。
+Linux 执行 `./install-desktop.sh` 后，重新打开终端即可使用 `ox`。安装器为当前用户的 shell 注册 `~/.local/bin/ox`。使用 `./install-desktop.sh --uninstall` 移除安装的桌面应用和命令。Zsh 使用自定义目录且 `ZDOTDIR` 未导出时，在安装或卸载命令前加 `ZDOTDIR="$ZDOTDIR"`。
 
 Windows 在保留解压包的目录打开 PowerShell 7，执行 `.\ox.exe register` 并重新打开终端。移动或更新桌面包后，在新目录重新注册。使用 `.\ox.exe register --remove` 移除注册项。
 

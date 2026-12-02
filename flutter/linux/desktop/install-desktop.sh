@@ -121,13 +121,10 @@ if [ "$(readlink -- "$command_link" 2>/dev/null || true)" != "$command_target" ]
     exit 0
   fi
 fi
-case :$PATH: in
-  *":$command_dir:"*) printf '%s\n' 'Run ox doctor in a new terminal.' ;;
-  *)
-    if command -v python3 >/dev/null 2>&1 &&
-       python3 -I "$root/bundle/libexec/ox-cli.py" --shell-paths install; then
-      printf '%s\n' 'Ox registered. Run ox doctor in a new terminal.'
-    else
-      printf 'Add %s to PATH, then run ox doctor in a new terminal.\n' "$command_dir"
-    fi ;;
-esac
+# The installer may have inherited a temporary PATH from its parent shell.
+if command -v python3 >/dev/null 2>&1 &&
+   python3 -I "$root/bundle/libexec/ox-cli.py" --shell-paths install; then
+  printf '%s\n' 'Ox registered. Run ox doctor in a new terminal.'
+else
+  printf 'Add %s to PATH, then run ox doctor in a new terminal.\n' "$command_dir"
+fi

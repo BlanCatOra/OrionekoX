@@ -8,10 +8,12 @@ from pathlib import Path
 import re
 import select
 import shlex
+import shutil
 import sqlite3
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -169,9 +171,9 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
             if stream:
                 stream.close()
 
-    def controller(self, env=None):
+    def controller(self, env=None, *, script=ROOT / "ox-harness-bridge.py"):
         proc = subprocess.Popen([
-            sys.executable, "-I", str(ROOT / "ox-harness-bridge.py"),
+            sys.executable, "-I", str(script),
             "--project-client", "--workdir", str(self.work), "--state-dir", str(self.state),
             "--token-file", str(self.state / "token"),
         ], env=self.env if env is None else env, stdin=subprocess.PIPE,
@@ -199,11 +201,11 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         proc.stdin = None
         return proc
 
-    def terminal_pty(self, *argv, cols=82, env=None):
+    def terminal_pty(self, *argv, cols=82, env=None, command=(*CLI, "chat")):
         test_env = {**self.env, "TERM": "xterm-256color", "COLORTERM": "truecolor",
                     "LC_ALL": "C.UTF-8", "INPUTRC": os.devnull}
         test_env.pop("NO_COLOR", None)
-        session = Pty([*CLI, "chat", *argv], self.work, {**test_env, **(env or {})}, cols)
+        session = Pty([*command, *argv], self.work, {**test_env, **(env or {})}, cols)
         self.addCleanup(session.close)
         return session
 
@@ -246,6 +248,88 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         self.assertEqual(cli.returncode, 0, status.decode())
         self.assertEqual(output, b"\n")
         self.assertRegex(status.decode(), r"oxs_[0-9a-f]{16}")
+
+    @unittest.skipUnless(os.environ.get("OX_TEST_LINUX_PACKAGE"), "requires a Linux desktop archive")
+    def test_packaged_linux_command_and_project_lifetime(self):
+        with tarfile.open(os.environ["OX_TEST_LINUX_PACKAGE"], "r:gz") as archive:
+            unpacked = self.root / "extracted"
+            archive.extractall(unpacked, filter="data")
+        bundle, = unpacked.iterdir()
+        installer = bundle / "install-desktop.sh"
+        user_bin = self.root / ".local/bin"
+        user_bin.mkdir(parents=True)
+        unrelated = user_bin / "another-command"
+        unrelated.write_text("existing file\n")
+        self.env["ZDOTDIR"] = str(self.root)
+        install_env = {**self.env, "PATH": str(user_bin) + os.pathsep + self.env["PATH"]}
+        profiles = {self.root / name: b"# Existing shell settings\n"
+                    for name in (".bashrc", ".profile", ".zshrc")}
+        for path, original in profiles.items():
+            path.write_bytes(original)
+
+        def run(command, *, env=None, text=None):
+            result = subprocess.run(command, cwd=self.work, env=env or self.env,
+                                    input=text, capture_output=True, text=True, timeout=12)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            return result.stdout.strip()
+
+        shells = [shell for name in ("bash", "zsh") if (shell := shutil.which(name))]
+        self.assertTrue(shells)
+        for shell in shells:
+            with self.subTest(shell=Path(shell).name):
+                env = {**install_env, "SHELL": shell}
+                run([installer], env=env)
+                command = [shell, "-ic"]
+                self.assertEqual(run([*command, "command -v ox"]), str(user_bin / "ox"))
+                self.assertRegex(run([*command, "ox --version"]), r"^Ox Host \d+\.\d+\.\d+$")
+                after_install = {path: path.read_bytes() for path in profiles}
+                rc = self.root / f".{Path(shell).name}rc"
+                self.assertEqual(after_install[rc].count(b"# OrionekoX command path"), 1)
+                run([installer], env=env)
+                self.assertEqual({path: path.read_bytes() for path in profiles}, after_install)
+
+        installed = (user_bin / "ox").resolve(strict=True).parent
+        command = [shells[0], "-ic", 'exec ox "$@"', "ox"]
+        self.assertFalse(self.state.exists())
+        gate = self.work / "pause-turn"
+        gate.touch()
+        self.addCleanup(gate.unlink, missing_ok=True)
+        cli = self.terminal_pty(command=command)
+        cli.expect("后端 ❯ ")
+        cli.send("claude\r")
+        cli.expect("模型 ❯ ")
+        cli.send("\r")
+        cli.expect("你 ❯ ")
+        cli.send("from installed ox\r")
+        session = cli.expect(r"oxs_[0-9a-f]{16}")
+        cli.expect("工程 文件 --session-id")
+        original = (self.state / "local-port").read_text()
+        controller, port = self.controller(script=installed / "libexec/ox-harness-bridge.py")
+        self.assertEqual(int(original), port)
+        self.stop(controller)
+        self.assertIsNone(cli.process.poll())
+        self.assertEqual((self.state / "local-port").read_text(), original)
+        gate.unlink()
+        cli.expect("你 ❯ ")
+        cli.send("\x04")
+        self.assertEqual(cli.wait(), 0)
+        before, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual(before["id"], session)
+        self.assertEqual(before["cwd"], str(self.work))
+        self.assertTrue(before["native"])
+        self.assertEqual(before["turn_count"], 1)
+        self.assertIn("工程 文件 --resume", run([*command, "chat", "--resume", session],
+                                                   text="resume installed ox"))
+        after, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual(after["id"], session)
+        self.assertEqual(after["cwd"], str(self.work))
+        self.assertEqual(after["native"], before["native"])
+        self.assertEqual(after["turn_count"], 2)
+
+        run([installer, "--uninstall"])
+        self.assertFalse((user_bin / "ox").is_symlink())
+        self.assertEqual(unrelated.read_text(), "existing file\n")
+        self.assertEqual({path: path.read_bytes() for path in profiles}, profiles)
 
     def test_existing_gui_host_supports_terminal_watch_and_paired_resume(self):
         gui, port = self.controller()

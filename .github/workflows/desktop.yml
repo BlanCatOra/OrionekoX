@@ -95,6 +95,13 @@ jobs:
           flutter test --no-pub test/harness/desktop_package_host_test.dart
       - name: Package Linux bundle
         run: python3 tools/package-desktop.py --target linux-${{ matrix.arch }} --output desktop-dist
+      - name: Exercise the installed Linux project command
+        env:
+          OX_ARCH: ${{ matrix.arch }}
+        run: |
+          asset=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["asset"])' "desktop-dist/linux-$OX_ARCH.json")
+          OX_TEST_LINUX_PACKAGE="$PWD/desktop-dist/$asset" \
+            python3 tools/test_ox_cli.py -v ProjectCliTest.test_packaged_linux_command_and_project_lifetime
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-${{ matrix.arch }}
