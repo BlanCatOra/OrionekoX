@@ -358,8 +358,13 @@ void main() {
         longitude: 116.4074,
       );
       expect(sun.sunrise.isBefore(sun.sunset), isTrue);
-      expect(sun.sunrise.hour, inInclusiveRange(4, 7));
-      expect(sun.sunset.hour, inInclusiveRange(18, 21));
+      const beijingUtcOffset = Duration(hours: 8);
+      final beijingSunrise = sun.sunrise.toUtc().add(beijingUtcOffset);
+      final beijingSunset = sun.sunset.toUtc().add(beijingUtcOffset);
+      expect(beijingSunrise.day, 21);
+      expect(beijingSunrise.hour, inInclusiveRange(4, 7));
+      expect(beijingSunset.day, 21);
+      expect(beijingSunset.hour, inInclusiveRange(18, 21));
     });
 
     testWidgets('外观工作室包含纸墨/日夜模式、4 张纯视觉壁纸卡与分段刷新率控制', (tester) async {

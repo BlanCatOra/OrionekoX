@@ -26,7 +26,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Linux build tools
         run: |
           options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25)
@@ -102,7 +102,7 @@ jobs:
           asset=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["asset"])' "desktop-dist/linux-$OX_ARCH.json")
           OX_TEST_LINUX_PACKAGE="$PWD/desktop-dist/$asset" \
             python3 tools/test_ox_cli.py -v ProjectCliTest.test_packaged_linux_command_and_project_lifetime
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: desktop-linux-${{ matrix.arch }}
           path: desktop-dist/
@@ -126,7 +126,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Set up Flutter
         run: |
           $version = (Get-Content -Raw -LiteralPath 'flutter/.fvmrc' | ConvertFrom-Json).flutter
@@ -160,16 +160,18 @@ jobs:
           $executable = Join-Path $build 'runner/Release/orionekox.exe'
           $app = Start-Process -FilePath $executable -PassThru
           try {
+            $windowReady = $false
             for ($attempt = 0; $attempt -lt 60; $attempt++) {
               $app.Refresh()
               if ($app.HasExited) { throw "OrionekoX exited during startup" }
               if ($app.MainWindowHandle -ne 0 -and $app.Responding) {
-                Write-Output 'OrionekoX window opened'
+                $windowReady = $true
                 break
               }
               Start-Sleep -Milliseconds 250
             }
-            if ($app.MainWindowHandle -eq 0) { throw "OrionekoX window did not open" }
+            if (-not $windowReady) { throw "OrionekoX did not open a responsive window" }
+            Write-Output 'OrionekoX window opened'
           } finally {
             if (-not $app.HasExited) {
               $null = $app.CloseMainWindow()
@@ -221,7 +223,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package Windows bundle
         run: python tools/package-desktop.py --target windows-${{ matrix.arch }} --output desktop-dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: desktop-windows-${{ matrix.arch }}
           path: desktop-dist/
