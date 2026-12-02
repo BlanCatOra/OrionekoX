@@ -1,42 +1,58 @@
-<p align="center"><img src="flutter/assets/orionekox.png" width="76" height="76" alt="OrionekoX"></p>
+<p align="center"><img src="flutter/assets/orionekox.png" width="72" height="72" alt="OrionekoX logo"></p>
 <h1 align="center">OrionekoX</h1>
-<p align="center">A local-first agent app for conversations, terminals, and files.</p>
-<p align="center"><a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.1">Android 5.1.1</a> · <a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.1">Desktop 0.9.1</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><strong>A local-first agent workspace across devices</strong></p>
+<p align="center">Connect your model API or an installed CLI to start conversations, run terminal tasks, and organize files on Android, Windows, and Linux.</p>
+<p align="center"><strong><a href="#download">Download</a></strong> · <a href="docs/getting-started.md">Getting started</a> · <a href="README.md">简体中文</a></p>
 
-![OrionekoX desktop showing a conversation next to the browser](docs/media/orionekox-desktop.webp)
+![OrionekoX desktop with a weekend reading conversation beside a checklist in the browser](docs/media/orionekox-desktop.webp)
 
 ## Download
 
-| Platform | Release files |
+[Android 5.1.1](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.1) · [Desktop 0.9.1](https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.1) · [Changelog](CHANGELOG.md)
+
+| Platform | Installer or archive |
 | --- | --- |
 | Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a_x86_64.apk) |
-| Windows 11 | [x64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-x64.zip) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-arm64.zip) |
-| Linux | [x86_64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-x86_64.tar.gz) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-arm64.tar.gz) |
+| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-arm64.zip) |
+| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-arm64.tar.gz) |
 
-Run `ox` in a project directory to start or resume a CLI conversation. [Register the command](docs/desktop.md#从项目目录运行-ox)
+**We recommend against installing any Android release older than 5.1.0.**
 
-**Use Android 5.1.0 or later. We recommend against installing any version older than 5.1.0.**
+On Windows, extract the entire archive and open `orionekox.exe`. Install PowerShell 7 to use the terminal. On Linux, extract the archive and run `./orionekox`, or run `./install-desktop.sh` to add it to the application menu. [Desktop setup](docs/desktop.md)
 
-On Windows, extract the entire archive and open `orionekox.exe`. Install PowerShell 7 to use the terminal. On Linux, run `./orionekox` after extracting the archive, or run `./install-desktop.sh` to add it to the application menu. [Desktop setup](docs/desktop.md) · [Changelog](CHANGELOG.md)
+## Connect your models and CLIs
 
-## Connect your models and tools
+- **Model APIs.** Set a base URL and key in Provider settings, test the connection, and choose a model. OrionekoX supports OpenAI Responses, Chat Completions, Anthropic Messages, and Gemini, with per-model input capabilities, reasoning effort, and output limits. [First-time setup](docs/getting-started.md#3-连接模型)
+- **CLI agents.** Use Codex, Claude Code, OpenCode, or another supported CLI on your computer, in Ubuntu on Android, or on a paired host. Follow replies and tool events in the conversation. [CLI and device setup](docs/HARNESS.md)
+- **Agent profiles.** Give each agent its own prompt modules, skills, and MCP access. Handle tool requests, questionnaires, and published files in the conversation. Open the agent's Today view to see its current activity. [Prompt modules](docs/prompt-profiles.md) · [MCP](docs/MCP.md) · [Assessments](docs/assessments.md)
 
-- **Model APIs.** Add a base URL and key, then test the connection to discover models. Configure input capabilities, reasoning effort, and output limits for each model. Supports OpenAI Responses, Chat Completions, Anthropic Messages, and Gemini. [Getting started](docs/getting-started.md)
-- **CLI agents.** Connect Codex, Claude Code, OpenCode, and other supported CLIs running on your computer, an Android Ubuntu container, or a paired host. Follow streamed replies and tool events in the chat. A paired phone can continue an existing desktop CLI conversation. [CLI and device setup](docs/HARNESS.md)
-- **Agent profiles.** Give agents their own prompt modules, tools, skills, and MCP access. Respond to tool requests, answer questionnaires, and open documents shared by the agent inside the conversation. [Prompt modules](docs/prompt-profiles.md) · [MCP setup](docs/MCP.md)
+### Start in the terminal and continue on your phone
 
-## Read and work in one place
+Run `ox` in a project directory to choose an installed CLI and model. The terminal and desktop app share the same project Host. [Register the ox command](docs/desktop.md#从项目目录运行-ox)
 
-Open a browser beside the desktop chat. Share a page or a selected application window with the agent, and take over when you need to. The terminal keeps each session's scrollback. [Desktop browser and window sharing](docs/desktop.md)
+Run `ox route set reading --backend codex --default` to save a route named `reading` with Codex and make it the project default. [Manage project routes](docs/desktop.md#项目路由)
 
-Search document text, text detected in images, audio transcripts, subtitles, and archived files. Open a matching passage in the workspace or use the timeline to review local Markdown memories and their sources. [File search](docs/getting-started.md#找工作区文件) · [Memory](docs/memory.md)
+![The project terminal adds the reading route and marks it as the default](docs/media/orionekox-cli-route.gif)
 
-On Android, set Ox as the system assistant and choose approval rules for the agent's system actions. The Apps page has a calendar, countdowns, to-dos, and a full-screen companion. Adjust the wallpaper, type, and colors from Appearance. [Android voice assistant](docs/VOICE.md) · [Secondary display](docs/phone-display.md)
+Enable sharing on the computer and pair your phone, then open the remote sessions list on Android to continue the desktop conversation. [Continue on your phone](docs/HARNESS.md#从电脑开始在手机继续)
 
-<p align="center"><img src="docs/media/orionekox-android.webp" width="265" alt="Chat and message composer on Android">&nbsp;&nbsp;&nbsp;<img src="docs/media/orionekox-companion.webp" width="265" alt="Full-screen companion on Android"></p>
+## Conversations, browser, and files
+
+- **Browse and run commands.** Open a browser beside the desktop conversation. Share a page or selected application window with the agent, and take over when needed. The built-in terminal keeps each session's scrollback. [Desktop browser and window sharing](docs/desktop.md)
+- **Find and edit files.** Preview and edit documents in the workspace or open a matching passage from search. Search covers document text, text in images, audio transcripts, video subtitles, and archived files. [File search](docs/getting-started.md#找工作区文件)
+- **Memories and backups.** Find and edit local Markdown memories, follow their sources, or save conversations as Markdown or JSON. [Memory](docs/memory.md) · [Migration and backups](docs/getting-started.md#从备份迁入)
+
+## Conversations and Companion on Android
+
+Read replies, quote messages, and send attachments from your phone. You can also set Ox as the Android system assistant and choose how its agent handles approvals for system actions. The Apps page includes a calendar, countdowns, to-dos, and Companion. Adjust the wallpaper, type, and colors in Appearance. [Android voice assistant](docs/VOICE.md) · [Secondary display](docs/phone-display.md)
+
+<p align="center">
+  <img src="docs/media/orionekox-android.webp" width="264" alt="An Android conversation with a reading plan and the message composer">
+  <img src="docs/media/orionekox-companion.webp" width="264" alt="The Android full-screen Companion with an orange cat">
+</p>
 
 ## Project
 
 [Build from source](docs/DEVELOPMENT.md) · [Releases and checksums](docs/RELEASING.md) · [Report an issue](https://github.com/BlanCatOra/OrionekoX/issues)
 
-OrionekoX is licensed under AGPL-3.0-or-later. Conversations, settings, and memories are stored on your device. The model provider or host you configure receives the selected inputs and context when you send a request. [License](LICENSE) · [Third-party notices](NOTICE)
+OrionekoX is licensed under AGPL-3.0-or-later. Conversations, settings, and memories are stored on your device. The model provider or Host you configure receives the selected inputs and context when you send a request. [License](LICENSE) · [Third-party notices](NOTICE)
