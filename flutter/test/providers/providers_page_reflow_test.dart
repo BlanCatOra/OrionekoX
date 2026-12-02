@@ -22,6 +22,24 @@ Finder _toggle(String label) => find.byWidgetPredicate(
   (widget) => widget is OxSwitch && widget.semanticLabel == '自定义 $label',
 );
 
+Finder get _providerSelect => find.byWidgetPredicate(
+  (widget) => widget is OxSelectField && widget.label == 'Provider',
+);
+
+Finder get _providerSearch => find.descendant(
+  of: find.byWidgetPredicate(
+    (widget) => widget is OxTextField && widget.hint == '搜索 Provider',
+  ),
+  matching: find.byType(EditableText),
+);
+
+Future<void> _showProviderPicker(WidgetTester tester) async {
+  await tester.tap(_button('添加 Provider'));
+  await tester.pumpAndSettle();
+  await tester.tap(_providerSelect);
+  await tester.pumpAndSettle();
+}
+
 void _setInsets(WidgetTester tester, double bottom) {
   tester.view.viewInsets = FakeViewPadding(bottom: bottom);
   tester.view.padding = FakeViewPadding(top: 24, bottom: bottom == 0 ? 24 : 0);
@@ -79,6 +97,120 @@ Future<void> _openProviders(
 }
 
 void main() {
+  for (final (size, scale, inset) in [
+    (const Size(844, 390), 1.0, 230.0),
+    (const Size(844, 390), 1.0, 260.0),
+    (const Size(380, 570), 2.0, 350.0),
+  ]) {
+    testWidgets('键盘升降时保留搜索，打开键盘也可选择 Provider $size / $inset', (tester) async {
+      await _openProviders(tester, size, scale: scale);
+      await _showProviderPicker(tester);
+      final search = _providerSearch;
+      final results = find.byType(CustomScrollView);
+      final viewport = find.descendant(
+        of: results,
+        matching: find.byType(Scrollable),
+      );
+      await tester.drag(results, const Offset(0, -140));
+      await tester.pumpAndSettle();
+      expect(
+        tester.state<ScrollableState>(viewport).position.pixels,
+        greaterThan(0),
+      );
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      final state = tester.state<EditableTextState>(search);
+      const draft = TextEditingValue(
+        text: 'dEePsEeK',
+        selection: TextSelection(baseOffset: 2, extentOffset: 6),
+      );
+      for (final (i, step) in [
+        ...List.generate(8, (i) => i + 1),
+        ...List.generate(8, (i) => 7 - i),
+        8,
+      ].indexed) {
+        _setInsets(tester, inset * step / 8);
+        if (i == 2) tester.testTextInput.updateEditingValue(draft);
+        await tester.pump(_frame);
+        await tester.pump(_frame);
+        expect(tester.state<EditableTextState>(search), same(state));
+        expect(state.widget.focusNode.hasFocus, isTrue);
+        expect(search.hitTestable(), findsOneWidget, reason: '键盘档位 $step');
+        if (i >= 2) expect(state.widget.controller.value, draft);
+        expect(tester.takeException(), isNull);
+      }
+      final choice = find.widgetWithText(OxListTile, 'DeepSeek');
+      for (
+        var drag = 0;
+        drag < 3 && choice.hitTestable().evaluate().isEmpty;
+        drag++
+      ) {
+        await tester.drag(results, const Offset(0, -75));
+        await tester.pumpAndSettle();
+      }
+      expect(choice.hitTestable(), findsOneWidget);
+      await tester.tap(choice);
+      _setInsets(tester, 0);
+      await tester.pumpAndSettle();
+      expect(search, findsNothing);
+      expect(
+        find.descendant(of: _providerSelect, matching: find.text('DeepSeek')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('候选列表收起键盘时保留阅读位置，紧凑面板可由拖拽条关闭', (tester) async {
+    await _openProviders(tester, const Size(844, 390));
+    await _showProviderPicker(tester);
+    await tester.tap(_providerSearch);
+    _setInsets(tester, 260);
+    await tester.pumpAndSettle();
+    final list = find.byType(CustomScrollView);
+    final controller = tester.widget<CustomScrollView>(list).controller!;
+    for (var drag = 0; drag < 3; drag++) {
+      await tester.drag(list, const Offset(0, -62));
+      await tester.pumpAndSettle();
+    }
+    expect(controller.offset, greaterThan(160));
+    final visible = find.descendant(
+      of: list,
+      matching: find.byType(OxListTile),
+    );
+    final title = tester.widget<OxListTile>(visible.hitTestable().first).title;
+    final anchor = find.widgetWithText(OxListTile, title);
+    final relativeY = tester.getTopLeft(anchor).dy - tester.getTopLeft(list).dy;
+
+    for (final inset in [235.0, 190.0, 135.0, 80.0, 0.0]) {
+      _setInsets(tester, inset);
+      await tester.pumpAndSettle();
+      expect(anchor.hitTestable(), findsOneWidget, reason: '键盘占位 $inset');
+      expect(
+        tester.getTopLeft(anchor).dy - tester.getTopLeft(list).dy,
+        closeTo(relativeY, 1),
+      );
+    }
+
+    _setInsets(tester, 260);
+    await tester.pumpAndSettle();
+    controller.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(controller.offset, 0);
+    final handle = Offset(
+      tester.getCenter(list).dx,
+      tester.getTopLeft(list).dy + 2,
+    );
+    await tester.dragFrom(handle, const Offset(0, 104));
+    _setInsets(tester, 0);
+    await tester.pumpAndSettle();
+    expect(_providerSearch, findsNothing);
+    expect(_providerSelect.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final (size, scale, inset) in [
     (const Size(360, 640), 2.0, 320.0),
     (const Size(844, 390), 1.0, 230.0),

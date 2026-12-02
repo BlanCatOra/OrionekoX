@@ -527,12 +527,14 @@ abstract final class OxSheet {
     BuildContext context, {
     required String title,
     required Widget Function(Widget header) bodyBuilder,
+    BuildContext? trigger,
   }) {
     return _show<T>(
       context,
       title: title,
       bodyHandlesScroll: true,
       bodyBuilder: bodyBuilder,
+      trigger: trigger,
     );
   }
 
@@ -988,14 +990,16 @@ class _OxSheetPanelState extends State<_OxSheetPanel> {
     final sp = t.spacing;
     final titleBar = Column(
       children: [
-        Center(
-          child: Container(
-            width: 38,
-            height: 4.5,
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(
-              color: c.borderStrong.withValues(alpha: 0.48),
-              borderRadius: BorderRadius.circular(999),
+        _dragRegion(
+          Center(
+            child: Container(
+              width: 38,
+              height: 4.5,
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: c.borderStrong.withValues(alpha: 0.48),
+                borderRadius: BorderRadius.circular(999),
+              ),
             ),
           ),
         ),

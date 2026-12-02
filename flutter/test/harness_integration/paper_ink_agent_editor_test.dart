@@ -152,7 +152,7 @@ void main() {
       of: find.text(followDefault),
       matching: find.byType(OxListTile),
     );
-    final list = find.ancestor(of: first, matching: find.byType(ListView));
+    final list = find.ancestor(of: first, matching: find.byType(CustomScrollView));
     expect(tester.getTopLeft(first).dy, closeTo(tester.getTopLeft(list).dy, 1));
   });
 
@@ -193,7 +193,7 @@ void main() {
     expect(checked.flagsCollection.isSelected, Tristate.isTrue);
     expect(find.text(alternative), findsNothing);
     final scroller = find.descendant(
-      of: find.byType(ListView),
+      of: find.byKey(const ValueKey('picker-results')),
       matching: find.byType(Scrollable),
     );
     final middle = find.text('press/Catalog-Complete-18');
