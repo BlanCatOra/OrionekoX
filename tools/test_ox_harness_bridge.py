@@ -6310,6 +6310,138 @@ for line in sys.stdin:
             self.assertEqual(self.request("GET", "/v1/backends")[1]["backends"], [])
             launch.assert_not_called()
 
+    @unittest.skipUnless(os.name == "posix", "POSIX CLI status probes")
+    def test_backend_discovery_reports_actionable_states_without_private_data(self):
+        headers = {"X-Ox-Backend-Diagnostics": "1"}
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(os.environ, {"PATH": directory}), \
+                mock.patch.object(bridge, "desktop_module", return_value=None):
+            root = Path(directory)
+            calls = root / "calls"
+            version = root / "version"
+            scripts = {
+                "kiro-cli": f"""
+if args == ['--version']:
+    print(Path({str(version)!r}).read_text())
+elif args == ['whoami', '--format', 'json']:
+    print('{{"account": null}}')
+    sys.exit(1)
+else:
+    sys.exit(9)
+""",
+                "codex": """
+if args == ['--version']:
+    print('codex-cli 1.2.3')
+elif args == ['login', 'status']:
+    print('Not logged in', file=sys.stderr)
+    sys.exit(1)
+else:
+    sys.exit(9)
+""",
+                "claude": """
+if args == ['--version']:
+    print('1.2.3 (Claude Code)')
+elif args == ['auth', 'status', '--json']:
+    print('{"loggedIn": true, "authMethod": "claude.ai", "email": "fixture@example.invalid"}')
+else:
+    sys.exit(9)
+""",
+                "opencode": "print('Cannot read /example/private/config', file=sys.stderr)\nsys.exit(127)\n",
+                "pi": "print('Unknown option', file=sys.stderr)\nsys.exit(2)\n",
+            }
+            for name, script in scripts.items():
+                binary = root / name
+                binary.write_text(
+                    f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\nargs = sys.argv[1:]\n"
+                    f"with Path({str(calls)!r}).open('a') as log:\n"
+                    f"    log.write(' '.join([{name!r}, *args]) + '\\n')\n" + script,
+                    encoding="utf-8")
+                binary.chmod(0o700)
+
+            version.write_text("kiro-cli 2.35.9+fixture.build", encoding="utf-8")
+            with self.assertRaises(urllib.error.HTTPError) as rejected:
+                self.request("GET", "/v1/backends", token="wrong", headers=headers)
+            self.assertEqual(rejected.exception.code, 401)
+            rejected.exception.close()
+            self.assertFalse(calls.exists())
+            base = ["claude", "opencode", "pi", "codex"]
+            self.assertEqual(self.request("GET", "/v1/backends"), (200, {"ok": True, "backends": base}))
+            self.assertEqual(calls.read_text().splitlines(), ["kiro-cli --version"])
+
+            for output, available, kiro_issue in (
+                ("kiro-cli 2.35.9+fixture.build", False,
+                 {"state": "unsupported_version", "minimumVersion": "2.36.0", "version": "2.35.9"}),
+                ("/example/private/kiro-cli 2.35.9", False,
+                 {"state": "unsupported_version", "minimumVersion": "2.36.0"}),
+                ("kiro-cli v3.8.0", True, {"state": "login_required", "version": "v3.8.0"}),
+            ):
+                with self.subTest(output=output):
+                    version.write_text(output, encoding="utf-8")
+                    calls.write_text("", encoding="utf-8")
+                    code, result = self.request("GET", "/v1/backends", headers=headers)
+                    self.assertEqual((code, result), (200, {
+                        "ok": True,
+                        "backends": [*base, "kiro"] if available else base,
+                        "diagnostics": [
+                            {"backend": "opencode", "state": "startup_failed"},
+                            {"backend": "codex", "state": "login_required"},
+                            {"backend": "kiro", **kiro_issue},
+                        ],
+                    }))
+                    expected = [f"{name} --version" for name in scripts]
+                    expected += ["codex login status", "claude auth status --json"]
+                    if available:
+                        expected.append("kiro-cli whoami --format json")
+                    self.assertCountEqual(calls.read_text().splitlines(), expected)
+
+            (root / "kiro-cli").chmod(0o600)
+            calls.write_text("", encoding="utf-8")
+            code, result = self.request("GET", "/v1/backends", headers=headers)
+            self.assertEqual((code, result["backends"]), (200, base))
+            self.assertIn({"backend": "kiro", "state": "startup_failed",
+                           "reason": "not_executable"}, result["diagnostics"])
+            self.assertNotIn("kiro-cli", calls.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX CLI status probes")
+    def test_backend_discovery_bounds_concurrent_scans_and_cleans_up_disconnected_probes(self):
+        headers = {"X-Ox-Backend-Diagnostics": "1"}
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(os.environ, {"PATH": directory}), \
+                mock.patch.object(bridge, "desktop_module", return_value=None), ExitStack() as stack:
+            binary = Path(directory) / "opencode"
+            binary.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n", encoding="utf-8")
+            binary.chmod(0o700)
+            connections = [stack.enter_context(closing(http.client.HTTPConnection(
+                "127.0.0.1", self.port, timeout=5))) for _ in range(2)]
+            for conn in connections:
+                conn.request("GET", "/v1/backends", headers={**headers, "Authorization": "Bearer " + self.token})
+
+            deadline = time.monotonic() + 3
+            while True:
+                with self.bridge.children.lock:
+                    active = [proc for proc in self.bridge.children.processes if proc.args[0] == str(binary)]
+                if len(active) == 2:
+                    break
+                self.assertLess(time.monotonic(), deadline, "status probes were not registered as host children")
+                time.sleep(.02)
+
+            with self.assertRaises(urllib.error.HTTPError) as busy:
+                self.request("GET", "/v1/backends", headers=headers)
+            with busy.exception as response:
+                self.assertEqual((response.code, json.load(response)["code"]), (429, "backend_diagnostics_busy"))
+            self.assertEqual(self.request("GET", "/v1/backends"), (200, {"ok": True, "backends": ["opencode"]}))
+
+            for conn in connections:
+                conn.close()
+            with self.server.requests_changed:
+                self.assertTrue(self.server.requests_changed.wait_for(lambda: not self.server.open_requests, timeout=3))
+            self.assertTrue(all(proc.returncode is not None for proc in active))
+
+            with mock.patch.object(bridge, "BACKEND_DIAGNOSTICS_TIMEOUT", .2):
+                self.assertEqual(self.request("GET", "/v1/backends", headers=headers), (200, {
+                    "ok": True, "backends": ["opencode"], "diagnostics": [],
+                }))
+
     def test_health_requires_token(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.request("GET", "/v1/health", token="wrong")

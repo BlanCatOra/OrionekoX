@@ -26,6 +26,7 @@ Future<String?> showOxSearchPicker(
   required String selectedId,
   required String? searchHint,
   required String emptyLabel,
+  Map<String, String> subtitles = const {},
   bool showIdentifiers = true,
   BuildContext? trigger,
 }) {
@@ -39,6 +40,7 @@ Future<String?> showOxSearchPicker(
       selectedId: selectedId,
       searchHint: searchHint,
       emptyLabel: emptyLabel,
+      subtitles: subtitles,
       showIdentifiers: showIdentifiers,
     ),
   );
@@ -50,6 +52,7 @@ class _OxPickerBody extends StatefulWidget {
     required this.selectedId,
     required this.searchHint,
     required this.emptyLabel,
+    required this.subtitles,
     required this.showIdentifiers,
   });
 
@@ -57,6 +60,7 @@ class _OxPickerBody extends StatefulWidget {
   final String selectedId;
   final String? searchHint;
   final String emptyLabel;
+  final Map<String, String> subtitles;
   final bool showIdentifiers;
 
   @override
@@ -124,12 +128,12 @@ class _OxPickerBodyState extends State<_OxPickerBody> {
                       title: item.value,
                       wrapTitle: true,
                       matchQuery: _query,
-                      subtitle:
-                          widget.showIdentifiers &&
+                      subtitle: widget.subtitles[item.key] ??
+                          (widget.showIdentifiers &&
                               item.key.isNotEmpty &&
                               item.key != item.value
                           ? item.key
-                          : null,
+                          : null),
                       horizontalPadding: t.spacing.sm,
                       showDivider:
                           index < _matches.length - 1 &&
@@ -172,6 +176,7 @@ class OxSelectField extends StatelessWidget {
     required this.onChanged,
     this.placeholder = '请选择',
     this.searchHint,
+    this.optionSubtitles = const {},
     this.showIdentifiers = false,
     this.emptyLabel = '没有匹配的选项',
     this.asListRow = false,
@@ -184,6 +189,7 @@ class OxSelectField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final String placeholder;
   final String? searchHint;
+  final Map<String, String> optionSubtitles;
   final bool showIdentifiers;
   final String emptyLabel;
   final bool asListRow;
@@ -206,6 +212,7 @@ class OxSelectField extends StatelessWidget {
         selectedId: value ?? '',
         searchHint: searchHint,
         emptyLabel: emptyLabel,
+        subtitles: optionSubtitles,
         showIdentifiers: showIdentifiers,
         trigger: field,
       );

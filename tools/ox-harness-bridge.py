@@ -7,7 +7,8 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     POST   /v1/pairing/redeem            {code, name} -> independent device Bearer token
     GET    /v1/host-identity?nonce=<hex>  proof for an independently paired device
     GET    /v1/workspaces               available working directories selected by the host operator
-    GET    /v1/backends                 installed CLI identifiers from PATH
+    GET    /v1/backends                 installed CLI identifiers
+           X-Ox-Backend-Diagnostics: 1 adds diagnostics for CLI startup and login.
     POST   /v1/backends/<id>/models     project model catalog for {cwd}
     GET    /v1/sessions/<id>/continuations?after=N  explicitly handed-off terminal turns
     GET    /v1/health                   optional X-Ox-Health-Harness selects one backend
@@ -82,13 +83,14 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar, copy_context
 from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.61"
+BRIDGE_VERSION = "0.61.62"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 KIRO_MIN_VERSION = (2, 36, 0)
@@ -3403,17 +3405,20 @@ CAPABILITIES = {
 }
 
 
-def installed_backends() -> list[str]:
-    installed = []
+def find_backend_commands() -> dict[str, list[str]]:
+    commands = {}
     for harness in HARNESSES:
         if harness in ("fake", "generic"):
             continue
         command = find_cli_command(backend_binary_name(harness))
         if command and os.path.isfile(command[0]):
-            if harness == "kiro" and probe_cli_startup(harness, command)[1]["state"] != "ready":
-                continue
-            installed.append(harness)
-    return installed
+            commands[harness] = command
+    return commands
+
+
+def installed_backends() -> list[str]:
+    return [harness for harness, command in find_backend_commands().items()
+            if harness != "kiro" or probe_cli_startup(harness, command)[1]["state"] == "ready"]
 
 
 def claude_models(command, cwd, timeout):
@@ -3651,6 +3656,11 @@ def probe_cli_startup(harness, command, *, on_idle=None):
 
 
 CLI_LOGIN_TIMEOUT = 4
+CLI_LOGIN_COMMANDS = {
+    "kiro": ["whoami", "--format", "json"],
+    "claude": ["auth", "status", "--json"],
+    "codex": ["login", "status"],
+}
 
 
 def cli_login_state(harness, code, output, diagnostics):
@@ -3700,13 +3710,12 @@ def cli_login_state(harness, code, output, diagnostics):
 
 
 def probe_cli_login(harness, command, *, on_idle=None):
-    commands = {"codex": ["login", "status"], "claude": ["auth", "status", "--json"],
-                "kiro": ["whoami", "--format", "json"]}
-    if harness not in commands:
+    args = CLI_LOGIN_COMMANDS.get(harness)
+    if args is None:
         return "unknown"
     env = {**os.environ, "NO_COLOR": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
     try:
-        proc = cli_popen([*command, *commands[harness]], stdin=subprocess.DEVNULL,
+        proc = cli_popen([*command, *args], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          start_new_session=True, env=env)
         output, diagnostics = bytearray(), bytearray()
@@ -3720,6 +3729,77 @@ def probe_cli_login(harness, command, *, on_idle=None):
             close_cli_process(proc)
     except (OSError, TimeoutError):
         return "unknown"
+
+
+# Flutter 请求默认等待 15 秒。扫描为取消检查和子进程回收预留时间。
+BACKEND_DIAGNOSTICS_TIMEOUT = 12
+BACKEND_DIAGNOSTICS_WORKERS = 3
+
+
+class BackendDiagnosticsExpired(Exception):
+    pass
+
+
+def probe_backend_diagnostics(harness, command, check_running):
+    available = harness != "kiro"
+    try:
+        check_running()
+        version, startup = probe_cli_startup(harness, command, on_idle=check_running)
+        startup_state = startup["state"]
+        available = available or startup_state == "ready"
+        if startup.get("reason") == "unsupported_version":
+            state = "unsupported_version"
+        elif startup_state == "failed" or not available:
+            state = "startup_failed"
+        elif startup_state == "ready" and harness in CLI_LOGIN_COMMANDS:
+            check_running()
+            if probe_cli_login(harness, command, on_idle=check_running) != "signed_out":
+                return available, None
+            state = "login_required"
+        else:
+            return available, None
+    except BackendDiagnosticsExpired:
+        return available, None
+
+    issue = {"backend": harness, "state": state}
+    if state == "unsupported_version":
+        issue["minimumVersion"] = KIRO_MIN_VERSION_TEXT
+    if startup.get("reason") == "not_executable":
+        issue["reason"] = "not_executable"
+    # Kiro 的版本探针验证完整输出。诊断仅返回其 ASCII 版本号主体。
+    if harness == "kiro":
+        version = version.split("+", 1)[0]
+        if re.fullmatch(r"v?[0-9]{1,9}(?:\.[0-9]{1,9}){2}", version):
+            issue["version"] = version
+    return available, issue
+
+
+def backend_discovery(peer_closed) -> dict:
+    deadline = time.monotonic() + BACKEND_DIAGNOSTICS_TIMEOUT
+
+    def check_running():
+        if peer_closed():
+            raise ClientDisconnected
+        if time.monotonic() >= deadline:
+            raise BackendDiagnosticsExpired
+
+    commands = find_backend_commands()
+    # 共享时间预算内优先检查 Kiro 版本门槛和支持登录检查的后端。
+    ordered = dict.fromkeys((*CLI_LOGIN_COMMANDS, *commands))
+    with ThreadPoolExecutor(max_workers=BACKEND_DIAGNOSTICS_WORKERS) as pool:
+        probes = {harness: pool.submit(copy_context().run, probe_backend_diagnostics,
+                                       harness, commands[harness], check_running)
+                  for harness in ordered if harness in commands}
+        results = {harness: probes[harness].result() for harness in commands}
+    diagnostics = [issue for _, issue in results.values() if issue is not None]
+    for harness in HARNESSES:
+        if harness not in ("fake", "generic") and harness not in commands:
+            if find_cli_command(backend_binary_name(harness), mode=os.F_OK):
+                diagnostics.append({"backend": harness, "state": "startup_failed",
+                                    "reason": "not_executable"})
+    return {"ok": True,
+            "backends": [harness for harness, (available, _) in results.items() if available],
+            "diagnostics": diagnostics}
 
 
 def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_acp: bool = False,
@@ -5990,6 +6070,7 @@ class Bridge:
         self.opencode_server = OpencodeServer()
         self.closing = threading.Event()
         self.catalog_slots = threading.BoundedSemaphore(2)
+        self.backend_diagnostic_slots = threading.BoundedSemaphore(2)
         self.native_handles = NativeWorkspaceHandles()
         self.args = args
         self.registry = Registry(Path(args.state_dir) / "sessions.json")
@@ -8424,7 +8505,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             yield projected
 
-    def gui_activity_peer_closed(self):
+    def peer_closed(self):
         if self.server.transport_closing:
             return True
         try:
@@ -8441,10 +8522,24 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("invalid GUI activity request")
             body = self.read_body(2048)
             page = self.bridge.gui_share_activity(
-                alias, body, device_token=token, peer_closed=self.gui_activity_peer_closed)
+                alias, body, device_token=token, peer_closed=self.peer_closed)
             self.send_json(200, page)
         except (ClientDisconnected, ConnectionError, TimeoutError):
             pass
+
+    def send_backend_discovery(self):
+        if not self.bridge.backend_diagnostic_slots.acquire(blocking=False):
+            self.send_json(429, {"ok": False, "code": "backend_diagnostics_busy",
+                                 "error": "backend diagnostics are busy"})
+            return
+        try:
+            discovery = backend_discovery(self.peer_closed)
+            if not self.peer_closed():
+                self.send_json(200, discovery)
+        except (ClientDisconnected, ConnectionError):
+            pass
+        finally:
+            self.bridge.backend_diagnostic_slots.release()
 
     def stream_gui_attachment(self, alias, body, token):
         self.close_connection = True
@@ -8618,6 +8713,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/v1/workspaces":
                 self.send_json(200, {"ok": True, "workspaces": self.bridge.configured_workspaces()})
+            elif self.headers.get("X-Ox-Backend-Diagnostics") == "1":
+                self.send_backend_discovery()
             else:
                 self.send_json(200, {"ok": True, "backends": installed_backends()})
             return

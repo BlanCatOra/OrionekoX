@@ -6,6 +6,28 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 
 import 'harness_digest.dart';
 
+class OxHarnessBackendIssue {
+  const OxHarnessBackendIssue({
+    required this.backend,
+    required this.state,
+    this.version = '',
+    this.minimumVersion = '',
+    this.reason = '',
+  });
+
+  final String backend, state, version, minimumVersion, reason;
+}
+
+class OxHarnessBackendDiscovery {
+  const OxHarnessBackendDiscovery({
+    required this.backends,
+    this.diagnostics = const [],
+  });
+
+  final List<String> backends;
+  final List<OxHarnessBackendIssue> diagnostics;
+}
+
 /// Harness 桥接调用失败时抛出的异常。
 ///
 /// 消息直接面向使用者：说明发生了什么、当前保留了什么、下一步可以做什么。

@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/settings/desktop_project_routes_page.dart';
+import 'package:orionekox/features/settings/harness_backend_discovery_notice.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/features/settings/harness_pairing_sheet.dart';
 
@@ -96,7 +97,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   OxHarnessCall? _reconnectionRequest;
   String? _reconnectionToken;
   String? _modelMessage;
-  List<String>? _installedBackends;
+  OxHarnessBackendDiscovery? _backendDiscovery;
+  List<String>? get _installedBackends => _backendDiscovery?.backends;
   String? _backendMessage;
   bool _manualBackends = false;
   int _hostRevision = 0;
@@ -454,7 +456,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _hostRevision++;
     _backendRequest?.cancel();
     _backendRequest = null;
-    _installedBackends = null;
+    _backendDiscovery = null;
     _backendMessage = null;
     _manualBackends = false;
   }
@@ -469,21 +471,22 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     bool current() =>
         mounted &&
         !_targetUnavailable &&
+        !call.isCancelled &&
         identical(_backendRequest, call) &&
         ModalRoute.of(context)?.isActive != false;
     try {
-      final installed = await widget.providers.harnessService.installedBackends(
+      final discovery = await widget.providers.harnessService.discoverBackends(
         _buildDraftConnectionConfig(),
         call: call,
       );
       if (!current()) return;
       setState(() {
         _backendRequest = null;
-        _installedBackends = installed;
-        _manualBackends = installed == null;
-        if (installed == null) {
+        _backendDiscovery = discovery;
+        _manualBackends = discovery == null;
+        if (discovery == null) {
           _backendMessage = '主机未提供 CLI 清单，请手动选择。';
-        } else if (installed.isEmpty) {
+        } else if (discovery.backends.isEmpty && discovery.diagnostics.isEmpty) {
           _backendMessage = '主机上未找到支持的 CLI。';
         }
       });
@@ -491,7 +494,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       if (!current()) return;
       setState(() {
         _backendRequest = null;
-        _installedBackends = null;
+        _backendDiscovery = null;
         _backendMessage = error.message;
       });
     }
@@ -552,7 +555,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     }
     setState(() {
       _clearBackendList();
-      _installedBackends = selected.installed;
+      _backendDiscovery = OxHarnessBackendDiscovery(
+        backends: selected.installed,
+      );
       _selectBackend(selected.backend);
     });
   }
@@ -661,9 +666,43 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         service.pendingHealth(config) != null) {
       return;
     }
-    service.health(config).ignore();
+    final issue = _loginIssue(config.harness);
+    final revision = _hostRevision;
+    service.health(config).then((result) {
+      final discovery = _backendDiscovery;
+      final authenticated = const {
+        OxHarnessAuthentication.signedIn,
+        OxHarnessAuthentication.apiKey,
+        OxHarnessAuthentication.token,
+        OxHarnessAuthentication.external,
+      }.contains(result.capability.authentication);
+      if (!mounted ||
+          revision != _hostRevision ||
+          issue == null ||
+          discovery == null ||
+          !result.ok ||
+          !authenticated ||
+          !discovery.diagnostics.contains(issue)) {
+        return;
+      }
+      setState(() {
+        _backendDiscovery = OxHarnessBackendDiscovery(
+          backends: discovery.backends,
+          diagnostics: discovery.diagnostics
+              .where((entry) => !identical(entry, issue))
+              .toList(),
+        );
+      });
+    }).ignore();
     setState(() {});
   }
+
+  OxHarnessBackendIssue? _loginIssue(String backend) => _backendDiscovery
+      ?.diagnostics
+      .where(
+        (issue) => issue.backend == backend && issue.state == 'login_required',
+      )
+      .firstOrNull;
 
   Future<void> _saveAndClose() async {
     if (!_canSave) return;
@@ -779,6 +818,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
 
   Widget _buildBackendCard(OxThemeTokens t) {
     final sp = t.spacing;
+    final discovery = _backendDiscovery;
     final choices = <String>{
       if (_manualBackends)
         ...oxHarnessBridgeBackends.where(
@@ -839,6 +879,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             OxSelectField(
               label: 'CLI',
               options: {for (final id in choices) id: _backendDisplayName(id)},
+              optionSubtitles: discovery == null
+                  ? const {}
+                  : oxHarnessBackendOptionStatus(discovery),
               value: choices.contains(_harness) ? _harness : null,
               searchHint: choices.length > 6 ? '搜索 CLI' : null,
               onChanged: (id) {
@@ -847,6 +890,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               },
             ),
           ],
+          OxHarnessBackendDiscoveryNotice(
+            diagnostics: discovery?.diagnostics ?? const [],
+            ubuntu: _localEndpoint == oxContainerHarnessEndpoint,
+          ),
         ],
       ),
     );
@@ -875,7 +922,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final hasEndpoint = capability.state != OxHarnessCapabilityState.unconfigured;
     final OxBadgeTone badgeTone;
     final String badgeLabel;
-    final String statusDetail;
+    final String? statusDetail;
     final Color detailColor;
 
     final kiro = capability.harness == oxKiroHarnessBackend;
@@ -908,16 +955,21 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     } else if (capability.authentication == OxHarnessAuthentication.signedOut) {
       badgeTone = OxBadgeTone.warning;
       badgeLabel = '待登录';
-      final ubuntu = _localEndpoint == oxContainerHarnessEndpoint;
-      final arguments = capability.harness == 'codex' && !ubuntu
-          ? 'login'
-          : oxHarnessLoginArguments[capability.harness];
-      final terminal = ubuntu ? 'Ubuntu 终端' : '主机终端';
-      statusDetail = kiro
-          ? capability.error
-          : arguments == null
-          ? '在 CLI 中完成登录后重试。'
-          : '在$terminal运行 ${capability.harness} $arguments';
+      if (_loginIssue(capability.harness) != null) {
+        statusDetail = null;
+      } else if (kiro) {
+        statusDetail = capability.error;
+      } else {
+        final ubuntu = _localEndpoint == oxContainerHarnessEndpoint;
+        final command = oxHarnessBackendLoginCommand(
+          capability.harness,
+          ubuntu: ubuntu,
+        );
+        final terminal = ubuntu ? 'Ubuntu 终端' : '主机终端';
+        statusDetail = command == null
+            ? '在 CLI 中完成登录后重试。'
+            : '在$terminal运行 $command';
+      }
       detailColor = c.inkSecondary;
     } else if (capability.state == OxHarnessCapabilityState.ready) {
       badgeTone = OxBadgeTone.success;
@@ -945,14 +997,19 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               OxBadge(label: badgeLabel, tone: badgeTone),
             ],
           ),
-          SizedBox(height: sp.xs + 2),
-          Semantics(
-            container: true,
-            liveRegion: true,
-            child: testing
-                ? OxBlueFlutedGlassBanner(label: statusDetail)
-                : Text(statusDetail, style: t.typography.body.copyWith(color: detailColor)),
-          ),
+          if (statusDetail != null) ...[
+            SizedBox(height: sp.xs + 2),
+            Semantics(
+              container: true,
+              liveRegion: true,
+              child: testing
+                  ? OxBlueFlutedGlassBanner(label: statusDetail)
+                  : Text(
+                      statusDetail,
+                      style: t.typography.body.copyWith(color: detailColor),
+                    ),
+            ),
+          ],
           if (showAuthentication) ...[
             SizedBox(height: sp.xs),
             Text(capability.authentication.label, style: t.typography.body),

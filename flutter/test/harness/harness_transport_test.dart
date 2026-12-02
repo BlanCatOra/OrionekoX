@@ -84,6 +84,7 @@ class _FakeBridge {
   int workspaceStatus = 200;
   int backendListStatus = 404;
   List<Object> backendList = [];
+  Object? backendDiagnostics;
 
   /// 上传回执是否故意不一致。
   bool corruptUploadReceipt = false;
@@ -117,6 +118,7 @@ class _FakeBridge {
           'content-type',
           'x-ox-health-harness',
           'x-ox-health-auth',
+          'x-ox-backend-diagnostics',
           'x-ox-sha256',
           'x-ox-name',
           'x-ox-mime',
@@ -146,7 +148,11 @@ class _FakeBridge {
       if (backendListStatus == 302) {
         request.response.headers.set(HttpHeaders.locationHeader, '/v1/health');
       }
-      _json(request, backendListStatus, {'ok': true, 'backends': backendList});
+      _json(request, backendListStatus, {
+        'ok': true,
+        'backends': backendList,
+        if (backendDiagnostics != null) 'diagnostics': backendDiagnostics,
+      });
       return;
     }
     if (path == '/v1/health' && !request.uri.hasQuery) {
@@ -513,6 +519,56 @@ void main() {
   });
 
   group('CLI 清单', () {
+    test('主机限流时提示稍后重试', () async {
+      bridge.backendListStatus = HttpStatus.tooManyRequests;
+      await expectLater(
+        OxHarnessTransport().discoverBackends(configFor()),
+        throwsA(isA<OxHarnessException>().having(
+          (error) => error.message, '提示', '主机正忙，请稍后重试。',
+        )),
+      );
+    });
+
+    test('按需读取启动诊断并保留旧清单格式', () async {
+      final transport = OxHarnessTransport();
+      bridge.backendListStatus = 200;
+      bridge.backendList = ['codex', 'opencode'];
+      final old = await transport.discoverBackends(configFor());
+      expect(old?.backends, ['opencode', 'codex']);
+      expect(old?.diagnostics, isEmpty);
+      expect(bridge.requests.single.headers['x-ox-backend-diagnostics'], '1');
+
+      bridge.backendDiagnostics = [
+        {
+          'backend': 'kiro',
+          'state': 'unsupported_version',
+          'version': '2.35.9',
+          'minimumVersion': '2.36.0',
+        },
+        {
+          'backend': 'codex',
+          'state': 'login_required',
+          'version': '/fixture/private',
+          'reason': '/fixture/private',
+        },
+        {'backend': 'kiro', 'state': 'startup_failed'},
+        {'backend': 'opencode', 'state': 'startup_failed', 'reason': 'not_executable'},
+        {'backend': 'unknown', 'state': 'startup_failed'},
+        {'backend': 'pi', 'state': 'unknown'},
+      ];
+      final discovered = (await transport.discoverBackends(configFor()))!;
+      expect(discovered.backends, ['opencode', 'codex']);
+      expect(discovered.diagnostics.map((row) => row.backend), ['kiro', 'codex', 'opencode']);
+      expect(discovered.diagnostics.first.version, '2.35.9');
+      expect(discovered.diagnostics.first.minimumVersion, '2.36.0');
+      expect(discovered.diagnostics[1].version, isEmpty);
+      expect(discovered.diagnostics[1].reason, isEmpty);
+      expect(discovered.diagnostics.last.reason, 'not_executable');
+
+      expect(await transport.installedBackends(configFor()), ['opencode', 'codex']);
+      expect(bridge.requests.last.headers['x-ox-backend-diagnostics'], isNull);
+    });
+
     test('Kiro 只出现在报告其可用的桌面和远端 Host 清单', () async {
       final transport = OxHarnessTransport(
         resolveDesktop: (_) async => (endpoint: bridge.baseUrl, token: 'local'),

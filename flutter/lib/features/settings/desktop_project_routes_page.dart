@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/settings/harness_backend_discovery_notice.dart';
 
 typedef OxDesktopProjectRouteChoice = ({String name, String directory});
 
@@ -269,13 +270,11 @@ class _OxDesktopProjectRouteEditor extends StatefulWidget {
 
 class _OxDesktopProjectRouteEditorState
     extends State<_OxDesktopProjectRouteEditor> {
-  late final _backends = {
+  Map<String, String> _backendOptions({required bool showKiro}) => {
     for (final backend in oxHarnessBridgeBackends)
       if (backend != 'fake' &&
           backend != 'generic' &&
-          (backend != oxKiroHarnessBackend ||
-              widget.kiroDiscovered ||
-              widget.route?.backend == oxKiroHarnessBackend))
+          (backend != oxKiroHarnessBackend || showKiro))
         backend: oxHarnessLabel(backend),
   };
   static final _validName = RegExp(
@@ -286,7 +285,8 @@ class _OxDesktopProjectRouteEditorState
   late final _model = TextEditingController(text: widget.route?.model ?? '');
   late final _initialBackend =
       widget.route?.backend ??
-      (_backends.containsKey(widget.initialBackend)
+      (_backendOptions(showKiro: widget.kiroDiscovered)
+              .containsKey(widget.initialBackend)
           ? widget.initialBackend
           : 'codex');
   late final _initialProfile =
@@ -297,6 +297,9 @@ class _OxDesktopProjectRouteEditorState
   Map<String, String>? _profiles;
   String? _profileError;
   int _profileRead = 0;
+  OxHarnessCall? _diagnosticsCall;
+  OxHarnessBackendDiscovery? _backendDiscovery;
+  String? _backendDiagnosticsError;
   bool _saving = false;
   String? _error;
 
@@ -327,6 +330,39 @@ class _OxDesktopProjectRouteEditorState
   void initState() {
     super.initState();
     unawaited(_readProfiles(_backend));
+    unawaited(_readBackendDiagnostics());
+  }
+
+  Future<void> _readBackendDiagnostics() async {
+    if (_diagnosticsCall != null || _saving) return;
+    final call = OxHarnessCall();
+    setState(() => _diagnosticsCall = call);
+    bool current() =>
+        mounted && identical(_diagnosticsCall, call) && !call.isCancelled;
+    final transport = OxHarnessTransport(resolveDesktop: widget.host.resolve);
+    try {
+      final discovery = await transport.discoverBackends(
+        OxHarnessConnectionConfig(
+          harness: _initialBackend,
+          endpoint: oxDesktopHarnessEndpoint,
+          cwd: widget.directory,
+        ),
+        call: call,
+      );
+      if (!current()) return;
+      setState(() {
+        if (discovery != null) {
+          _backendDiscovery = discovery;
+        }
+        _backendDiagnosticsError = discovery == null && _backendDiscovery != null
+            ? '主机未返回 CLI 清单。'
+            : null;
+      });
+    } on OxHarnessException catch (error) {
+      if (current()) setState(() => _backendDiagnosticsError = error.message);
+    } finally {
+      if (current()) setState(() => _diagnosticsCall = null);
+    }
   }
 
   Future<void> _readProfiles(String backend) async {
@@ -359,6 +395,7 @@ class _OxDesktopProjectRouteEditorState
 
   @override
   void dispose() {
+    _diagnosticsCall?.cancel();
     _name.dispose();
     _model.dispose();
     super.dispose();
@@ -423,6 +460,30 @@ class _OxDesktopProjectRouteEditorState
     final error = _error;
     final profiles = _profiles;
     final profileError = _profileError;
+    final diagnosticsError = _backendDiagnosticsError;
+    final detecting = _diagnosticsCall != null;
+    final discovery = _backendDiscovery;
+    final kiroAvailable = discovery?.backends.contains(oxKiroHarnessBackend) ??
+        widget.kiroDiscovered;
+    final options = _backendOptions(
+      showKiro: kiroAvailable ||
+          _backend == oxKiroHarnessBackend ||
+          route?.backend == oxKiroHarnessBackend,
+    );
+    final optionSubtitles = discovery == null
+        ? const <String, String>{}
+        : oxHarnessBackendOptionStatus(discovery, includeMissing: true);
+    final detected = discovery?.backends ?? const <String>[];
+    final backends = {
+      for (final id in detected)
+        if (options[id] case final label? when !optionSubtitles.containsKey(id))
+          id: label,
+      for (final id in detected)
+        if (options[id] case final label? when optionSubtitles.containsKey(id))
+          id: label,
+      for (final entry in options.entries)
+        if (!detected.contains(entry.key)) entry.key: entry.value,
+    };
     final missingProfile = profiles != null && !profiles.containsKey(_profile);
     final showProfiles =
         _backend != oxKiroHarnessBackend ||
@@ -472,11 +533,39 @@ class _OxDesktopProjectRouteEditorState
                   SizedBox(height: sp.md),
                   OxSelectField(
                     label: '执行后端',
-                    options: _backends,
+                    options: backends,
+                    optionSubtitles: optionSubtitles,
                     value: _backend,
                     onChanged: _saving ? null : _readProfiles,
                     searchHint: '搜索 CLI',
                   ),
+                  OxHarnessBackendDiscoveryNotice(
+                    diagnostics: discovery?.diagnostics ?? const [],
+                  ),
+                  if (diagnosticsError != null && !detecting)
+                    Padding(
+                      padding: EdgeInsets.only(top: sp.sm),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          'CLI 检测失败。$diagnosticsError',
+                          style: t.typography.bodyMuted,
+                        ),
+                      ),
+                    ),
+                  if (discovery != null || diagnosticsError != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: OxButton(
+                        label: detecting ? '正在检测' : '重新检测',
+                        tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
+                        busy: detecting,
+                        onPressed: detecting || _saving
+                            ? null
+                            : _readBackendDiagnostics,
+                      ),
+                    ),
                   SizedBox(height: sp.md),
                   OxTextField(
                     label: '模型',

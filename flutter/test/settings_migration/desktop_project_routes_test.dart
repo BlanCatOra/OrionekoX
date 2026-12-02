@@ -257,16 +257,18 @@ print(json.dumps({'type': 'result', 'session_id': sid, 'result': result, 'is_err
   );
 
   testWidgets(
-    '项目路由选用发现的 Kiro，登录后可用于新会话',
+    '项目路由重新检测 Kiro 版本，保留草稿并可在登录后用于新会话',
     (tester) => HttpOverrides.runWithHttpOverrides(() async {
       narrowWindow(tester);
       final login = File('${root.path}/bin/kiro_login');
+      final version = File('${root.path}/bin/kiro-version')
+        ..writeAsStringSync('2.35.0');
       final cli = File('${root.path}/bin/kiro-cli')
         ..writeAsStringSync('''#!/usr/bin/python3
 import sys
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
-    print('kiro-cli 2.36.0')
+    print('kiro-cli', Path(__file__).with_name('kiro-version').read_text().strip())
 elif sys.argv[1:] == ['whoami', '--format', 'json']:
     if Path(__file__).with_name('kiro_login').is_file():
         print('{"accountType":"managed"}')
@@ -323,19 +325,55 @@ else:
       await tester.tap(find.text('管理路由'));
       await waitFor(tester, () => find.text('暂无项目路由').evaluate().isNotEmpty);
       await tester.tap(find.text('新增路由'));
-      await tester.pumpAndSettle();
       final backend = selectField('执行后端');
+      final outdated = find.textContaining('Kiro CLI 2.35.0 版本不受支持。');
+      final loginInstructions = find.textContaining('kiro-cli login');
+      await waitFor(tester, () => outdated.evaluate().isNotEmpty);
+      expect(find.textContaining('更新至 2.36.0'), findsOneWidget);
+      expect(tester.widget<OxSelectField>(backend).options['kiro'], isNull);
+
+      Finder draftField(String label) => find.descendant(
+        of: find.byWidgetPredicate((w) => w is OxTextField && w.label == label),
+        matching: find.byType(TextField),
+      );
+      final name = draftField('路由名称');
+      final model = draftField('模型');
+      await tester.ensureVisible(name);
+      await tester.enterText(name, 'kiro-review');
+      await tester.ensureVisible(model);
+      await tester.enterText(model, 'review-model');
+
+      Future<void> detect(String installedVersion, bool Function() done) async {
+        version.writeAsStringSync(installedVersion);
+        final refresh = find.widgetWithText(OxButton, '重新检测');
+        await tester.ensureVisible(refresh);
+        await tester.tap(refresh);
+        await waitFor(tester, done);
+      }
+
+      login.writeAsStringSync('ready');
+      await detect(
+        '2.36.0',
+        () => tester.widget<OxSelectField>(backend).options.containsKey('kiro'),
+      );
+      expect(outdated, findsNothing);
+      expect(loginInstructions, findsNothing);
       expect(tester.widget<OxSelectField>(backend).options['kiro'], 'Kiro CLI');
+      expect(tester.widget<OxSelectField>(backend).value, 'claude');
+      expect(tester.widget<TextField>(name).controller!.text, 'kiro-review');
+      expect(tester.widget<TextField>(model).controller!.text, 'review-model');
+
+      await detect('2.35.0', () => outdated.evaluate().isNotEmpty);
+      expect(tester.widget<OxSelectField>(backend).options['kiro'], isNull);
+      login.deleteSync();
+      await detect('2.36.0', () => loginInstructions.evaluate().isNotEmpty);
+      final selector = tester.widget<OxSelectField>(backend);
+      expect(selector.options.keys.take(2), ['claude', 'kiro']);
+      expect(selector.optionSubtitles['codex'], '未发现');
+      expect(selector.optionSubtitles['kiro'], '待登录');
       await choose(tester, backend, 'Kiro CLI');
       expect(selectField('Provider 配置'), findsNothing);
-      await tester.enterText(
-        find.widgetWithText(TextField, '例如 review'),
-        'kiro-review',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextField, '留空使用 CLI 默认模型'),
-        'review-model',
-      );
+      expect(tester.widget<TextField>(model).controller!.text, 'review-model');
       await tester.tap(find.widgetWithText(OxButton, '保存'));
       final row = find.widgetWithText(OxListTile, 'kiro-review');
       await waitFor(tester, () => row.evaluate().isNotEmpty);
@@ -346,12 +384,23 @@ else:
       expect(saved?.model, 'review-model');
       expect(saved?.profile, 'official');
 
+      version.writeAsStringSync('2.35.0');
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await waitFor(tester, () => outdated.evaluate().isNotEmpty);
+      expect(tester.widget<OxSelectField>(backend).value, 'kiro');
+      expect(tester.widget<OxSelectField>(backend).options['kiro'], 'Kiro CLI');
+      expect(tester.widget<TextField>(model).controller!.text, 'review-model');
+      Navigator.of(tester.element(backend)).pop();
+      await tester.pumpAndSettle();
+
+      version.writeAsStringSync('2.36.0');
       Navigator.of(tester.element(row)).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.text('选择路由'));
       await waitFor(tester, () => row.evaluate().isNotEmpty);
       expect(tester.widget<OxListTile>(row).onTap, isNull);
-      expect(find.textContaining('kiro-cli login'), findsOneWidget);
+      expect(loginInstructions, findsOneWidget);
       login.writeAsStringSync('ready');
       await tester.ensureVisible(find.text('刷新路由'));
       await tester.tap(find.text('刷新路由'));

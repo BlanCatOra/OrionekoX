@@ -32,7 +32,7 @@ class _Discovery extends OxDeviceDiscoveryService {
 
 class _Transport extends OxHarnessTransport {
   final probes = <OxHarnessConnectionConfig>[];
-  OxHarnessHealthResult? kiroProbe;
+  final probeResults = <String, OxHarnessHealthResult>{};
   final catalogs =
       <
         ({
@@ -66,19 +66,25 @@ class _Transport extends OxHarnessTransport {
         ({
           OxHarnessConnectionConfig config,
           OxHarnessCall? call,
-          Completer<List<String>?> reply,
+          Completer<OxHarnessBackendDiscovery?> reply,
         })
       >[];
+
+  @override
+  Future<OxHarnessBackendDiscovery?> discoverBackends(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+  }) {
+    final reply = Completer<OxHarnessBackendDiscovery?>();
+    inventories.add((config: config, call: call, reply: reply));
+    return reply.future;
+  }
 
   @override
   Future<List<String>?> installedBackends(
     OxHarnessConnectionConfig config, {
     OxHarnessCall? call,
-  }) {
-    final reply = Completer<List<String>?>();
-    inventories.add((config: config, call: call, reply: reply));
-    return reply.future;
-  }
+  }) async => (await discoverBackends(config, call: call))?.backends;
 
   @override
   Future<OxHarnessHealthResult> health(
@@ -87,8 +93,7 @@ class _Transport extends OxHarnessTransport {
     void Function(String)? onConnection,
   }) async {
     probes.add(config);
-    if (kiroProbe case final result?
-        when config.harness == oxKiroHarnessBackend) {
+    if (probeResults[config.harness] case final result?) {
       return result;
     }
     return OxHarnessHealthResult(
@@ -180,12 +185,19 @@ void main() {
     await tap(tester, name);
   }
 
-  Future<void> discoverClis(WidgetTester tester, List<String> installed) async {
+  Future<void> discoverClis(
+    WidgetTester tester,
+    List<String> installed, {
+    List<OxHarnessBackendIssue> diagnostics = const [],
+  }) async {
     final button = find.text('读取已安装 CLI');
     await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pump();
-    transport.inventories.last.reply.complete(installed);
+    transport.inventories.last.reply.complete(OxHarnessBackendDiscovery(
+      backends: installed,
+      diagnostics: diagnostics,
+    ));
     await tester.pumpAndSettle();
   }
 
@@ -570,7 +582,7 @@ void main() {
     expect(inventory.config.endpoint, _endpoint);
     expect(inventory.config.token, 'sample-new-token');
     expect(inventory.config.harness, 'api');
-    inventory.reply.complete(['codex', 'pi']);
+    inventory.reply.complete(const OxHarnessBackendDiscovery(backends: ['codex', 'pi']));
     await tester.pumpAndSettle();
     expect(find.text('OpenCode'), findsNothing);
     await chooseCli(tester, 'Codex');
@@ -608,9 +620,12 @@ void main() {
     expect(pending[0].call!.isCancelled, isTrue);
     expect(pending[1].call!.isCancelled, isTrue);
     expect(pending[2].config.token, 'updated-credential');
-    pending[2].reply.complete(['pi']);
+    pending[2].reply.complete(const OxHarnessBackendDiscovery(backends: ['pi']));
     pending[1].reply.complete(null);
-    pending[0].reply.complete(['codex']);
+    pending[0].reply.complete(const OxHarnessBackendDiscovery(
+      backends: ['codex'],
+      diagnostics: [OxHarnessBackendIssue(backend: 'codex', state: 'login_required')],
+    ));
     await tester.pumpAndSettle();
     await openCliPicker(tester);
     expect(find.text('Pi'), findsOneWidget);
@@ -618,6 +633,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.textContaining('未提供 CLI 清单'), findsNothing);
+    expect(find.textContaining('codex login'), findsNothing);
     await read();
     pending.last.reply.complete(null);
     await tester.pumpAndSettle();
@@ -627,7 +643,7 @@ void main() {
     await read();
     await leaveConfig(tester);
     expect(pending.last.call!.isCancelled, isTrue);
-    pending.last.reply.complete(['opencode']);
+    pending.last.reply.complete(const OxHarnessBackendDiscovery(backends: ['opencode']));
     await tester.pumpAndSettle();
     expect(find.text('OpenCode'), findsNothing);
     expect(providers.currentAgent.harness, 'api');
@@ -648,7 +664,7 @@ void main() {
     expect(request.config.usesContainer, isTrue);
     expect(request.config.token, isEmpty);
     expect(request.config.harness, 'api');
-    request.reply.complete([]);
+    request.reply.complete(const OxHarnessBackendDiscovery(backends: []));
     await tester.pumpAndSettle();
     expect(find.text('主机上未找到支持的 CLI。'), findsOneWidget);
     expect(find.text('测试连接'), findsNothing);
@@ -712,7 +728,9 @@ void main() {
     final manage = tester.widget<ContainerManagePage>(find.byType(ContainerManagePage));
     expect(manage.workingDirectory, '~/workspace/Field notes');
     expect(transport.inventories.single.config.usesContainer, isTrue);
-    transport.inventories.single.reply.complete(['codex', 'opencode']);
+    transport.inventories.single.reply.complete(const OxHarnessBackendDiscovery(
+      backends: ['codex', 'opencode'],
+    ));
     await tester.pumpAndSettle();
     final choice = find.byWidgetPredicate((w) => w is OxButton && w.semanticLabel == '选用 OpenCode');
     await tester.ensureVisible(choice);
@@ -759,7 +777,7 @@ void main() {
     expect(request.config.token, isEmpty);
     expect(request.config.customHeaders, isEmpty);
     expect(request.config.keyPool, isEmpty);
-    request.reply.complete(['opencode']);
+    request.reply.complete(const OxHarnessBackendDiscovery(backends: ['opencode']));
     await tester.pumpAndSettle();
     await chooseCli(tester, 'OpenCode');
     final toggle = find.byWidgetPredicate((w) =>
@@ -782,8 +800,74 @@ void main() {
     expect(textOf(tester, '访问令牌 (token)'), isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('桌面 CLI 清单提示实际版本和最低版本，并保留可用选项', (tester) async {
+    const oldKiro = OxHarnessBackendIssue(
+      backend: oxKiroHarnessBackend,
+      state: 'unsupported_version',
+      version: '2.35.0',
+      minimumVersion: '2.36.0',
+    );
+    const signedOut = OxHarnessBackendIssue(
+      backend: 'claude',
+      state: 'login_required',
+      version: '2.1.0',
+    );
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await tap(tester, '本机 Linux');
+
+    final versionNotice = find.textContaining('Kiro CLI 2.35.0 版本不受支持。');
+    final minimumNotice = find.textContaining('请在主机更新至 2.36.0 或更高版本。');
+    await discoverClis(tester, [], diagnostics: [oldKiro]);
+    expect(versionNotice, findsOneWidget);
+    expect(minimumNotice, findsOneWidget);
+    expect(find.text('主机上未找到支持的 CLI。'), findsNothing);
+    expect(find.bySemanticsLabel('CLI'), findsNothing);
+    expect(providers.currentAgent.toJson(), _agent.toJson());
+
+    await discoverClis(
+      tester,
+      ['opencode', 'claude'],
+      diagnostics: [oldKiro, signedOut],
+    );
+    expect(minimumNotice, findsOneWidget);
+    expect(find.textContaining('Claude Code 2.1.0 待登录。'), findsOneWidget);
+    expect(find.textContaining('claude auth login'), findsOneWidget);
+    await openCliPicker(tester);
+    expect(find.text('Kiro CLI'), findsNothing);
+    final claudeOption = find.widgetWithText(OxListTile, 'Claude Code');
+    expect(tester.widget<OxListTile>(claudeOption).subtitle, '待登录');
+    await tap(tester, 'Claude Code');
+    transport.probeResults['claude'] = const OxHarnessHealthResult(
+      ok: true,
+      message: '',
+      capability: OxHarnessCapability(
+        harness: 'claude',
+        state: OxHarnessCapabilityState.ready,
+        authentication: OxHarnessAuthentication.apiKey,
+      ),
+    );
+    await tap(tester, '测试连接');
+    expect(find.text('主机 CLI 使用 API key'), findsOneWidget);
+    expect(find.textContaining('claude auth login'), findsNothing);
+    await chooseCli(tester, 'OpenCode');
+    expect(minimumNotice, findsOneWidget);
+    await tap(tester, '保存');
+    expect(providers.currentAgent.harness, 'opencode');
+    expect(providers.currentAgent.harnessEndpoint, oxDesktopHarnessEndpoint);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('桌面从 Host 清单选用 Kiro，未登录时显示登录入口', (tester) async {
-    transport.kiroProbe = const OxHarnessHealthResult(
+    const issues = [
+      OxHarnessBackendIssue(
+        backend: oxKiroHarnessBackend,
+        state: 'login_required',
+        version: '2.36.0',
+      ),
+      OxHarnessBackendIssue(backend: 'opencode', state: 'startup_failed'),
+    ];
+    final login = find.textContaining('kiro-cli login');
+    final startupFailed = find.textContaining('OpenCode 启动失败');
+    transport.probeResults[oxKiroHarnessBackend] = const OxHarnessHealthResult(
       ok: false,
       message: '请在主机终端运行 kiro-cli login，完成登录后重试。',
       capability: OxHarnessCapability(
@@ -801,11 +885,16 @@ void main() {
     Navigator.of(tester.element(find.text('Codex').last)).pop();
     await tester.pumpAndSettle();
 
-    await discoverClis(tester, ['opencode', 'kiro']);
-    await chooseCli(tester, 'Kiro CLI');
+    await discoverClis(tester, ['opencode', 'kiro'], diagnostics: issues);
+    expect(login, findsOneWidget);
+    await openCliPicker(tester);
+    final openCodeOption = find.widgetWithText(OxListTile, 'OpenCode');
+    expect(tester.widget<OxListTile>(openCodeOption).subtitle, '启动失败');
+    await tap(tester, 'Kiro CLI');
     expect(transport.probes.single.endpoint, oxDesktopHarnessEndpoint);
     expect(find.text('待登录'), findsOneWidget);
-    expect(find.textContaining('kiro-cli login'), findsOneWidget);
+    expect(login, findsOneWidget);
+    expect(startupFailed, findsOneWidget);
     expect(find.textContaining('可在 Ox 中审批工具'), findsNothing);
     expect(find.text('安装 CLI'), findsNothing);
     expect(field('目标 Agent 名称'), findsNothing);
@@ -820,6 +909,23 @@ void main() {
     await pump(tester, HarnessConnectionPage(providers: providers));
     expect(find.text('Kiro CLI'), findsOneWidget);
     expect(find.text('待登录'), findsOneWidget);
+
+    await discoverClis(tester, ['opencode', 'kiro'], diagnostics: issues);
+    transport.probeResults[oxKiroHarnessBackend] = const OxHarnessHealthResult(
+      ok: true,
+      message: '',
+      capability: OxHarnessCapability(
+        harness: oxKiroHarnessBackend,
+        state: OxHarnessCapabilityState.ready,
+        authentication: OxHarnessAuthentication.signedIn,
+      ),
+    );
+    await tap(tester, '测试连接');
+    expect(find.text('主机 CLI 账号已登录'), findsOneWidget);
+    expect(login, findsNothing);
+    expect(startupFailed, findsOneWidget);
+    await tap(tester, '远端主机');
+    expect(startupFailed, findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('Android 使用远端 Host 的 Kiro，不经过 Ubuntu 安装入口', (tester) async {

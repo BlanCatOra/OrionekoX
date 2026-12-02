@@ -177,24 +177,83 @@ class OxHarnessTransport {
   Future<List<String>?> installedBackends(
     OxHarnessConnectionConfig config, {
     OxHarnessCall? call,
+  }) async => (await _discoverBackends(config, call: call))?.backends;
+
+  Future<OxHarnessBackendDiscovery?> discoverBackends(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+  }) => _discoverBackends(config, call: call, includeDiagnostics: true);
+
+  Future<OxHarnessBackendDiscovery?> _discoverBackends(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+    bool includeDiagnostics = false,
   }) async {
-    final ids = await _hostList(config, 'backends', 'CLI 清单', call: call);
-    if (ids == null) return null;
-    return [
+    final result = await _hostList(
+      config,
+      'backends',
+      'CLI 清单',
+      call: call,
+      headers: includeDiagnostics
+          ? const {'X-Ox-Backend-Diagnostics': '1'}
+          : const {},
+    );
+    if (result == null) return null;
+    final visible = {
       for (final id in oxHarnessBridgeBackends)
         if (id != 'fake' &&
             id != 'generic' &&
-            (id != oxKiroHarnessBackend || !config.usesContainer) &&
-            ids.contains(id))
+            (id != oxKiroHarnessBackend || !config.usesContainer))
           id,
-    ];
+    };
+    final diagnostics = <OxHarnessBackendIssue>[];
+    final rows = result.diagnostics;
+    if (includeDiagnostics && rows is List) {
+      final seen = <String>{};
+      final version = RegExp(
+        r'^v?\d{1,9}(?:\.\d{1,9}){1,3}(?:[-+][A-Za-z0-9.-]{1,30})?$',
+      );
+      String field(Object? value) =>
+          value is String && value.trim() == value && version.hasMatch(value)
+          ? value
+          : '';
+      for (final row in rows.take(64)) {
+        if (row case {
+          'backend': final String backend,
+          'state': final String state,
+        } when visible.contains(backend) &&
+            const {
+              'unsupported_version',
+              'startup_failed',
+              'login_required',
+            }.contains(state) &&
+            seen.add(backend)) {
+          diagnostics.add(
+            OxHarnessBackendIssue(
+              backend: backend,
+              state: state,
+              version: field(row['version']),
+              minimumVersion: field(row['minimumVersion']),
+              reason: state == 'startup_failed' && row['reason'] == 'not_executable'
+                  ? 'not_executable'
+                  : '',
+            ),
+          );
+        }
+      }
+    }
+    return OxHarnessBackendDiscovery(
+      backends: [for (final id in visible) if (result.entries.contains(id)) id],
+      diagnostics: diagnostics,
+    );
   }
 
   Future<List<String>?> workspaces(
     OxHarnessConnectionConfig config, {
     required OxHarnessCall call,
   }) async {
-    final paths = await _hostList(config, 'workspaces', '工作目录', call: call);
+    final list = await _hostList(config, 'workspaces', '工作目录', call: call);
+    final paths = list?.entries;
     if (paths == null) return null;
     final absolute = RegExp(r'^(?:/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)');
     final control = RegExp(r'[\x00-\x1f\x7f]');
@@ -204,30 +263,41 @@ class OxHarnessTransport {
     return paths.toSet().toList();
   }
 
-  Future<List<String>?> _hostList(
+  Future<({List<String> entries, Object? diagnostics})?> _hostList(
     OxHarnessConnectionConfig config,
     String resource,
     String label, {
     OxHarnessCall? call,
+    Map<String, String> headers = const {},
   }) async {
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
       final response = await _open(
-        client, config, '/v1/$resource', 'GET', healthReadTimeout,
-        call: call, followRedirects: false,
+        client,
+        config,
+        '/v1/$resource',
+        'GET',
+        healthReadTimeout,
+        call: call,
+        followRedirects: false,
+        headers: headers,
       );
       final status = response.statusCode;
       if (status == 404 || status == 405 || status == 501) return null;
       if (status == 401 || status == 403) {
         throw OxHarnessException('主机拒绝访问，请检查鉴权设置（HTTP $status）。');
       }
+      if (status == HttpStatus.tooManyRequests) {
+        throw const OxHarnessException('主机正忙，请稍后重试。');
+      }
       if (status != 200) throw OxHarnessException('读取$label失败（HTTP $status）。');
       final body = jsonDecode(await _readAll(response, healthReadTimeout, call: call));
-      final entries = body is Map && body['ok'] == true ? body[resource] : null;
+      if (body is! Map || body['ok'] != true) throw const FormatException();
+      final entries = body[resource];
       if (entries is! List || entries.any((v) => v is! String)) {
         throw const FormatException();
       }
-      return entries.cast<String>();
+      return (entries: entries.cast<String>(), diagnostics: body['diagnostics']);
     } on OxHarnessException {
       rethrow;
     } on FormatException {
