@@ -249,6 +249,107 @@ void main() {
 
       expect(result, isNull);
     });
+
+    for (final (size, scale, inset) in [
+      (const Size(844, 390), 1.0, 230.0),
+      (const Size(844, 390), 1.0, 260.0),
+      (const Size(380, 570), 2.0, 350.0),
+    ]) {
+      testWidgets('模型 ID 在键盘升降时可编辑，键盘展开时可滚动保存 $size/$scale/$inset', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 24);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        void setInsets(double bottom) {
+          tester.view.viewInsets = FakeViewPadding(bottom: bottom);
+          tester.view.padding = FakeViewPadding(
+            top: 24,
+            bottom: bottom > 0 ? 0 : 24,
+          );
+        }
+
+        setInsets(0);
+        String? result;
+        await pumpHost(
+          tester,
+          label: '打开',
+          onPressed: (context) async {
+            result = await OxDialog.prompt(
+              context,
+              title: '添加模型',
+              label: '模型 ID',
+            );
+          },
+        );
+        await tester.tap(find.text('打开'));
+        await tester.pumpAndSettle();
+        final input = find.byType(EditableText);
+        final state = tester.state<EditableTextState>(input);
+        final body = find.ancestor(
+          of: input,
+          matching: find.byType(SingleChildScrollView),
+        );
+        final save = find.widgetWithText(OxButton, '保存');
+        await tester.tap(input);
+        await tester.pump();
+        const draft = TextEditingValue(
+          text: 'fixture-model',
+          selection: TextSelection.collapsed(offset: 7),
+        );
+        tester.testTextInput.updateEditingValue(draft);
+        await tester.pumpAndSettle();
+
+        const frame = Duration(milliseconds: 16);
+        for (final step in [
+          for (var step = 1; step <= 12; step++) step,
+          for (var step = 11; step >= 0; step--) step,
+        ]) {
+          final keyboardHeight = inset * step / 12;
+          setInsets(keyboardHeight);
+          await tester.pump(frame);
+          expect(tester.takeException(), isNull);
+          final editor = tester.widget<EditableText>(input);
+          expect(tester.state(input), same(state));
+          expect(editor.focusNode.hasFocus, isTrue);
+          expect(editor.controller.value, draft);
+          expect(
+            MediaQuery.textScalerOf(tester.element(input)).scale(10),
+            10 * scale,
+          );
+          final viewport = tester.getRect(body);
+          final bounds = tester.getRect(input);
+          expect(
+            viewport.bottom,
+            lessThanOrEqualTo(size.height - keyboardHeight),
+          );
+          expect(bounds.top, greaterThanOrEqualTo(viewport.top - 0.01));
+          expect(bounds.bottom, lessThanOrEqualTo(viewport.bottom + 0.01));
+          expect(input.hitTestable(), findsOneWidget);
+        }
+
+        setInsets(inset);
+        await tester.pump(frame);
+        await tester.pump();
+        await tester.drag(body, const Offset(0, -180));
+        await tester.pumpAndSettle();
+        expect(save.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(save).bottom,
+          lessThanOrEqualTo(size.height - inset),
+        );
+        expect(tester.testTextInput.isVisible, isTrue);
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(result, draft.text);
+        expect(input, findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 
   group('Sheet 生命周期', () {

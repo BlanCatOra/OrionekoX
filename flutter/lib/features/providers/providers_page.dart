@@ -1,7 +1,9 @@
 import 'dart:async' show unawaited;
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -27,6 +29,41 @@ Map<String, String> get _protocolOptions => {
     id: OxProviderRegistry.shortDisplayNameOf(id),
 };
 
+double _scaledLineHeight(TextScaler scaler, TextStyle style) =>
+    scaler.scale(style.fontSize ?? 16) * (style.height ?? 1.35);
+
+double _minimumFieldsHeight(OxThemeTokens t, TextScaler scaler) => math.max(
+  2 * t.components.buttonMinHeight,
+  _scaledLineHeight(scaler, t.typography.body) +
+      _scaledLineHeight(scaler, t.typography.label) +
+      30,
+);
+
+void _revealField(FocusNode? focus, {ScrollController? owner}) {
+  final field = focus?.context;
+  if (field == null || !field.mounted) return;
+  final position = Scrollable.maybeOf(field, axis: Axis.vertical)?.position;
+  final target = field.findRenderObject();
+  if (position == null ||
+      (owner != null && !owner.positions.contains(position)) ||
+      !position.hasContentDimensions ||
+      position.viewportDimension <= 0 ||
+      target is! RenderBox ||
+      !target.hasSize) {
+    return;
+  }
+  final viewport = RenderAbstractViewport.of(target);
+  final leading = viewport.getOffsetToReveal(target, 0).offset;
+  final trailing = viewport.getOffsetToReveal(target, 1).offset;
+  final reveal = trailing <= leading
+      ? position.pixels.clamp(trailing, leading)
+      : (leading + trailing) / 2;
+  final offset = reveal
+      .clamp(position.minScrollExtent, position.maxScrollExtent)
+      .toDouble();
+  if ((offset - position.pixels).abs() > 0.01) position.jumpTo(offset);
+}
+
 class ProvidersPage extends StatefulWidget {
   const ProvidersPage({
     super.key,
@@ -42,11 +79,11 @@ class ProvidersPage extends StatefulWidget {
     required OxAppProviders providers,
     bool preferCustomEndpoint = false,
   }) {
-    return OxSheet.show<String>(
+    return OxSheet.showWithHeader<String>(
       context,
       title: '添加 Provider',
-      bodyHandlesScroll: true,
-      child: _AddProviderForm(
+      bodyBuilder: (header) => _AddProviderForm(
+        header: header,
         store: providers,
         preferCustomEndpoint: preferCustomEndpoint,
       ),
@@ -546,12 +583,29 @@ class _ProvidersPageState extends State<ProvidersPage> {
           top: false,
           child: LayoutBuilder(
             builder: (context, constraints) {
+              final topBarHeight =
+                  t.spacing.topBarHeight + MediaQuery.paddingOf(context).top;
+              final actionHeight =
+                  t.components.buttonMinHeight + 2 * (t.spacing.sm + 2) + 1;
+              final minimumBody = _minimumFieldsHeight(
+                t,
+                MediaQuery.textScalerOf(context),
+              );
               final inlineActions =
                   keyboardVisible &&
                   constraints.maxHeight <
-                      t.spacing.topBarHeight +
-                          t.components.buttonMinHeight +
-                          t.spacing.xl * 3;
+                      topBarHeight + actionHeight + minimumBody;
+              if (keyboardVisible && hasProviders) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  final focus = FocusManager.instance.primaryFocus;
+                  if (focus?.context
+                          ?.findAncestorWidgetOfExactType<EditableText>() !=
+                      null) {
+                    _revealField(focus, owner: _formScroll);
+                  }
+                });
+              }
               return Column(
                 children: [
                   _buildTopBar(t, hasProviders: hasProviders),
@@ -659,11 +713,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final c = t.colors;
     final sp = t.spacing;
     final providers = _visibleProviders;
-    final saveFeedback =
-        _lastSaveOk != null &&
-        (_lastSaveOk! ||
-            _store.lastCredentialError == null ||
-            _store.lastCredentialError != _lastSaveDetail);
     final testFeedback = _lastTestOk != null;
 
     return SingleChildScrollView(
@@ -686,42 +735,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 onRetry: _store.clearCredentialError,
               ),
             ),
-          OxAnimatedSize(
-            duration: OxMotionScope.of(context)
-                .scale(OxMotionSpec.enterDuration),
-            curve: OxMotionSpec.enterCurve,
-            alignment: Alignment.topCenter,
-            child: saveFeedback
-                ? Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: OxCard(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: sp.md,
-                        vertical: sp.sm,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _lastSaveDetail.isEmpty
-                                  ? (_lastSaveOk! ? '配置已保存' : '保存失败')
-                                  : _lastSaveDetail,
-                              style: t.typography.body,
-                            ),
-                          ),
-                          SizedBox(width: sp.sm),
-                          OxBadge(
-                            label: _lastSaveOk! ? '已保存' : '失败',
-                            tone: _lastSaveOk!
-                                ? OxBadgeTone.success
-                                : OxBadgeTone.danger,
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
           OxAnimatedSize(
             duration: OxMotionScope.of(context)
                 .scale(OxMotionSpec.enterDuration),
@@ -806,7 +819,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           _buildEndpointCard(t),
           const SizedBox(height: 16),
           _buildProtocolAndAdvancedCard(t),
-          if (inlineActions) ...[SizedBox(height: sp.md), _buildEditActions()],
+          if (inlineActions) ...[SizedBox(height: sp.md), _buildEditActions(t)],
         ],
       ),
     );
@@ -832,16 +845,55 @@ class _ProvidersPageState extends State<ProvidersPage> {
           ),
         ],
       ),
-      child: _buildEditActions(),
+      child: _buildEditActions(t),
     );
   }
 
-  Widget _buildEditActions() {
-    return OxButton(
-      label: '保存',
-      expanded: true,
-      busy: _saving,
-      onPressed: _saving ? null : _saveCurrentProvider,
+  Widget _buildEditActions(OxThemeTokens t) {
+    final ok = _lastSaveOk;
+    final showResult = ok != null && (!ok || !_hasUnsavedDraft);
+    final color = ok == true ? t.colors.statusSuccess : t.colors.statusError;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        OxAnimatedSize(
+          duration: OxMotionScope.of(context).scale(OxMotionSpec.enterDuration),
+          curve: OxMotionSpec.enterCurve,
+          alignment: Alignment.bottomCenter,
+          child: showResult
+              ? Padding(
+                  padding: EdgeInsets.only(bottom: t.spacing.xs),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Row(
+                      children: [
+                        Icon(
+                          ok == true
+                              ? Icons.check_circle_outline
+                              : Icons.error_outline,
+                          size: t.components.iconSm,
+                          color: color,
+                        ),
+                        SizedBox(width: t.spacing.xs),
+                        Expanded(
+                          child: Text(
+                            _lastSaveDetail,
+                            style: t.typography.bodyMuted.copyWith(color: color),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+        OxButton(
+          label: '保存',
+          expanded: true,
+          busy: _saving,
+          onPressed: _saving ? null : _saveCurrentProvider,
+        ),
+      ],
     );
   }
 
@@ -1027,38 +1079,52 @@ class _ProvidersPageState extends State<ProvidersPage> {
     String Function(double)? format,
   }) {
     final t = OxThemeScope.of(context);
-    final header = OxListTile(
-      title: label,
-      horizontalPadding: 0,
-      showDivider: false,
-      trailing: OxSwitch(
-        value: value != null,
-        semanticLabel: '自定义 $label',
-        onChanged: _saving
-            ? null
-            : (enabled) => onChanged(enabled ? initial : null),
-      ),
-    );
-    if (value == null) return header;
-    var preview = value;
+    final enabled = value != null;
+    var preview = value ?? initial;
     return Column(
+      key: ValueKey(label),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        header,
-        StatefulBuilder(
-          builder: (_, update) => OxParameterSlider(
-            label: label,
-            value: preview,
-            min: min,
-            max: max,
-            formatValue: format ?? (n) => n.toStringAsFixed(2),
-            onChanged: (next) => update(() => preview = next),
-            onChangeEnd: (next) {
-              if (!_saving) onChanged(next);
-            },
+        OxListTile(
+          title: label,
+          horizontalPadding: 0,
+          showDivider: false,
+          trailing: OxSwitch(
+            value: enabled,
+            semanticLabel: '自定义 $label',
+            onChanged: _saving
+                ? null
+                : (next) => onChanged(next ? initial : null),
           ),
         ),
-        SizedBox(height: t.spacing.xs),
+        OxCollapsible(
+          expanded: enabled,
+          child: ExcludeFocus(
+            excluding: !enabled,
+            child: ExcludeSemantics(
+              excluding: !enabled,
+              child: IgnorePointer(
+                ignoring: !enabled,
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: t.spacing.xs),
+                  child: StatefulBuilder(
+                    builder: (_, update) => OxParameterSlider(
+                      label: label,
+                      value: preview,
+                      min: min,
+                      max: max,
+                      formatValue: format ?? (n) => n.toStringAsFixed(2),
+                      onChanged: (next) => update(() => preview = next),
+                      onChangeEnd: (next) {
+                        if (enabled && !_saving) onChanged(next);
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -1305,10 +1371,12 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
 class _AddProviderForm extends StatefulWidget {
   const _AddProviderForm({
+    required this.header,
     required this.store,
     required this.preferCustomEndpoint,
   });
 
+  final Widget header;
   final OxAppProviders store;
   final bool preferCustomEndpoint;
 
@@ -1553,6 +1621,19 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     });
   }
 
+  void _revealFocusedField() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final focus = FocusManager.instance.primaryFocus;
+      if (focus != _nameFocus &&
+          focus != _endpointFocus &&
+          focus != _keyFocus) {
+        return;
+      }
+      _revealField(focus);
+    });
+  }
+
   Future<void> _addModelId() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final value = await OxDialog.prompt(context, title: '添加模型', label: '模型 ID');
@@ -1639,159 +1720,204 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     final catalog = _catalog;
     final modelInfo =
         catalog?.modelInfo ?? _savedConnection?.modelCatalog ?? const {};
-    final modelOptions = {for (final id in _models) id: modelInfo[id]?.name ?? id};
+    final modelOptions = {
+      for (final id in _models) id: modelInfo[id]?.name ?? id,
+    };
     final error = _modelError ?? _saveError;
     final feedback =
         error ?? catalog?.detail ?? (_probe == null ? null : '正在读取模型');
+    final fields = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OxSelectField(
+          label: 'Provider',
+          options: {for (final preset in _presets) preset.id: preset.label},
+          value: _preset.id,
+          searchHint: '搜索 Provider',
+          onChanged: _saving ? null : _selectPreset,
+        ),
+        SizedBox(height: sp.md),
+        OxTextField(
+          label: '名称',
+          controller: _name,
+          focusNode: _nameFocus,
+          enabled: !_saving,
+          textInputAction: TextInputAction.next,
+          errorText: _nameError,
+          onChanged: (_) {
+            if (_nameError != null) {
+              setState(() => _nameError = null);
+            }
+          },
+        ),
+        SizedBox(height: sp.sm),
+        OxTextField(
+          label: 'Base URL',
+          hint: 'https://api.example.com/v1',
+          controller: _endpoint,
+          focusNode: _endpointFocus,
+          enabled: !_saving,
+          mono: true,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          errorText: _endpointError,
+          onChanged: (_) => setState(() {
+            _clearCatalog();
+            _endpointError = null;
+          }),
+        ),
+        SizedBox(height: sp.sm),
+        OxTextField(
+          label: 'API Key',
+          hint: _savedConnection?.apiKey.isNotEmpty == true ? '已加密保存' : null,
+          controller: _key,
+          focusNode: _keyFocus,
+          enabled: !_saving,
+          obscureText: true,
+          onChanged: (_) => setState(_clearCatalog),
+        ),
+        SizedBox(height: sp.md),
+        OxSelectField(
+          label: '协议',
+          options: _protocolOptions,
+          value: _protocol,
+          onChanged: _saving
+              ? null
+              : (protocol) => setState(() {
+                  _clearCatalog();
+                  _protocol = protocol;
+                }),
+        ),
+        SizedBox(height: sp.md),
+        OxButton(
+          label: _probe == null ? '测试连接' : '取消测试',
+          tone: OxButtonTone.secondary,
+          expanded: true,
+          onPressed: _saving
+              ? null
+              : _probe == null
+              ? _loadModels
+              : () => setState(_clearCatalog),
+        ),
+        if (modelOptions.isNotEmpty) ...[
+          SizedBox(height: sp.md),
+          OxSelectField(
+            label: '默认模型',
+            value: _model,
+            options: modelOptions,
+            placeholder: '选择模型',
+            showIdentifiers: true,
+            searchHint: '搜索模型',
+            onChanged: _saving
+                ? null
+                : (value) => setState(() {
+                    _model = value;
+                    _modelError = null;
+                  }),
+          ),
+        ],
+        Align(
+          key: _modelControls,
+          alignment: AlignmentDirectional.centerStart,
+          child: OxButton(
+            label: '手动添加',
+            tone: OxButtonTone.ghost,
+            onPressed: _saving ? null : _addModelId,
+          ),
+        ),
+      ],
+    );
+    final footer = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(height: 1, color: t.colors.borderSubtle),
+        if (feedback != null)
+          Padding(
+            padding: EdgeInsets.only(top: sp.sm),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                feedback,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.bodyMuted.copyWith(
+                  color: error != null || catalog?.ok == false
+                      ? t.colors.statusError
+                      : catalog?.ok == true
+                      ? t.colors.statusSuccess
+                      : t.colors.contentSecondary,
+                ),
+              ),
+            ),
+          ),
+        SizedBox(height: sp.sm),
+        OxButton(
+          label: _presetConfig == null ? '添加并启用' : '更新并启用',
+          expanded: true,
+          busy: _saving,
+          onPressed: _saving ? null : _submit,
+        ),
+      ],
+    );
+    final scaler = MediaQuery.textScalerOf(context);
+    double lineHeight(TextStyle style) => _scaledLineHeight(scaler, style);
+    final minimumControlHeight = t.components.buttonMinHeight;
+    // 固定区按两行标题、三行反馈预留空间，表单正文至少保留一个完整字段。
+    final fieldsReserve = _minimumFieldsHeight(t, scaler);
+    final headerReserve =
+        sp.md +
+        16.5 +
+        math.max(
+          minimumControlHeight,
+          2 * lineHeight(t.typography.sectionTitle),
+        );
+    final footerReserve =
+        1 +
+        sp.sm +
+        math.max(minimumControlHeight, lineHeight(t.typography.body) + 20) +
+        (feedback == null ? 0 : sp.sm + 3 * lineHeight(t.typography.bodyMuted));
+
     return PopScope(
       canPop: !_saving,
       child: FocusTraversalGroup(
         policy: WidgetOrderTraversalPolicy(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                physics: const ClampingScrollPhysics(),
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: EdgeInsets.only(bottom: sp.sm),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    OxSelectField(
-                      label: 'Provider',
-                      options: {
-                        for (final preset in _presets)
-                          preset.id: preset.label,
-                      },
-                      value: _preset.id,
-                      searchHint: '搜索 Provider',
-                      onChanged: _saving ? null : _selectPreset,
-                    ),
-                    SizedBox(height: sp.md),
-                    OxTextField(
-                      label: '名称',
-                      controller: _name,
-                      focusNode: _nameFocus,
-                      enabled: !_saving,
-                      textInputAction: TextInputAction.next,
-                      errorText: _nameError,
-                      onChanged: (_) {
-                        if (_nameError != null) {
-                          setState(() => _nameError = null);
-                        }
-                      },
-                    ),
-                    SizedBox(height: sp.sm),
-                    OxTextField(
-                      label: 'Base URL',
-                      hint: 'https://api.example.com/v1',
-                      controller: _endpoint,
-                      focusNode: _endpointFocus,
-                      enabled: !_saving,
-                      mono: true,
-                      keyboardType: TextInputType.url,
-                      textInputAction: TextInputAction.next,
-                      errorText: _endpointError,
-                      onChanged: (_) => setState(() {
-                        _clearCatalog();
-                        _endpointError = null;
-                      }),
-                    ),
-                    SizedBox(height: sp.sm),
-                    OxTextField(
-                      label: 'API Key',
-                      hint: _savedConnection?.apiKey.isNotEmpty == true
-                          ? '已加密保存'
-                          : null,
-                      controller: _key,
-                      focusNode: _keyFocus,
-                      enabled: !_saving,
-                      obscureText: true,
-                      onChanged: (_) => setState(_clearCatalog),
-                    ),
-                    SizedBox(height: sp.md),
-                    OxSelectField(
-                      label: '协议',
-                      options: _protocolOptions,
-                      value: _protocol,
-                      onChanged: _saving
-                          ? null
-                          : (protocol) => setState(() {
-                              _clearCatalog();
-                              _protocol = protocol;
-                            }),
-                    ),
-                    SizedBox(height: sp.md),
-                    OxButton(
-                      label: _probe == null ? '测试连接' : '取消测试',
-                      tone: OxButtonTone.secondary,
-                      expanded: true,
-                      onPressed: _saving
-                          ? null
-                          : _probe == null
-                          ? _loadModels
-                          : () => setState(_clearCatalog),
-                    ),
-                    if (modelOptions.isNotEmpty) ...[
-                      SizedBox(height: sp.md),
-                      OxSelectField(
-                        label: '默认模型',
-                        value: _model,
-                        options: modelOptions,
-                        placeholder: '选择模型',
-                        showIdentifiers: true,
-                        searchHint: '搜索模型',
-                        onChanged: _saving
-                            ? null
-                            : (value) => setState(() {
-                                _model = value;
-                                _modelError = null;
-                              }),
-                      ),
-                    ],
-                    Align(
-                      key: _modelControls,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: OxButton(
-                        label: '手动添加',
-                        tone: OxButtonTone.ghost,
-                        onPressed: _saving ? null : _addModelId,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Divider(height: 1, color: t.colors.borderSubtle),
-            if (feedback != null)
-              Padding(
-                padding: EdgeInsets.only(top: sp.sm),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    feedback,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.bodyMuted.copyWith(
-                      color: error != null || catalog?.ok == false
-                          ? t.colors.statusError
-                          : catalog?.ok == true
-                          ? t.colors.statusSuccess
-                          : t.colors.contentSecondary,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final keepHeader =
+                constraints.maxHeight >= fieldsReserve + headerReserve;
+            final keepFooter =
+                constraints.maxHeight >=
+                fieldsReserve + headerReserve + footerReserve;
+            _revealFocusedField();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (keepHeader) widget.header,
+                Expanded(
+                  key: const ValueKey('add-provider-scroll'),
+                  child: SingleChildScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (!keepHeader) widget.header,
+                        Padding(
+                          key: const ValueKey('add-provider-fields'),
+                          padding: EdgeInsets.only(bottom: sp.sm),
+                          child: fields,
+                        ),
+                        if (!keepFooter) footer,
+                      ],
                     ),
                   ),
                 ),
-              ),
-            SizedBox(height: sp.sm),
-            OxButton(
-              label: _presetConfig == null ? '添加并启用' : '更新并启用',
-              expanded: true,
-              busy: _saving,
-              onPressed: _saving ? null : _submit,
-            ),
-          ],
+                if (keepFooter) footer,
+              ],
+            );
+          },
         ),
       ),
     );

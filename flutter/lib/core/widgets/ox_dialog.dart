@@ -370,10 +370,10 @@ abstract final class OxDialog {
             final ctrl = ctrls.first;
             void submit() {
               if (ModalRoute.of(dialogContext)?.isCurrent == false) return;
-              Navigator.of(dialogContext).pop(
-                obscureText ? ctrl.text : ctrl.text.trim(),
-              );
+              Navigator.of(dialogContext)
+                  .pop(obscureText ? ctrl.text : ctrl.text.trim());
             }
+
             return Dialog(
               insetAnimationDuration: Duration.zero,
               backgroundColor: const Color(0x00000000),
@@ -387,7 +387,8 @@ abstract final class OxDialog {
                 child: _wrapModalGlass(
                   t: t,
                   borderRadius: radius,
-                  child: Padding(
+                  child: SingleChildScrollView(
+                    physics: const ClampingScrollPhysics(),
                     padding: EdgeInsets.all(sp.lg),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -403,21 +404,22 @@ abstract final class OxDialog {
                           onSubmitted: (_) => submit(),
                         ),
                         SizedBox(height: sp.lg),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: <Widget>[
-                            OxButton(
-                              label: cancelLabel,
-                              tone: OxButtonTone.secondary,
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(null),
-                            ),
-                            SizedBox(width: sp.sm),
-                            OxButton(
-                              label: confirmLabel,
-                              onPressed: submit,
-                            ),
-                          ],
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: sp.sm,
+                            runSpacing: sp.sm,
+                            children: <Widget>[
+                              OxButton(
+                                label: cancelLabel,
+                                tone: OxButtonTone.secondary,
+                                onPressed: () =>
+                                    Navigator.of(dialogContext).pop(null),
+                              ),
+                              OxButton(label: confirmLabel, onPressed: submit),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -544,8 +546,46 @@ abstract final class OxSheet {
     BuildContext? trigger,
     bool bodyHandlesScroll = false,
   }) {
+    return _show<T>(
+      context,
+      title: title,
+      trigger: trigger,
+      bodyHandlesScroll: bodyHandlesScroll,
+      bodyBuilder: (header) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          header,
+          if (bodyHandlesScroll) Flexible(child: child) else child,
+        ],
+      ),
+    );
+  }
+
+  /// 将面板标题及关闭按钮交给自带滚动区的正文排版。
+  static Future<T?> showWithHeader<T>(
+    BuildContext context, {
+    required String title,
+    required Widget Function(Widget header) bodyBuilder,
+  }) {
+    return _show<T>(
+      context,
+      title: title,
+      bodyHandlesScroll: true,
+      bodyBuilder: bodyBuilder,
+    );
+  }
+
+  static Future<T?> _show<T>(
+    BuildContext context, {
+    required String title,
+    required bool bodyHandlesScroll,
+    required Widget Function(Widget header) bodyBuilder,
+    BuildContext? trigger,
+  }) {
     final control = trigger?.findRenderObject();
-    final triggerBounds = control is RenderBox && control.attached && control.hasSize
+    final triggerBounds =
+        control is RenderBox && control.attached && control.hasSize
         ? control.localToGlobal(Offset.zero) & control.size
         : null;
     final navigator = Navigator.of(context);
@@ -559,7 +599,7 @@ abstract final class OxSheet {
         backdrop: _backdropFor(navigator),
         hostSafeBottom: MediaQuery.viewPaddingOf(context).bottom,
         bodyHandlesScroll: bodyHandlesScroll,
-        child: child,
+        bodyBuilder: bodyBuilder,
       ),
     );
   }
@@ -663,7 +703,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     required this.backdrop,
     required this.hostSafeBottom,
     required this.bodyHandlesScroll,
-    required this.child,
+    required this.bodyBuilder,
   }) : _opened = triggerBounds == null ? null : (Stopwatch()..start());
 
   final String title;
@@ -675,7 +715,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
   final _OxSheetBackdrop backdrop;
   final double hostSafeBottom;
   final bool bodyHandlesScroll;
-  final Widget child;
+  final Widget Function(Widget header) bodyBuilder;
 
   static const double _maxLift = 16;
   static const double _minDragProgress = 0.001;
@@ -924,11 +964,6 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
                         tokens.spacing.md,
                         restingBottom - keyboardHeight,
                       ),
-                      child: MediaQuery.removeViewInsets(
-                        context: context,
-                        removeBottom: true,
-                        child: child,
-                      ),
                     ),
                   );
                 },
@@ -942,15 +977,10 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
 }
 
 class _OxSheetPanel extends StatefulWidget {
-  const _OxSheetPanel({
-    required this.route,
-    required this.bottomPadding,
-    required this.child,
-  });
+  const _OxSheetPanel({required this.route, required this.bottomPadding});
 
   final _OxSpringSheetRoute<dynamic> route;
   final double bottomPadding;
-  final Widget child;
 
   @override
   State<_OxSheetPanel> createState() => _OxSheetPanelState();
@@ -958,6 +988,7 @@ class _OxSheetPanel extends StatefulWidget {
 
 class _OxSheetPanelState extends State<_OxSheetPanel> {
   final _surfaceKey = GlobalKey();
+  late final _content = _buildContent();
 
   Widget _body({required EdgeInsets padding, required Widget child}) {
     if (widget.route.bodyHandlesScroll) {
@@ -990,16 +1021,63 @@ class _OxSheetPanelState extends State<_OxSheetPanel> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildContent() {
     final route = widget.route;
     final t = route.tokens;
     final c = t.colors;
     final sp = t.spacing;
+    final titleBar = Column(
+      children: [
+        Center(
+          child: Container(
+            width: 38,
+            height: 4.5,
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: c.borderStrong.withValues(alpha: 0.48),
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                route.title,
+                style: t.typography.sectionTitle,
+                maxLines: route.bodyHandlesScroll ? 2 : null,
+                overflow: route.bodyHandlesScroll
+                    ? TextOverflow.ellipsis
+                    : TextOverflow.visible,
+              ),
+            ),
+            OxIconButton(
+              icon: Icons.close_rounded,
+              semanticLabel: '关闭面板',
+              color: c.inkMuted,
+              iconSize: t.components.iconMd,
+              onPressed: route._requestDismiss,
+            ),
+          ],
+        ),
+      ],
+    );
+    return route.bodyBuilder(
+      Padding(
+        padding: EdgeInsets.only(bottom: sp.md),
+        child: route.bodyHandlesScroll ? titleBar : _dragRegion(titleBar),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final route = widget.route;
+    final t = route.tokens;
+    final sp = t.spacing;
     final radius = BorderRadius.vertical(
       top: Radius.circular((t.radius.lg + 10).clamp(14.0, 32.0)),
     );
-
     return AnimatedBuilder(
       animation: Listenable.merge([route.animation!, route._lift]),
       builder: (context, child) {
@@ -1033,54 +1111,10 @@ class _OxSheetPanelState extends State<_OxSheetPanel> {
                   sp.pageHorizontal,
                   widget.bottomPadding,
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _dragRegion(
-                      Column(
-                        children: [
-                          Center(
-                            child: Container(
-                              width: 38,
-                              height: 4.5,
-                              margin: const EdgeInsets.only(bottom: 12),
-                              decoration: BoxDecoration(
-                                color: c.borderStrong.withValues(alpha: 0.48),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  route.title,
-                                  style: t.typography.sectionTitle,
-                                  maxLines: route.bodyHandlesScroll ? 2 : null,
-                                  overflow: route.bodyHandlesScroll
-                                      ? TextOverflow.ellipsis
-                                      : TextOverflow.visible,
-                                ),
-                              ),
-                              OxIconButton(
-                                icon: Icons.close_rounded,
-                                semanticLabel: '关闭面板',
-                                color: c.inkMuted,
-                                iconSize: t.components.iconMd,
-                                onPressed: route._requestDismiss,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(height: sp.md),
-                    if (route.bodyHandlesScroll)
-                      Flexible(child: widget.child)
-                    else
-                      widget.child,
-                  ],
+                child: MediaQuery.removeViewInsets(
+                  context: context,
+                  removeBottom: true,
+                  child: _content,
                 ),
               ),
             ),
