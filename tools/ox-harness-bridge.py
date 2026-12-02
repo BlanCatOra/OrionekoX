@@ -7943,7 +7943,12 @@ class Handler(BaseHTTPRequestHandler):
                 and self.server.server_address[0] == "127.0.0.1" and self.owner_bearer())
 
     def terminal_origin(self):
-        return "terminal:" + hashlib.sha256(self.headers["Authorization"].encode()).hexdigest()
+        authorization = self.headers["Authorization"]
+        if getattr(self.bridge.args, "project_daemon", False) and not self.owner_bearer():
+            digest = self.bridge.device_pairing.gui_origin_digest(authorization[7:]).hex()
+        else:
+            digest = hashlib.sha256(authorization.encode()).hexdigest()
+        return "terminal:" + digest
 
     def read_body(self, limit=MAX_BODY) -> dict:
         try:

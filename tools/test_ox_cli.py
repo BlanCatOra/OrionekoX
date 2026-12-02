@@ -104,6 +104,17 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         with bridge.terminal_request(uri, token, method, path, body, timeout=4) as response:
             return response.status, response.read()
 
+    def pair(self, gui, uri, name):
+        invitation = self.share(gui, "pair_issue")
+        with closing(http.client.HTTPConnection(uri.hostname, uri.port, timeout=4)) as conn:
+            conn.request("POST", "/v1/pairing/redeem",
+                         json.dumps({"code": invitation["code"], "name": name}),
+                         {"Content-Type": "application/json"})
+            with conn.getresponse() as reply:
+                paired = json.loads(reply.read())
+                self.assertEqual(reply.status, 201, paired.get("code"))
+                return paired
+
     def test_gui_attaches_while_cli_works_and_leaves_turn_running_on_close(self):
         gate = self.work / "pause-turn"
         gate.touch()
@@ -126,17 +137,18 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
     def test_existing_gui_host_supports_terminal_watch_and_paired_resume(self):
         gui, port = self.controller()
         share = self.share(gui, "share_start", address="127.0.0.2", port=0)
-        invitation = self.share(gui, "pair_issue")
         desktop_uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
         remote_uri = urllib.parse.urlsplit(share["endpoint"])
-        with closing(http.client.HTTPConnection(remote_uri.hostname, remote_uri.port, timeout=4)) as conn:
-            conn.request("POST", "/v1/pairing/redeem",
-                         json.dumps({"code": invitation["code"], "name": "Fixture phone"}),
-                         {"Content-Type": "application/json"})
-            with conn.getresponse() as reply:
-                obj = json.loads(reply.read())
-                self.assertEqual(reply.status, 201, obj.get("code"))
-                token = obj["token"]
+        primary = self.pair(gui, remote_uri, "Fixture phone")
+        alternate = self.pair(gui, remote_uri, "Fixture alternate")
+        token = primary["token"]
+        status, invitation = self.project_request(
+            remote_uri, token, "POST", "/v1/gui-link", {"alternate_id": alternate["device"]["id"]})
+        self.assertEqual(status, 200)
+        status, _ = self.project_request(
+            remote_uri, alternate["token"], "POST", "/v1/gui-link/accept",
+            {"link_ticket": json.loads(invitation)["link_ticket"]})
+        self.assertEqual(status, 200)
         cli = self.terminal("project question", "--backend", "claude", "--model", "fixture-model")
         output, status = cli.communicate(timeout=12)
         self.assertEqual(cli.returncode, 0, status.decode())
@@ -156,7 +168,7 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         self.assertEqual(session["model"], "fixture-model")
         event = {"text": "phone follow-up", "resume_event_stream": True,
                  "terminal_receipt": session["terminal_settings"]["receipt"]}
-        status, page = self.project_request(remote_uri, token, "POST", route + "/turns", event)
+        status, page = self.project_request(remote_uri, alternate["token"], "POST", route + "/turns", event)
         self.assertEqual(status, 200, page)
         finish = json.loads(page.splitlines()[-1])
         self.assertEqual(finish["type"], "done")
@@ -194,6 +206,18 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         self.assertIn("--session-id", answer.decode())
         self.assertEqual(int((self.state / "local-port").read_text()), port)
         self.assertIsNone(gui.poll())
+
+    def test_doctor_distinguishes_the_project_host_from_terminal_when_versions_differ(self):
+        gui_bin = self.root / "gui-bin"
+        gui_bin.mkdir()
+        old = gui_bin / "claude"
+        old.write_text((self.bin / "claude").read_text().replace("fixture 1.0.0", "fixture 0.8.0"))
+        old.chmod(0o700)
+        self.controller({**self.env, "PATH": str(gui_bin) + os.pathsep + os.defpath})
+        result = subprocess.run([*CLI, "doctor"], cwd=self.work, env=self.env, text=True,
+                                capture_output=True, timeout=15, check=True)
+        self.assertRegex(result.stdout, r"项目 Host\s+.*0\.8\.0")
+        self.assertRegex(result.stdout, r"当前终端\s+.*1\.0\.0")
 
 
 if __name__ == "__main__":

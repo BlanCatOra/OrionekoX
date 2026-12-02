@@ -16,9 +16,9 @@ command_target=$root/bundle/ox
 
 check_bundle() {
   for required in orionekox orionekox-host ox libexec/ox-harness-bridge.py libexec/ox-cli.py \
-      data/flutter_assets/AssetManifest.bin lib/libapp.so lib/libflutter_linux_gtk.so \
+      data/icudtl.dat data/flutter_assets/AssetManifest.bin lib/libapp.so lib/libflutter_linux_gtk.so \
       "share/applications/$id.desktop" "share/icons/hicolor/scalable/apps/$id.svg"; do
-    if [ ! -s "$1/$required" ]; then
+    if [ ! -f "$1/$required" ] || [ ! -s "$1/$required" ]; then
       printf 'Incomplete OrionekoX package: %s\n' "$required" >&2
       return 2
     fi

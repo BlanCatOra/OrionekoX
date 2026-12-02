@@ -263,17 +263,36 @@ def doctor(bridge):
         print("PowerShell 7：" + ("已找到" if shutil.which("pwsh.exe") else "未找到 · 安装后可在桌面终端使用"))
     login = {"signed_in": "已登录", "signed_out": "需要登录", "api_key": "API Key",
              "token": "访问令牌", "external": "外部认证", "unknown": "登录状态未知"}
+    cwd = Path.cwd().resolve(strict=True)
+    state = project_state(desktop_home(), cwd)
+    host = bridge.local_project_connection(state, state / "token")
+
+    def summary(name, info):
+        if not info["found"]:
+            return "未安装或命令不在 PATH"
+        if info["startup"]["state"] != "ready":
+            return "启动失败"
+        auth = info.get("authentication", "unknown")
+        status = f'{info["version"]} · {login.get(auth, "登录状态未知")}'
+        if auth == "signed_out":
+            status += " · " + ("codex login" if name == "codex" else "claude auth login")
+        return status
+
     for name in ("codex", "claude", "opencode"):
         info = bridge.harness_status(False, name, probe_login=True)[name]
-        if not info["found"]:
-            status = "未安装或命令不在 PATH"
-        elif info["startup"]["state"] != "ready":
-            status = "启动失败"
-        else:
-            status = f'{info["version"]} · {login.get(info["authentication"], "登录状态未知")}'
-            if info["authentication"] == "signed_out":
-                status += " · " + ("codex login" if name == "codex" else "claude auth login")
-        print(f'{info["label"]}  {bridge.terminal_text(status)}')
+        local = summary(name, info)
+        print(f'{info["label"]}  {bridge.terminal_text(local)}' if not host else info["label"])
+        if host:
+            try:
+                headers = {"X-Ox-Health-Harness": name, "X-Ox-Health-Auth": "status"}
+                with bridge.terminal_request(*host, "GET", "/v1/health", upload_headers=headers) as response:
+                    bridge.check_chat_response(response, 200)
+                    status = summary(name, bridge.terminal_receipt(response)["harnesses"][name])
+            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                status = "探测失败"
+            print(f"  项目 Host  {bridge.terminal_text(status)}")
+            if status != local:
+                print(f"  当前终端  {bridge.terminal_text(local)}")
 
 
 def select_model(bridge, uri, token, name, cwd):
