@@ -312,13 +312,14 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     expect(await terminal.exitCode, 0);
     expect(await output, contains('本机 项目 --session-id'));
     final id = RegExp(r'oxs_[a-f0-9]{16}').firstMatch(await status)!.group(0)!;
+    final alias = await Link('${root.path}/project-link').create(project.path);
     final providers = _DesktopProviders(host);
     providers.upsertAgent(OxAgentSummary(
       id: 'project',
       name: '项目助理',
       harness: 'claude',
       harnessEndpoint: oxDesktopHarnessEndpoint,
-      harnessCwd: project.path,
+      harnessCwd: alias.path,
     ));
     final chat = OxChatRuntimeController(
       appProviders: providers,

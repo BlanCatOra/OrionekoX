@@ -27,9 +27,9 @@ Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环�
 
 ## 从项目目录运行 ox
 
-Linux 执行 `./install-desktop.sh` 后，命令入口为 `~/.local/bin/ox`。若 shell 尚未包含 `~/.local/bin`，将它加入用户 `PATH`。使用 `./install-desktop.sh --uninstall` 移除安装的桌面应用和命令。
+Linux 执行 `./install-desktop.sh` 后，命令入口为 `~/.local/bin/ox`。安装器会在需要时为当前用户的 shell 注册路径。使用 `./install-desktop.sh --uninstall` 移除安装的桌面应用和命令。
 
-Windows 在保留解压包的目录打开 PowerShell 7，执行 `./Register-Ox.ps1` 并重新打开终端。移动或更新桌面包后，在新目录重新注册。使用 `./Register-Ox.ps1 -Unregister` 移除注册项。
+Windows 在保留解压包的目录打开 PowerShell 7，执行 `.\ox.exe register` 并重新打开终端。移动或更新桌面包后，在新目录重新注册。使用 `.\ox.exe register --remove` 移除注册项。
 
 ```text
 ox doctor
@@ -39,6 +39,8 @@ ox chat --resume oxs_SESSION_ID
 ```
 
 `ox` 打开当前目录的项目 Host，从已安装的 CLI 选择后端与模型。输入 `:multi` 增加多行，`:history` 查看本项目的提示词历史，`:edit` 用编辑器修改草稿。生成时按 `Ctrl+C` 停止本轮，交互提示仍可继续输入。
+
+在 OpenCode 项目中配置工具审批后，用 `ox chat --backend opencode --approve-tools` 从终端处理 ACP 审批。
 
 GUI 与 `ox` 使用同一个项目 Host。在 Agent 的 Harness 设置选择「本机 Windows」或「本机 Linux」，工作目录选择终端所在项目。在「设备 → 远程会话」输入 `ox` 显示的观看码查看当前工具进度，或凭会话 ID 接入已完成的记录。接入时选用相同的 CLI 与模型。 [终端接续](HARNESS.md#从电脑开始在手机继续)
 

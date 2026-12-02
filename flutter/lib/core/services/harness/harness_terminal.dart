@@ -86,9 +86,12 @@ class OxHarnessTerminalSettings {
       throw OxHarnessException('主机未确认电脑会话的原始设置。');
     }
     final cwd = config.cwd.trim();
+    final matchesCwd =
+        (data['default_cwd'] == true && (config.usesDesktop || cwd.isEmpty)) ||
+        (cwd.isNotEmpty && cwd == info.cwd);
     if (info.harness != config.harness ||
         info.cwd.isEmpty ||
-        (cwd.isEmpty ? data['default_cwd'] != true : cwd != info.cwd) ||
+        !matchesCwd ||
         config.model.trim() != info.model ||
         config.agent.trim() != info.agent) {
       throw OxHarnessException('电脑会话与所选 Agent 的后端、工作目录、模型或 CLI Agent 不匹配。');

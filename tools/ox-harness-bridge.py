@@ -5270,7 +5270,7 @@ class Continuations:
                                  "user_digest": digest, "attachment": receipt})
         return list(reversed(receipts))
 
-    def page(self, sess, after, *, share=None, local_attachments=False):
+    def page(self, sess, after, *, share=None, local_attachments=False, terminal_origin=None):
         with self.connection() as db:
             head = self.head(db, sess.id)
             if after > head:
@@ -5298,8 +5298,9 @@ class Continuations:
                                       FROM turns WHERE {selection} AND seq>? ORDER BY seq LIMIT 9""", (*args, cursor))
                 for row in rows:
                     record = dict(row)
-                    if share is None and row["request_hash"].endswith(":owner"):
-                        # Preserve the cursor without importing a desktop GUI turn into its own history.
+                    if share is None and (row["request_hash"].endswith(":owner") or
+                                          row["request_hash"] == terminal_origin):
+                        # Keep the sequence while skipping the sender's existing messages.
                         record["user_text"] = record["assistant_text"] = ""
                     attachment = self.attachment_receipt(sess, record, local_attachments and share is None)
                     if attachment is not None:
@@ -6170,7 +6171,7 @@ class Bridge:
             return self.start_replay(sid, body, gui_share=share, gui_owner=True, request_id=request_id)
 
     def start_replay(self, sid, body, sync=None, *, gui_share=None, gui_attachment=None,
-                     gui_scope=None, request_id=None, gui_owner=False):
+                     gui_scope=None, request_id=None, gui_owner=False, terminal_origin=None):
         operation = self.session_operation(sid)
         sess = operation.__enter__()
         try:
@@ -6204,10 +6205,12 @@ class Bridge:
                                     gui_approval=gui_scope, request_id=request_id, gui_owner=gui_owner,
                                     gui_activity_changed=self.notify_gui_activity if gui_share else None)
                 owner_text_overflow = False
-                if gui_owner:
+                received_terminal_turn = terminal_origin is not None and sess.terminal_sync is True
+                if gui_owner or received_terminal_turn:
                     text = clip(body["text"], MAX_TEXT)
                     owner_text_overflow = self.continuations.wire_size(text) > self.continuations.text_limit
-                    self.continuations.reserve(sid, None, replay.id, gui_share.alias + ":owner",
+                    origin = gui_share.alias + ":owner" if gui_owner else terminal_origin
+                    self.continuations.reserve(sid, None, replay.id, origin,
                                                "" if owner_text_overflow else text, request_replay=replay)
                 elif sync is not None:
                     turn_id, after, fingerprint = sync
@@ -6232,7 +6235,7 @@ class Bridge:
                     self.replays.pop(discard).revoke_watch()
                 key = (sid, replay.id)
                 self.replays[key] = replay
-                stored_turn = sync is not None or gui_owner
+                stored_turn = sync is not None or gui_owner or received_terminal_turn
                 worker = threading.Thread(target=copy_context().run,
                                           args=(self._run_replay, operation, sess, body, replay, stored_turn,
                                                 expected_native, gui_share if gui_owner else None, owner_text_overflow),
@@ -6272,8 +6275,9 @@ class Bridge:
                                                          include_events=include_events)
             return result
 
-    def continuation_page(self, sess, after, *, local_attachments=False):
-        page = self.continuations.page(sess, after, local_attachments=local_attachments)
+    def continuation_page(self, sess, after, *, local_attachments=False, terminal_origin=None):
+        page = self.continuations.page(sess, after, local_attachments=local_attachments,
+                                       terminal_origin=terminal_origin)
         page["supports_live_view"] = True
         for row in page["continuations"]:
             if row["status"] != "running":
@@ -6833,7 +6837,8 @@ class Bridge:
         system = clip(body.get("system"), MAX_SYSTEM)
         permission = clip(body.get("permission_mode"), 40)
         synced_terminal = body.get("terminal_sync") is True
-        if synced_terminal and (system or permission):
+        if synced_terminal and (system or (permission and not (
+                harness == "opencode" and permission == OPENCODE_APPROVAL_MODE))):
             raise ValueError("terminal sync uses the original CLI settings")
         return self.registry.create(harness, cwd, model, agent, system, permission, synced_terminal)
 
@@ -7862,6 +7867,8 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
                     data = terminal_json(uri, token, "POST", "/v1/sessions", {
                         "harness": harness, "cwd": args.workdir or "", "model": args.model or "",
                         **({"terminal_sync": True} if args.sync else {}),
+                        **({"permission_mode": OPENCODE_APPROVAL_MODE}
+                           if getattr(args, "approve_tools", False) else {}),
                     }, expected=201)
                     session = data.get("session")
                     sid = session.get("session_id") if isinstance(session, dict) else None
@@ -7934,6 +7941,9 @@ class Handler(BaseHTTPRequestHandler):
     def gui_share_owner(self):
         return (self.bridge.args.managed_sharing and not self.server.sharing
                 and self.server.server_address[0] == "127.0.0.1" and self.owner_bearer())
+
+    def terminal_origin(self):
+        return "terminal:" + hashlib.sha256(self.headers["Authorization"].encode()).hexdigest()
 
     def read_body(self, limit=MAX_BODY) -> dict:
         try:
@@ -8152,8 +8162,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": "invalid continuation cursor"})
             else:
                 try:
-                    self.send_json(200, self.bridge.continuation_page(sess, int(after[1]),
-                                                                    local_attachments=self.gui_share_owner()))
+                    self.send_json(200, self.bridge.continuation_page(
+                        sess, int(after[1]), local_attachments=self.gui_share_owner(),
+                        terminal_origin=self.terminal_origin(),
+                    ))
                 except SessionOperationError as error:
                     self.send_json(error.status, {"ok": False, "code": error.code, "error": str(error)})
             return
@@ -8346,7 +8358,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 self.connection.settimeout(5)
-                body = self.read_body(ManagedSharing.max_line)
+                body = self.read_body(256 * 1024)
                 self.send_json(200, self.server.project_host.command(body))
             except SessionOperationError as exc:
                 self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
@@ -8488,8 +8500,11 @@ class Handler(BaseHTTPRequestHandler):
                     if replay is not None:
                         self.stream_replay(replay, 0)
                         return
-                if request_id is not None or self.server.sharing or body.get("resume_event_stream") is True:
-                    replay = self.bridge.start_replay(sid, body, request_id=request_id)
+                received = (getattr(self.bridge.args, "project_daemon", False) and
+                            "terminal_receipt" in body)
+                if request_id is not None or self.server.sharing or body.get("resume_event_stream") is True or received:
+                    replay = self.bridge.start_replay(sid, body, request_id=request_id,
+                                                      terminal_origin=self.terminal_origin() if received else None)
                     self.stream_replay(replay, 0)
                     return
             with self.bridge.session_operation(sid) as sess:
@@ -9325,6 +9340,22 @@ def project_proof(token, nonce):
                     hashlib.sha256).hexdigest()
 
 
+def project_add_search_path(value):
+    if not isinstance(value, str) or len(value) > 16000:
+        raise ValueError("invalid project search path")
+    current = os.get_exec_path()
+    seen = {os.path.normcase(os.path.normpath(item.strip('"'))) for item in current if item}
+    for item in value.split(os.pathsep):
+        directory = Path(item.strip('"'))
+        if not directory.is_absolute() or not directory.is_dir():
+            continue
+        key = os.path.normcase(os.path.normpath(directory))
+        if key not in seen:
+            current.append(str(directory))
+            seen.add(key)
+    os.environ["PATH"] = os.pathsep.join(current)
+
+
 class LocalProjectHost:
     lease_seconds = 45
 
@@ -9345,7 +9376,9 @@ class LocalProjectHost:
             if self.stopping:
                 raise SessionOperationError(503, "host_stopping", "Host is stopping")
             now = time.monotonic()
-            if action == "attach" and body.keys() == {"action"}:
+            if action == "attach" and body.keys() in ({"action"}, {"action", "search_path"}):
+                if "search_path" in body:
+                    project_add_search_path(body["search_path"])
                 self.leases[lease] = now + self.lease_seconds
                 return {"ok": True}
             if self.leases.get(lease, 0) <= now:
@@ -9403,8 +9436,13 @@ def local_project_command(uri, token, lease, message, *, timeout=4):
 
 
 @contextmanager
-def open_local_project(state, token_path, cwd, *, on_disconnect=None):
+def open_local_project(state, token_path, cwd, *, on_disconnect=None, search_path=None):
     lease = uuid.uuid4().hex
+    hello = {"action": "attach"}
+    if search_path:
+        hello["search_path"] = (
+            search_path[:16000].rsplit(os.pathsep, 1)[0] if len(search_path) > 16000 else search_path
+        )
     deadline = time.monotonic() + 7.5
     launcher = None
     retry_at = 0
@@ -9414,7 +9452,7 @@ def open_local_project(state, token_path, cwd, *, on_disconnect=None):
         if found:
             uri, token = found
             try:
-                local_project_command(uri, token, lease, {"action": "attach"})
+                local_project_command(uri, token, lease, hello)
                 break
             except (OSError, ValueError, http.client.HTTPException, SessionOperationError):
                 pass

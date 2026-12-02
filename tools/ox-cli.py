@@ -11,6 +11,7 @@ from pathlib import Path
 import shlex
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,125 @@ def desktop_home():
 
 def project_state(base, cwd):
     return base / "hosts" / hashlib.sha256(str(cwd).encode("utf-8")).hexdigest()
+
+
+_PATH_LINE = (b'\ncase ":$PATH:" in *":$HOME/.local/bin:"*) ;; '
+              b'*) export PATH="$HOME/.local/bin:$PATH";; esac # OrionekoX command path\n')
+_FISH_PATH = b'fish_add_path --path "$HOME/.local/bin"\n'
+
+
+def register_linux_path(remove):
+    home = Path.home()
+    shell = Path(os.environ.get("SHELL", "sh")).name
+    zdir = Path(os.environ.get("ZDOTDIR") or home)
+    if not zdir.is_absolute():
+        zdir = home / zdir
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    if not config.is_absolute():
+        config = home / ".config"
+    bash_login = next((home / name for name in (".bash_profile", ".bash_login")
+                       if (home / name).exists()), home / ".profile")
+    fish = config / "fish/conf.d" / "orionekox-command.fish"
+    if remove:
+        profiles = {home / item for item in (".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc")}
+        profiles.add(zdir / ".zshrc")
+    elif shell == "bash":
+        profiles = {home / ".bashrc", bash_login}
+    elif shell == "zsh":
+        profiles = {zdir / ".zshrc"}
+    else:
+        profiles = set() if shell == "fish" else {home / ".profile"}
+    succeeded = True
+    for path in profiles:
+        if not path.parent.resolve().is_relative_to(home.resolve()) or path.is_symlink():
+            succeeded = False
+            continue
+        if not path.is_file() and (remove or path.exists()):
+            continue
+        old = path.read_bytes() if path.exists() else b""
+        data = old.replace(_PATH_LINE, b"") if remove else old if _PATH_LINE in old else old + _PATH_LINE
+        if data != old:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, name = tempfile.mkstemp(prefix=".ox-command-path-", dir=path.parent)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(data)
+                    if path.exists():
+                        os.fchmod(stream.fileno(), stat.S_IMODE(path.stat().st_mode))
+                os.replace(name, path)
+            finally:
+                Path(name).unlink(missing_ok=True)
+    if fish.parent.resolve().is_relative_to(home.resolve()) and not fish.is_symlink():
+        if remove:
+            if fish.is_file() and fish.read_bytes() == _FISH_PATH:
+                fish.unlink()
+        elif shell == "fish":
+            fish.parent.mkdir(parents=True, exist_ok=True)
+            if not fish.exists():
+                with fish.open("xb") as file:
+                    file.write(_FISH_PATH)
+            succeeded = fish.is_file() and fish.read_bytes() == _FISH_PATH
+    elif shell == "fish":
+        succeeded = False
+    return 0 if succeeded or remove else 2
+
+
+def register_windows_command(remove):
+    import ctypes
+    from ctypes import wintypes
+    import winreg
+
+    bundle = str(Path(__file__).resolve().parents[1])
+    if not remove and (";" in bundle or not (Path(bundle) / "ox.exe").is_file()):
+        raise ValueError("请将完整桌面包解压到目录名不含分号的位置。")
+    marker = "RegisteredCommandDirectory"
+    access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
+
+    def read(key, name, default):
+        try:
+            return winreg.QueryValueEx(key, name)
+        except FileNotFoundError:
+            return default
+
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", 0, access) as environment, \
+            winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\OrionekoX\Desktop", 0, access) as settings:
+        old, kind = read(environment, "Path", (None, winreg.REG_EXPAND_SZ))
+        if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+            raise ValueError("当前用户 PATH 的注册表类型无法读取。")
+        previous, _ = read(settings, marker, ("", winreg.REG_SZ))
+        parts = old.split(";") if old else []
+        if previous:
+            for index in range(len(parts) - 1, -1, -1):
+                if parts[index].casefold() == previous.casefold():
+                    del parts[index]
+                    break
+        owned = ""
+        if not remove and bundle.casefold() not in {part.strip('"').casefold() for part in parts}:
+            parts.append(bundle)
+            owned = bundle
+        data = ";".join(parts)
+        changed = data != (old or "")
+        try:
+            if changed:
+                winreg.SetValueEx(environment, "Path", 0, kind, data)
+            if owned:
+                winreg.SetValueEx(settings, marker, 0, winreg.REG_SZ, owned)
+            elif previous:
+                winreg.DeleteValue(settings, marker)
+        except OSError:
+            if changed:
+                if old is None:
+                    winreg.DeleteValue(environment, "Path")
+                else:
+                    winreg.SetValueEx(environment, "Path", 0, kind, old)
+            raise
+
+    refresh = ctypes.windll.user32.SendMessageTimeoutW
+    refresh.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPCWSTR,
+                        wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    refresh.restype = ctypes.c_ssize_t
+    refresh(0xffff, 0x001a, 0, "Environment", 2, 250, ctypes.byref(ctypes.c_size_t()))
+    print("已移除用户级 ox 命令。" if remove else "已注册 ox。重新打开终端后运行 ox doctor。")
 
 
 class History:
@@ -182,8 +302,12 @@ def main(argv=None):
     values = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(prog="ox", description="在当前项目与 CLI 会话对话。")
     parser.add_argument("--version", action="store_true")
+    parser.add_argument("--shell-paths", choices=["install", "remove"], help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("doctor", help="检查 Python、CLI 与原生登录状态")
+    if os.name == "nt":
+        register = commands.add_parser("register", help="注册当前用户的 ox 命令")
+        register.add_argument("--remove", action="store_true")
     backend = commands.add_parser("backend", help="查看已安装的 CLI")
     backend.add_argument("action", choices=["list"])
     chat = commands.add_parser("chat", help="开始或恢复项目会话")
@@ -191,8 +315,14 @@ def main(argv=None):
     chat.add_argument("--model", help="选择新会话的模型 ID")
     chat.add_argument("--resume", metavar="会话 ID", help="恢复已有的 Ox Host 会话")
     chat.add_argument("--attach", action="append", default=[], metavar="文件")
+    chat.add_argument("--approve-tools", action="store_true", help="用 OpenCode ACP 接收工具审批")
     args = parser.parse_args(values or ["chat"])
     try:
+        if args.command == "register":
+            register_windows_command(args.remove)
+            return 0
+        if args.shell_paths and sys.platform.startswith("linux"):
+            return register_linux_path(remove=args.shell_paths == "remove")
         bridge = load_bridge()
         if args.version:
             print(f"Ox Host {bridge.BRIDGE_VERSION}")
@@ -207,7 +337,7 @@ def main(argv=None):
         if args.command != "chat":
             parser.print_help()
             return 0
-        if args.resume and (args.harness or args.model):
+        if args.resume and (args.harness or args.model or args.approve_tools):
             parser.error("--resume 使用原会话的 CLI 和模型。")
         if args.harness and args.harness not in bridge.CAPABILITIES.keys() - {"fake", "generic"}:
             parser.error("请选择 ox backend list 中的 CLI。")
@@ -215,7 +345,8 @@ def main(argv=None):
             parser.error("请输入终端显示的 oxs_ 会话 ID。")
         cwd = Path.cwd().resolve(strict=True)
         state = project_state(desktop_home(), cwd)
-        with bridge.open_local_project(state, state / "token", cwd) as (uri, token, _):
+        with bridge.open_local_project(
+                state, state / "token", cwd, search_path=os.environ.get("PATH")) as (uri, token, _):
             if args.harness and args.harness not in bridge.terminal_backends(uri, token):
                 raise ValueError("项目 Host 找不到所选 CLI。请运行 ox doctor 检查安装和 PATH。")
             interactive = sys.stdin.isatty()
@@ -225,6 +356,8 @@ def main(argv=None):
                     return 0
                 if args.model is None:
                     args.model = select_model(bridge, uri, token, args.harness, cwd)
+            if args.approve_tools and args.harness != "opencode":
+                raise ValueError("--approve-tools 用于新建 OpenCode 会话。")
             args.chat = uri.geturl()
             args.workdir = None  # use the work directory owned by this project Host
             args.share = args.sync = args.live_sync = True

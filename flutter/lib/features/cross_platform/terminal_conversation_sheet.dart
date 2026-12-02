@@ -94,7 +94,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
         _discard();
         _agentId = null;
         _binding = null;
-        _notice = '连接已更改，请重新选择 Agent。';
+        _notice = '连接已更改，请重新选择远端 Agent。';
       }
     });
   }
@@ -233,7 +233,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (agents.isEmpty)
-            Text('请先为 Agent 配置项目 Host。', style: t.typography.body)
+            Text('请先在 Agent 的 Harness 连接中配置远端主机和鉴权。', style: t.typography.body)
           else if (review)
             _TerminalSettings(
               preview: preview,

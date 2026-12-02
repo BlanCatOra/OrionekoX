@@ -70,12 +70,13 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
             if stream:
                 stream.close()
 
-    def controller(self):
+    def controller(self, env=None):
         proc = subprocess.Popen([
             sys.executable, "-I", str(ROOT / "ox-harness-bridge.py"),
             "--project-client", "--workdir", str(self.work), "--state-dir", str(self.state),
             "--token-file", str(self.state / "token"),
-        ], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        ], env=self.env if env is None else env, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.stop, proc)
         self.assertTrue(select.select([proc.stdout], [], [], 9)[0])
         line = proc.stdout.readline()
@@ -161,6 +162,13 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         self.assertEqual(finish["type"], "done")
         self.assertIn("--resume", finish["text"])
         self.assertEqual(finish["native_session"], session["native_session"])
+        status, captured = self.project_request(desktop_uri, owner, "GET", route + "/continuations?after=1")
+        self.assertEqual(status, 200, captured)
+        self.assertEqual(json.loads(captured)["continuations"][0]["user_text"], "phone follow-up")
+        status, echoed = self.project_request(remote_uri, token, "GET", route + "/continuations?after=1")
+        self.assertEqual(status, 200, echoed)
+        self.assertEqual(json.loads(echoed)["next_after"], 2)
+        self.assertEqual(json.loads(echoed)["continuations"][0]["user_text"], "")
         next_cli = self.terminal("terminal follow-up", "--resume", sid)
         output, log = next_cli.communicate(timeout=12)
         self.assertEqual(next_cli.returncode, 0, log.decode())
@@ -177,6 +185,15 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         self.stop(left[0])
         self.assertIsNone(right[0].poll())
         self.assertIsNone(self.share(right[0], "share_status")["endpoint"])
+
+    def test_terminal_adds_paths_to_the_existing_gui_host(self):
+        gui, port = self.controller({**self.env, "PATH": os.defpath})
+        cli = self.terminal("resolve project backend", "--backend", "claude")
+        answer, logs = cli.communicate(timeout=12)
+        self.assertEqual(cli.returncode, 0, logs.decode())
+        self.assertIn("--session-id", answer.decode())
+        self.assertEqual(int((self.state / "local-port").read_text()), port)
+        self.assertIsNone(gui.poll())
 
 
 if __name__ == "__main__":

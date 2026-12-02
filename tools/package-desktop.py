@@ -71,7 +71,7 @@ def release_files(bundle, windows, expected):
         "data/flutter_assets/AssetManifest.bin",
         "libexec/ox-harness-bridge.py",
         "libexec/ox-cli.py",
-        "Register-Ox.ps1" if windows else "ox",
+        *(("ox",) if not windows else ()),
     ):
         path = bundle / name
         if not path.is_file() or path.stat().st_size == 0:
