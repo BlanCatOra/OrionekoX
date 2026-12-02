@@ -1,7 +1,7 @@
 <p align="center"><img src="flutter/assets/orionekox.png" width="76" height="76" alt="OrionekoX"></p>
 <h1 align="center">OrionekoX</h1>
 <p align="center">把对话、终端和工作区放在一起的本地优先 Agent 应用。</p>
-<p align="center"><a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.0">Android 5.1.0</a> · <a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.0">桌面 0.9.0</a> · <a href="docs/getting-started.md">使用教程</a> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.1">Android 5.1.1</a> · <a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.1">桌面 0.9.1</a> · <a href="docs/getting-started.md">使用教程</a> · <a href="README.en.md">English</a></p>
 
 ![OrionekoX 桌面版并排显示对话与浏览器](docs/media/orionekox-desktop.webp)
 
@@ -9,9 +9,9 @@
 
 | 平台 | 发行文件 |
 | --- | --- |
-| Android | [ARM64 正式包](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.0/OrionekoX-5.1.0-arm64-v8a.apk) · [ARM64 + x86_64 正式包](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.0/OrionekoX-5.1.0-arm64-v8a_x86_64.apk) |
-| Windows 11 | [x64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-x64.zip) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-arm64.zip) |
-| Linux | [x86_64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-x86_64.tar.gz) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-arm64.tar.gz) |
+| Android | [ARM64 正式包](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a.apk) · [ARM64 + x86_64 正式包](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-x64.zip) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-arm64.zip) |
+| Linux | [x86_64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-x86_64.tar.gz) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-arm64.tar.gz) |
 
 **建议使用 Android 5.1.0 或更新版本，5.1.0 以前的任何版本均不建议安装。**
 

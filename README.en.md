@@ -1,7 +1,7 @@
 <p align="center"><img src="flutter/assets/orionekox.png" width="76" height="76" alt="OrionekoX"></p>
 <h1 align="center">OrionekoX</h1>
 <p align="center">A local-first agent app for conversations, terminals, and files.</p>
-<p align="center"><a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.0">Android 5.1.0</a> · <a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.0">Desktop 0.9.0</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.1">Android 5.1.1</a> · <a href="https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.1">Desktop 0.9.1</a> · <a href="README.md">简体中文</a></p>
 
 ![OrionekoX desktop showing a conversation next to the browser](docs/media/orionekox-desktop.webp)
 
@@ -9,9 +9,9 @@
 
 | Platform | Release files |
 | --- | --- |
-| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.0/OrionekoX-5.1.0-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.0/OrionekoX-5.1.0-arm64-v8a_x86_64.apk) |
-| Windows 11 | [x64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-x64.zip) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-arm64.zip) |
-| Linux | [x86_64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-x86_64.tar.gz) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-arm64.tar.gz) |
+| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-x64.zip) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-arm64.zip) |
+| Linux | [x86_64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-x86_64.tar.gz) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-arm64.tar.gz) |
 
 Run `ox` in a project directory to start or resume a CLI conversation. [Register the command](docs/desktop.md#从项目目录运行-ox)
 
