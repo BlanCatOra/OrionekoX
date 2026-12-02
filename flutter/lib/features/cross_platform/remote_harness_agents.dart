@@ -78,6 +78,55 @@ Map<String, String> oxProjectDirectoryLabels(Iterable<String> directories) {
   );
 }
 
+String oxBriefConnectionValue(String value, {int limit = 36}) {
+  final characters = value.characters;
+  final length = characters.length;
+  if (length <= limit) return value;
+  final first = (limit - 1) ~/ 2;
+  final last = limit - 1 - first;
+  return '${characters.take(first)}…${characters.skip(length - last)}';
+}
+
+Map<String, String> oxRemoteHostLabels(Iterable<OxAgentSummary> agents) {
+  final targets = {
+    for (final agent in agents)
+      if (OxAppProviders.harnessCredentialTarget(agent.harnessEndpoint)
+          case final String target)
+        agent.id: target,
+  };
+  final groups = <String, List<String>>{};
+  final labels = <String, String>{};
+  for (final target in targets.values.toSet()) {
+    final label = labels[target] = oxBriefConnectionValue(target, limit: 26);
+    (groups[label] ??= []).add(target);
+  }
+  for (final group in groups.values.where((group) => group.length > 1)) {
+    final pieces = [for (final target in group) target.characters.toList()];
+    var prefix = 0;
+    while (pieces.every(
+      (part) => part.length > prefix && part[prefix] == pieces.first[prefix],
+    )) {
+      prefix++;
+    }
+    final start = prefix > 6 ? prefix - 6 : 0;
+    const span = 24;
+    for (final (index, part) in pieces.indexed) {
+      final snippet = part.skip(start).take(span).join();
+      labels[group[index]] =
+          '${start > 0 ? '…' : ''}$snippet'
+          '${part.length > start + span ? '…' : ''}';
+    }
+  }
+  final occurrences = <String, int>{};
+  for (final label in labels.values) {
+    occurrences.update(label, (count) => count + 1, ifAbsent: () => 1);
+  }
+  return targets.map((id, target) {
+    final label = labels[target]!;
+    return MapEntry(id, occurrences[label] == 1 ? label : target);
+  });
+}
+
 class OxRemoteHarnessAgentTile extends StatelessWidget {
   const OxRemoteHarnessAgentTile({
     super.key,
@@ -85,6 +134,7 @@ class OxRemoteHarnessAgentTile extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.projectDirectoryLabel,
+    this.hostLabel,
     this.trailing,
   });
 
@@ -92,24 +142,28 @@ class OxRemoteHarnessAgentTile extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final String? projectDirectoryLabel;
+  final String? hostLabel;
   final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     final local = agent.harnessEndpoint == oxDesktopHarnessEndpoint;
-    final origin = local
+    final host = local
         ? '本机项目'
-        : OxAppProviders.harnessEndpointOrigin(agent.harnessEndpoint);
+        : OxAppProviders.harnessCredentialTarget(agent.harnessEndpoint);
     final directory = projectDirectoryLabel;
+    final displayHost =
+        hostLabel ?? (host == null ? null : oxBriefConnectionValue(host));
     final subtitle = directory == null
-        ? origin
+        ? displayHost
         : [
             if (directory.isNotEmpty) directory,
+            if (displayHost != null && (!local || directory.isEmpty))
+              displayHost,
             [
               oxHarnessLabel(agent.harness),
-              agent.harnessModel.trim(),
+              oxBriefConnectionValue(agent.harnessModel.trim(), limit: 26),
             ].where((label) => label.isNotEmpty).join(' · '),
-            if (origin != null && (!local || directory.isEmpty)) origin,
           ].join('\n');
     return OxListTile(
       title: agent.name,

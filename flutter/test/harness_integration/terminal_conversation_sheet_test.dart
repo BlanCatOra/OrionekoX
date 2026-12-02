@@ -184,14 +184,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> show(WidgetTester tester) async {
+  Future<void> show(WidgetTester tester, {double textScale = 1.3}) async {
     await tester.pumpWidget(
       OxThemeScope(
         tokens: OxThemes.paperInk,
         child: MaterialApp(
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
-                .copyWith(textScaler: TextScaler.linear(1.3)),
+                .copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
           home: Scaffold(
@@ -232,12 +232,20 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 720);
     addTearDown(tester.view.reset);
-    final first = reader.copyWith(harnessCwd: '/work/client-a/team/app');
+    final first = reader.copyWith(
+      harnessCwd: '/work/client-a/team/app',
+      harnessEndpoint:
+          '${reader.harnessEndpoint}/team/library/alpha/shared-public-entry',
+    );
     final second = OxAgentSummary.fromJson({
       ...first.toJson(),
       'id': 'reader-other-project',
       'harnessCwd': '/work/client-b/team/app',
       'harnessModel': 'library-review',
+      'harnessEndpoint': first.harnessEndpoint.replaceFirst(
+        '/alpha/',
+        '/beta/',
+      ),
     });
     providers.upsertAgent(first);
     providers.upsertAgent(second);
@@ -264,17 +272,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<OxListTile>(secondRow).selected, isTrue);
     expect(tester.widget<OxListTile>(firstRow).selected, isFalse);
+    expect(tester.widget<OxListTile>(firstRow).subtitle, contains('/alpha/'));
+    expect(tester.widget<OxListTile>(secondRow).subtitle, contains('/beta/'));
     expect(requests, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('接入后在工具卡查看电脑的历史工具和审批结果', (tester) async {
     includeActivity = true;
-    tester.view.physicalSize = const Size(360, 720);
+    tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     providers.upsertAgent(reader);
-    await show(tester);
+    await show(tester, textScale: 2);
     await input(tester);
     await networkAction(tester, '预览会话');
     await networkAction(tester, '接入并打开');
@@ -303,7 +313,7 @@ void main() {
         child: MaterialApp(
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
-                .copyWith(textScaler: const TextScaler.linear(1.3)),
+                .copyWith(textScaler: const TextScaler.linear(2)),
             child: child!,
           ),
           home: Scaffold(
@@ -390,6 +400,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏大字号下可直接预览和接入，返回保留会话 ID', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    providers.upsertAgent(reader);
+    await show(tester, textScale: 2);
+
+    final field = find.byType(EditableText);
+    await tester.tap(field);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 440);
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+    await input(tester);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+
+    Future<void> clickAndWait(String label, bool Function() complete) async {
+      final action = find.widgetWithText(OxButton, label).hitTestable();
+      expect(action, findsOneWidget);
+      await tester.runAsync(() => tester.tap(action));
+      for (var i = 0; i < 50 && !complete(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(complete(), isTrue, reason: label);
+      await tester.pumpAndSettle();
+    }
+
+    bool reviewed() => find.text('可接收 3 轮').hitTestable().evaluate().isNotEmpty;
+    await clickAndWait('预览会话', reviewed);
+    final accept = find.widgetWithText(OxButton, '接入并打开').hitTestable();
+    expect(accept, findsOneWidget);
+    final footerTop = tester.getTopLeft(accept).dy;
+    await tap(tester, '连接详情');
+    expect(find.textContaining(bridge), findsOneWidget);
+    expect(accept, findsOneWidget);
+    expect(tester.getTopLeft(accept).dy, moreOrLessEquals(footerTop));
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field).controller.text, bridge);
+    expect(opened, isEmpty);
+    await clickAndWait('预览会话', reviewed);
+    await clickAndWait('接入并打开', () => opened.isNotEmpty);
+    expect(opened, [chat.activeSessionId]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('预览保留现有草稿，接入后打开对应对话，再次接入可打开原对话', (tester) async {
     tester.view.physicalSize = const Size(360, 650);
     tester.view.devicePixelRatio = 1;
@@ -406,7 +466,7 @@ void main() {
     expect(find.textContaining('local-library'), findsOneWidget);
     expect(find.textContaining('/catalog'), findsOneWidget);
     expect(find.textContaining('电脑 CLI 的权限设置'), findsOneWidget);
-    expect(find.text('本次可接收 3 轮对话'), findsOneWidget);
+    expect(find.text('可接收 3 轮'), findsOneWidget);
     expect(find.text('提问　查看附录的书名。'), findsOneWidget);
     expect(find.text('回复　书名是《城市地图》。'), findsOneWidget);
     expect(find.textContaining('中间轮'), findsNothing);
@@ -492,11 +552,11 @@ void main() {
     await show(tester);
     await input(tester);
     await networkAction(tester, '预览会话');
-    expect(find.text('本次可接收 0 轮对话'), findsOneWidget);
+    expect(find.text('可接收 0 轮'), findsOneWidget);
     expect(find.text('接入并打开'), findsNothing);
     completeTurns = 1;
     await networkAction(tester, '刷新预览');
-    expect(find.text('本次可接收 1 轮对话'), findsOneWidget);
+    expect(find.text('可接收 1 轮'), findsOneWidget);
     expect(find.text('提问　查看附录的书名。'), findsOneWidget);
     expect(find.text('回复　书名是《城市地图》。'), findsOneWidget);
     expect(opened, isEmpty);
