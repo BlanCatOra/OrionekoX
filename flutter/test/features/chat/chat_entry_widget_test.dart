@@ -301,6 +301,19 @@ void main() {
       expect(find.bySemanticsLabel('返回搜索结果'), findsOneWidget);
 
       await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 170));
+      final resultsFade = find.descendant(
+        of: page,
+        matching: find.byType(SliverFadeTransition),
+      );
+      expect(tester.widget<SliverFadeTransition>(resultsFade).opacity.value,
+          inExclusiveRange(0.0, 1.0));
+      final chatLayers = tester.widgetList<Opacity>(find.ancestor(
+        of: chat,
+        matching: find.byType(Opacity),
+      ));
+      expect(chatLayers.any((layer) => layer.opacity == 0), isTrue);
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(input).controller?.text, '岸线');
       expect(find.text('12 条消息'), findsOneWidget);

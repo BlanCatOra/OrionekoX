@@ -901,6 +901,9 @@ class _SearchPageState extends State<SearchPage> {
     ];
     final page = OxPageScaffold(
       title: '全局搜索',
+      contentTransition: widget.origin != null && motion.physicsEnabled
+          ? widget.transition
+          : null,
       toolbarContent: image
           ? null
           : OxSearchField(

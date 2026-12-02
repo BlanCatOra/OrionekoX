@@ -217,6 +217,7 @@ class OxPageScaffold extends StatefulWidget {
     this.onBack,
     this.onRefresh,
     this.scrollController,
+    this.contentTransition,
     this.children = const [],
     this.listDelegate,
     this.slivers,
@@ -233,6 +234,10 @@ class OxPageScaffold extends StatefulWidget {
   final Future<void> Function()? onRefresh;
   final ScrollController? scrollController;
   final List<Widget> children;
+  final Animation<double>? contentTransition;
+
+  /// 旧页让出正文后，新页内容开始显现。搜索顶栏单独过渡。
+  static const contentFadeHandoff = 0.4;
 
   /// 长列表按可见范围构建行，沿用同一顶栏、内边距与下拉刷新。
   final SliverChildDelegate? listDelegate;
@@ -280,19 +285,34 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     final slivers = widget.slivers;
     assert((delegate == null && slivers == null) || widget.children.isEmpty);
     assert(delegate == null || slivers == null);
+    final contents = slivers == null
+        ? SliverList(
+            delegate: delegate ?? SliverChildListDelegate(widget.children),
+          )
+        : SliverMainAxisGroup(slivers: slivers);
+    final transition = widget.contentTransition;
+    final toolbar = _buildTopBar(context, t);
     final scrollView = CustomScrollView(
       controller: widget.scrollController,
       physics: physics,
       slivers: [
-        PinnedHeaderSliver(child: _buildTopBar(context, t)),
+        PinnedHeaderSliver(
+          child: transition == null
+              ? toolbar
+              : FadeTransition(opacity: transition, child: toolbar),
+        ),
         SliverPadding(
           padding: padding.copyWith(bottom: padding.bottom + bottom),
-          sliver: slivers == null
-              ? SliverList(
-                  delegate:
-                      delegate ?? SliverChildListDelegate(widget.children),
-                )
-              : SliverMainAxisGroup(slivers: slivers),
+          sliver: transition == null
+              ? contents
+              : SliverFadeTransition(
+                  opacity: transition.drive(
+                    CurveTween(
+                      curve: const Interval(OxPageScaffold.contentFadeHandoff, 1),
+                    ),
+                  ),
+                  sliver: contents,
+                ),
         ),
       ],
     );

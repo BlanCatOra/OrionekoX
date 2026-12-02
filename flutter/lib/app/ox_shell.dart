@@ -341,6 +341,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
     final overlayNow = _isOverlaySecondaryView;
     final entry = widget.router.activeSubEntry;
+    final previousEntry = _previousRouteEntry;
     final depth = widget.router.currentDepth;
     if (!identical(entry, _previousRouteEntry) || depth != _previousRouteDepth) {
       Tooltip.dismissAllToolTips();
@@ -364,70 +365,45 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       }
     }
 
-    if (overlayNow != _wasOverlaySecondary) {
-      _wasOverlaySecondary = overlayNow;
-      if (overlayNow) {
-        if (!motion.enabled) {
-          _subRouteCtrl.value = 1.0;
-        } else if (motion.reduceMotion) {
-          _subRouteCtrl.animateTo(
-            1.0,
-            duration: OxMotionSpec.reducedPageFadeDuration,
-            curve: Curves.linear,
-          );
-        } else {
-          _subRouteCtrl.animateWith(
+    if (overlayNow == _wasOverlaySecondary) return;
+    _wasOverlaySecondary = overlayNow;
+    final target = overlayNow ? 1.0 : 0.0;
+    if (!motion.enabled) {
+      _subRouteCtrl.value = target;
+      if (!overlayNow && widget.router.memoryVisit == null) {
+        _cachedOverlayWidget = null;
+      }
+      return;
+    }
+    final searchTransition = entry?.subRoute == OxSubRouteId.search ||
+        previousEntry?.subRoute == OxSubRouteId.search;
+    final transition = motion.reduceMotion || searchTransition
+        ? _subRouteCtrl.animateTo(
+            target,
+            duration: overlayNow
+                ? motion.pageTransitionDuration
+                : motion.pageReturnDuration,
+            curve: motion.reduceMotion
+                ? Curves.linear
+                : OxMotionSpec.pageTransitionCurve,
+          )
+        : _subRouteCtrl.animateWith(
             ScrollSpringSimulation(
               motion.scaleSpring(OxMotionSpec.softSpring),
               _subRouteCtrl.value.clamp(0.0, 1.0),
-              1.0,
+              target,
               0.0,
             ),
           );
+    if (!overlayNow) {
+      transition.whenCompleteOrCancel(() {
+        if (mounted &&
+            !_isOverlaySecondaryView &&
+            widget.router.memoryVisit == null &&
+            _subRouteCtrl.value <= 0.001) {
+          setState(() => _cachedOverlayWidget = null);
         }
-      } else {
-        if (!motion.enabled) {
-          _subRouteCtrl.value = 0.0;
-          if (widget.router.memoryVisit == null) _cachedOverlayWidget = null;
-        } else if (motion.reduceMotion) {
-          _subRouteCtrl
-              .animateTo(
-                0.0,
-                duration: OxMotionSpec.reducedPageFadeDuration,
-                curve: Curves.linear,
-              )
-              .whenCompleteOrCancel(() {
-                if (mounted &&
-                    !_isOverlaySecondaryView &&
-                    widget.router.memoryVisit == null &&
-                    _subRouteCtrl.value <= 0.001) {
-                  setState(() {
-                    _cachedOverlayWidget = null;
-                  });
-                }
-              });
-        } else {
-          _subRouteCtrl
-              .animateWith(
-                ScrollSpringSimulation(
-                  motion.scaleSpring(OxMotionSpec.softSpring),
-                  _subRouteCtrl.value.clamp(0.0, 1.0),
-                  0.0,
-                  0.0,
-                ),
-              )
-              .whenCompleteOrCancel(() {
-                if (mounted &&
-                    !_isOverlaySecondaryView &&
-                    widget.router.memoryVisit == null &&
-                    _subRouteCtrl.value <= 0.001) {
-                  setState(() {
-                    _cachedOverlayWidget = null;
-                  });
-                }
-              });
-        }
-      }
+      });
     }
   }
 
@@ -1925,10 +1901,19 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   // _subRouteCtrl 已由物理弹簧或 1:1 跟手拖动直接驱动，禁止再叠加二次缓动。
                                   final double visualP = p;
                                   final drawerP = _drawerCtrl.value;
-                                  final searchExpansion =
-                                      _cachedOverlayWidget != null && _cachedSearchExpansion;
-                                  final bool fadeOnly =
+                                  final searchExpansion = motion.physicsEnabled &&
+                                      _cachedOverlayWidget != null &&
+                                      _cachedSearchExpansion;
+                                  final fadeOnly =
                                       !motion.physicsEnabled || searchExpansion;
+                                  const handoff = OxPageScaffold.contentFadeHandoff;
+                                  final sourceOpacity = fadeOnly
+                                      ? 1.0 - (p / handoff).clamp(0.0, 1.0)
+                                      : 1.0;
+                                  final overlayOpacity = searchExpansion
+                                      ? 1.0
+                                      : ((p - handoff) / (1.0 - handoff)).clamp(0.0, 1.0);
+                                  final clipsSource = !fadeOnly && p > 0.001;
                                   final overlaySettled =
                                       overlaySecondary && p >= 0.999;
                                   final showOverlay =
@@ -1937,6 +1922,36 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                       (motion.physicsEnabled && !isWide)
                                           ? drawerMaxW * 0.055 * drawerP
                                           : 0.0;
+                                  final sourcePage = ClipRect(
+                                    clipBehavior: clipsSource
+                                        ? Clip.hardEdge
+                                        : Clip.none,
+                                    clipper: clipsSource
+                                        ? _SourcePageClip(1.0 - visualP)
+                                        : null,
+                                    child: Opacity(
+                                      opacity: sourceOpacity,
+                                      child: Transform.translate(
+                                        offset: fadeOnly
+                                            ? Offset.zero
+                                            : Offset(-screenW * 0.20 * visualP, 0),
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            rootChild!,
+                                            if (visualP > 0.001)
+                                              IgnorePointer(
+                                                child: ColoredBox(
+                                                  color: t.colors.surfaceOverlay.withValues(
+                                                    alpha: 0.24 * visualP,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
                                   return ExcludeFocus(
                                     excluding: modalOpen,
                                     child: ExcludeSemantics(
@@ -1958,38 +1973,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                     child: TickerMode(
                                                       enabled:
                                                           !overlaySecondary,
-                                                      child: Transform
-                                                          .translate(
-                                                        offset: fadeOnly
-                                                            ? Offset.zero
-                                                            : Offset(
-                                                                -screenW *
-                                                                    0.20 *
-                                                                    visualP,
-                                                                0,
-                                                              ),
-                                                        child: Stack(
-                                                          fit: StackFit
-                                                              .expand,
-                                                          children: [
-                                                            rootChild!,
-                                                            if (visualP >
-                                                                0.001)
-                                                              IgnorePointer(
-                                                                child:
-                                                                    ColoredBox(
-                                                                  color: t
-                                                                      .colors
-                                                                      .surfaceOverlay
-                                                                      .withValues(
-                                                                    alpha: 0.24 *
-                                                                        visualP,
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                          ],
-                                                        ),
-                                                      ),
+                                                      child: sourcePage,
                                                     ),
                                                   ),
                                                 ),
@@ -2000,10 +1984,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                               Positioned.fill(
                                                 child: _keepMemoryOrigin(
                                                   visible: showOverlay,
+                                                  active: overlaySecondary,
                                                   modalOpen: modalOpen,
                                                   child: fadeOnly
                                                       ? Opacity(
-                                                          opacity: p,
+                                                          opacity: overlayOpacity,
                                                           child:
                                                               _cachedOverlayWidget!,
                                                         )
@@ -4054,18 +4039,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   Widget _keepMemoryOrigin({
     required bool visible,
+    required bool active,
     required bool modalOpen,
     required Widget child,
   }) {
-    final visiting = widget.router.memoryVisit != null;
     return Visibility(
       visible: visible,
       maintainState: true,
       child: ExcludeFocus(
-        excluding: modalOpen || visiting,
+        excluding: modalOpen || !active,
         child: ExcludeSemantics(
-          excluding: visiting,
-          child: IgnorePointer(ignoring: visiting, child: child),
+          excluding: !active,
+          child: IgnorePointer(ignoring: !active, child: child),
         ),
       ),
     );
@@ -4846,4 +4831,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     };
   }
 
+}
+
+class _SourcePageClip extends CustomClipper<Rect> {
+  const _SourcePageClip(this.visibleWidth);
+
+  final double visibleWidth;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width * visibleWidth, size.height);
+
+  @override
+  bool shouldReclip(_SourcePageClip oldClipper) =>
+      oldClipper.visibleWidth != visibleWidth;
 }

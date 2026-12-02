@@ -219,6 +219,8 @@ class _ChatFindPageState extends State<ChatFindPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final animateContent = widget.origin != null &&
+        OxMotionScope.of(context).physicsEnabled;
     final query = _input.text.trim();
     final ready =
         query.isNotEmpty &&
@@ -239,6 +241,7 @@ class _ChatFindPageState extends State<ChatFindPage> {
       },
       child: OxPageScaffold(
         title: '查找聊天记录',
+        contentTransition: animateContent ? widget.transition : null,
         toolbarContent: OxSearchField(
           controller: _input,
           autofocus: widget.focusOnOpen,
