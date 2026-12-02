@@ -190,6 +190,48 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('横屏使用键盘下一项后，首次输入 API Key 时连续可触达', (tester) async {
+    await _openProviders(tester, const Size(844, 390));
+    await tester.tap(_button('添加 Provider'));
+    await tester.pumpAndSettle();
+    final name = _input('名称');
+    await tester.ensureVisible(name);
+    await tester.tap(name);
+    await tester.pumpAndSettle();
+    _setInsets(tester, 260);
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+
+    final key = _input('API Key');
+    final editor = tester.state<EditableTextState>(key);
+    const draft = TextEditingValue(
+      text: 'fixture-key',
+      selection: TextSelection.collapsed(offset: 4),
+    );
+    expect(editor.widget.focusNode.hasFocus, isTrue);
+    expect(key.hitTestable(), findsOneWidget);
+    tester.testTextInput.updateEditingValue(draft);
+    for (var step = 0; step <= 8; step++) {
+      await tester.pump(step == 0 ? Duration.zero : _frame);
+      expect(key.hitTestable(), findsOneWidget, reason: '${step * 16}ms');
+      expect(tester.state(key), same(editor));
+      expect(editor.widget.focusNode.hasFocus, isTrue);
+      expect(editor.widget.controller.value, draft);
+    }
+    final selected = draft.copyWith(
+      selection: const TextSelection(baseOffset: 2, extentOffset: 5),
+    );
+    tester.testTextInput.updateEditingValue(selected);
+    await tester.pump(_frame);
+    expect(editor.widget.controller.value, selected);
+    expect(key.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('已有 Provider 保留键盘上方的编辑区，保存结果紧贴当前操作', (
     tester,
   ) async {

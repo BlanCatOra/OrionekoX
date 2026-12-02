@@ -39,7 +39,11 @@ double _minimumFieldsHeight(OxThemeTokens t, TextScaler scaler) => math.max(
       30,
 );
 
-void _revealField(FocusNode? focus, {ScrollController? owner}) {
+void _revealField(
+  FocusNode? focus, {
+  ScrollController? owner,
+  bool reserveCaretSpace = false,
+}) {
   final field = focus?.context;
   if (field == null || !field.mounted) return;
   final position = Scrollable.maybeOf(field, axis: Axis.vertical)?.position;
@@ -53,8 +57,39 @@ void _revealField(FocusNode? focus, {ScrollController? owner}) {
     return;
   }
   final viewport = RenderAbstractViewport.of(target);
-  final leading = viewport.getOffsetToReveal(target, 0).offset;
-  final trailing = viewport.getOffsetToReveal(target, 1).offset;
+  var bounds = target.paintBounds;
+  if (reserveCaretSpace &&
+      position.viewportDimension < 3 * kMinInteractiveDimension) {
+    // 矮视口在开始输入前为光标和折叠选区拖柄留出空间。
+    final editor = field.findAncestorStateOfType<EditableTextState>();
+    if (editor != null) {
+      final padding = editor.widget.scrollPadding;
+      var bottom = padding.bottom;
+      if (editor.widget.selectionControls case final controls?) {
+        final lineHeight = editor.renderEditable.preferredLineHeight;
+        final handleHeight = controls.getHandleSize(lineHeight).height;
+        final anchor = controls.getHandleAnchor(
+          TextSelectionHandleType.collapsed,
+          lineHeight,
+        );
+        bottom = math.max(
+          bottom,
+          handleHeight / 2 -
+              anchor.dy +
+              math.max(handleHeight, kMinInteractiveDimension) / 2,
+        );
+      }
+      final freeHeight = math.max(
+        0.0,
+        position.viewportDimension - bounds.height,
+      );
+      final top = math.min(padding.top, bottom + freeHeight);
+      bottom = math.min(bottom, top + freeHeight);
+      bounds = EdgeInsets.only(top: top, bottom: bottom).inflateRect(bounds);
+    }
+  }
+  final leading = viewport.getOffsetToReveal(target, 0, rect: bounds).offset;
+  final trailing = viewport.getOffsetToReveal(target, 1, rect: bounds).offset;
   final reveal = trailing <= leading
       ? position.pixels.clamp(trailing, leading)
       : (leading + trailing) / 2;
@@ -1480,6 +1515,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   String? _modelError;
   String? _saveError;
   bool _saving = false;
+  bool _focusRevealPending = false;
   OxProviderProbe? _probe;
   OxProviderProbeResult? _catalog;
 
@@ -1511,6 +1547,9 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   @override
   void initState() {
     super.initState();
+    for (final focus in [_nameFocus, _endpointFocus, _keyFocus]) {
+      focus.addListener(_revealFocusedField);
+    }
     _applyPreset(
       _presets.firstWhere(
         (preset) =>
@@ -1622,7 +1661,10 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   }
 
   void _revealFocusedField() {
+    if (_focusRevealPending) return;
+    _focusRevealPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusRevealPending = false;
       if (!mounted) return;
       final focus = FocusManager.instance.primaryFocus;
       if (focus != _nameFocus &&
@@ -1630,7 +1672,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
           focus != _keyFocus) {
         return;
       }
-      _revealField(focus);
+      _revealField(focus, reserveCaretSpace: true);
     });
   }
 
