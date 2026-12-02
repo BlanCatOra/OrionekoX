@@ -305,12 +305,27 @@ void main() {
 
     await _tap(tester, _text('打开共享聊天'));
     await _tap(tester, _text('北岸记录员'));
-    await _until(tester, () => _text('周末安排').evaluate().isNotEmpty, '共享列表未到达');
+    final handoffSheet = find.byType(OxRemoteGuiHandoffSheet);
+    final shareLists = find.descendant(
+      of: handoffSheet,
+      matching: find.byType(ListView),
+    );
+    await _until(tester, () {
+      return tester.widgetList<ListView>(shareLists).any((list) {
+        final delegate = list.childrenDelegate;
+        if (delegate is! SliverChildListDelegate) return false;
+        final keys = delegate.children.whereType<OxListTile>().map(
+          (tile) => tile.key,
+        );
+        return keys.contains(ValueKey(otherShare)) &&
+            keys.contains(ValueKey(share));
+      });
+    }, '共享列表未到达');
     await tester.scrollUntilVisible(
       _text(title),
       100,
       scrollable: find.descendant(
-        of: find.byType(OxRemoteGuiHandoffSheet),
+        of: handoffSheet,
         matching: find.byType(Scrollable),
       ),
     );

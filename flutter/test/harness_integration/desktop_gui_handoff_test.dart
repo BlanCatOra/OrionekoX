@@ -324,7 +324,11 @@ void main() {
       await tester.tap(find.bySemanticsLabel('更多操作'));
       await tester.pumpAndSettle();
       expect(find.text('在电脑上继续'), findsNothing);
-      await tester.runAsync(() => tester.tap(find.text('在手机上继续')));
+      final handoffAction = find.text('在手机上继续');
+      await tester.ensureVisible(handoffAction);
+      await tester.pumpAndSettle();
+      expect(handoffAction.hitTestable(), findsOneWidget);
+      await tester.runAsync(() => tester.tap(handoffAction));
       await tester.runAsync(() async {
         final wait = Stopwatch()..start();
         await tester.pump(const Duration(milliseconds: 420));
