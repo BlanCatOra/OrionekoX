@@ -207,6 +207,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   OxRouteEntry? _searchKeyboardEntry;
   (String, String)? _conversationSearchQuery;
   final _searchHistory = Expando<PageStorageBucket>();
+  final _searchRestoresReading = Expando<bool>();
   final _toolLogFocus = Expando<OxToolLogTarget>();
   final _memoryQuery = Expando<String>();
   final _memoryResults = Expando<({String agent, String query, double offset})>();
@@ -3023,13 +3024,23 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _effectiveMotion.physicsEnabled ? OxSearchOrigin.capture(anchor) : null,
   );
 
-  void _openSearch(OxSearchOrigin? origin, {String? session}) {
+  void _openSearch(
+    OxSearchOrigin? origin, {
+    String? session,
+    bool returnToResults = false,
+  }) {
+    final restoreReading = _isChatRoot && widget.router.memoryVisit == null
+        ? _chatPageKey.currentState?.rememberReadingPosition()
+        : null;
     widget.router.pushSubRoute(
       OxSubRouteId.search,
-      params: {if (session != null) 'conversation': session},
+      params: {'conversation': ?session},
+      returnToResults: returnToResults,
+      onPop: restoreReading,
     );
     final entry = widget.router.activeSubEntry;
     if (entry != null && entry.subRoute == OxSubRouteId.search) {
+      if (restoreReading != null) _searchRestoresReading[entry] = true;
       _searchKeyboardEntry = entry;
       if (_effectiveMotion.physicsEnabled && origin != null) {
         _searchExpansion = (entry, origin);
@@ -3245,7 +3256,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           '全局搜索',
           '',
           itemFg,
-          () => widget.router.pushSubRoute(OxSubRouteId.search),
+          () => _openSearch(null),
           icon: Icons.search_rounded,
         ),
       ]);
@@ -4096,7 +4107,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return KeyEventResult.ignored;
       }
       if (widget.router.activeSubEntry?.subRoute != OxSubRouteId.search) {
-        widget.router.pushSubRoute(OxSubRouteId.search, returnToResults: true);
+        _openSearch(null, returnToResults: true);
       }
       return KeyEventResult.handled;
     }
@@ -4155,8 +4166,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     required String returnLabel,
   }) {
     final router = widget.router;
+    final entry = router.activeSubEntry;
     if (router.memoryVisit != null ||
-        router.activeSubEntry?.subRoute != originRoute) {
+        entry == null ||
+        entry.subRoute != originRoute) {
       return;
     }
     if (widget.providers.activeAgentById(hit.agentId) == null ||
@@ -4166,7 +4179,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     final origin = _chatRuntime.activeSession;
     final originAgent = origin.agentId;
-    final restoreReading = _chatPageKey.currentState?.rememberReadingPosition();
+    // 从聊天页打开的搜索，在退出搜索时恢复入口处的阅读位置。
+    final restoreReading = _searchRestoresReading[entry] == true
+        ? null
+        : _chatPageKey.currentState?.rememberReadingPosition();
     FocusManager.instance.primaryFocus?.unfocus();
     _chatRuntime.switchSession(hit.sessionId);
     final visit = router.visitMemoryChat(

@@ -204,9 +204,10 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('从聊天顶栏查找本次对话的所有可见消息并回到原文', (tester) async {
+    testWidgets('从聊天查找消息后恢复原阅读位置或最新回复', (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 820);
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.padding = const FakeViewPadding(top: 24);
       addTearDown(tester.view.reset);
       final persistence = OxPersistenceService(filePath: stateFilePath);
       final providers = OxAppProviders(persistence: persistence);
@@ -235,36 +236,64 @@ void main() {
       });
       await tester.pumpWidget(OxApp(persistence: persistence, providers: providers));
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('更多操作'));
-      await tester.pumpAndSettle();
-      final action = find.text('查找聊天记录');
-      await tester.ensureVisible(action);
-      await tester.tap(action);
-      await tester.pumpAndSettle();
+      final chat = find.byType(ChatWorkbenchPage);
+      final runtime = tester.widget<ChatWorkbenchPage>(chat).runtime!;
+      ScrollPosition chatScroll() => tester.state<ScrollableState>(find.descendant(
+        of: chat,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+        ),
+      ).first).position;
       final page = find.byType(ChatFindPage);
       final input = find.descendant(of: page, matching: find.byType(TextField));
-      expect(tester.widget<TextField>(input).focusNode?.hasFocus, isTrue);
-      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
-      await tester.enterText(input, '岸线');
-      await tester.pump(const Duration(milliseconds: 200));
+      Future<void> openSearch() async {
+        await tester.tap(find.bySemanticsLabel('更多操作'));
+        await tester.pumpAndSettle();
+        final action = find.text('查找聊天记录');
+        await tester.ensureVisible(action);
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(input).focusNode?.hasFocus, isTrue);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+        await tester.enterText(input, '岸线');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        expect(find.text('12 条消息'), findsOneWidget);
+      }
+
+      expect(chatScroll().extentAfter, lessThan(2));
+      await tester.dragFrom(const Offset(180, 260), const Offset(0, 300));
       await tester.pumpAndSettle();
-      expect(find.text('12 条消息'), findsOneWidget);
+      expect(chatScroll().extentAfter, greaterThan(200));
+      final readingRows = <Finder, double>{};
+      for (var i = 1; i <= 12; i++) {
+        final row = find.text('正文第 $i 段 · 岸线').hitTestable();
+        if (row.evaluate().isNotEmpty && tester.getTopLeft(row).dy > 100) {
+          readingRows[row] = tester.getTopLeft(row).dy;
+        }
+      }
+      expect(readingRows.length, greaterThan(1));
+
+      await openSearch();
       final result = find.descendant(of: page, matching: find.text('正文第 2 段 · 岸线', findRichText: true));
-      await tester.scrollUntilVisible(
-        result,
-        120,
-        scrollable: find.descendant(
-          of: page,
-          matching: find.byWidgetPredicate(
-            (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      Future<void> openOldResult() async {
+        await tester.scrollUntilVisible(
+          result,
+          120,
+          scrollable: find.descendant(
+            of: page,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(result);
-      tester.view.resetViewInsets();
-      await tester.pumpAndSettle();
-      final runtime = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(result);
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+      }
+
+      await openOldResult();
       expect(runtime.highlightedMessageId, 'archive-1');
       expect(runtime.currentDraft, '尚未发送的草稿');
       expect(runtime.activeSessionId, current);
@@ -276,6 +305,7 @@ void main() {
       expect(tester.widget<TextField>(input).controller?.text, '岸线');
       expect(find.text('12 条消息'), findsOneWidget);
       expect(result.hitTestable(), findsOneWidget);
+      expect(find.byTooltip('上次查看'), findsOneWidget);
       final next = find.descendant(
         of: page,
         matching: find.text('正文第 3 段 · 岸线', findRichText: true),
@@ -291,6 +321,38 @@ void main() {
       await tester.pumpAndSettle();
       expect(page, findsNothing);
       expect(runtime.currentDraft, '尚未发送的草稿');
+      for (final MapEntry(key: row, value: top) in readingRows.entries) {
+        expect(tester.getTopLeft(row).dy, closeTo(top, 1));
+      }
+
+      await tester.tap(find.bySemanticsLabel('回到最新'));
+      await tester.pumpAndSettle();
+      expect(chatScroll().extentAfter, lessThan(2));
+      final latest = find.text('已到达。').hitTestable();
+      final latestTop = tester.getTopLeft(latest).dy;
+      await openSearch();
+      await openOldResult();
+      expect(runtime.highlightedMessageId, 'archive-1');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(chatScroll().extentAfter, lessThan(2));
+      expect(tester.getTopLeft(latest).dy, closeTo(latestTop, 1));
+      expect(find.bySemanticsLabel('回到最新'), findsNothing);
+
+      await openSearch();
+      await openOldResult();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      runtime.sendStreaming('搜索时收到的新记录');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(runtime.messages.last.text, contains('搜索时收到的新记录'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(chatScroll().extentAfter, lessThan(2));
+      expect(find.textContaining('已收到：「搜索时收到的新记录」').hitTestable(), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

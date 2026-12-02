@@ -328,6 +328,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   List<OxMusicInvitation> _draftInvitations = const [];
   String? _assistantInputSession;
   int _lastRevealEpoch = 0;
+  int _readingViewportRevision = 0;
   static final _settledMessageChanges = Listenable.merge(const []);
   ({String session, String message, int index})? _searchAnchor;
   ({
@@ -418,7 +419,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   /// 记录可见消息及其在视口中的纵坐标。跨会话后惰性列表的总高度可能重新估算。
-  ({String id, int index, double top})? _visibleReadingRow(ScrollPosition position) {
+  ({String id, int index, double top})? _readingRow(
+    ScrollPosition position, {
+    String? messageId,
+  }) {
     final messages = _runtime.messages;
     ({String id, int index, double top})? row;
     void inspect(Element element) {
@@ -428,7 +432,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         return;
       }
       final box = element.findRenderObject();
-      if (key.index >= messages.length ||
+      if ((messageId != null && key.value != messageId) ||
+          key.index >= messages.length ||
           messages[key.index].id != key.value ||
           box is! RenderBox || !box.hasSize) {
         return;
@@ -436,7 +441,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       final viewport = RenderAbstractViewport.maybeOf(box);
       if (viewport == null) return;
       final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
-      if (top + box.size.height <= 0 || top >= position.viewportDimension) return;
+      if (messageId == null &&
+          (top + box.size.height <= 0 || top >= position.viewportDimension)) {
+        return;
+      }
       if (row == null || top.abs() < row!.top.abs()) {
         row = (id: key.value, index: key.index, top: top);
       }
@@ -452,18 +460,22 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (!position.hasContentDimensions) return null;
     final session = _runtime.activeSessionId;
     final pixels = position.pixels;
-    final wasFollowing = _scrollMode == _ChatScrollMode.following &&
-        position.extentAfter <= _latestTolerance;
-    final row = wasFollowing ? null : _visibleReadingRow(position);
+    final wasFollowing = _scrollMode == _ChatScrollMode.following;
+    final row = wasFollowing ? null : _readingRow(position);
     final previousAnchor = _searchAnchor;
     final highlighted = _runtime.highlightedMessageId;
     final input = _inputCtrl.value;
     return () {
       if (!mounted || _runtime.activeSessionId != session) return;
       final changedSession = _boundSessionId != session;
+      final sameViewport = !changedSession &&
+          identical(_scrollCtrl.positions.singleOrNull, position) &&
+          _searchAnchor == previousAnchor;
       _syncDraftInputOnSessionChange();
       if (changedSession && input.text == _inputCtrl.text) _inputCtrl.value = input;
-      final restoreRow = row != null && _runtime.messages.any((m) => m.id == row.id);
+      final restoreRow = !sameViewport &&
+          row != null &&
+          _runtime.messages.any((m) => m.id == row.id);
       setState(() {
         _searchAnchor = restoreRow
             ? (session: session, message: row.id, index: row.index)
@@ -471,20 +483,31 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         _scrollMode = wasFollowing
             ? _ChatScrollMode.following
             : _ChatScrollMode.reading;
+        if (!sameViewport) _readingViewportRevision++;
       });
       _runtime.highlightMessage(highlighted);
       if (wasFollowing) {
         _scheduleFollowLatest();
         return;
       }
+      final revision = _readingViewportRevision;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _runtime.activeSessionId != session || !_scrollCtrl.hasClients) {
+        if (!mounted ||
+            _runtime.activeSessionId != session ||
+            _readingViewportRevision != revision ||
+            !_scrollCtrl.hasClients) {
           return;
         }
         final current = _scrollCtrl.position;
         if (!current.hasContentDimensions) return;
-        final target = restoreRow ? -row.top : pixels;
-        _scrollCtrl.jumpTo(target.clamp(current.minScrollExtent, current.maxScrollExtent));
+        final anchoredRow = restoreRow
+            ? _readingRow(current, messageId: row.id)
+            : null;
+        final target = anchoredRow == null
+            ? pixels
+            : current.pixels + anchoredRow.top - row!.top;
+        final offset = target.clamp(current.minScrollExtent, current.maxScrollExtent);
+        if ((current.pixels - offset).abs() > 0.5) current.jumpTo(offset);
       });
     };
   }
@@ -548,6 +571,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       if (message != null && index >= 0) {
         setState(() {
           _searchAnchor = (session: sessionId, message: message, index: index);
+          _readingViewportRevision++;
           _scrollMode = _ChatScrollMode.reading;
           _initialMessageIds.addAll(_runtime.messages.map((row) => row.id));
         });
@@ -1804,7 +1828,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     return ListenableBuilder(
       listenable: Listenable.merge([_scrollCtrl, _laidOutScrollOffset]),
       builder: (context, _) {
-        if (_searchAnchor != null) return compact;
         final position = _scrollCtrl.positions.singleOrNull;
         final offset = position?.hasContentDimensions == true
             ? position!.extentBefore
@@ -2400,51 +2423,59 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       );
     }
 
-    // 命中行是零偏移处的首项，两边按滚动方向惰性布局。
+    // 零偏移处的命中行从顶栏下方开始，上下文连续排列。
     const targetSliver = ValueKey('search-target');
-    return CustomScrollView(
-      key: ValueKey((_boundSessionId, _lastRevealEpoch)),
-      controller: _scrollCtrl,
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      center: targetSliver,
-      semanticChildCount: messages.length + 1,
-      slivers: [
-        SliverPadding(
-          padding: EdgeInsets.only(left: padding.left, right: padding.right),
-          sliver: SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) => messageAt(context, anchorIndex - index),
-              childCount: anchorIndex + 1,
-              addRepaintBoundaries: false,
-              semanticIndexCallback: (_, index) => anchorIndex - index,
-            findChildIndexCallback: (key) {
-              final index = messagePosition(key);
-              return index != null && index <= anchorIndex
-                  ? anchorIndex - index
-                  : null;
-            },
+    return LayoutBuilder(
+      builder: (_, constraints) => CustomScrollView(
+        key: ValueKey((_boundSessionId, _readingViewportRevision)),
+        controller: _scrollCtrl,
+        physics: _LatestReplyScrollPhysics(
+          followsLatest: () => _canFollowLatest,
+        ),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        center: targetSliver,
+        anchor: constraints.maxHeight <= padding.top
+            ? 1.0
+            : padding.top / constraints.maxHeight,
+        semanticChildCount: messages.length + 1,
+        slivers: [
+          SliverPadding(
+            padding: padding.copyWith(bottom: 0),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) => messageAt(context, anchorIndex - index),
+                childCount: anchorIndex + 1,
+                addRepaintBoundaries: false,
+                semanticIndexCallback: (_, index) => anchorIndex - index,
+                findChildIndexCallback: (key) {
+                  final index = messagePosition(key);
+                  return index != null && index <= anchorIndex
+                      ? anchorIndex - index
+                      : null;
+                },
+              ),
             ),
           ),
-        ),
-        SliverPadding(
-          key: targetSliver,
-          padding: padding,
-          sliver: SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) => messageAt(context, anchorIndex + 1 + index),
-              childCount: messages.length - anchorIndex,
-              addRepaintBoundaries: false,
-              semanticIndexOffset: anchorIndex + 1,
-            findChildIndexCallback: (key) {
-              final index = messagePosition(key);
-              return index != null && index > anchorIndex
-                  ? index - anchorIndex - 1
-                  : null;
-            },
+          SliverPadding(
+            key: targetSliver,
+            padding: padding.copyWith(top: 0),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) => messageAt(context, anchorIndex + 1 + index),
+                childCount: messages.length - anchorIndex,
+                addRepaintBoundaries: false,
+                semanticIndexOffset: anchorIndex + 1,
+                findChildIndexCallback: (key) {
+                  final index = messagePosition(key);
+                  return index != null && index > anchorIndex
+                      ? index - anchorIndex - 1
+                      : null;
+                },
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 

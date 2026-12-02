@@ -80,6 +80,7 @@ class _ChatFindPageState extends State<ChatFindPage> {
   late final TextEditingController _input;
   List<_Line> _hits = const [];
   String _shownQuery = '';
+  ({String id, String query})? _lastOpened;
   bool _scanning = false;
   bool _pending = false;
   Timer? _refresh;
@@ -200,6 +201,7 @@ class _ChatFindPageState extends State<ChatFindPage> {
       return;
     }
     if (widget.onOpenResult case final onOpen?) {
+      setState(() => _lastOpened = (id: hit.id, query: query));
       onOpen(hit.id, query);
     } else {
       Navigator.of(context).pop(hit.id);
@@ -269,21 +271,37 @@ class _ChatFindPageState extends State<ChatFindPage> {
               itemCount: _hits.length,
               itemBuilder: (context, index) {
                 final hit = _hits[index];
+                final recentlyOpened = _lastOpened == (id: hit.id, query: query);
                 return InkWell(
+                  key: ValueKey(hit.id),
                   onTap: () => _open(hit),
                   child: Padding(
                     padding: EdgeInsets.symmetric(vertical: t.spacing.sm),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          [
-                            hit.author,
-                            hit.time,
-                          ].where((value) => value.isNotEmpty).join(' · '),
-                          style: t.typography.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                [hit.author, hit.time]
+                                    .where((value) => value.isNotEmpty)
+                                    .join(' · '),
+                                style: t.typography.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (recentlyOpened)
+                              Tooltip(
+                                message: '上次查看',
+                                child: Icon(
+                                  Icons.history_rounded,
+                                  size: 16,
+                                  color: t.colors.inkMuted,
+                                ),
+                              ),
+                          ],
                         ),
                         SizedBox(height: t.spacing.xs),
                         OxSearchHighlight(

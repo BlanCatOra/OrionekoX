@@ -364,6 +364,7 @@ class OxRouter extends ChangeNotifier {
   OxMainTab _tab = OxMainTab.chat;
   final List<OxMainTab> _tabHistory = <OxMainTab>[];
   final _resultOrigin = Expando<OxRouteEntry>();
+  final _popCallbacks = Expando<VoidCallback>();
   final Map<OxMainTab, List<OxRouteEntry>> _subStacks =
       <OxMainTab, List<OxRouteEntry>>{
     for (final t in OxMainTab.values) t: <OxRouteEntry>[],
@@ -458,6 +459,7 @@ class OxRouter extends ChangeNotifier {
     String? targetId,
     String? title,
     bool returnToResults = false,
+    VoidCallback? onPop,
     Map<String, String> params = const <String, String>{},
   }) {
     _memoryVisit = null;
@@ -473,6 +475,7 @@ class OxRouter extends ChangeNotifier {
       title: title,
       params: params,
     );
+    if (onPop != null) _popCallbacks[next] = onPop;
     final stack = _subStacks[targetTab]!;
     if (stack.length >= maxSubDepth &&
         (returnToResults || subRoute != OxSubRouteId.search)) {
@@ -514,8 +517,10 @@ class OxRouter extends ChangeNotifier {
     }
     final stack = _subStacks[_tab]!;
     if (stack.isNotEmpty) {
-      final origin = _resultOrigin[stack.removeLast()];
+      final popped = stack.removeLast();
+      final origin = _resultOrigin[popped];
       if (origin != null) stack.add(origin);
+      _popCallbacks[popped]?.call();
       notifyListeners();
       return true;
     }
