@@ -214,6 +214,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
       includeDesktop: true,
     );
     final agent = agents.where((a) => a.id == _agentId).firstOrNull;
+    final directories = oxProjectDirectoryLabels(agents.map((a) => a.harnessCwd));
     final preview = _preview;
     final review = preview != null && agent != null;
     final completed = preview == null
@@ -249,6 +250,8 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
               OxRemoteHarnessAgentTile(
                 agent: choice,
                 selected: choice.id == _agentId,
+                projectDirectoryLabel:
+                    directories[choice.harnessCwd.trim()] ?? '',
                 onTap: () => _choose(choice),
               ),
             SizedBox(height: t.spacing.md),

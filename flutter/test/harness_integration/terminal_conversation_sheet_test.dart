@@ -208,6 +208,46 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('接入前可区分同名 Agent 的项目和模型', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.reset);
+    final first = reader.copyWith(harnessCwd: '/work/client-a/team/app');
+    final second = OxAgentSummary.fromJson({
+      ...first.toJson(),
+      'id': 'reader-other-project',
+      'harnessCwd': '/work/client-b/team/app',
+      'harnessModel': 'library-review',
+    });
+    providers.upsertAgent(first);
+    providers.upsertAgent(second);
+    await show(tester);
+
+    Finder project(String label) => find.byWidgetPredicate(
+      (widget) =>
+          widget is OxListTile &&
+          widget.title == reader.name &&
+          (widget.subtitle?.contains(label) ?? false),
+    );
+    final firstRow = project('…/client-a/team/app');
+    final secondRow = project('…/client-b/team/app');
+    expect(
+      tester.widget<OxListTile>(firstRow).subtitle,
+      contains('Pi · local-library'),
+    );
+    expect(
+      tester.widget<OxListTile>(secondRow).subtitle,
+      contains('Pi · library-review'),
+    );
+    await tester.ensureVisible(secondRow);
+    await tester.tap(secondRow);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxListTile>(secondRow).selected, isTrue);
+    expect(tester.widget<OxListTile>(firstRow).selected, isFalse);
+    expect(requests, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('预览保留现有草稿，接入后打开对应对话，再次接入可打开原对话', (tester) async {
     tester.view.physicalSize = const Size(360, 650);
     tester.view.devicePixelRatio = 1;

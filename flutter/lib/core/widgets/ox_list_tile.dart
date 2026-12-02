@@ -12,6 +12,7 @@ class OxListTile extends StatefulWidget {
     this.wrapTitle = false,
     this.subtitle,
     this.subtitleMaxLines = 3,
+    this.fullWidthSubtitle = false,
     this.matchQuery = '',
     this.leading,
     this.trailing,
@@ -31,6 +32,7 @@ class OxListTile extends StatefulWidget {
 
   /// 为 null 时按副标题内容换行。
   final int? subtitleMaxLines;
+  final bool fullWidthSubtitle;
   final Widget? leading;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -74,6 +76,18 @@ class _OxListTileState extends State<OxListTile> {
         ? c.brandPrimary.withValues(alpha: 0.08)
         : const Color(0x00000000);
     final pressed = _pressed && hasTap;
+    final subtitle = widget.subtitle;
+    final subtitleText = subtitle == null || subtitle.isEmpty
+        ? null
+        : OxSearchHighlight(
+            subtitle,
+            query: widget.matchQuery,
+            baseStyle: t.typography.bodyMuted.copyWith(
+              color: c.contentSecondary,
+            ),
+            maxLines: widget.subtitleMaxLines,
+          );
+    final subtitleBelow = widget.fullWidthSubtitle && subtitleText != null;
 
     final rowContent = ConstrainedBox(
       constraints: BoxConstraints(
@@ -111,7 +125,10 @@ class _OxListTileState extends State<OxListTile> {
                   ],
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10.0),
+                      padding: EdgeInsets.only(
+                        top: 10,
+                        bottom: subtitleBelow ? 2 : 10,
+                      ),
                       child: ExcludeSemantics(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -129,17 +146,10 @@ class _OxListTileState extends State<OxListTile> {
                                         ? 1
                                         : 2),
                             ),
-                            if (widget.subtitle != null &&
-                                widget.subtitle!.isNotEmpty) ...<Widget>[
+                            if (!subtitleBelow &&
+                                subtitleText != null) ...<Widget>[
                               const SizedBox(height: 2.0),
-                              OxSearchHighlight(
-                                widget.subtitle!,
-                                query: widget.matchQuery,
-                                baseStyle: t.typography.bodyMuted.copyWith(
-                                  color: c.contentSecondary,
-                                ),
-                                maxLines: widget.subtitleMaxLines,
-                              ),
+                              subtitleText,
                             ],
                           ],
                         ),
@@ -161,6 +171,15 @@ class _OxListTileState extends State<OxListTile> {
                 ],
               ),
             ),
+            if (subtitleBelow)
+              Padding(
+                padding: EdgeInsetsDirectional.only(
+                  start: widget.horizontalPadding + leadingSpacing,
+                  end: widget.horizontalPadding,
+                  bottom: 10,
+                ),
+                child: ExcludeSemantics(child: subtitleText),
+              ),
             if (widget.showDivider)
               Padding(
                 padding: EdgeInsetsDirectional.only(

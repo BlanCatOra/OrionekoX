@@ -985,7 +985,7 @@ class OxHarnessTurnCallbacks {
   final void Function(bool reconnecting)? onReconnectingChanged;
 
   /// 已接入的电脑会话收到回复流时使用的协议、主机和端口。
-  final void Function(String origin)? onResponseOrigin;
+  final void Function(String origin, bool viaBackup)? onResponseOrigin;
 
   /// 审批操作使用接收本轮事件的已验证地址。
   final void Function(OxHarnessPermissionSender submit)? onPermissionSender;

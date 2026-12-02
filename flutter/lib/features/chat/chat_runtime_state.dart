@@ -1014,6 +1014,7 @@ class OxChatMessage {
     this.nativeSession = '',
     this.backend = '',
     this.remoteOrigin = '',
+    this.remoteReceivedViaBackup = false,
     this.model = '',
     this.imageGenerationRequest,
     List<Map<String, dynamic>>? harnessEvents,
@@ -1284,6 +1285,7 @@ class OxChatMessage {
 
   /// 远端来源的协议、主机与端口。接入的电脑会话记录最近接收回复的地址。
   String remoteOrigin;
+  bool remoteReceivedViaBackup;
 
   /// 发起本轮请求时选用的模型。旧消息可能没有记录。
   final String model;
@@ -1363,6 +1365,8 @@ class OxChatMessage {
     if (nativeSession.isNotEmpty) 'nativeSession': nativeSession,
     if (backend.isNotEmpty) 'backend': backend,
     if (remoteOrigin.isNotEmpty) 'remoteOrigin': remoteOrigin,
+    if (remoteOrigin.isNotEmpty && remoteReceivedViaBackup)
+      'remoteReceivedViaBackup': true,
     if (model.isNotEmpty) 'model': model,
     if (imageGenerationRequest case final request?)
       'imageGeneration': request.toJson(),
@@ -1460,6 +1464,7 @@ class OxChatMessage {
       remoteOrigin: json['remoteOrigin'] is String
           ? OxAppProviders.harnessEndpointOrigin(json['remoteOrigin'] as String) ?? ''
           : '',
+      remoteReceivedViaBackup: json['remoteReceivedViaBackup'] == true,
       model: json['model'] is String ? json['model'] as String : '',
       imageGenerationRequest: OxImageGenerationRequest.read(json['imageGeneration']),
       harnessEvents:
@@ -2513,6 +2518,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         // 接入的远程会话收到回复流前仍显示本轮状态。
         if (reply.remoteOrigin.isEmpty &&
+            !terminalReplyNeedsResume(session, reply) &&
             (!remoteTerminal || reply.fromTranscript || reply.backend != session.desktopHarness)) {
           continue;
         }
@@ -5027,10 +5033,18 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
       },
       onPermissionSender: (sender) => permissionSender = sender,
-      onResponseOrigin: (origin) {
-        if (!isCurrent() || reply.remoteOrigin == origin) return;
+      onResponseOrigin: (origin, viaBackup) {
+        if (!isCurrent() ||
+            (reply.remoteOrigin == origin &&
+                reply.remoteReceivedViaBackup == viaBackup)) {
+          return;
+        }
         reply.remoteOrigin = origin;
-        if (!visible) prior!.remoteOrigin = origin;
+        reply.remoteReceivedViaBackup = viaBackup;
+        if (!visible) {
+          prior!.remoteOrigin = origin;
+          prior.remoteReceivedViaBackup = viaBackup;
+        }
         _persistSafely();
         _notifySafely();
       },
@@ -5522,6 +5536,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       inputSource: prior.inputSource,
       backend: prior.backend,
       remoteOrigin: prior.remoteOrigin,
+      remoteReceivedViaBackup: prior.remoteReceivedViaBackup,
       nativeSession: prior.nativeSession,
       model: prior.model,
       characterBookSources: prior.characterBookSources,

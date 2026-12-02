@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,10 +15,13 @@ import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart'
+    show OxChatTaskRef;
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart' show OxOtpCapsuleInput;
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -63,10 +67,14 @@ void main() {
   late _ConnectionPersistence persistence;
   late OxAgentSummary agent;
   late List<String> writes;
+  late Map<String, String> projectDirectories;
   late bool hasHostIdentity, interactivePermissions, chatOwnedByShell;
   late String hostKey;
   Future<bool> Function(HttpRequest)? sourceRequest;
   Completer<void>? entered, release;
+
+  String nativeSessionFor(String id) =>
+      id == bridge ? 'pi-test-session' : 'pi-$id';
 
   Future<void> open() async {
     persistence = _ConnectionPersistence('${dir.path}/state.json');
@@ -116,6 +124,29 @@ void main() {
     expect(reached, isTrue, reason: description);
   }
 
+  Widget remoteConversationsPage({
+    ValueChanged<OxChatTaskRef>? onOpen,
+    ValueChanged<String>? onOpenSession,
+  }) => OxMotionScope(
+    config: const OxMotionConfig(reduceMotion: true),
+    child: OxThemeScope(
+      tokens: OxThemes.paperInk,
+      child: MaterialApp(
+        home: OxPageScaffold(
+          title: '远程会话',
+          children: [
+            OxRemoteConversations(
+              providers: providers,
+              runtime: chat,
+              onOpen: onOpen,
+              onOpenSession: onOpenSession,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   setUp(() async {
     entered = release = null;
     sourceRequest = null;
@@ -125,22 +156,26 @@ void main() {
     dir = await Directory.systemTemp.createTemp('ox_adopt_');
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     writes = [];
+    projectDirectories = {bridge: '/project'};
     server.listen((req) async {
       if (await sourceRequest?.call(req) == true) return;
       final response = req.response;
       response.headers.contentType = ContentType.json;
+      final segments = req.uri.pathSegments;
+      final id = segments.length >= 3 ? segments[2] : '';
+      final directory = projectDirectories[id];
       if (req.method != 'GET') {
         writes.add('${req.method} ${req.uri.path}');
         response.statusCode = 405;
-      } else if (req.uri.path == '/v1/sessions/$bridge') {
+      } else if (directory != null && req.uri.path == '/v1/sessions/$id') {
         response.write(
           jsonEncode({
             'ok': true,
             'session': {
-              'session_id': bridge,
-              'native_session': 'pi-test-session',
+              'session_id': id,
+              'native_session': nativeSessionFor(id),
               'harness': 'pi',
-              'cwd': '/project',
+              'cwd': directory,
               'model': 'sample',
               'agent': '',
               'turn_count': 1,
@@ -158,14 +193,15 @@ void main() {
             },
           }),
         );
-      } else if (req.uri.path == '/v1/sessions/$bridge/continuations') {
+      } else if (directory != null &&
+          req.uri.path == '/v1/sessions/$id/continuations') {
         if (entered != null && !entered!.isCompleted) entered!.complete();
         await release?.future;
         final after = int.parse(req.uri.queryParameters['after']!);
         response.write(
           jsonEncode({
             'ok': true,
-            'session_id': bridge,
+            'session_id': id,
             'harness': 'pi',
             'retained_after': 0,
             'next_after': 1,
@@ -270,6 +306,114 @@ void main() {
     expect(chat.currentDraft, 'New mobile question');
     expect(chat.messagesOf(owner), hasLength(2));
     expect(writes, isEmpty);
+  });
+
+  testWidgets('窄屏远程列表在续聊前后区分同名项目', (tester) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const westBridge = 'oxs_0000000000000033';
+    projectDirectories = {
+      bridge: '/work/east/team/app',
+      westBridge: '/work/west/team/app',
+    };
+    final owners = <String, String>{};
+    await tester.runAsync(() async {
+      for (final (id, branch) in [(bridge, 'east'), (westBridge, 'west')]) {
+        final receiver = OxAgentSummary(
+          id: 'desk-$branch',
+          name: 'Workspace',
+          harness: agent.harness,
+          harnessEndpoint: agent.harnessEndpoint,
+          harnessToken: agent.harnessToken,
+          harnessCwd: projectDirectories[id]!,
+          harnessModel: agent.harnessModel,
+        );
+        providers.upsertAgent(receiver);
+        final preview = await chat.previewTerminalConversation(receiver.id, id);
+        owners[branch] = await chat.acceptTerminalConversation(receiver.id, preview);
+      }
+    });
+
+    OxChatTaskRef? task;
+    await tester.pumpWidget(remoteConversationsPage(
+      onOpenSession: chat.switchSession,
+      onOpen: (reply) => task = reply,
+    ));
+    await tester.pumpAndSettle();
+    final cli = oxHarnessLabel('pi');
+    Finder project(String branch) =>
+        find.textContaining('$branch/team/app\n$cli · sample');
+
+    Future<void> expectVisibleProject(String branch) async {
+      final label = project(branch);
+      expect(label, findsOneWidget);
+      await tester.ensureVisible(label);
+      final text = tester.widget<Text>(label).data!;
+      final offset = text.indexOf(branch);
+      expect(
+        tester.renderObject<RenderParagraph>(label).getBoxesForSelection(
+          TextSelection(baseOffset: offset, extentOffset: offset + branch.length),
+        ),
+        isNotEmpty,
+      );
+    }
+
+    expect(find.text('Terminal history'), findsNWidgets(2));
+    expect(find.text('已完成'), findsNWidgets(2));
+    for (final branch in owners.keys) {
+      await expectVisibleProject(branch);
+      await tester.tap(project(branch));
+      expect(task?.session, owners[branch]);
+      final history = chat.messagesOf(owners[branch]!).last;
+      expect(history.fromTranscript, isTrue);
+      expect(task?.message, history.id);
+    }
+
+    await tester.runAsync(() async {
+      sourceRequest = (request) async {
+        final segments = request.uri.pathSegments;
+        if (request.method != 'POST' ||
+            segments.length != 4 ||
+            segments.last != 'turns' ||
+            !projectDirectories.containsKey(segments[2])) {
+          return false;
+        }
+        final id = segments[2];
+        await request.drain<void>();
+        request.response.headers.set('x-ox-turn-id', 'c' * 32);
+        request.response.writeln(jsonEncode({
+          'type': 'done',
+          'session_id': id,
+          'native_session': nativeSessionFor(id),
+          'text': 'Work continued',
+          'event_seq': 1,
+        }));
+        await request.response.close();
+        return true;
+      };
+      for (final owner in owners.values) {
+        chat.switchSession(owner);
+        expect(await chat.sendMessageWithActiveConfig('Continue review'), isTrue);
+        await waitFor(
+          '手机回复已完成',
+          () => chat.messages.last.deliveryState == 'sent',
+        );
+      }
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('Terminal history'), findsNWidgets(2));
+    expect(find.text('已完成'), findsNWidgets(2));
+    for (final branch in owners.keys) {
+      await expectVisibleProject(branch);
+      await tester.tap(project(branch));
+      expect(task?.session, owners[branch]);
+      final reply = chat.messagesOf(owners[branch]!).last;
+      expect(reply.fromTranscript, isFalse);
+      expect(task?.message, reply.id);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   test('终端接入的失败回复在冷启后重新发送，保留电脑会话和草稿', () async {
@@ -749,18 +893,6 @@ void main() {
           );
     }
 
-    Widget remoteConversationsPage() => OxMotionScope(
-      config: const OxMotionConfig(reduceMotion: true),
-      child: OxThemeScope(
-        tokens: OxThemes.paperInk,
-        child: MaterialApp(
-          home: Scaffold(body: SingleChildScrollView(child: OxRemoteConversations(
-            providers: providers, runtime: chat, onOpen: null,
-          ))),
-        ),
-      ),
-    );
-
     Future<OxChatMessage> submit({required bool headers, bool denyReplay = false}) async {
       sourceRequest = (req) async {
         final path = req.uri.path;
@@ -878,7 +1010,9 @@ void main() {
       await waitFor('主连接恢复后的新轮已完成', () => chat.messages.last.deliveryState == 'sent');
       expect(chat.messages.last.text, 'Next section');
       expectReplyOrigin(agent.harnessEndpoint);
+      expect(chat.messages.last.remoteReceivedViaBackup, isFalse);
       expect(reply.remoteOrigin, alternateOrigin);
+      expect(reply.remoteReceivedViaBackup, isTrue);
       expect(submissions, [followup]);
       expect(backupSubmissions, hasLength(1));
     }, skip: !opensslAvailable());
@@ -1059,6 +1193,24 @@ void main() {
         expect(chat.desktopTarget?.endpoint, agent.harnessEndpoint);
       }, skip: !opensslAvailable());
     }
+
+    test('首响应头收到前更换连接，列表继续指向待续收原轮', () async {
+      final reply = await submit(headers: false);
+      expect(reply.remoteOrigin, isEmpty);
+      expect(chat.remoteConversations.single.reply, same(reply));
+
+      await providers.saveHarnessConnection(
+        agent,
+        agent.copyWith(harnessEndpoint: endpoint, harnessToken: primaryToken),
+      );
+      await waitFor('连接变更后保留原轮', () => chat.hasParkedTerminalReply);
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.remoteOrigin, isEmpty);
+      final entry = chat.remoteConversations.single;
+      expect(chat.terminalReplyNeedsResume(entry.session, reply), isTrue);
+      expect(entry.reply, same(reply));
+      expect(chat.currentDraft, draft);
+    }, skip: !opensslAvailable());
 
     for (final wasBackgrounded in [true, false]) {
       testWidgets(
@@ -1578,9 +1730,10 @@ void main() {
 
       await tester.pumpWidget(remoteConversationsPage());
       final cli = oxHarnessLabel('pi');
-      final primaryLabel = '$cli · ${Uri.parse(agent.harnessEndpoint).authority}';
-      expect(find.text(cli), findsOneWidget);
-      expect(find.text(primaryLabel), findsNothing);
+      final project = '/project\n$cli · sample';
+      final primary = find.textContaining(Uri.parse(agent.harnessEndpoint).authority);
+      expect(find.text(project), findsOneWidget);
+      expect(primary, findsNothing);
 
       await tester.runAsync(() async {
         finishVerification.complete();
@@ -1590,8 +1743,12 @@ void main() {
         await waitFor('备用回复已完成', () => reply.deliveryState == 'sent');
       });
       await tester.pumpAndSettle();
-      expect(find.text('$cli · ${Uri.parse(alternateOrigin).authority}'), findsOneWidget);
-      expect(find.text(primaryLabel), findsNothing);
+      expect(find.text(project), findsOneWidget);
+      expect(
+        find.text('备用接收地址 ${Uri.parse(alternateOrigin).authority}'),
+        findsOneWidget,
+      );
+      expect(primary, findsNothing);
     }, skip: !opensslAvailable());
 
     testWidgets('从远程会话保存配对邀请并移除备用连接', (tester) async {
@@ -1714,6 +1871,7 @@ void main() {
         tester.view.physicalSize = const Size(320, 700);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
+        final original = chat.activeSessionId;
         var status = HttpStatus.unauthorized;
         if (partial) {
           hostKey = 'b' * 512;
@@ -1725,6 +1883,19 @@ void main() {
         )))!;
         final reply = chat.messages.last;
         final tools = reply.toolChain.map((trace) => trace.id).toList();
+        chat.switchSession(original);
+        OxChatTaskRef? pendingTask;
+        await tester.pumpWidget(remoteConversationsPage(
+          onOpen: (task) => pendingTask = task,
+        ));
+        await tester.pumpAndSettle();
+        expect(find.text('待续收'), findsOneWidget);
+        expect(find.text('已中断'), findsNothing);
+        await tester.tap(find.text('Terminal history'));
+        expect(pendingTask?.session, owner);
+        expect(pendingTask?.message, reply.id);
+        chat.switchSession(owner);
+
         await tester.pumpWidget(OxMotionScope(
           config: const OxMotionConfig(reduceMotion: true),
           child: OxThemeScope(
@@ -1812,6 +1983,12 @@ void main() {
         if (!partial) {
           expect(find.text('远端轮次或早期事件已过期，无法续接。'), findsWidgets);
           expect(chat.retryableFailedMessage, isNull);
+        }
+        await tester.pumpWidget(remoteConversationsPage());
+        await tester.pumpAndSettle();
+        expect(find.text('待续收'), findsNothing);
+        expect(find.text(partial ? '已完成' : '已中断'), findsOneWidget);
+        if (!partial) {
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.runAsync(() async {
             await persistence.flush(throwOnError: true);

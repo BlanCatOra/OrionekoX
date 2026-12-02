@@ -127,8 +127,16 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     _notifySafely();
   }
 
-  OxParkedTerminalReply? parkedTerminalReplyFor(OxChatMessage message) {
-    final session = activeSession;
+  /// 以原轮次身份判断远程会话的接续状态，可读取非当前对话。
+  bool terminalReplyNeedsResume(
+    OxChatSessionMeta session,
+    OxChatMessage message,
+  ) => _parkedTerminalReplayFor(session, message) != null;
+
+  OxHarnessReplay? _parkedTerminalReplayFor(
+    OxChatSessionMeta session,
+    OxChatMessage message,
+  ) {
     final replay = session._parkedTerminalReplay;
     if (_disposed ||
         replay == null ||
@@ -136,6 +144,13 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
         !identical(_savedReplayReply(replay), message)) {
       return null;
     }
+    return replay;
+  }
+
+  OxParkedTerminalReply? parkedTerminalReplyFor(OxChatMessage message) {
+    final session = activeSession;
+    final replay = _parkedTerminalReplayFor(session, message);
+    if (replay == null) return null;
     return OxParkedTerminalReply._(
       session, message, replay, _sessionSelectionRevision,
     );

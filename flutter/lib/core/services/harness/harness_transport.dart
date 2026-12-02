@@ -1844,7 +1844,7 @@ class OxHarnessTransport {
     required OxHarnessEventStream stream,
     required OxHarnessCall call,
     required void Function(bool reconnecting)? onReconnectingChanged,
-    required void Function(String origin)? onResponseOrigin,
+    required void Function(String origin, bool viaBackup)? onResponseOrigin,
     _TerminalReplayRouting? routing,
     OxHarnessConnectionConfig? responseRoute,
   }) async {
@@ -1853,7 +1853,9 @@ class OxHarnessTransport {
       routing?.connected(route);
       if (onResponseOrigin == null || route.usesManagedHost) return;
       final origin = parseOxRemoteHarnessEndpoint(route.normalizedEndpoint)?.origin;
-      if (origin != null) onResponseOrigin(origin);
+      if (origin != null) {
+        onResponseOrigin(origin, routing != null && !identical(route, routing.source));
+      }
     }
 
     HttpClientResponse? response = initial;

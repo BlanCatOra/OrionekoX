@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 
 import 'remote_gui_handoff_sheet.dart';
+import 'remote_harness_agents.dart';
 import 'remote_watch_sheet.dart';
 import 'terminal_conversation_sheet.dart';
 import 'terminal_reconnect_sheet.dart';
@@ -53,8 +54,11 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
     OxChatRuntimeController runtime,
   ) async {
     final id = await showTerminalConversation(context, providers, runtime);
-    if (!mounted || id == null || ModalRoute.isCurrentOf(context) == false ||
-        widget.runtime != runtime || !runtime.sessions.any((s) => s.id == id)) {
+    if (!mounted ||
+        id == null ||
+        ModalRoute.isCurrentOf(context) == false ||
+        widget.runtime != runtime ||
+        !runtime.sessions.any((s) => s.id == id)) {
       return;
     }
     widget.onOpenSession?.call(id);
@@ -75,9 +79,17 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
     OxChatRuntimeController runtime,
     OxChatSessionMeta session,
   ) async {
-    final connected = await showTerminalReconnect(context, providers, runtime, session);
-    if (!mounted || connected != true || ModalRoute.isCurrentOf(context) == false ||
-        widget.runtime != runtime || !runtime.sessions.contains(session)) {
+    final connected = await showTerminalReconnect(
+      context,
+      providers,
+      runtime,
+      session,
+    );
+    if (!mounted ||
+        connected != true ||
+        ModalRoute.isCurrentOf(context) == false ||
+        widget.runtime != runtime ||
+        !runtime.sessions.contains(session)) {
       return;
     }
     widget.onOpenSession?.call(session.id);
@@ -103,16 +115,23 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
           (key) => !shown.contains(key),
         );
         final providers = widget.providers;
-        final represented = {for (final entry in conversations) entry.session.id};
+        final represented = {
+          for (final entry in conversations) entry.session.id,
+        };
         final sessions = <({OxChatSessionMeta session, OxChatMessage? reply})>[
           ...conversations,
           for (final session in runtime.sessions)
-            if (session.usesDesktopSettings && session.desktopHarness.isNotEmpty &&
+            if (session.usesDesktopSettings &&
+                session.desktopHarness.isNotEmpty &&
                 !session.usesUbuntuNativeSession &&
                 !represented.contains(session.id) &&
-                (providers == null || providers.activeAgentById(session.agentId) != null))
+                (providers == null ||
+                    providers.activeAgentById(session.agentId) != null))
               (session: session, reply: null),
         ];
+        final projectDirectories = oxProjectDirectoryLabels(
+          sessions.map((entry) => entry.session.desktopDirectory),
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -156,28 +175,19 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
                     showTurnWatchCode(context, runtime, session, reply),
               ),
             for (final entry in sessions.take(_limit)) ...[
-              if (entry.reply case final reply?)
-                _conversation(entry.session, reply)
-              else
-                OxListTile(
-                  key: ValueKey(entry.session.id),
-                  title: entry.session.title,
-                  subtitle: [oxHarnessLabel(entry.session.desktopHarness), entry.session.desktopDirectory]
-                      .where((label) => label.isNotEmpty).join(' · '),
-                  trailing: const OxBadge(label: '已接入', tone: OxBadgeTone.neutral),
-                  showChevron: widget.onOpenSession != null,
-                  onTap: widget.onOpenSession == null ? null : () => widget.onOpenSession!(entry.session.id),
-                ),
-              if (providers != null && runtime.terminalReconnectTarget(entry.session.id) != null)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: OxButton(
-                    label: '更换电脑连接',
-                    size: OxButtonSize.compact,
-                    tone: OxButtonTone.ghost,
-                    onPressed: () => _reconnectTerminal(providers, runtime, entry.session),
-                  ),
-                ),
+              _conversation(
+                runtime,
+                entry.session,
+                entry.reply,
+                projectDirectories,
+                reconnect:
+                    providers != null &&
+                        runtime.terminalReconnectTarget(entry.session.id) !=
+                            null
+                    ? () =>
+                          _reconnectTerminal(providers, runtime, entry.session)
+                    : null,
+              ),
               SizedBox(height: tokens.spacing.sm),
             ],
             if (sessions.length > _limit)
@@ -192,19 +202,86 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
     );
   }
 
-  Widget _conversation(OxChatSessionMeta session, OxChatMessage reply) {
-    final (label, tone) = switch (reply.deliveryState) {
-      'streaming' when reply.approvalStatus == OxApprovalStatus.pending => (
+  String _terminalSubtitle(
+    OxChatSessionMeta session,
+    Map<String, String> projectDirectories,
+  ) {
+    final directory = session.desktopDirectory.trim();
+    final project = projectDirectories[directory] ?? directory;
+    final model = session.desktopModel.isEmpty
+        ? 'CLI 默认模型'
+        : session.desktopModel;
+    return [
+      if (project.isNotEmpty) project,
+      '${oxHarnessLabel(session.desktopHarness)} · $model',
+    ].join('\n');
+  }
+
+  Widget _conversation(
+    OxChatRuntimeController runtime,
+    OxChatSessionMeta session,
+    OxChatMessage? reply,
+    Map<String, String> projectDirectories, {
+    required VoidCallback? reconnect,
+  }) {
+    final t = OxThemeScope.of(context);
+    final (label, tone) = switch (reply?.deliveryState) {
+      null => ('已接入', OxBadgeTone.neutral),
+      'streaming' when reply?.approvalStatus == OxApprovalStatus.pending => (
         '等待审批',
         OxBadgeTone.warning,
       ),
       'streaming' => ('进行中', OxBadgeTone.accent),
+      'interrupted'
+          when reply != null &&
+              runtime.terminalReplyNeedsResume(session, reply) =>
+        ('待续收', OxBadgeTone.warning),
       'interrupted' => ('已中断', OxBadgeTone.warning),
       'failed' => ('失败', OxBadgeTone.danger),
       'sent' => ('已完成', OxBadgeTone.success),
       _ => ('已记录', OxBadgeTone.neutral),
     };
-    final open = widget.onOpen;
+    final terminal = session.desktopHarness.isNotEmpty;
+    final bodySize = t.typography.body.fontSize ?? 16.0;
+    final stackStatus =
+        terminal &&
+        MediaQuery.textScalerOf(context).scale(bodySize) > bodySize * 1.4;
+    final badge = OxBadge(label: label, tone: tone);
+    final authority = Uri.tryParse(reply?.remoteOrigin ?? '')?.authority ?? '';
+    final address = terminal && authority.isNotEmpty
+        ? '${reply?.remoteReceivedViaBackup == true ? '备用接收地址' : '接收地址'} $authority'
+        : null;
+    final openReply = widget.onOpen;
+    final openSession = widget.onOpenSession;
+    final onTap = openReply != null && reply != null
+        ? () => openReply((
+            session: session.id,
+            agent: session.agentId,
+            message: reply.id,
+            turn: reply.turnId,
+          ))
+        : openSession == null
+        ? null
+        : () => openSession(session.id);
+    final actions = [
+      if (reply != null &&
+          (runtime.canIssueWatch(session.id, reply.id) ||
+              runtime.issuedWatchCode(session.id, reply.id) != null))
+        OxButton(
+          label: '本轮观看码',
+          size: OxButtonSize.compact,
+          tone: OxButtonTone.ghost,
+          onPressed: () =>
+              showTurnWatchCode(context, runtime, session.id, reply.id),
+        ),
+      if (reconnect != null)
+        OxButton(
+          label: '更换电脑连接',
+          size: OxButtonSize.compact,
+          tone: OxButtonTone.ghost,
+          onPressed: reconnect,
+        ),
+    ];
     return OxCard(
       key: ValueKey(session.id),
       padding: EdgeInsets.zero,
@@ -213,43 +290,57 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
         children: [
           OxListTile(
             title: session.title,
-            subtitle: [
-              oxHarnessLabel(reply.backend),
-              if (reply.remoteOrigin.isNotEmpty)
-                Uri.parse(reply.remoteOrigin).authority,
-            ].join(' · '),
-            trailing: OxBadge(label: label, tone: tone),
+            wrapTitle: terminal,
+            subtitle: terminal
+                ? _terminalSubtitle(session, projectDirectories)
+                : [
+                    if (reply != null) oxHarnessLabel(reply.backend),
+                    if (authority.isNotEmpty) authority,
+                  ].join(' · '),
+            fullWidthSubtitle: terminal,
+            subtitleMaxLines: terminal ? null : 3,
+            trailing: stackStatus ? null : badge,
             showDivider: false,
-            showChevron: open != null,
-            onTap: open == null
-                ? null
-                : () => open((
-                    session: session.id,
-                    agent: session.agentId,
-                    message: reply.id,
-                    turn: reply.turnId,
-                  )),
+            showChevron: onTap != null,
+            onTap: onTap,
           ),
-          if (widget.runtime case final runtime?)
-            if (runtime.canIssueWatch(session.id, reply.id) ||
-                runtime.issuedWatchCode(session.id, reply.id) != null)
-              Align(
-                alignment: Alignment.centerRight,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  child: OxButton(
-                    label: '本轮观看码',
-                    size: OxButtonSize.compact,
-                    tone: OxButtonTone.secondary,
-                    onPressed: () => showTurnWatchCode(
-                      context,
-                      runtime,
-                      session.id,
-                      reply.id,
-                    ),
-                  ),
-                ),
+          if (stackStatus || address != null || actions.isNotEmpty)
+            Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(
+                16,
+                0,
+                t.spacing.sm,
+                t.spacing.xs,
               ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (stackStatus) ...[
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: badge,
+                    ),
+                    SizedBox(height: t.spacing.xs),
+                  ],
+                  if (address != null)
+                    Tooltip(
+                      message: address,
+                      child: Text(
+                        address,
+                        style: t.typography.bodyMuted,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  if (actions.isNotEmpty)
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: t.spacing.xs,
+                      children: actions,
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );

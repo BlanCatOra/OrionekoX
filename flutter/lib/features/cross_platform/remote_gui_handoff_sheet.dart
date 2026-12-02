@@ -1765,6 +1765,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   Widget _chooseChat(BuildContext context) {
     final t = OxThemeScope.of(context);
     final agents = _agents;
+    final directories = oxProjectDirectoryLabels(agents.map((a) => a.harnessCwd));
     final unavailable = _unavailableTarget;
     final canStopShowing =
         unavailable != null &&
@@ -1785,6 +1786,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           OxRemoteHarnessAgentTile(
             agent: agent,
             selected: agent.id == _agentId,
+            projectDirectoryLabel: directories[agent.harnessCwd.trim()] ?? '',
             onTap: () async => _chooseAgent(agent),
             trailing: agent.id == _agentId && _hasPairedConnection
                 ? _backupAction()
