@@ -30,7 +30,8 @@ class ProjectCliTest(unittest.TestCase):
         self.bin.mkdir()
         data = self.root / "xdg"
         self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.defpath,
-                    "XDG_DATA_HOME": str(data), "HOME": str(self.root), "OX_BRIDGE_TOKEN": ""}
+                    "XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(self.root / "config"),
+                    "HOME": str(self.root), "OX_BRIDGE_TOKEN": ""}
         self.state = data / "orionekox" / "desktop-harness" / "hosts" / bridge.hashlib.sha256(
             str(self.work).encode("utf-8")).hexdigest()
         exe = self.bin / "claude"
@@ -50,6 +51,9 @@ def event(value):
     print(json.dumps(value))
 event({"type":"system","subtype":"init","session_id":sid})
 text = pathlib.Path.cwd().name + " " + mode
+if "--settings" in args:
+    settings = json.loads(pathlib.Path(args[args.index("--settings") + 1]).read_text())
+    text += " " + settings["fixture"]
 event({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":text}}})
 while pathlib.Path("pause-turn").exists():
     time.sleep(.05)
@@ -241,6 +245,79 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         run("route", "remove", "审阅")
         self.assertEqual(json.loads(run("route", "list", "--json").stdout)["default"], "")
         self.assertIn("未找到", run("route", "remove", "审阅", success=False).stderr)
+
+    def test_named_provider_route_reuses_configuration_after_default_changes(self):
+        directory = Path(self.env["XDG_CONFIG_HOME"]) / "orionekox" / "harness-profiles" / "claude"
+        directory.mkdir(parents=True)
+        origin = directory / "review.json"
+        origin.write_text('{"fixture":"review-provider"}', encoding="utf-8")
+        (directory / "writing.json").write_text('{"fixture":"writing-provider"}', encoding="utf-8")
+        gui, port = self.controller()
+        profiles = self.share(gui, "route.profiles", backend="claude")["profiles"]
+        self.assertEqual([(p["id"], p["source"]) for p in profiles],
+                         [("official", "native-default"), ("review", "claude-settings"), ("writing", "claude-settings")])
+        self.share(gui, "route.set", name="审阅", backend="claude", model="sample-model",
+                   profile="review", make_default=True)
+
+        def send(*args, expected=0):
+            process = self.terminal("Provider turn", *args)
+            output, status = process.communicate(timeout=12)
+            self.assertEqual(process.returncode, expected, status.decode())
+            return output.decode(), status.decode()
+
+        text, status = send()
+        self.assertIn("--session-id review-provider", text)
+        session = re.search(r"oxs_[0-9a-f]{16}", status)[0]
+        context = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        api = f"/v1/sessions/{session}"
+        _, reply = self.project_request(context, token, "GET", api)
+        initial = json.loads(reply)["session"]
+        self.assertEqual(initial["provider_profile"], "review")
+        normal = self.state / "sessions.json"
+        separate = self.state / "provider-sessions.json"
+        self.assertNotIn(session, normal.read_text())
+        self.assertIn(session, separate.read_text())
+        self.share(gui, "route.set", name="审阅", backend="claude", model="new-model",
+                   profile="writing", make_default=True)
+        self.assertIn("--session-id writing-provider", send()[0])
+
+        self.stop(gui)
+        gui, new_port = self.controller()
+        context = urllib.parse.urlsplit(f"http://127.0.0.1:{new_port}")
+        self.assertIn("--resume review-provider", send("--resume", session)[0])
+        _, reply = self.project_request(context, token, "GET", api)
+        continued = json.loads(reply)["session"]
+        self.assertEqual(continued["model"], "sample-model")
+        self.assertEqual(continued["native_session"], initial["native_session"])
+
+        origin.write_text('{"fixture":"changed-provider"}', encoding="utf-8")
+        text, status = send("--resume", session, expected=2)
+        self.assertIn("Provider 配置已更改", status)
+        self.assertNotIn("changed-provider", text)
+        _, reply = self.project_request(context, token, "GET", api)
+        self.assertEqual(json.loads(reply)["session"]["turn_count"], continued["turn_count"])
+
+    def test_opencode_conflicting_provider_does_not_create_a_session(self):
+        place = Path(self.env["XDG_CONFIG_HOME"]) / "orionekox" / "harness-profiles" / "opencode"
+        place.mkdir(parents=True)
+        (place / "review.json").write_text(json.dumps({
+            "providers": {"workspace": {"settings": {"baseURL": "http://127.0.0.1:9"}}},
+        }))
+        (self.work / "opencode.json").write_text(json.dumps({
+            "providers": {"workspace": {"headers": {"X-Example": "fixture-header"}}},
+        }))
+        _, port = self.controller()
+        endpoint = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        status, response = self.project_request(endpoint, token, "POST", "/v1/sessions", {
+            "harness": "opencode", "provider_profile": "review",
+        })
+        self.assertEqual(status, 409)
+        decoded = json.loads(response)
+        self.assertEqual(decoded["code"], "profile_unavailable")
+        self.assertNotIn("fixture-header", decoded["error"])
+        self.assertFalse((self.state / "provider-sessions.json").exists())
 
     def test_simultaneous_controllers_share_one_project_port(self):
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:

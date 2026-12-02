@@ -5,11 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/settings/desktop_project_routes_page.dart';
 import 'package:orionekox/main.dart';
 
 class _DesktopProviders extends OxAppProviders {
@@ -19,18 +21,49 @@ class _DesktopProviders extends OxAppProviders {
   final OxDesktopHarnessHost desktopHarnessHost;
 }
 
+class _LocalHttpOverrides extends HttpOverrides {}
+
 void main() {
-  late Directory root, project;
+  late Directory root, project, configHome;
+  late File claudeProfile;
   late OxDesktopHarnessHost host;
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('ox-project-routes-');
     project = await Directory('${root.path}/project').create();
+    configHome = await Directory('${root.path}/config').create();
+    final claudeProfiles = await Directory(
+      '${configHome.path}/orionekox/harness-profiles/claude',
+    ).create(recursive: true);
+    claudeProfile = await File('${claudeProfiles.path}/work.json')
+        .writeAsString('{"env":{"FIXTURE_MODE":"work-settings"}}');
+    final bin = await Directory('${root.path}/bin').create();
+    final cli = await File('${bin.path}/claude')
+        .writeAsString('''#!/usr/bin/python3
+import json, sys
+from pathlib import Path
+if '--version' in sys.argv:
+    print('1.2.3')
+    sys.exit()
+sid = sys.argv[sys.argv.index('--session-id') + 1]
+settings = Path(sys.argv[sys.argv.index('--settings') + 1])
+result = json.loads(settings.read_text())['env']['FIXTURE_MODE']
+print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': sid}))
+print(json.dumps({'type': 'result', 'session_id': sid, 'result': result, 'is_error': False}))
+''');
+    final chmod = await Process.run('/usr/bin/chmod', ['700', cli.path]);
+    expect(chmod.exitCode, 0);
     host = OxDesktopHarnessHost(
       dataDirectory: Directory('${root.path}/service'),
       bridgePath: File('../tools/ox-harness-bridge.py').absolute.path,
       python: '/usr/bin/python3',
-      environment: {'HOME': root.path},
+      environment: {
+        'HOME': root.path,
+        'XDG_CONFIG_HOME': configHome.path,
+        'CODEX_HOME': '${root.path}/codex',
+        'CLAUDE_CONFIG_DIR': '${root.path}/claude',
+        'PATH': bin.path,
+      },
     );
   });
   tearDown(() async {
@@ -38,22 +71,48 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  void narrowWindow(WidgetTester tester) {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 660);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const terminalEvents = MethodChannel('orionekox/terminal_events');
+    messenger.setMockMethodCallHandler(terminalEvents, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(terminalEvents, null));
+  }
+
+  Future<void> waitFor(WidgetTester tester, bool Function() done) async {
+    await tester.runAsync(() async {
+      final deadline = DateTime.now().add(const Duration(seconds: 8));
+      while (!done() && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    });
+    expect(done(), isTrue);
+    await tester.pumpAndSettle();
+  }
+
+  Finder selectField(String label) => find.byWidgetPredicate(
+    (widget) => widget is OxSelectField && widget.label == label,
+  );
+
+  Future<void> choose(WidgetTester tester, Finder field, String option) async {
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(option).last);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets(
-    '桌面聊天菜单可保存项目路由并应用到新会话',
+    '桌面聊天菜单保存 Provider 配置并用于新会话',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(480, 660);
-      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const terminalEvents = MethodChannel('orionekox/terminal_events');
-      messenger.setMockMethodCallHandler(terminalEvents, (_) async => null);
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(terminalEvents, null),
-      );
+      narrowWindow(tester);
 
       final store = OxPersistenceService(
         filePath: '${root.path}/widget-chat.json',
@@ -88,18 +147,6 @@ void main() {
       final chat = tester
           .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
           .runtime!;
-      Future<void> waitFor(bool Function() done) async {
-        await tester.runAsync(() async {
-          final deadline = DateTime.now().add(const Duration(seconds: 8));
-          while (!done() && DateTime.now().isBefore(deadline)) {
-            await Future<void>.delayed(const Duration(milliseconds: 20));
-            await tester.pump(const Duration(milliseconds: 20));
-          }
-        });
-        expect(done(), isTrue);
-        await tester.pumpAndSettle();
-      }
-
       Future<void> menu(String label) async {
         await tester.tap(find.bySemanticsLabel('更多操作'));
         await tester.pumpAndSettle();
@@ -107,7 +154,7 @@ void main() {
       }
 
       await menu('管理项目路由');
-      await waitFor(() => find.text('暂无项目路由').evaluate().isNotEmpty);
+      await waitFor(tester, () => find.text('暂无项目路由').evaluate().isNotEmpty);
       await tester.tap(find.text('新增路由'));
       await tester.pumpAndSettle();
       await tester.enterText(find.widgetWithText(TextField, '例如 review'), '审阅');
@@ -115,6 +162,29 @@ void main() {
         find.widgetWithText(TextField, '留空使用 CLI 默认模型'),
         'review-model',
       );
+      final profile = selectField('Provider 配置');
+      await waitFor(
+        tester,
+        () => tester.widget<OxSelectField>(profile).options.containsKey('work'),
+      );
+      await choose(tester, profile, 'work');
+      final backend = selectField('执行后端');
+      await choose(tester, backend, 'Codex');
+      await waitFor(
+        tester,
+        () => tester.widget<OxSelectField>(profile).onChanged != null,
+      );
+      expect(tester.widget<OxSelectField>(profile).value, 'official');
+      expect(tester.widget<OxSelectField>(profile).options, {
+        'official': 'CLI 默认',
+      });
+      await choose(tester, backend, 'Claude Code');
+      await waitFor(
+        tester,
+        () => tester.widget<OxSelectField>(profile).options.containsKey('work'),
+      );
+      expect(tester.widget<OxSelectField>(profile).value, 'official');
+      await choose(tester, profile, 'work');
       await tester.ensureVisible(find.byType(OxSwitch));
       await tester.tap(find.byType(OxSwitch));
       await tester.pump();
@@ -125,22 +195,45 @@ void main() {
       routesFile.writeAsStringSync('{invalid');
       await tester.tap(find.widgetWithText(OxButton, '保存'));
       await waitFor(
+        tester,
         () => find.text('无法访问项目路由，请检查本机存储与目录权限。').evaluate().isNotEmpty,
       );
       expect(find.text('审阅'), findsOneWidget);
       expect(find.text('review-model'), findsOneWidget);
       expect(tester.widget<OxSwitch>(find.byType(OxSwitch)).value, isTrue);
+      expect(tester.widget<OxSelectField>(profile).value, 'work');
       routesFile.deleteSync();
       await tester.tap(find.widgetWithText(OxButton, '保存'));
-      await waitFor(() => find.text('项目默认').evaluate().isNotEmpty);
+      await waitFor(tester, () => find.text('项目默认').evaluate().isNotEmpty);
       expect(find.text('审阅'), findsOneWidget);
       final menuPage = tester.element(find.text('审阅'));
       Navigator.of(menuPage).pop();
       await tester.pumpAndSettle();
       await menu('新对话');
-      await waitFor(() => chat.activeSession.desktopProjectRoute?.name == '审阅');
+      await waitFor(
+        tester,
+        () => chat.activeSession.desktopProjectRoute?.name == '审阅',
+      );
       expect(chat.activeEffectiveModel, 'review-model');
       expect(chat.activeSession.agentId, 'project');
+      expect(chat.activeSession.desktopProjectRoute?.profile, 'work');
+      final sent = await tester.runAsync(
+        () => HttpOverrides.runWithHttpOverrides(
+          () => chat.sendMessageWithActiveConfig('检查配置'),
+          _LocalHttpOverrides(),
+        ),
+      );
+      expect(sent, isTrue, reason: chat.lastErrorMessage);
+      await waitFor(
+        tester,
+        () => chat.messages.last.deliveryState != 'streaming',
+      );
+      expect(
+        chat.messages.last.deliveryState,
+        'sent',
+        reason: chat.lastErrorMessage,
+      );
+      expect(chat.messages.last.text, 'work-settings');
 
       await tester.runAsync(
         () => host.saveProjectRoute(
@@ -150,10 +243,10 @@ void main() {
         ),
       );
       await menu('按项目路由新建');
-      await waitFor(() => find.text('write').evaluate().isNotEmpty);
+      await waitFor(tester, () => find.text('write').evaluate().isNotEmpty);
       final previous = chat.activeSessionId;
       await tester.tap(find.text('审阅'));
-      await waitFor(() => chat.activeSessionId != previous);
+      await waitFor(tester, () => chat.activeSessionId != previous);
       expect(chat.activeSession.desktopProjectRoute?.name, '审阅');
       expect(chat.activeEffectiveModel, 'review-model');
       expect(tester.takeException(), isNull);
@@ -162,4 +255,136 @@ void main() {
     skip: !Platform.isLinux,
     variant: const TargetPlatformVariant({TargetPlatform.linux}),
   );
+
+  testWidgets(
+    'Provider 配置列表读取失败可重试并修复已移除的选择',
+    (tester) async {
+      narrowWindow(tester);
+      await tester.runAsync(
+        () => host.saveProjectRoute(
+          project.path,
+          const OxDesktopProjectRoute(
+            name: 'review',
+            backend: 'claude',
+            profile: 'work',
+          ),
+        ),
+      );
+      final profiles = claudeProfile.parent;
+      profiles.deleteSync(recursive: true);
+      final obstruction = File(profiles.path)..writeAsStringSync('fixture');
+      final theme = OxThemeController();
+      addTearDown(theme.dispose);
+      await tester.pumpWidget(
+        OxThemeHost(
+          controller: theme,
+          child: MaterialApp(
+            home: OxDesktopProjectRoutesPage(
+              host: host,
+              directory: project.path,
+              initialBackend: 'claude',
+            ),
+          ),
+        ),
+      );
+      await waitFor(tester, () => find.text('review').evaluate().isNotEmpty);
+      await tester.tap(find.text('review'));
+      final retry = find.widgetWithText(OxButton, '重试');
+      await waitFor(tester, () => retry.evaluate().isNotEmpty);
+      expect(find.text('无法读取本机 Provider 配置，请检查配置目录权限。'), findsOneWidget);
+      final profile = selectField('Provider 配置');
+      expect(tester.widget<OxSelectField>(profile).value, 'work');
+      obstruction.deleteSync();
+      profiles.createSync();
+      claudeProfile.writeAsStringSync('{}');
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await waitFor(
+        tester,
+        () => tester.widget<OxSelectField>(profile).options.containsKey('work'),
+      );
+      expect(tester.widget<OxSelectField>(profile).value, 'work');
+      claudeProfile.deleteSync();
+      final save = find.widgetWithText(OxButton, '保存');
+      await tester.tap(save);
+      final warning = find.text('当前 Provider 配置不可用');
+      await waitFor(tester, () => warning.evaluate().isNotEmpty);
+      expect(tester.widget<OxButton>(save).onPressed, isNull);
+      await choose(tester, profile, 'CLI 默认');
+      expect(warning, findsNothing);
+      await tester.tap(save);
+      await waitFor(tester, () => find.text('编辑项目路由').evaluate().isEmpty);
+      final saved = await tester.runAsync(
+        () => host.listProjectRoutes(project.path),
+      );
+      expect(saved?.routes.single.profile, 'official');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+    skip: !Platform.isLinux,
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
+  test('旧 Host 未提供配置列表时仍可用 CLI 默认编辑项目路由', () async {
+    final script = File('${root.path}/legacy-host.py');
+    script.writeAsStringSync('''
+import json, sys
+from pathlib import Path
+Path(sys.argv[sys.argv.index('--token-file') + 1]).write_text('test-token')
+route = {'name': 'review', 'backend': 'claude', 'model': ''}
+print(json.dumps({'port': 8765}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    reply = {'id': request['id'], 'ok': True}
+    if request['action'] == 'route.list':
+        reply.update(routes=[route], default=None)
+    elif request['action'] == 'route.profiles' and request['backend'] == 'claude':
+        reply.update(ok=False, code='invalid_route')
+    elif request['action'] == 'route.resolve':
+        if 'provider_profiles' in request:
+            reply.update(ok=False, code='invalid_route')
+        else:
+            reply.update(route=route)
+    elif request['action'] == 'route.set' and request['profile'] == 'official':
+        route['model'] = request['model']
+    else:
+        reply.update(ok=False, code='invalid_action')
+    print(json.dumps(reply), flush=True)
+''');
+    final environment = host.environment;
+    await host.close();
+    host = OxDesktopHarnessHost(
+      dataDirectory: Directory('${root.path}/legacy'),
+      bridgePath: script.path,
+      python: '/usr/bin/python3',
+      environment: environment,
+    );
+    final route = (await host.listProjectRoutes(project.path)).routes.single;
+    expect(route.profile, 'official');
+    for (final backend in ['claude', 'opencode']) {
+      expect(await host.listProjectProviderProfiles(project.path, backend), [
+        (id: 'official', label: 'CLI 默认', source: 'native-default'),
+      ]);
+    }
+    await host.saveProjectRoute(
+      project.path,
+      OxDesktopProjectRoute(
+        name: route.name,
+        backend: route.backend,
+        model: 'review-model',
+        profile: route.profile,
+      ),
+    );
+    expect(
+      (await host.listProjectRoutes(project.path)).routes.single.model,
+      'review-model',
+    );
+    final resolved = await host.resolveProjectRoute(
+      project.path,
+      name: route.name,
+    );
+    expect(resolved?.name, route.name);
+    expect(resolved?.model, 'review-model');
+    expect(resolved?.profile, 'official');
+  }, skip: !Platform.isLinux);
 }

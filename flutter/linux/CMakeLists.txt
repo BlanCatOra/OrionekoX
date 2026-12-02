@@ -110,7 +110,11 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-harness-bridge.py"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-cli.py"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_backends.py"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_backend_install.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_native_profiles.py"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/vendor/tomli"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec/vendor" COMPONENT Runtime
+  FILES_MATCHING PATTERN "*.py" PATTERN "LICENSE")
 
 install(TARGETS ox-operit-worker ox-desktop-control RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec"
   COMPONENT Runtime)

@@ -15,6 +15,7 @@ import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'ox_backup_companions.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
+import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_state.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_legacy_skin_presets.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
@@ -298,6 +299,7 @@ class OxBackupService {
     OxBackupWallpaper(_avatars.statePath).embed(snapshot['data'] as Map);
     OxBackupCompanions.embed(snapshot['data'] as Map, _avatars.statePath);
     _embedLegacyAppearance(snapshot, _appearanceSnapshot(scope), _avatars.statePath);
+    _protectNamedDesktopBackup(snapshot);
     return snapshot;
   }
 
@@ -338,6 +340,7 @@ class OxBackupService {
     }
     final rules = (task.snapshot['data'] as Map)[OxBackupWaifu.key] as Map?;
     final missingCompanions = OxBackupCompanions.embed(task.snapshot['data'] as Map, task.statePath);
+    _protectNamedDesktopBackup(task.snapshot);
     final json = jsonEncode(task.snapshot);
     return (
       json: json,
@@ -349,6 +352,23 @@ class OxBackupService {
       unavailableWaifu: (rules?['unavailable'] as Map?)?.length ?? 0,
     );
   }
+
+  static const _backupFormat = 'orionekox.backup';
+  static const _namedDesktopBackupFormat = 'orionekox.backup.named-desktop';
+
+  static void _protectNamedDesktopBackup(Map<String, dynamic> snapshot) {
+    final data = OxNamedDesktopChatState.encode(snapshot['data'] as Map<String, dynamic>);
+    if (data.containsKey(OxNamedDesktopChatState.key)) {
+      // Older importers must leave the versioned Provider conversations unmerged.
+      snapshot['format'] = _namedDesktopBackupFormat;
+      snapshot['version'] = 2;
+    }
+    snapshot['data'] = data;
+  }
+
+  static bool _supportsBackupFormat(Map envelope) =>
+      envelope['format'] == _backupFormat ||
+      envelope['format'] == _namedDesktopBackupFormat && envelope['version'] == 2;
 
   List<Map<String, dynamic>> _appearanceSnapshot(OxBackupScope scope) =>
       scope == OxBackupScope.selectedAgent ? const [] : readLegacyAppearance?.call() ?? const [];
@@ -393,6 +413,7 @@ class OxBackupService {
     final raw = Map<String, dynamic>.of(readState());
     final workspace = raw.remove(OxBackupWorkspace.localKey);
     raw.remove(OxPersistenceService.legacyAndroidImportKey);
+    raw.remove(OxPersistenceService.desktopProjectRoutesKey);
     raw..remove(oxLegacyLocalBackupReceipts)..remove(OxLegacySkinPresets.stateKey);
     raw.remove(OxBackupChatAssets.key);
     raw..remove(OxBackupWorkspace.key)..remove(OxBackupWaifu.key)..remove(OxBackupWaifu.pendingKey);
@@ -428,7 +449,7 @@ class OxBackupService {
       }
     }
     final snapshot = <String, dynamic>{
-      'format': 'orionekox.backup',
+      'format': _backupFormat,
       'version': 1,
       'scope': scope.name,
       'exportedAt': DateTime.now().toIso8601String(),
@@ -544,12 +565,18 @@ class OxBackupService {
       return const OxBackupPreflight(ok: false, message: '备份不是合法 JSON');
     }
 
-    if (decoded['format'] != 'orionekox.backup') {
+    if (!_supportsBackupFormat(decoded)) {
       return const OxBackupPreflight(ok: false, message: '不是本应用的备份文件');
     }
-    final data = decoded['data'];
-    if (data is! Map) {
+    final rawData = decoded['data'];
+    if (rawData is! Map<String, dynamic>) {
       return const OxBackupPreflight(ok: false, message: '备份缺少数据段');
+    }
+    final Map<String, dynamic> data;
+    try {
+      data = OxNamedDesktopChatState.decode(rawData);
+    } on OxNamedDesktopChatStateException catch (error) {
+      return OxBackupPreflight(ok: false, message: error.message);
     }
     if (!_validAgentToolLists(data['agents'])) {
       return const OxBackupPreflight(ok: false, message: 'Agent 的停用工具列表格式有误');
@@ -570,6 +597,7 @@ class OxBackupService {
     var foreignSessions = 0;
     try {
       _checkScope(decoded, data);
+      _checkNamedChatOwnership(current, data);
       final legacyLocalBackup = _legacyLocalBackupId(decoded, stagedBackup);
       _checkNewLocalBackup(legacyLocalBackup, current, data);
       final legacyAgent = _legacyAgentOwner(decoded, data);
@@ -752,13 +780,14 @@ class OxBackupService {
     if (parsed is! Map<String, dynamic>) {
       throw const FormatException('备份格式不是对象');
     }
-    if (parsed['format'] != 'orionekox.backup') {
+    if (!_supportsBackupFormat(parsed)) {
       throw const FormatException('不是本应用的备份文件');
     }
-    final data = parsed['data'];
-    if (data is! Map) {
+    final rawData = parsed['data'];
+    if (rawData is! Map<String, dynamic>) {
       throw const FormatException('备份缺少数据段');
     }
+    final data = OxNamedDesktopChatState.decode(rawData);
     if (!_validAgentToolLists(data['agents'])) {
       throw const FormatException('Agent 的停用工具列表格式有误');
     }
@@ -792,6 +821,7 @@ class OxBackupService {
   OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
     _checkNewArchiveAgent(archive.legacyAgent, current);
     _checkNewLocalBackup(archive.legacyLocalBackup, current, archive.data);
+    _checkNamedChatOwnership(current, archive.data);
     final merged = Map<String, dynamic>.of(current);
     final localMemory = _localMemory(current, archive.data);
     final chatSources = OxBackupChatSources.plan(current, archive.data, localMemory);
@@ -809,6 +839,7 @@ class OxBackupService {
     for (final entry in data.entries) {
       final key = entry.key.toString();
       if (key == OxPersistenceService.legacyAndroidImportKey) continue;
+      if (key == OxPersistenceService.desktopProjectRoutesKey) continue;
       if (key == oxLegacyLocalBackupReceipts) continue;
       if (key == OxBackupChatAssets.key) continue;
       if (key == OxLegacySkinPresets.backupKey) continue;
@@ -917,6 +948,69 @@ class OxBackupService {
       incoming['memoryStore'] is Map || OxBackupChatSources.mayNeedCopies(current, incoming)
         ? readMemory?.call() ?? current['memoryStore']
         : current['memoryStore'];
+
+  static void _checkNamedChatOwnership(Map current, Map incoming) {
+    final local = current['chatSessions'];
+    if (local is! List) return;
+    final imported = incoming['chatSessions'] is List
+        ? (incoming['chatSessions'] as List).whereType<Map>()
+        : const <Map>[];
+    final localById = {
+      for (final row in local.whereType<Map>())
+        if (row['id'] case final String id) id: row,
+    };
+    final importedIds = imported.map((row) => row['id']).toSet();
+    for (final entry in localById.entries) {
+      if (importedIds.contains(entry.key) ||
+          !OxNamedDesktopChatState.protectsSession(entry.value)) {
+        continue;
+      }
+      final hasDetachedData = OxNamedDesktopChatState.perSessionKeys.any((field) {
+        final entries = incoming[field];
+        return entries is Map && entries.containsKey(entry.key);
+      });
+      final replay = incoming['chatHarnessReplay'];
+      if (hasDetachedData || replay is Map && replay['owner'] == entry.key) {
+        throw const FormatException('备份缺少命名 Provider 会话的来源记录，未合并聊天。');
+      }
+    }
+    for (final row in imported) {
+      final saved = localById[row['id']];
+      if (saved == null) continue;
+      final localNamed = OxNamedDesktopChatState.protectsSession(saved);
+      final incomingNamed = OxNamedDesktopChatState.protectsSession(row);
+      if (localNamed != incomingNamed) {
+        throw const FormatException('备份中的普通与命名 Provider 会话具有相同标识，未合并聊天。');
+      }
+      if (localNamed &&
+          (!OxStateSecretCodec.deepEquals(
+            [saved['agentId'], saved['desktopProjectRoute']],
+            [row['agentId'], row['desktopProjectRoute']],
+          ) || !_sameNamedChatHistory(current, incoming, row['id'] as String))) {
+        throw const FormatException('备份存在同一标识的命名 Provider 会话，无法确认其配置和聊天来源。');
+      }
+    }
+  }
+
+  static bool _sameNamedChatHistory(Map current, Map incoming, String id) {
+    List<List<Object?>> history(Map state) {
+      final conversations = state['chatMessages'];
+      final rows = conversations is Map ? conversations[id] : null;
+      return [
+        if (rows is List)
+          for (final row in rows.whereType<Map>())
+            [row['id'], row['isUser'], row['text'], row['rawMarkdown'] ?? '',
+              row['attachments'] ?? [], row['nativeSession'] ?? ''],
+      ];
+    }
+    final left = history(current);
+    final right = history(incoming);
+    if (OxStateSecretCodec.deepEquals(left, right)) return true;
+    final shorter = left.length <= right.length ? left : right;
+    final longer = identical(shorter, left) ? right : left;
+    return shorter.any((row) => row[1] == true && row[0] is String) &&
+        OxStateSecretCodec.deepEquals(shorter, longer.take(shorter.length).toList());
+  }
 
   void verifyMemoryDeletionReview(
     Map<String, dynamic>? incomingMemory,

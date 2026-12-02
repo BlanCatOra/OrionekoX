@@ -31,6 +31,7 @@ import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
+import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_state.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
 import 'package:orionekox/core/services/chat_features/ox_attachment_prompt.dart';
@@ -99,6 +100,7 @@ export 'package:orionekox/core/services/providers/ox_image_generation.dart'
 
 part 'chat_desktop_pet.dart';
 part 'chat_project_routes.dart';
+part 'chat_project_route_persistence.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_quote_draft.dart';
@@ -848,6 +850,11 @@ class OxChatSessionMeta {
   final String transcriptDigest;
   _ReplyFork? _fork;
   _DesktopProjectChatBinding? _projectBinding;
+  bool _namedDesktopProfileHistory = false;
+  bool get _protectsNamedDesktopHistory =>
+      _namedDesktopProfileHistory ||
+      (_projectBinding != null &&
+          _projectBinding!.route.profile != oxHarnessDefaultProviderProfile);
   bool _initialProjectRoutePending = false;
   OxDesktopProjectRoute? get desktopProjectRoute => _projectBinding?.route;
   _TerminalLink? _terminalLink;
@@ -879,6 +886,7 @@ class OxChatSessionMeta {
       'pendingChatFeedback': _pendingChatFeedback.map((event) => event.toJson()).toList(),
     if (_fork != null) 'replyFork': _fork!.toJson(),
     if (_projectBinding case final binding?) 'desktopProjectRoute': binding.toJson(),
+    if (_protectsNamedDesktopHistory) OxNamedDesktopChatState.historyMarker: true,
     if (_initialProjectRoutePending) 'initialProjectRoutePending': true,
     if (usesDesktopSettings && _terminalLink != null) 'terminalSession': _terminalLink!.toJson(),
     if (_parkedTerminalReplay case final replay?)
@@ -915,6 +923,7 @@ class OxChatSessionMeta {
       }
     } else {
       meta._projectBinding = _DesktopProjectChatBinding.read(json['desktopProjectRoute']);
+      meta._namedDesktopProfileHistory = OxNamedDesktopChatState.protectsSession(json);
       meta._initialProjectRoutePending =
           meta.id == 's_main' && meta._projectBinding == null &&
           json['initialProjectRoutePending'] == true;
@@ -2068,6 +2077,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   final Map<String, List<OxChatMessage>> _sessionMessages =
       <String, List<OxChatMessage>>{};
   final List<OxChatSessionMeta> sessions = <OxChatSessionMeta>[];
+  bool _hasProjectRouteSnapshots = false;
 
   Timer? _streamTimer;
 
@@ -2091,13 +2101,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     final rawSessions = data['chatSessions'];
     if (rawSessions is! List<dynamic> || rawSessions.isEmpty) return false;
 
+    final restored = _readSessionsWithProjectRoutes(rawSessions, data);
     sessions
       ..clear()
-      ..addAll(
-        rawSessions.whereType<Map<String, dynamic>>().map(
-          OxChatSessionMeta.fromJson,
-        ),
-      );
+      ..addAll(restored.sessions);
 
     final rawMessages = data['chatMessages'];
     _sessionMessages.clear();
@@ -2169,8 +2176,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     activeSessionId = savedActive ?? fallback?.id ?? '';
     if (sessions.isNotEmpty &&
         activeSessionId.isNotEmpty &&
-        data['chatHarnessReplay'] != null &&
-        _harnessReplay == null) {
+        (restored.rewriteRoutes ||
+            data['chatHarnessReplay'] != null && _harnessReplay == null)) {
       _persistSafely();
     }
     for (final entry in _sessionMessages.entries) {
@@ -2220,8 +2227,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       final raw = state['chatSessions'];
       if (raw is! List) return;
       final byId = {for (final s in sessions) s.id: s};
-      for (final item in raw.whereType<Map<String, dynamic>>()) {
-        final session = OxChatSessionMeta.fromJson(item);
+      for (final session in _readSessionsWithProjectRoutes(raw, state).sessions) {
         final old = byId[session.id];
         if (old != null && old.agentId != session.agentId) continue;
         if (old == null) {
@@ -2285,14 +2291,18 @@ class OxChatRuntimeController extends ChangeNotifier {
             : v;
       }
     });
+    final messages = _sessionMessages.map(
+      (k, v) => MapEntry(k, (k == activeSessionId ? activeRows ?? v : v).map(_localMessageJson).toList()),
+    );
+    final projectRoutes = _projectRouteSnapshots(messages);
     return <String, dynamic>{
       'activeChatSessionId': activeSessionId,
       'sessionId': activeSessionId,
       'agentId': activeSession.agentId,
       'chatSessions': sessions.map((s) => s.toJson()).toList(),
-      'chatMessages': _sessionMessages.map(
-        (k, v) => MapEntry(k, (k == activeSessionId ? activeRows ?? v : v).map(_localMessageJson).toList()),
-      ),
+      'chatMessages': messages,
+      if (_hasProjectRouteSnapshots)
+        OxPersistenceService.desktopProjectRoutesKey: projectRoutes,
       'chatDrafts': nonEmptyDrafts,
       if (_acceptedShare.isNotEmpty) 'chatAcceptedShare': _acceptedShare,
       if (_harnessReplay != null || clearReplay) 'chatHarnessReplay': _harnessReplay?.toJson(),
@@ -3413,6 +3423,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (nextAgent != null && nextAgent.isNotEmpty) {
       if (session.agentId != nextAgent) {
         _expirePendingApprovalsForSession(session.id);
+        session._namedDesktopProfileHistory = session._protectsNamedDesktopHistory;
         session._projectBinding = null;
         session.memoryScope = OxHarnessMemoryScope.off;
         session.memoryBinding = '';
@@ -9437,6 +9448,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             updatedAt: '刚刚',
           )
           .._projectBinding = source._projectBinding
+          .._namedDesktopProfileHistory = source._protectsNamedDesktopHistory
           .._fork = _ReplyFork(
             source.agentId,
             rootSession,

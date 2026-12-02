@@ -295,9 +295,11 @@ bool oxHarnessSupports(String? harness) =>
 /// OpenCode 使用 Ox 作为工具审批端时的会话协议值。
 const oxOpenCodeApprovalMode = 'ox-approval';
 
+const oxHarnessDefaultProviderProfile = 'official';
+
 /// 一次 Harness 连接的配置。
 ///
-/// 连接指纹把后端、地址、令牌、工作目录、模型与 agent 名一起纳入：
+/// 连接指纹包含后端、地址、令牌、工作目录、模型、agent 名与非默认 Provider 配置。
 /// 其中任一项改变都视为新连接，旧会话游标不再复用。
 class OxHarnessConnectionConfig {
   const OxHarnessConnectionConfig({
@@ -311,6 +313,7 @@ class OxHarnessConnectionConfig {
     this.cwd = '',
     this.model = '',
     this.agent = '',
+    this.providerProfile = '',
     this.compactCommand = '',
     this.openCodeApprovalOwner = '',
   });
@@ -344,6 +347,14 @@ class OxHarnessConnectionConfig {
   /// 桥接侧 agent 名。
   final String agent;
 
+  /// 桌面 Host 启动 CLI 时使用的 Provider 配置。
+  final String providerProfile;
+
+  String? get nonDefaultProviderProfile => switch (providerProfile) {
+    '' || oxHarnessDefaultProviderProfile => null,
+    _ => providerProfile,
+  };
+
   /// 用户配置的 compact 命令模板。
   ///
   /// 只在「未配置桥接地址」时生效：已配置地址时走桥接的 `/compact` 端点，
@@ -376,6 +387,7 @@ class OxHarnessConnectionConfig {
     String? cwd,
     String? model,
     String? agent,
+    String? providerProfile,
     String? compactCommand,
     String? openCodeApprovalOwner,
   }) {
@@ -390,6 +402,7 @@ class OxHarnessConnectionConfig {
       cwd: cwd ?? this.cwd,
       model: model ?? this.model,
       agent: agent ?? this.agent,
+      providerProfile: providerProfile ?? this.providerProfile,
       compactCommand: compactCommand ?? this.compactCommand,
       openCodeApprovalOwner: openCodeApprovalOwner ?? this.openCodeApprovalOwner,
     );
@@ -421,6 +434,10 @@ class OxHarnessConnectionConfig {
         <String>[
           harness, bindingEndpoint, token, cwd, model, agent,
           if (requestsOpenCodeApproval) ...[oxOpenCodeApprovalMode, openCodeApprovalOwner],
+          if (nonDefaultProviderProfile case final profile?) ...[
+            'provider_profile',
+            profile,
+          ],
         ].join('\u0000'),
       );
 

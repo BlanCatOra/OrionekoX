@@ -18,6 +18,9 @@ class _DesktopProjectChatBinding {
     cwd: cwd,
     model: route.model,
     agent: harnessAgent,
+    providerProfile: route.profile == oxHarnessDefaultProviderProfile
+        ? ''
+        : route.profile,
     openCodeApprovalOwner: approvalOwner,
     compactCommand: compactCommand,
   );

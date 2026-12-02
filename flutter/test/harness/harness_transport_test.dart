@@ -449,6 +449,41 @@ void main() {
         cwd: '/work',
       );
 
+  test('会话创建仅向桌面 Host 发送选定的 Provider 配置', () async {
+    final transport = OxHarnessTransport(
+      resolveDesktop: (_) async => (endpoint: bridge.baseUrl, token: 'desktop'),
+      resolveContainer: () async => (endpoint: bridge.baseUrl, token: 'container'),
+    );
+    const desktop = OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: oxDesktopHarnessEndpoint,
+      cwd: '/work',
+    );
+    final official = desktop.copyWith(providerProfile: 'official');
+    final work = desktop.copyWith(providerProfile: 'work');
+    final copied = work.copyWith(model: 'test-model');
+    expect(official.binding, desktop.binding);
+    expect(official.memoryBinding, desktop.memoryBinding);
+    expect(work.binding, isNot(desktop.binding));
+    expect(work.memoryBinding, isNot(desktop.memoryBinding));
+    expect(copied.providerProfile, 'work');
+
+    for (final (config, profile) in [
+      (copied, 'work'),
+      (desktop, null),
+      (official, null),
+      (work.copyWith(endpoint: oxContainerHarnessEndpoint), null),
+      (work.copyWith(endpoint: bridge.baseUrl), null),
+    ]) {
+      await transport.createSession(config);
+      final request = bridge.requests.last;
+      expect(request.method, 'POST');
+      expect(request.path, '/v1/sessions');
+      expect(request.json.containsKey('provider_profile'), profile != null);
+      expect(request.json['provider_profile'], profile);
+    }
+  });
+
   test('列出已配置的主机工作目录，保留各平台路径与响应顺序', () async {
     final transport = OxHarnessTransport();
     final paths = ['/srv/图册 2026', r'F:\My Project', r'\\office\shared', '/tmp/trailing '];

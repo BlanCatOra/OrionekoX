@@ -1,3 +1,6 @@
+from contextlib import redirect_stderr, redirect_stdout
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -82,6 +85,70 @@ class BackendInventoryTest(unittest.TestCase):
 
     def inventory(self, managed_lookup=None):
         return {row["id"]: row for row in ox_backends.list_backends(bridge, managed_lookup=managed_lookup)}
+
+    def backend_command(self, *arguments, manage_result=None):
+        spec = importlib.util.spec_from_file_location("ox_cli", Path(__file__).with_name("ox-cli.py"))
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        installer = bridge.desktop_module("ox_backend_install")
+        output, errors = io.StringIO(), io.StringIO()
+        with (mock.patch.object(cli, "load_bridge", return_value=bridge),
+              mock.patch.object(installer, "manage_backend", return_value=manage_result) as manage,
+              redirect_stdout(output), redirect_stderr(errors)):
+            code = cli.main(["backend", *arguments])
+        return code, output.getvalue(), errors.getvalue(), manage
+
+    def test_list_leaves_missing_backends_uninstalled(self):
+        for option in ("--json", "--ids"):
+            with self.subTest(option=option):
+                code, output, errors, manage = self.backend_command("list", option)
+                self.assertEqual(code, 0, errors)
+                if option == "--json":
+                    self.assertEqual({row["source"] for row in json.loads(output)}, {"missing"})
+                else:
+                    self.assertEqual(output, "")
+                manage.assert_not_called()
+
+    def test_install_reuses_existing_cli_without_accessing_installer(self):
+        for backend in ("codex", "claude", "opencode"):
+            with self.subTest(backend=backend):
+                binary = self.executable(self.bin / backend, '''
+import sys
+assert sys.argv[1:] == ["--version"]
+print("fixture 1.2.3")
+''')
+                code, output, errors, manage = self.backend_command("install", backend)
+                self.assertEqual(code, 0, errors)
+                self.assertIn(f"{backend} 1.2.3", output)
+                self.assertIn(str(binary), output)
+                manage.assert_not_called()
+
+    def test_install_reports_failed_version_probe_for_existing_cli(self):
+        binary = self.executable(self.bin / "codex", "raise SystemExit(127)")
+        code, output, errors, manage = self.backend_command("install", "codex")
+        self.assertEqual(code, 2)
+        self.assertEqual(output, "")
+        self.assertIn(str(binary), errors)
+        self.assertIn("127", errors)
+        manage.assert_not_called()
+
+    def test_install_calls_manager_for_missing_cli_or_explicit_managed_install(self):
+        existing = self.executable(self.bin / "codex", 'print("fixture 1.2.3")')
+        for backend, flags, version in (("opencode", (), None),
+                                        ("codex", ("--managed",), None),
+                                        ("codex", ("--version", "2.0.0"), "2.0.0")):
+            with self.subTest(backend=backend, flags=flags):
+                managed_path = self.root / "data" / backend
+                result = {"backend": backend, "version": "2.0.0",
+                          "path": str(managed_path), "status": "installed"}
+                with mock.patch.object(bridge, "probe_cli_startup") as probe:
+                    code, output, errors, manage = self.backend_command("install", backend, *flags, manage_result=result)
+                self.assertEqual(code, 0, errors)
+                self.assertIn(str(managed_path), output)
+                if backend == "codex":
+                    self.assertIn(f"当前仍使用 {existing}", output)
+                probe.assert_not_called()
+                manage.assert_called_once_with("install", backend, version=version)
 
     def test_path_installation_and_managed_installation_are_both_reported(self):
         real = self.executable(self.root / "codex program", '''

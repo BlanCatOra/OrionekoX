@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
+import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_state.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 
@@ -36,6 +37,7 @@ class OxPersistenceService {
       MethodChannel('orionekox/storage');
   static const legacyAndroidImportKey = 'legacyAndroidImport';
   static const groupConversationsKey = 'groupConversations';
+  static const desktopProjectRoutesKey = 'chatDesktopProjectRoutes';
 
   static Map<String, String> legacyAndroidAgentIds(Object? receipt) {
     if (receipt is! Map || receipt['version'] != 1) return const {};
@@ -161,6 +163,7 @@ class OxPersistenceService {
     );
     await service.discardInterruptedWrite();
     await service.initializeVault();
+    service._isolateSavedNamedDesktopChats();
     return service;
   }
 
@@ -1491,12 +1494,41 @@ class OxPersistenceService {
     return _readRawDiskMapSync();
   }
 
+  Map<String, dynamic> _readDiskDocumentSync() {
+    final decoded = jsonDecode(File(_filePath).readAsStringSync());
+    if (decoded is Map<String, dynamic>) return decoded;
+    throw const FormatException('应用状态应为 JSON 对象');
+  }
+
+  void _isolateSavedNamedDesktopChats() {
+    if (_legacyTargetUnavailable) return;
+    final Map<String, dynamic> disk;
+    try {
+      disk = _readDiskDocumentSync();
+    } on FileSystemException {
+      return;
+    } on FormatException {
+      return;
+    }
+    if (!OxNamedDesktopChatState.needsIsolation(disk)) return;
+    try {
+      _writeAtomicSync(disk);
+    } on FileSystemException {
+      _legacyTargetUnavailable = true;
+    } on OxVaultException {
+      _legacyTargetUnavailable = true;
+    } on OxNamedDesktopChatStateException {
+      _legacyTargetUnavailable = true;
+    }
+  }
+
   Map<String, dynamic> _readRawDiskMapSync({bool strict = false}) {
     try {
-      final raw = File(_filePath).readAsStringSync();
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) return decoded;
-      throw const FormatException('应用状态应为 JSON 对象');
+      return OxNamedDesktopChatState.decode(_readDiskDocumentSync());
+    } on OxNamedDesktopChatStateException {
+      _legacyTargetUnavailable = true;
+      if (strict) rethrow;
+      return <String, dynamic>{};
     } on PathNotFoundException {
       if (strict &&
           FileSystemEntity.typeSync(_filePath, followLinks: false) !=
@@ -1520,6 +1552,7 @@ class OxPersistenceService {
     if (_legacyTargetUnavailable) {
       throw StateError('应用状态暂时无法读取。');
     }
+    diskSafeState = OxNamedDesktopChatState.encode(diskSafeState);
     OxStateSecretCodec.assertNoPlaintextSecrets(diskSafeState);
     final file = File(_filePath);
     file.parent.createSync(recursive: true);

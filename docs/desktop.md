@@ -55,6 +55,8 @@ ox backend rollback codex
 
 `ox backend list` 显示当前终端发现的 CLI、版本、安装来源和登录状态。已在 `PATH` 找到的原生 CLI 优先使用。Ox 安装的版本单独保存在当前用户目录，下载校验和启动检查通过后启用。升级保留上一份托管安装，`repair` 重新安装当前托管版本，`rollback` 切回此前的版本。用 `ox doctor` 比较当前终端与正在运行的项目 Host。
 
+从 Ox Host 0.61.57 起，`ox backend install` 会先检查 `PATH` 中的现有命令，发现可用版本即显示结果。指定 `--managed` 或 `--version` 可安装单独的托管版本。启动聊天、打开项目 Host 和查询后端清单只检查安装状态。
+
 `ox backend login` 打开对应 CLI 的登录流程。使用 OpenCode 时，可在原生选择器连接 Provider。OpenCode 项目中已配置的自定义 Provider 可用 `provider/model` 格式指定模型。Codex 和 Claude Code 沿用各自的配置与登录状态。 [Codex 登录](https://learn.chatgpt.com/docs/auth) · [Claude Code 设置](https://code.claude.com/docs/en/settings) · [OpenCode Provider](https://opencode.ai/docs/providers/)
 
 ## 项目路由
@@ -70,6 +72,27 @@ ox route remove review
 ```
 
 `--default` 设为当前项目的新会话默认项，`--no-default` 清除该标记。新会话可用 `--route` 指定一项，或用 `--backend` 和 `--model` 临时选择。保存路由时留空模型即可沿用原生 CLI 的默认配置。接续已有会话仍使用创建时的后端和模型。
+
+### 为路由选择 Provider 配置
+
+Ox Host 0.61.57 起支持在桌面项目路由或终端选择命名配置。配置名来自文件名，`official` 沿用该 CLI 的原生默认设置。Ox 保存所选名称并检查续聊时的配置文件。编辑文件后可用新配置开启对话，恢复原文件即可接回旧对话。
+
+| CLI | 配置文件 |
+| --- | --- |
+| Codex | `$CODEX_HOME/名称.config.toml`，默认目录为 `~/.codex`。Ox 通过 App Server 应用文件中的模型、Provider 和模型参数。 |
+| Claude Code | Ox 配置目录中的 `harness-profiles/claude/名称.json`，用 Claude Code 的 `--settings` 加载。 |
+| OpenCode 2 | Ox 配置目录中的 `harness-profiles/opencode/名称.json` 或 `名称.jsonc`，用独立服务应用所选 Provider。 |
+
+Ox 配置目录在 Linux 为 `$XDG_CONFIG_HOME/orionekox`，默认是 `~/.config/orionekox`。Windows 使用 `%APPDATA%\orionekox`。Provider 凭据通过各 CLI 支持的原生登录、环境变量或文件引用提供。 [Codex 配置](https://learn.chatgpt.com/docs/config-file/config-reference) · [Claude Code 设置](https://code.claude.com/docs/en/settings) · [OpenCode 配置](https://opencode.ai/docs/config/)
+
+OpenCode 的命名配置使用独立的 Provider ID。项目、全局或系统配置若已经用同一 ID 设置连接参数，Ox 会提示在选定配置中换一个 ID，并更新路由的模型 ID。
+
+```text
+ox route profiles --backend codex
+ox route set review --backend codex --profile review --default
+ox chat --route review
+ox chat --backend claude --profile work
+```
 
 在 OpenCode 项目中配置工具审批后，用 `ox chat --backend opencode --approve-tools` 从终端处理 ACP 审批。
 

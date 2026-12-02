@@ -16,7 +16,9 @@ command_target=$root/bundle/ox
 
 check_bundle() {
   for required in orionekox orionekox-host ox libexec/ox-harness-bridge.py libexec/ox-cli.py \
-      libexec/ox_backends.py libexec/ox_backend_install.py \
+      libexec/ox_backends.py libexec/ox_backend_install.py libexec/ox_native_profiles.py \
+      libexec/vendor/tomli/__init__.py libexec/vendor/tomli/_parser.py libexec/vendor/tomli/_re.py \
+      libexec/vendor/tomli/_types.py libexec/vendor/tomli/LICENSE \
       data/icudtl.dat data/flutter_assets/AssetManifest.bin lib/libapp.so lib/libflutter_linux_gtk.so \
       "share/applications/$id.desktop" "share/icons/hicolor/scalable/apps/$id.svg"; do
     if [ ! -f "$1/$required" ] || [ ! -s "$1/$required" ]; then

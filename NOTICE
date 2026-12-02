@@ -49,6 +49,7 @@ License texts ship with the corresponding application assets.
 | talloc | LGPL-3.0-or-later | PRoot's allocator |
 | libandroid-shmem | BSD-3-Clause | System V shared memory on Android |
 | libvterm | MIT | terminal emulator core (Android and Linux desktop) |
+| [Tomli 2.2.1](tools/vendor/tomli/LICENSE) | MIT | Codex TOML profile parsing on Python 3.10 |
 | Hjson for Java | MIT | [Operit metadata parser](https://github.com/hjson/hjson-java/blob/v3.1.0/LICENSE) |
 | QuickJS-KT | Apache-2.0 | [Android JavaScript binding](https://github.com/dokar3/quickjs-kt/tree/v1.0.18) |
 | QuickJS and c-vector | MIT | Native JavaScript engine and support library |

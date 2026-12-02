@@ -7,9 +7,6 @@ import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
-String _profileLabel(String profile) =>
-    profile == 'official' ? 'CLI 默认' : profile;
-
 typedef OxDesktopProjectRouteChoice = ({String name, String directory});
 
 class OxDesktopProjectRoutesPage extends StatefulWidget {
@@ -145,8 +142,8 @@ class _OxDesktopProjectRoutesPageState
                     subtitle: [
                       oxHarnessLabel(route.backend),
                       if (route.model.isNotEmpty) route.model,
-                      if (route.profile != 'official')
-                        _profileLabel(route.profile),
+                      if (route.profile != oxHarnessDefaultProviderProfile)
+                        route.profile,
                     ].join(' · '),
                     wrapTitle: true,
                     subtitleMaxLines: 4,
@@ -221,8 +218,14 @@ class _OxDesktopProjectRouteEditorState
       (_backends.containsKey(widget.initialBackend)
           ? widget.initialBackend
           : 'codex');
+  late final _initialProfile =
+      widget.route?.profile ?? oxHarnessDefaultProviderProfile;
   late String _backend = _initialBackend;
+  late String _profile = _initialProfile;
   late bool _makeDefault = widget.isDefault;
+  Map<String, String>? _profiles;
+  String? _profileError;
+  int _profileRead = 0;
   bool _saving = false;
   String? _error;
 
@@ -230,6 +233,7 @@ class _OxDesktopProjectRouteEditorState
       _name.text != (widget.route?.name ?? '') ||
       _model.text != (widget.route?.model ?? '') ||
       _backend != _initialBackend ||
+      _profile != _initialProfile ||
       _makeDefault != widget.isDefault;
 
   String? get _nameError {
@@ -246,6 +250,40 @@ class _OxDesktopProjectRouteEditorState
     return model.startsWith('-') || model.runes.length > 200
         ? '模型最多 200 个字符，首字符不能是连字符。'
         : null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_readProfiles(_backend));
+  }
+
+  Future<void> _readProfiles(String backend) async {
+    final request = ++_profileRead;
+    bool current() => mounted && request == _profileRead;
+    setState(() {
+      if (_backend != backend) {
+        _backend = backend;
+        _profile = oxHarnessDefaultProviderProfile;
+        _error = null;
+      }
+      _profiles = null;
+      _profileError = null;
+    });
+    try {
+      final profiles = await widget.host.listProjectProviderProfiles(
+        widget.directory,
+        backend,
+      );
+      if (!current()) return;
+      setState(() => _profiles = {
+        for (final profile in profiles) profile.id: profile.label,
+      });
+    } on OxHarnessException catch (error) {
+      if (current()) setState(() => _profileError = error.message);
+    } on Exception {
+      if (current()) setState(() => _profileError = '无法读取本机 Provider 配置。');
+    }
   }
 
   @override
@@ -267,7 +305,11 @@ class _OxDesktopProjectRouteEditorState
         Navigator.of(context).pop(true);
       }
     } on OxHarnessException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (!mounted) return;
+      setState(() => _error = error.message);
+      if (error is OxDesktopProjectProfileUnavailable) {
+        unawaited(_readProfiles(_backend));
+      }
     } on Exception {
       if (mounted) setState(() => _error = '无法更新此项目的路由，请重试。');
     } finally {
@@ -282,7 +324,7 @@ class _OxDesktopProjectRouteEditorState
         name: _name.text.trim(),
         backend: _backend,
         model: _model.text.trim(),
-        profile: widget.route?.profile ?? 'official',
+        profile: _profile,
       ),
       makeDefault: _makeDefault == widget.isDefault ? null : _makeDefault,
     ),
@@ -292,7 +334,7 @@ class _OxDesktopProjectRouteEditorState
     final confirm = await OxDialog.confirm(
       context,
       title: '删除「${route.name}」？',
-      message: '从当前项目移除此路由。现有对话仍使用创建时的后端和模型。',
+      message: '从当前项目移除此路由。现有对话仍使用创建时的配置。',
       confirmLabel: '删除路由',
       destructive: true,
     );
@@ -308,6 +350,9 @@ class _OxDesktopProjectRouteEditorState
     final sp = t.spacing;
     final route = widget.route;
     final error = _error;
+    final profiles = _profiles;
+    final profileError = _profileError;
+    final missingProfile = profiles != null && !profiles.containsKey(_profile);
     return OxUnsavedChangesGuard(
       hasUnsavedChanges: _dirty && !_saving,
       child: PopScope(
@@ -322,7 +367,9 @@ class _OxDesktopProjectRouteEditorState
                 !_saving &&
                     _name.text.trim().isNotEmpty &&
                     _nameError == null &&
-                    _modelError == null
+                    _modelError == null &&
+                    (_profile == oxHarnessDefaultProviderProfile ||
+                        profiles?.containsKey(_profile) == true)
                 ? _save
                 : null,
           ),
@@ -353,9 +400,7 @@ class _OxDesktopProjectRouteEditorState
                     label: '执行后端',
                     options: _backends,
                     value: _backend,
-                    onChanged: _saving
-                        ? null
-                        : (value) => setState(() => _backend = value),
+                    onChanged: _saving ? null : _readProfiles,
                     searchHint: '搜索 CLI',
                   ),
                   SizedBox(height: sp.md),
@@ -369,11 +414,38 @@ class _OxDesktopProjectRouteEditorState
                     onChanged: (_) => setState(() {}),
                   ),
                   SizedBox(height: sp.md),
-                  OxListTile(
-                    title: 'Provider 配置',
-                    subtitle: _profileLabel(route?.profile ?? 'official'),
-                    horizontalPadding: 0,
+                  OxSelectField(
+                    label: 'Provider 配置',
+                    options: profiles ??
+                        const {oxHarnessDefaultProviderProfile: 'CLI 默认'},
+                    value: _profile,
+                    onChanged: _saving || profiles == null
+                        ? null
+                        : (value) => setState(() {
+                            _profile = value;
+                            _error = null;
+                          }),
+                    asListRow: true,
+                    searchHint: '搜索 Provider 配置',
                   ),
+                  if (profileError != null) ...[
+                    SizedBox(height: sp.sm),
+                    OxStatusBanner(
+                      title: profileError,
+                      tone: OxStatusTone.error,
+                      actionLabel: '重试',
+                      onAction: _saving ? null : () => _readProfiles(_backend),
+                    ),
+                  ] else if (profiles == null)
+                    Text('正在读取 Provider 配置', style: t.typography.bodyMuted)
+                  else if (missingProfile) ...[
+                    SizedBox(height: sp.sm),
+                    const OxStatusBanner(
+                      title: '当前 Provider 配置不可用',
+                      message: '请选择可用配置再保存。',
+                      tone: OxStatusTone.warning,
+                    ),
+                  ],
                   OxListTile(
                     title: '设为项目默认',
                     subtitle: '用于桌面与终端在此目录新建的会话。',

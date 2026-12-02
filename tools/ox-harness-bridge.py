@@ -88,7 +88,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.56"
+BRIDGE_VERSION = "0.61.57"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -178,7 +178,8 @@ def sanitize_name(name: str, fallback: str) -> str:
 
 class Session:
     def __init__(self, sid: str, harness: str, cwd: str, model: str = "",
-                 agent: str = "", system: str = "", permission_mode: str = "", terminal_sync=None):
+                 agent: str = "", system: str = "", permission_mode: str = "", terminal_sync=None,
+                 *, provider_profile="", provider_stamp=""):
         self.id = sid
         self.harness = harness
         self.cwd = cwd
@@ -187,6 +188,8 @@ class Session:
         self.system = system
         self.permission_mode = permission_mode
         self.terminal_sync = terminal_sync
+        self.provider_profile = provider_profile
+        self.provider_stamp = provider_stamp
         self.native_adopted = False
         self.native_source = ""
         self.native_source_identity = ""
@@ -219,6 +222,8 @@ class Session:
             "binary_override": self.binary_override,
             "last_context": self.last_context, "created": self.created,
             "last_used": self.last_used, "turn_count": self.turn_count,
+            **({"provider_profile": self.provider_profile, "provider_stamp": self.provider_stamp}
+               if self.provider_profile else {}),
             "uploads": dict(self.uploads),
         }
 
@@ -226,7 +231,13 @@ class Session:
     def from_json(cls, obj: dict) -> "Session":
         s = cls(obj["id"], obj["harness"], obj.get("cwd") or str(Path.home()),
                 obj.get("model", ""), obj.get("agent", ""),
-                obj.get("system", ""), obj.get("permission_mode", ""))
+                obj.get("system", ""), obj.get("permission_mode", ""),
+                provider_profile=obj.get("provider_profile", ""), provider_stamp=obj.get("provider_stamp", ""))
+        if (not isinstance(s.provider_profile, str) or not isinstance(s.provider_stamp, str) or
+                bool(s.provider_profile) != bool(s.provider_stamp) or
+                (s.provider_profile and (not valid_provider_profile(s.provider_profile) or
+                                         not re.fullmatch(r"[0-9a-f]{64}", s.provider_stamp)))):
+            raise ValueError("invalid session Provider configuration reference")
         s.native = obj.get("native", "")
         s.native_ready = bool(obj.get("native_ready", False))
         s.native_adopted = obj.get("native_adopted", False)
@@ -262,6 +273,7 @@ class Session:
             "session_id": self.id, "harness": self.harness,
             "native_session": self.native, "cwd": self.cwd,
             "model": self.model, "agent": self.agent,
+            **({"provider_profile": self.provider_profile} if self.provider_profile else {}),
             "turn_count": self.turn_count, "created": self.created,
             "last_used": self.last_used,
         }
@@ -316,17 +328,25 @@ def replace_sibling(source: Path, target: Path) -> None:
 class Registry:
     def __init__(self, path: Path):
         self.path = path
+        # The profile-aware store keeps older Hosts from opening these sessions with the default Provider.
+        self.profile_path = path.with_name("provider-sessions.json")
+        self._persisted = {}
         self.lock = threading.RLock()
         self.sessions: dict[str, Session] = {}
         self.load()
 
     def load(self) -> None:
+        self._load_path(self.path, profiled=False)
+        self._load_path(self.profile_path, profiled=True)
+
+    def _load_path(self, path, *, profiled):
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8" if os.name == "nt" else None))
+            raw = json.loads(path.read_text(encoding="utf-8" if os.name == "nt" else None))
             for obj in raw.get("sessions", []):
                 try:
                     s = Session.from_json(obj)
-                    if SESSION_ID_RE.match(s.id) and s.harness in HARNESSES:
+                    if (SESSION_ID_RE.match(s.id) and s.harness in HARNESSES
+                            and bool(s.provider_profile) == profiled and s.id not in self.sessions):
                         self.sessions[s.id] = s
                 except Exception as exc:
                     log(f"registry skip malformed session: {exc}")
@@ -340,25 +360,38 @@ class Registry:
             self._save_locked()
 
     def _save_locked(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = json.dumps({"version": 1, "sessions":
-                           [s.to_json() for s in self.sessions.values()]},
-                          ensure_ascii=False, indent=2)
-        fd, name = tempfile.mkstemp(prefix=".sessions-", dir=self.path.parent)
+        normal = []
+        profiled = []
+        for session in self.sessions.values():
+            (profiled if session.provider_profile else normal).append(session.to_json())
+        self._write_store(self.path, normal)
+        if profiled or self.profile_path in self._persisted or self.profile_path.exists():
+            self._write_store(self.profile_path, profiled)
+
+    def _write_store(self, path, records):
+        data = json.dumps({"version": 1, "sessions": records}, ensure_ascii=False, indent=2)
+        digest = hashlib.sha256(data.encode("utf-8")).digest()
+        if self._persisted.get(path) == digest:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".sessions-", dir=path.parent)
         tmp = Path(name)
         try:
             with os.fdopen(fd, "w", encoding="utf-8" if os.name == "nt" else None) as fh:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
-            replace_sibling(tmp, self.path)
+            replace_sibling(tmp, path)
+            self._persisted[path] = digest
         finally:
             tmp.unlink(missing_ok=True)
 
     def create(self, harness: str, cwd: str, model: str, agent: str,
-               system: str, permission_mode: str, terminal_sync=False) -> Session:
+               system: str, permission_mode: str, terminal_sync=False,
+               *, provider_profile="", provider_stamp="") -> Session:
         sid = "oxs_" + uuid.uuid4().hex[:16]
-        s = Session(sid, harness, cwd, model, agent, system, permission_mode, terminal_sync)
+        s = Session(sid, harness, cwd, model, agent, system, permission_mode, terminal_sync,
+                    provider_profile=provider_profile, provider_stamp=provider_stamp)
         if harness == "claude":
             s.native = str(uuid.uuid4())
         elif harness == "openclaw":
@@ -584,6 +617,8 @@ def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: in
            "--include-partial-messages"]
     verify_result = None
     try:
+        if profile := session_provider_file(sess):
+            cmd += ["--settings", str(profile)]
         if sess.native_adopted:
             source, snapshot = claude_adopted_source(sess, claude, on_idle)
             cmd += ["--resume", str(source)]
@@ -894,6 +929,8 @@ def claude_compact(sess: Session, timeout: int) -> dict:
     source, snapshot = claude_adopted_source(sess, claude) if sess.native_adopted else (None, None)
     cmd = [claude, "-p", "--resume", str(source) if source is not None else sess.native,
            "--output-format", "stream-json", "--verbose"]
+    if profile := session_provider_file(sess):
+        cmd += ["--settings", str(profile)]
     if sess.model:
         cmd += ["--model", sess.model]
     started = time.time()
@@ -1132,7 +1169,10 @@ def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: 
     if not binary:
         yield {"type": "error", "message": "opencode CLI not found on bridge host"}
         return
+    profile = session_provider_file(sess)
     cmd = [binary, "run", "--format", "json", "--auto", "--thinking"]
+    if profile:
+        cmd += ["--standalone"]
     if sess.model:
         cmd += ["--model", sess.model]
     if sess.native and sess.native_ready:
@@ -1141,7 +1181,8 @@ def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: 
         cmd += ["--file", att["path"]]
     cmd += [prompt]
     yield from run_json_lines(sess, cmd, timeout, "opencode",
-                              parse_opencode_event, on_idle)
+                              parse_opencode_event, on_idle,
+                              env=opencode_provider_env(sess.cwd, profile))
 
 
 def parse_opencode_event(obj: dict, state: dict):
@@ -1222,16 +1263,23 @@ class OpencodeServer:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.servers: dict[str, tuple[subprocess.Popen, int, str]] = {}
+        self.servers: dict[tuple[str, str], tuple[subprocess.Popen, int, str]] = {}
 
-    def get(self, cwd: str) -> tuple[int, str] | None:
+    def get(self, cwd: str, sess=None) -> tuple[int, str] | None:
+        profile = session_provider_file(sess) if sess is not None else None
+        # Check native config before every use, including a cached process.
+        env = opencode_provider_env(cwd, profile) if profile else None
+        identity = hashlib.sha256(json.dumps(
+            [str(profile), sess.provider_stamp, env["OPENCODE_CONFIG_CONTENT"]],
+            ensure_ascii=False).encode("utf-8")).hexdigest() if profile else ""
+        key = (cwd, identity)
         with self.lock:
-            entry = self.servers.get(cwd)
+            entry = self.servers.get(key)
             if entry and entry[0].poll() is None:
                 return entry[1], entry[2]
             if entry:
                 self._stop(entry[0])
-                self.servers.pop(cwd, None)
+                self.servers.pop(key, None)
             binary = find_cli("opencode")
             if not binary:
                 return None
@@ -1245,6 +1293,7 @@ class OpencodeServer:
                 proc = cli_popen(
                     [binary, "serve", "--hostname", "127.0.0.1", "--port", str(port)],
                     cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    **({"env": env} if env is not None else {}),
                     text=True, bufsize=1, start_new_session=True)
             except Exception as exc:
                 log(f"opencode serve failed: {exc}")
@@ -1271,7 +1320,7 @@ class OpencodeServer:
                 return None
             # Drain the rest of the server log so its pipe never fills.
             threading.Thread(target=self._drain, args=(proc,), daemon=True).start()
-            self.servers[cwd] = (proc, port, password)
+            self.servers[key] = (proc, port, password)
             return port, password
 
     @staticmethod
@@ -1360,7 +1409,7 @@ def opencode_compact(sess: Session, timeout: int) -> dict:
         return {"ok": False, "harness": "opencode",
                 "error": "no native OpenCode session yet"}
     started = time.time()
-    target = opencode_server().get(sess.cwd)
+    target = opencode_server().get(sess.cwd, sess)
     if not target:
         return {"ok": False, "harness": "opencode", "transport": "http-session-api",
                 "error": "could not start the private OpenCode server for compact"}
@@ -1542,6 +1591,48 @@ def desktop_module(name):
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def valid_provider_profile(name):
+    return isinstance(name, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}", name))
+
+
+def read_provider_profile(backend, name):
+    profiles = desktop_module("ox_native_profiles")
+    if profiles is None:
+        raise SessionOperationError(409, "profile_unavailable", "当前 Host 未提供桌面 Provider 配置。")
+    try:
+        profile = profiles.profile_file(backend, name)
+        return profile, profiles.profile_digest(profile)
+    except OSError:
+        raise SessionOperationError(409, "profile_unavailable", "无法读取所选的 Provider 配置文件。") from None
+    except ValueError as exc:
+        raise SessionOperationError(409, "profile_unavailable", str(exc)) from None
+
+
+def session_provider_file(sess):
+    if not sess.provider_profile:
+        return None
+    profile, stamp = read_provider_profile(sess.harness, sess.provider_profile)
+    if stamp != sess.provider_stamp:
+        raise SessionOperationError(409, "profile_changed",
+                                    "原会话的 Provider 配置已更改。请恢复该配置或新建会话。")
+    return profile
+
+
+def opencode_provider_env(cwd, profile):
+    env = {**os.environ, "PWD": cwd}
+    if profile:
+        try:
+            provider_overrides = desktop_module("ox_native_profiles").opencode_overrides(
+                profile, env.get("OPENCODE_CONFIG_CONTENT", ""), cwd=cwd, environ=env)
+        except ValueError as exc:
+            raise SessionOperationError(409, "profile_unavailable", str(exc)) from None
+        except (OSError, RuntimeError):
+            raise SessionOperationError(409, "profile_unavailable",
+                                        "无法加载 OpenCode 的 Provider 配置，请检查 JSON 或 JSONC 文件。") from None
+        env.update(OPENCODE_CONFIG=str(profile), OPENCODE_CONFIG_CONTENT=provider_overrides)
+    return env
 
 
 def find_cli_on_path(command, *, mode=None):
@@ -1952,7 +2043,7 @@ def close_cli_process(process):
 
 
 def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
-                   parser, on_idle=None, *, verify_result=None):
+                   parser, on_idle=None, *, verify_result=None, env=None):
     state = {"session": sess.id, "native": sess.native, "text": "",
              "final": "", "usage": {}, "is_error": False, "error_text": "",
              "result_seen": False, "saw_partial": False,
@@ -1963,8 +2054,6 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
         state.update(claude_session=sess.native, claude_bound_cwd=sess.cwd)
     yield {"type": "status", "state": "starting", "harness": harness}
     try:
-        # OpenCode run uses PWD to select the project, including on resume.
-        env = {**os.environ, "PWD": sess.cwd} if harness == "opencode" else None
         p = cli_popen(cmd, cwd=sess.cwd, env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True)
@@ -2318,10 +2407,11 @@ class StdioRpcConnection:
 
     frame_limit = MAX_BODY
 
-    def __init__(self, command, cwd, timeout, *, jsonrpc, on_idle=None):
+    def __init__(self, command, cwd, timeout, *, jsonrpc, on_idle=None, env=None):
         self.proc = cli_popen(
             command, cwd=cwd, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+            **({"env": env} if env is not None else {}),
         )
         self.jsonrpc = jsonrpc
         self.on_idle = on_idle
@@ -2484,10 +2574,11 @@ class AcpLoginRequired(ValueError):
 
 
 class AcpConnection(StdioRpcConnection):
-    def __init__(self, binary, harness, cwd, timeout, on_idle=None):
+    def __init__(self, binary, harness, cwd, timeout, on_idle=None, *, profile=None):
         self.binary = binary
         args, self.login_hint = ACP_COMMANDS[harness]
-        super().__init__([binary, *args], cwd, timeout, jsonrpc=True, on_idle=on_idle)
+        env = opencode_provider_env(cwd, profile) if profile else None
+        super().__init__([binary, *args], cwd, timeout, jsonrpc=True, on_idle=on_idle, env=env)
 
     def result(self, message):
         error = message.get("error")
@@ -2541,7 +2632,9 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
     native_session = ""
     prompting = False
     try:
-        connection = AcpConnection(binary, sess.harness, sess.cwd, timeout, on_idle)
+        profile = session_provider_file(sess)
+        connection = AcpConnection(binary, sess.harness, sess.cwd, timeout, on_idle,
+                                   **({"profile": profile} if profile else {}))
         hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
         if hello.get("protocolVersion") != 1:
             raise ValueError("Unsupported ACP version")
@@ -2723,8 +2816,18 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
 
 
 class CodexConnection(StdioRpcConnection):
-    def __init__(self, binary, cwd, timeout, on_idle=None):
-        super().__init__([binary, "app-server", "--listen", "stdio://"], cwd, timeout,
+    def __init__(self, binary, cwd, timeout, on_idle=None, *, provider_config=None):
+        self.provider_config = provider_config or {}
+        provider = self.provider_config.get("model_provider")
+        args = [binary, "app-server", "--listen", "stdio://"]
+        if provider:
+            quoted = json.dumps(provider)
+            args += ["-c", f"model_provider={quoted}"]
+            if provider in self.provider_config.get("model_providers", {}):
+                # Older App Servers compare the thread's Provider against the startup selection.
+                # Supply the full definition only in the private thread RPC.
+                args += ["-c", f'model_providers={{{quoted}={{name={quoted},base_url="http://127.0.0.1:0"}}}}']
+        super().__init__(args, cwd, timeout,
                          jsonrpc=False, on_idle=on_idle)
         self.binary = binary
 
@@ -2753,6 +2856,10 @@ class CodexConnection(StdioRpcConnection):
             finally:
                 self.frame_limit = MAX_BODY
         params = {"cwd": sess.cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
+        if self.provider_config:
+            params["config"] = self.provider_config
+            if provider := self.provider_config.get("model_provider"):
+                params["modelProvider"] = provider
         if sess.model:
             params["model"] = sess.model
         if system := sess.system.strip():
@@ -2763,6 +2870,8 @@ class CodexConnection(StdioRpcConnection):
             })
         else:
             result = self.call("thread/start", params)
+        if "modelProvider" in params and result.get("modelProvider") != params["modelProvider"]:
+            raise SessionOperationError(409, "profile_unavailable", "Codex 没有启用所选的 Provider。")
         thread_id = (result.get("thread") or {}).get("id")
         if not isinstance(thread_id, str) or not NATIVE_ID_RE.fullmatch(thread_id):
             raise ValueError("Codex returned an invalid thread ID")
@@ -2871,6 +2980,18 @@ class CodexTurnUsage:
         return turn_token_fields(self.inputs, self.outputs)
 
 
+def codex_session_connection(binary, sess, timeout, on_idle=None):
+    profile = session_provider_file(sess)
+    if not profile:
+        return CodexConnection(binary, sess.cwd, timeout, on_idle)
+    try:
+        config = desktop_module("ox_native_profiles").codex_provider_overrides(profile)
+    except (OSError, ValueError, TypeError, RuntimeError):
+        raise SessionOperationError(409, "profile_unavailable",
+                                    "无法读取 Codex 的 TOML Provider 配置。") from None
+    return CodexConnection(binary, sess.cwd, timeout, on_idle, provider_config=config)
+
+
 def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                on_idle=None, approve=None):
     binary = find_cli("codex")
@@ -2881,7 +3002,7 @@ def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int
     thread_id = turn_id = ""
     active = False
     try:
-        connection = CodexConnection(binary, sess.cwd, timeout, on_idle)
+        connection = codex_session_connection(binary, sess, timeout, on_idle)
         fresh_thread = not sess.native
         thread_id = connection.open_thread(sess)
         turn_usage = CodexTurnUsage(fresh_thread)
@@ -3054,7 +3175,7 @@ def codex_compact(sess: Session, timeout: int) -> dict:
         return {"ok": False, "message": "Codex CLI is not installed on the host"}
     connection = None
     try:
-        connection = CodexConnection(binary, sess.cwd, timeout)
+        connection = codex_session_connection(binary, sess, timeout)
         thread_id = connection.open_thread(sess)
         request_id = connection.request("thread/compact/start", {"threadId": thread_id})
         accepted = False
@@ -6807,6 +6928,8 @@ class Bridge:
                     info["continuity_public_key"] = public_key
             settings = [sess.id, sess.native, sess.harness, sess.cwd, sess.model, sess.agent,
                         sess.permission_mode, not sess.system, default_cwd, transport, interactive, ready]
+            if sess.provider_profile:
+                settings.extend((sess.provider_profile, sess.provider_stamp))
             receipt = hashlib.sha256(json.dumps(settings, separators=(",", ":")).encode()).hexdigest()
             info["terminal_settings"] = {"ready": ready, "system_empty": not sess.system,
                                          "busy": sess.lock.locked(),
@@ -6864,11 +6987,24 @@ class Bridge:
         agent = clip(body.get("agent"), 120)
         system = clip(body.get("system"), MAX_SYSTEM)
         permission = clip(body.get("permission_mode"), 40)
+        profile = body.get("provider_profile", "")
+        stamp = ""
+        if profile:
+            if not valid_provider_profile(profile) or profile == "official":
+                raise ValueError("invalid Provider configuration name")
+            if not getattr(self.args, "project_daemon", False):
+                raise SessionOperationError(403, "profile_local_only", "桌面项目 Host 才能使用命名 Provider 配置。")
+            path, stamp = read_provider_profile(harness, profile)
+            if harness == "opencode":
+                opencode_provider_env(cwd, path)
+        elif profile != "":
+            raise ValueError("invalid Provider configuration name")
         synced_terminal = body.get("terminal_sync") is True
         if synced_terminal and (system or (permission and not (
                 harness == "opencode" and permission == OPENCODE_APPROVAL_MODE))):
             raise ValueError("terminal sync uses the original CLI settings")
-        return self.registry.create(harness, cwd, model, agent, system, permission, synced_terminal)
+        return self.registry.create(harness, cwd, model, agent, system, permission, synced_terminal,
+                                    provider_profile=profile, provider_stamp=stamp)
 
     @staticmethod
     def upload_id(digest: str, mime: str, kind: str, name: str, source: str) -> str:
@@ -7061,6 +7197,7 @@ class Bridge:
 
     def run_turn(self, sess: Session, body: dict, on_idle=None, *, expected_native=None, gui_scope=None):
         bound_native = sess.native if sess.native_adopted or "terminal_receipt" in body else expected_native
+        session_provider_file(sess)
         if sess.native_adopted:
             self.verify_native_turn(sess, body)
         text = clip(body.get("text"), MAX_TEXT)
@@ -7155,7 +7292,7 @@ class Bridge:
         if sess.harness == "opencode" and sess.native:
             if sess.native_adopted:
                 self.verify_native_turn(sess, {})
-            target = opencode_server().get(sess.cwd)
+            target = opencode_server().get(sess.cwd, sess)
             if target:
                 port, password = target
                 auth = "Basic " + base64.b64encode(
@@ -7894,6 +8031,8 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
                 if sid is None:
                     data = terminal_json(uri, token, "POST", "/v1/sessions", {
                         "harness": harness, "cwd": args.workdir or "", "model": args.model or "",
+                        **({"provider_profile": args.profile} if getattr(args, "profile", "") not in ("", None, "official")
+                           else {}),
                         **({"terminal_sync": True} if args.sync else {}),
                         **({"permission_mode": OPENCODE_APPROVAL_MODE}
                            if getattr(args, "approve_tools", False) else {}),
@@ -8512,6 +8651,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/v1/sessions":
                 body = self.read_body()
+                if "provider_profile" in body and not self.gui_share_owner():
+                    raise SessionOperationError(403, "profile_local_only", "请在桌面项目中选择 Provider 配置。")
                 sess = self.bridge.create_session(body)
                 log(f"session created {sess.id} harness={sess.harness} cwd={sess.cwd}")
                 self.send_json(201, {"ok": True, "session": self.bridge.session_info(sess)})
@@ -9392,9 +9533,10 @@ def project_add_search_path(value):
 class ProjectRoutes:
     fields = {
         "route.list": set(),
+        "route.profiles": {"backend"},
         "route.set": {"name", "backend", "model", "profile", "make_default"},
         "route.remove": {"name"},
-        "route.resolve": {"name", "backend", "model", "profile"},
+        "route.resolve": {"name", "backend", "model", "profile", "provider_profiles"},
     }
     backends = frozenset(HARNESSES) - {"fake", "generic"}
     limit = 128
@@ -9421,8 +9563,8 @@ class ProjectRoutes:
                     model.startswith("-") or model.strip() != model):
                 raise ValueError("模型 ID 格式无效。")
         profile = fields.get("profile")
-        if profile is not None and profile != "official":
-            raise ValueError("请选择 CLI 默认配置。")
+        if profile is not None and not valid_provider_profile(profile):
+            raise ValueError("Provider 配置名称无效。")
         return backend, model, profile
 
     def load(self):
@@ -9477,8 +9619,22 @@ class ProjectRoutes:
             if action == "route.set" and (backend is None or
                                           "make_default" in body and type(make_default) is not bool):
                 raise ValueError("请检查后端和默认路由设置。")
+            if action == "route.profiles" and backend is None:
+                raise ValueError("请选择要查看配置的 CLI。")
+            if "provider_profiles" in body and type(body["provider_profiles"]) is not bool:
+                raise ValueError("项目路由请求无效。")
         except ValueError as exc:
             raise SessionOperationError(400, "invalid_route", str(exc)) from None
+        if action == "route.profiles":
+            profiles = desktop_module("ox_native_profiles")
+            try:
+                if profiles is not None:
+                    return {"profiles": profiles.available_profiles(backend)}
+                return {"profiles": [{"id": "official", "label": "CLI 默认", "source": "native-default"}]}
+            except OSError:
+                raise SessionOperationError(503, "profile_storage_unavailable", "无法读取 Provider 配置目录。") from None
+        if action == "route.set" and profile not in (None, "official"):
+            read_provider_profile(backend, profile)
 
         with self.lock:
             try:
@@ -9491,10 +9647,15 @@ class ProjectRoutes:
                         return {"route": None}
                     if backend is not None and backend != route["backend"]:
                         # A different backend uses its own defaults, including model selection.
-                        return {"route": {"name": "", "backend": backend,
-                                          "model": model, "profile": profile or "official"}}
-                    return {"route": {**route, "model": route["model"] if model is None else model,
-                                      "profile": profile or route["profile"]}}
+                        resolved = {"name": "", "backend": backend,
+                                    "model": model, "profile": profile or "official"}
+                    else:
+                        resolved = {**route, "model": route["model"] if model is None else model,
+                                    "profile": profile or route["profile"]}
+                    if resolved["profile"] != "official" and body.get("provider_profiles") is not True:
+                        raise SessionOperationError(409, "profile_client_upgrade",
+                                                    "此路由需要支持 Provider 配置的客户端。请更新桌面应用或 ox。")
+                    return {"route": resolved}
                 if action == "route.set":
                     if name not in routes and len(routes) >= self.limit:
                         raise SessionOperationError(400, "invalid_route", "项目路由数量已达上限。")

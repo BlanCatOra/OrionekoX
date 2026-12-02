@@ -73,6 +73,12 @@ def release_files(bundle, windows, expected):
         "libexec/ox-cli.py",
         "libexec/ox_backends.py",
         "libexec/ox_backend_install.py",
+        "libexec/ox_native_profiles.py",
+        "libexec/vendor/tomli/__init__.py",
+        "libexec/vendor/tomli/_parser.py",
+        "libexec/vendor/tomli/_re.py",
+        "libexec/vendor/tomli/_types.py",
+        "libexec/vendor/tomli/LICENSE",
         *(("ox",) if not windows else ()),
     ):
         path = bundle / name

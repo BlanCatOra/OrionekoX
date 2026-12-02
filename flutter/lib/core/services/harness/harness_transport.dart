@@ -476,6 +476,8 @@ class OxHarnessTransport {
         if (config.cwd.trim().isNotEmpty) 'cwd': config.cwd.trim(),
         if (config.model.trim().isNotEmpty) 'model': config.model.trim(),
         if (config.agent.trim().isNotEmpty) 'agent': config.agent.trim(),
+        if (config.usesDesktop)
+          'provider_profile': ?config.nonDefaultProviderProfile,
         if (system.trim().isNotEmpty) 'system': system,
       };
       final response = await _open(

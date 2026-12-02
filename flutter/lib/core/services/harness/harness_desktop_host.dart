@@ -244,12 +244,13 @@ class _DesktopHost {
       final message = await result.future.timeout(timeout);
       if (message['ok'] != true) {
         final code = message['code'];
-        if (isRoute && code == 'invalid_action') {
+        // 旧版项目路由把未知的 route.* 命令报告为 invalid_route。
+        if (action == 'route.profiles' && code == 'invalid_route') {
           throw const OxDesktopProjectRoutesUnsupported();
         }
-        throw OxHarnessException(
-          isRoute ? _projectRouteError(code) : _shareError(code),
-        );
+        throw isRoute
+            ? _projectRouteError(code)
+            : OxHarnessException(_shareError(code));
       }
       return message;
     } on TimeoutException {
