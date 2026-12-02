@@ -351,6 +351,26 @@ abstract final class OxDialog {
     String confirmLabel = '保存',
     String cancelLabel = '取消',
     bool obscureText = false,
+  }) => _prompt(
+    context,
+    title: title,
+    label: label,
+    initialValue: initialValue,
+    confirmLabel: confirmLabel,
+    cancelLabel: cancelLabel,
+    obscureText: obscureText,
+  );
+
+  static Future<String?> _prompt(
+    BuildContext context, {
+    required String title,
+    required String initialValue,
+    required String confirmLabel,
+    required String cancelLabel,
+    String? label,
+    String? detail,
+    bool obscureText = false,
+    bool numeric = false,
   }) {
     final t = OxThemeScope.of(context);
     final motion = OxMotionScope.of(context);
@@ -383,7 +403,7 @@ abstract final class OxDialog {
                 vertical: 24,
               ),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+                constraints: BoxConstraints(maxWidth: numeric ? 380 : 420),
                 child: _wrapModalGlass(
                   t: t,
                   borderRadius: radius,
@@ -395,11 +415,20 @@ abstract final class OxDialog {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(title, style: t.typography.cardTitle),
+                        if (detail != null) ...[
+                          const SizedBox(height: 6),
+                          Text(detail, style: t.typography.topBarSubtitle),
+                        ],
                         SizedBox(height: sp.md),
                         OxTextField(
                           label: label,
                           controller: ctrl,
                           obscureText: obscureText,
+                          mono: numeric,
+                          autofocus: numeric,
+                          keyboardType: numeric ? TextInputType.number : null,
+                          semanticLabel: numeric ? title : null,
+                          hint: numeric ? initialValue : null,
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => submit(),
                         ),
@@ -432,6 +461,7 @@ abstract final class OxDialog {
       },
     );
   }
+
   static Future<int?> promptInt(
     BuildContext context, {
     required String title,
@@ -442,84 +472,14 @@ abstract final class OxDialog {
     String confirmLabel = '确定',
     String cancelLabel = '取消',
   }) async {
-    final t = OxThemeScope.of(context);
-    final motion = OxMotionScope.of(context);
-    final sp = t.spacing;
-    final radius = BorderRadius.circular((t.radius.lg + 6).clamp(8.0, 28.0));
-
-    final raw = await _showStyledDialog<String>(
-      context: context,
-      t: t,
-      motion: motion,
-      builder: (dialogContext) {
-        return OxModalControllers(
-          create: () => <TextEditingController>[
-            TextEditingController(text: '$initialValue'),
-          ],
-          builder: (ctx, ctrls) {
-            final ctrl = ctrls.first;
-            return Dialog(
-              insetAnimationDuration: Duration.zero,
-              backgroundColor: const Color(0x00000000),
-              elevation: 0,
-              insetPadding: const EdgeInsets.symmetric(
-                horizontal: 20,
-                vertical: 24,
-              ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
-                child: _wrapModalGlass(
-                  t: t,
-                  borderRadius: radius,
-                  child: Padding(
-                    padding: EdgeInsets.all(sp.lg),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(title, style: t.typography.cardTitle),
-                        const SizedBox(height: 6),
-                        Text(
-                          '允许范围：$min – $max${unit != null ? ' $unit' : ''}',
-                          style: t.typography.topBarSubtitle,
-                        ),
-                        SizedBox(height: sp.md),
-                        OxTextField(
-                          controller: ctrl,
-                          mono: true,
-                          autofocus: true,
-                          keyboardType: TextInputType.number,
-                          semanticLabel: title,
-                          hint: '$initialValue',
-                        ),
-                        SizedBox(height: sp.lg),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: <Widget>[
-                            OxButton(
-                              label: cancelLabel,
-                              tone: OxButtonTone.secondary,
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(null),
-                            ),
-                            SizedBox(width: sp.sm),
-                            OxButton(
-                              label: confirmLabel,
-                              onPressed: () => Navigator.of(
-                                dialogContext,
-                              ).pop(ctrl.text.trim()),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
+    final raw = await _prompt(
+      context,
+      title: title,
+      initialValue: '$initialValue',
+      confirmLabel: confirmLabel,
+      cancelLabel: cancelLabel,
+      detail: '允许范围：$min – $max${unit == null ? '' : ' $unit'}',
+      numeric: true,
     );
     if (raw == null || raw.isEmpty) return null;
     final parsed = int.tryParse(raw);

@@ -338,6 +338,59 @@ void main() {
     expect(result, 43);
   });
 
+  testWidgets('横屏键盘上方可编辑和确认整数设置', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(844, 390);
+    addTearDown(tester.view.reset);
+    final theme = OxThemeController();
+    addTearDown(theme.dispose);
+    int? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: theme,
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => OxButton(
+                label: '编辑',
+                onPressed: () async {
+                  result = await OxDialog.promptInt(
+                    context,
+                    title: '自定义滚动缓冲区行数',
+                    initialValue: 5000,
+                    min: 1000,
+                    max: 50000,
+                    unit: '行',
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final edit = find.text('编辑');
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    final field = find.byType(EditableText);
+    await tester.enterText(field, '51000');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await tester.pumpAndSettle();
+    expect(field.hitTestable(), findsOneWidget);
+    expect(tester.widget<EditableText>(field).controller.text, '51000');
+    expect(tester.takeException(), isNull);
+
+    final scroll = find.ancestor(of: field, matching: find.byType(Scrollable));
+    final confirm = find.widgetWithText(OxButton, '确定');
+    await tester.drag(scroll, const Offset(0, -164));
+    await tester.pumpAndSettle();
+    expect(confirm.hitTestable(), findsOneWidget);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(result, 50000);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('同名配置按子包区分，清除和撤销对应已保存的字段', (tester) async {
     const package = OxOperitToolPackage(
       id: 'catalog',
