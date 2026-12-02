@@ -1,0 +1,380 @@
+"""Inline presentation for the Ox project terminal."""
+
+import os
+from pathlib import Path
+import re
+import shutil
+import unicodedata
+
+
+COMMANDS = (
+    (":help", "查看命令和快捷键"),
+    (":multi", "逐行写入草稿"),
+    (":history", "查看最近输入和编号"),
+    (":edit [编号]", "打开编辑器，或编辑指定历史草稿"),
+    (":exit", "退出当前对话"),
+)
+
+_ESCAPES = re.compile(
+    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?P<csi>\Z))"
+    r"|(?:\x1b[PX\]^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*"
+    r"(?:\x07|\x1b\\|\x9c|(?P<string>\x1b?\Z))"
+    r"|\x1b[ -/]*(?:[0-~]|(?P<escape>\Z))"
+)
+_MARKER_PREFIX = re.compile(r" {0,3}(?:#{1,6}|`{1,2}|~{1,2})?")
+_HEADING = re.compile(r" {0,3}#{1,6} ")
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+
+
+class DisplayText:
+    """Remove control sequences without exposing split CSI/OSC payloads."""
+
+    def __init__(self):
+        self.pending = ""
+
+    def feed(self, value, *, final=False):
+        text = self.pending + value
+        self.pending = ""
+
+        def remove(match):
+            if match.lastgroup and not final and len(match[0]) <= 4096:
+                self.pending = match[0]
+            return ""
+
+        text = _ESCAPES.sub(remove, text)
+        return "".join(char for char in text if char in "\n\t" or char.isprintable())
+
+
+def display_text(value):
+    return DisplayText().feed(str(value), final=True)
+
+
+def cell_width(char):
+    if unicodedata.category(char) in ("Mn", "Me"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def columns(text):
+    return sum(map(cell_width, text))
+
+
+def fit(text, width):
+    if columns(text) <= width:
+        return text
+    end = 0
+    remaining = width - 1
+    for char in text:
+        remaining -= cell_width(char)
+        if remaining < 0:
+            break
+        end += 1
+    return text[:end] + "…"
+
+
+def wrapped(text, width):
+    """按终端列数换行，保留审批详情中的空格、换行及完整内容。"""
+    for line in text.expandtabs(4).split("\n"):
+        start = size = 0
+        for i, char in enumerate(line):
+            span = cell_width(char)
+            if size + span > width:
+                yield line[start:i]
+                start, size = i, 0
+            size += span
+        yield line[start:]
+
+
+def supports_vt(stream):
+    if os.name != "nt":
+        return os.environ.get("TERM", "dumb") not in ("", "dumb", "unknown")
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    mode = wintypes.DWORD()
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
+    return ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)) and mode.value & 4
+
+
+def styled(text, sgr):
+    return f"\x1b[{sgr}m{text}\x1b[0m" if text and sgr else text
+
+
+class Answer:
+    """突出 Markdown 标题和代码围栏，普通回复文本逐段输出。"""
+
+    def __init__(self, accent):
+        self.clean = DisplayText()
+        self.accent = accent
+        self.prefix = ""
+        self.style = None
+        self.fence = ""
+        self.at_margin = True
+
+    def feed(self, value, *, end=False):
+        text = self.prefix + self.clean.feed(value, final=end)
+        self.prefix = ""
+        parts = []
+        for line in text.splitlines(keepends=True):
+            newline = line.endswith("\n")
+            if self.style is None:
+                if not newline and not end and _MARKER_PREFIX.fullmatch(line):
+                    self.prefix = line
+                    break
+                fence = _FENCE.match(line)
+                if fence and (not self.fence or fence[1].startswith(self.fence)):
+                    self.fence = "" if self.fence else fence[1]
+                    self.style = self.accent
+                else:
+                    heading = _HEADING.match(line) if not self.fence else None
+                    self.style = "1" if heading else ""
+                    if heading:
+                        line = line[heading.end():]
+            body = line.removesuffix("\n")
+            if body:
+                if self.at_margin:
+                    parts.append("  ")
+                    self.at_margin = False
+                parts.append(styled(body, self.style))
+            if newline:
+                parts.append("\n")
+                self.style = None
+                self.at_margin = True
+        return "".join(parts)
+
+
+class TerminalView:
+    command_names = tuple(command.partition(" ")[0] for command, _ in COMMANDS)
+
+    @classmethod
+    def create(cls, input_stream, output, status):
+        if ("NO_COLOR" in os.environ or not all(stream.isatty() for stream in (input_stream, output, status))
+                or not supports_vt(output) or not supports_vt(status)):
+            return None
+        if os.name != "nt" and os.ttyname(output.fileno()) != os.ttyname(status.fileno()):
+            return None
+        view = cls(input_stream, output, status)
+        return view if view.width >= 24 else None
+
+    def __init__(self, input_stream, output, status):
+        self.input, self.output, self.status = input_stream, output, status
+        term = os.environ.get("TERM", "")
+        background = os.environ.get("COLORFGBG", "").rsplit(";", 1)[-1]
+        light = background in ("7", "15")
+        if os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit"):
+            self.accent = "38;2;143;75;42" if light else "38;2;196;121;75"
+        else:
+            self.accent = ("38;5;130" if light else "38;5;173") if "256color" in term else "33"
+        self.answer = None
+        self.response_started = False
+        self.line_open = False
+        self.stage_text = ""
+        self.active_tools = {}
+
+    @property
+    def width(self):
+        try:
+            size = os.get_terminal_size(self.status.fileno()).columns
+        except OSError:
+            size = 0
+        return max(12, min((size or shutil.get_terminal_size().columns) - 1, 88))
+
+    def ink(self, text):
+        return styled(text, self.accent)
+
+    def write(self, text):
+        self.status.write(text)
+        self.status.flush()
+
+    def title(self):
+        heading = self.ink("▌") + "  " + styled("Ox", "1") + "   项目对话"
+        self.write("\n  " + heading + "\n" + "  " + self.ink("─" * (self.width - 4)) + "\n")
+
+    def context(self, cwd, *, backend, model, profile, route, sid, turns, attachments, approvals):
+        path = Path(cwd)
+        if path.is_relative_to(home := Path.home()):
+            path = Path("~") / path.relative_to(home)
+        self.meta((str(path),))
+        backend_model = f"{backend}  /  {model}"
+        provider = f"Provider {profile}"
+        session = f"会话 {sid}" if sid else "新会话"
+        extras = [session]
+        if turns is not None:
+            extras.append(f"已保存 {turns} 轮对话")
+        if route:
+            extras.append(f"路由 {route}")
+        if attachments:
+            extras.append(f"首条消息附带 {attachments} 个文件")
+        if approvals:
+            extras.append("启用工具审批")
+        if self.width >= 60:
+            self.meta((backend_model, provider))
+        else:
+            self.meta((backend_model,))
+            extras.insert(0, provider)
+        self.meta(extras)
+
+    def meta(self, items):
+        width = self.width - 5
+        row = ""
+        for value in items:
+            value = display_text(value).replace("\n", " ").expandtabs(4)
+            combined = row + "   ·   " + value if row else value
+            if row and columns(combined) > width:
+                self.write("     " + row + "\n")
+                row = ""
+            elif row:
+                row = combined
+                continue
+            *extra, row = wrapped(value, width)
+            for line in extra:
+                self.write("     " + line + "\n")
+        if row:
+            self.write("     " + row + "\n")
+
+    def hints(self, editing):
+        items = [(":help", "命令"), (":multi", "多行")]
+        if editing:
+            items.extend((("Tab", "补全"), ("↑↓", "历史")))
+        self.write("\n")
+        row = []
+        size = 2
+        for key, label in items:
+            width = columns(key + " " + label) + (3 if row else 0)
+            if row and size + width > self.width:
+                self.write("  " + "   ".join(row) + "\n")
+                row = []
+                size = 2
+                width -= 3
+            row.append(styled(key, "1") + " " + label)
+            size += width
+        self.write("  " + "   ".join(row) + "\n\n")
+
+    def help(self, editing):
+        self.heading("输入帮助")
+        for command, summary in COMMANDS:
+            self.option(command, summary, width=13)
+        if editing:
+            self.option("↑ / ↓", "浏览历史", width=13)
+            self.option("Tab", "补全命令和历史编号", width=13)
+        self.option("Ctrl+C", "放弃草稿或停止本轮", width=13)
+        if os.name != "nt":
+            self.option("Ctrl+D", "在空输入时退出", width=13)
+        self.write("\n")
+
+    def option(self, label, value, *, width=4):
+        label = display_text(label)
+        column = "  " + label + " " * max(1, width - columns(label))
+        lines = wrapped(display_text(value), self.width - columns(column))
+        self.write(styled(column, "1") + next(lines) + "\n" +
+                   "".join(" " * columns(column) + line + "\n" for line in lines))
+
+    def history_item(self, ident, first, lines):
+        label = str(ident)
+        suffix = f"  ·  {lines} 行" if lines > 1 else ""
+        text = display_text(first).expandtabs(4)
+        self.option(label, fit(text, self.width - max(len(label) + 1, 6) - 2 - columns(suffix)) + suffix, width=6)
+
+    def heading(self, label):
+        self.write("\n  " + self.ink("──") + "  " + styled(label, "1") + "\n")
+
+    def prompt(self, prefix="  你 ❯ ", *, readline_colors=False):
+        if readline_colors:
+            prefix = f"\x01\x1b[1m\x02{prefix}\x01\x1b[0m\x02"
+        return input(prefix)
+
+    def clear_stage(self):
+        if self.stage_text:
+            self.write("\r\x1b[2K")
+            self.stage_text = ""
+
+    def finish_answer(self):
+        if self.answer is not None:
+            last = self.answer.feed("", end=True)
+            if last or self.line_open:
+                self.output.write(last + "\n")
+                self.output.flush()
+            self.answer = None
+        self.line_open = False
+
+    def stage(self, text):
+        if self.stage_text == text:
+            return
+        self.finish_answer()
+        self.clear_stage()
+        self.write("  " + self.ink("┊") + " " + fit(text, self.width - 5))
+        self.stage_text = text
+
+    def notice(self, text, *, mark="·"):
+        self.finish_answer()
+        self.clear_stage()
+        lines = wrapped(display_text(text), self.width - 4)
+        self.write("  " + self.ink(mark) + " " + next(lines) + "\n" +
+                   "".join("    " + line + "\n" for line in lines))
+
+    def begin(self):
+        self.response_started = False
+        self.stage("正在准备本轮")
+
+    def show_active_tools(self):
+        count = len(self.active_tools)
+        if count == 1:
+            name = next(iter(self.active_tools.values()))
+            self.stage(f"执行工具  {name}".rstrip())
+        elif count:
+            self.stage(f"{count} 个工具执行中")
+
+    def tool_call(self, ident, name):
+        if isinstance(ident, str) and ident:
+            self.active_tools[ident] = name
+            self.show_active_tools()
+        else:
+            self.notice(f"工具调用  {name}".rstrip(), mark="◇")
+
+    def tool_result(self, ident, name, failed):
+        previous = self.active_tools.pop(ident, "") if isinstance(ident, str) else ""
+        label, mark = ("工具失败", "!") if failed else ("工具完成", "✓")
+        self.notice(f"{label}  {name or previous}".rstrip(), mark=mark)
+        self.show_active_tools()
+
+    def reply(self, value, *, final=False):
+        self.clear_stage()
+        if self.answer is None:
+            self.answer = Answer(self.accent)
+        text = self.answer.feed(value, end=final)
+        if text:
+            if not self.response_started:
+                self.heading("Ox")
+                self.response_started = True
+            self.output.write(text)
+            self.output.flush()
+            self.line_open = not text.endswith("\n")
+
+    def final_reply(self, value):
+        self.finish_answer()
+        self.clear_stage()
+        self.heading("最终回复")
+        self.response_started = True
+        self.reply(value, final=True)
+
+    def end(self):
+        self.clear_stage()
+        self.finish_answer()
+        for name in self.active_tools.values():
+            self.notice(f"工具结果待确认  {name}".rstrip(), mark="◇")
+        self.active_tools.clear()
+        self.write("\n")
+
+    def approval(self, title, detail):
+        self.finish_answer()
+        self.clear_stage()
+        self.heading("工具审批")
+        for block in (title, detail):
+            if block:
+                self.write("".join("  " + line + "\n" for line in wrapped(display_text(block), self.width - 2)))
+        self.write("  " + styled("[y]", "1") + " 允许本次    " + styled("[Enter]", "1") + " 拒绝  ❯ ")
+        choice = self.input.readline()
+        if not choice:
+            self.write("\n")
+        return choice.strip().lower() == "y"

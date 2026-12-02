@@ -178,7 +178,7 @@ class _FakeBridge {
             'label': 'DeepSeek Harness',
             'found': false,
             'version': '',
-            'transport': 'generic-cli',
+            'transport': 'acp-stdio',
           },
         },
       });
@@ -510,7 +510,9 @@ void main() {
   group('CLI 清单', () {
     test('复用自定义鉴权，只接受已知的 CLI 标识', () async {
       bridge.backendListStatus = 200;
-      bridge.backendList = ['pi', 'fake', 'codex', 'pi', 'generic', 'unknown'];
+      bridge.backendList = [
+        'pi', 'fake', 'hermes', 'codex', 'dsh', 'pi', 'generic', 'unknown',
+      ];
       final config = configFor().copyWith(
         harness: 'api',
         authType: 'custom',
@@ -518,6 +520,8 @@ void main() {
       );
       expect(await OxHarnessTransport().installedBackends(config), [
         'codex',
+        'hermes',
+        'dsh',
         'pi',
       ]);
       final request = bridge.requests.single;
@@ -960,6 +964,24 @@ void main() {
   });
 
   group('轮次与 done 边界', () {
+    test('Hermes 和 DeepSeek Harness 的聊天轮次请求工具审批', () async {
+      final transport = OxHarnessTransport();
+      for (final backend in ['hermes', 'dsh']) {
+        bridge.sessionHarness = backend;
+        final recorder = _TurnRecorder();
+        await transport.turn(
+          config: configFor().copyWith(harness: backend),
+          sessions: OxHarnessSessions(OxHarnessMemoryConversationStore()),
+          owner: 'chat-$backend',
+          userId: 'm1',
+          rows: [_row('m1', 'user', '读取文件')],
+          callbacks: recorder.callbacks,
+        ).done;
+        expect(recorder.errors, isEmpty);
+        expect(bridge.requests.last.json['interactive_permissions'], isTrue);
+      }
+    });
+
     test('本机审批在创建和复用会话时都要求 Host 确认 ACP', () async {
       final transport = OxHarnessTransport(
         resolveContainer: () async => (endpoint: bridge.baseUrl, token: 'local'),

@@ -151,6 +151,95 @@ for line in sys.stdin:
 """
 
 
+REUSED_ACP_FIXTURE = r"""
+import json
+import sys
+from pathlib import Path
+
+backend = Path(sys.argv[0]).name
+assert backend in ('hermes', 'dsh') and sys.argv[1:] == ['acp']
+native = f'{backend}-native-session'
+state = Path('native-session')
+assert Path('fixture-workspace').is_file()
+
+def send(**fields):
+    print(json.dumps({'jsonrpc': '2.0', **fields}, ensure_ascii=False), flush=True)
+
+def update(kind, **fields):
+    send(method='session/update', params={'sessionId': native,
+         'update': {'sessionUpdate': kind, **fields}})
+
+def permission(request_id, session_id, allow):
+    call = {'toolCallId': 'call-1'}
+    accept, reject = 'allow-once', 'reject-once'
+    options = []
+    if backend == 'hermes':
+        call.update(title='read_file', rawInput={'path': 'sample.txt'})
+        accept, reject = 'allow_once', 'deny'
+        options = [{'kind': 'allow_always', 'optionId': 'allow_session'},
+                   {'kind': 'allow_always', 'optionId': 'allow_always'}]
+    options += [{'kind': 'allow_once', 'optionId': accept},
+                {'kind': 'reject_once', 'optionId': reject}]
+    send(id=request_id, method='session/request_permission',
+         params={'sessionId': session_id, 'toolCall': call, 'options': options})
+    reply = json.loads(sys.stdin.readline())
+    assert reply['id'] == request_id
+    assert reply['result'] == {'outcome': {'outcome': 'selected', 'optionId': accept if allow else reject}}
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, params = msg['method'], msg['params']
+    result = {}
+    if method == 'initialize':
+        assert params['protocolVersion'] == 1 and params['clientCapabilities'] == {}
+        caps = {'sessionCapabilities': {'resume': {}}}
+        if backend == 'hermes':
+            caps['loadSession'] = True
+        else:
+            caps['sessionCapabilities']['close'] = {}
+        if Path('disable-continuation').exists():
+            caps = {}
+        result = {'protocolVersion': 1, 'agentCapabilities': caps, 'authMethods': []}
+    elif method in ('session/new', 'session/resume', 'session/load'):
+        assert params['cwd'] == str(Path.cwd()) and params['mcpServers'] == []
+        if method == 'session/new':
+            assert not state.exists()
+            state.write_text(native)
+            result = {'sessionId': native}
+        else:
+            assert method == ('session/load' if backend == 'hermes' else 'session/resume')
+            assert state.read_text() == native
+            if params['sessionId'] != native:
+                send(id=msg['id'], error={'code': -32602, 'message': 'Unknown native session'})
+                continue
+            if Path('changed-session-id').exists():
+                result['sessionId'] = 'different-session'
+            if backend == 'hermes':
+                update('agent_message_chunk', content={'type': 'text', 'text': '之前的回复'})
+    elif method == 'session/prompt':
+        assert params['sessionId'] == native
+        prompt = params['prompt'][0]['text']
+        update('agent_thought_chunk', content={'type': 'text', 'text': '查看文件'})
+        update('tool_call', toolCallId='call-1', status='in_progress', title='read_file',
+               rawInput={'path': 'sample.txt'})
+        if prompt == '审批本次读取':
+            permission('foreign', 'different-session', False)
+        permission('current', native, prompt == '审批本次读取')
+        update('tool_call_update', toolCallId='call-1', status='completed',
+               content=[{'type': 'content', 'content': {'type': 'text', 'text': '读取完成'}}])
+        for part in ('当前', '回复'):
+            update('agent_message_chunk', content={'type': 'text', 'text': part})
+        result = {'stopReason': 'end_turn'}
+    elif method == 'session/close':
+        assert backend == 'dsh' and params['sessionId'] == native
+        with Path('closed-sessions').open('a') as out:
+            out.write(native + '\n')
+    else:
+        raise AssertionError(msg)
+    send(id=msg['id'], result=result)
+"""
+
+
 CODEX_FIXTURE = r"""
 import itertools
 import json
@@ -2807,6 +2896,96 @@ class BridgeHttpTest(unittest.TestCase):
         binary.write_text(f"#!{sys.executable}\n" + script, encoding="utf-8")
         binary.chmod(0o700)
         return mock.patch.object(bridge.shutil, "which", return_value=str(binary))
+
+    def test_reused_clis_continue_their_native_ids_and_stream_current_updates(self):
+        for backend in ("hermes", "dsh"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd:
+                workdir = Path(cwd).resolve()
+                (workdir / "fixture-workspace").touch()
+                with self.executable_fixture(backend, REUSED_ACP_FIXTURE):
+                    sid = self.create(harness=backend, cwd=str(workdir))["session_id"]
+                    first = self.turn(sid, "核对文件")
+                    followup = self.turn(sid, "继续")
+                native = f"{backend}-native-session"
+                self.assertEqual(first[0]["native_session"], native)
+                self.assertEqual(self.bridge.registry.get(sid).native, native)
+                self.assertNotIn("session", [event["type"] for event in followup])
+                for events in (first, followup):
+                    self.assertEqual([event["text"] for event in events if event["type"] == "text"], ["当前", "回复"])
+                    self.assertEqual([event["text"] for event in events if event["type"] == "thinking"], ["查看文件"])
+                    self.assertEqual([event["name"] for event in events if event["type"] == "tool_call"], ["read_file"])
+                    self.assertEqual([event["content"] for event in events if event["type"] == "tool_result"], ["读取完成"])
+                    self.assertEqual([event["state"] for event in events if event["type"] == "status"], ["permission_denied"])
+                    self.assertEqual((events[-1]["type"], events[-1]["text"], events[-1]["native_session"]),
+                                     ("done", "当前回复", native))
+                if backend == "dsh":
+                    self.assertEqual((workdir / "closed-sessions").read_text().splitlines(), [native, native])
+
+    def test_reused_clis_approve_only_the_current_tool_from_the_current_session(self):
+        for backend in ("hermes", "dsh"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd:
+                (Path(cwd) / "fixture-workspace").touch()
+                with self.executable_fixture(backend, REUSED_ACP_FIXTURE), closing(
+                    http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+                ) as conn:
+                    sid = self.create(harness=backend, cwd=cwd)["session_id"]
+                    conn.request("POST", f"/v1/sessions/{sid}/turns", json.dumps({
+                        "text": "审批本次读取", "interactive_permissions": True,
+                    }), {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        for line in response:
+                            if line.strip() and (event := json.loads(line))["type"] == "permission_request":
+                                break
+                        else:
+                            self.fail("the current tool did not receive an approval request")
+                        self.assertEqual((event["title"], json.loads(event["detail"])),
+                                         ("read_file", {"path": "sample.txt"}))
+                        path = f"/v1/sessions/{sid}/permissions/{event['approval_id']}"
+                        self.assertEqual(self.request("POST", path, {"decision": "allow_once"})[0], 200)
+                        rest = [json.loads(line) for line in response if line.strip()]
+                    self.assertEqual([row["state"] for row in rest if row["type"] == "status"],
+                                     ["permission_allowed"])
+                    self.assertEqual(rest[-1]["type"], "done")
+
+    def test_reused_cli_rejects_unknown_saved_native_ids(self):
+        for backend in ("hermes", "dsh"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd:
+                (Path(cwd) / "fixture-workspace").touch()
+                (Path(cwd) / "native-session").write_text(f"{backend}-native-session")
+                with self.executable_fixture(backend, REUSED_ACP_FIXTURE):
+                    sid = self.create(harness=backend, cwd=cwd)["session_id"]
+                    self.bridge.registry.get(sid).native = "unknown-native-id"
+                    events = self.turn(sid, "继续")
+                    self.assertEqual([event["type"] for event in events], ["error"])
+                    self.assertIn("Unknown native session", events[-1]["message"])
+                    self.assertEqual(self.bridge.registry.get(sid).native, "unknown-native-id")
+
+    def test_reused_cli_preserves_native_id_when_continuation_cannot_be_verified(self):
+        for backend in ("hermes", "dsh"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd:
+                (Path(cwd) / "fixture-workspace").touch()
+                with self.executable_fixture(backend, REUSED_ACP_FIXTURE):
+                    sid = self.create(harness=backend, cwd=cwd)["session_id"]
+                    native = self.turn(sid, "核对文件")[-1]["native_session"]
+                    (Path(cwd) / "changed-session-id").touch()
+                    wrong = self.turn(sid, "继续")
+                    self.assertEqual([event["type"] for event in wrong], ["error"])
+                    self.assertEqual(wrong[0]["code"], "native_selection_changed")
+                    (Path(cwd) / "disable-continuation").touch()
+                    unavailable = self.turn(sid, "继续")
+                    self.assertEqual([event["type"] for event in unavailable], ["error"])
+                    self.assertIn("cannot resume its native session", unavailable[0]["message"])
+                self.assertEqual(self.bridge.registry.get(sid).native, native)
+
+    def test_reused_acp_native_history_does_not_start_a_cli(self):
+        with mock.patch.object(bridge, "find_cli_command") as find:
+            for backend in ("hermes", "dsh"):
+                status, report = self.request("POST", f"/v1/backends/{backend}/native-sessions/capabilities",
+                                              {"cwd": self.tmp.name})
+                self.assertEqual((status, report["state"], report["list"], report["load"]),
+                                 (200, "unsupported", False, False))
+            find.assert_not_called()
 
     def test_acp_turn_and_resume_streams_only_current_events(self):
         with self.executable_fixture("agy-fixture", ACP_FIXTURE):
@@ -6899,6 +7078,25 @@ if name != "agy":
 
 
 class PortableCliProcessTest(unittest.TestCase):
+    def test_dsh_npm_resolution_checks_the_published_node_entry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            prefix = Path(temp).resolve()
+            shim = prefix / "dsh.cmd"
+            shim.write_text("@exit /b 27\n", encoding="utf-8")
+            package = prefix / "node_modules" / "@deepseek-ai" / "dsh"
+            entry = package / "lib" / "bin.js"
+            entry.parent.mkdir(parents=True)
+            entry.touch()
+            node = prefix / "node.exe"
+            node.touch()
+            node.chmod(0o700)
+            manifest = package / "package.json"
+            with mock.patch.object(os, "get_exec_path", return_value=[str(prefix)]):
+                manifest.write_text(json.dumps({"name": "@deepseek-ai/dsh", "bin": {"dsh": "lib/bin.js"}}))
+                self.assertEqual(bridge.windows_npm_command("dsh", None), [str(node), str(entry)])
+                manifest.write_text(json.dumps({"name": "@deepseek-ai/dsh", "bin": {"dsh": "../../other.js"}}))
+                self.assertIsNone(bridge.windows_npm_command("dsh", None))
+
     def test_stdio_rpc_transfers_utf8_beyond_pipe_capacity(self):
         script = """
 import json, sys
@@ -7265,9 +7463,17 @@ class HarnessRegistryTest(unittest.TestCase):
                          f"HARNESSES 里这些没有 CAPABILITIES: {sorted(missing)}")
 
     def test_generic_cli_harnesses_have_templates(self):
-        for name in ("hermes", "codebuddy", "dsh", "generic"):
-            self.assertIn(name, bridge.CLI_TEMPLATES,
-                          f"{name} 缺 CLI_TEMPLATES 条目")
+        self.assertEqual(set(bridge.CLI_TEMPLATES), {"codebuddy", "generic"})
+
+    def test_reused_cli_capabilities_identify_acp(self):
+        with mock.patch.object(bridge, "find_cli_command", return_value=None):
+            status = bridge.harness_status(enable_fake=False)
+        for backend in ("hermes", "dsh"):
+            self.assertIs(bridge.TURNERS[backend], bridge.acp_turn)
+            self.assertEqual(status[backend]["transport"], "acp-stdio")
+            self.assertEqual(status[backend]["capabilities"], {
+                "compact": False, "resume": True, "nonTextEvents": True, "interactivePermissions": True,
+            })
 
     def test_template_placeholders_are_known(self):
         allowed = {"{prompt}", "{model}", "{session}"}

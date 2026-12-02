@@ -1,5 +1,6 @@
 import concurrent.futures
 from contextlib import closing
+import errno
 import http.client
 import json
 import os
@@ -7,17 +8,104 @@ from pathlib import Path
 import re
 import select
 import shlex
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.parse
 
-from test_ox_harness_bridge import bridge
+from test_ox_harness_bridge import ACP_FIXTURE, bridge
 
 
 ROOT = Path(__file__).resolve().parent
 CLI = (sys.executable, "-I", str(ROOT / "ox-cli.py"))
+
+
+DISPLAY_FIXTURE = r"""
+import json
+from pathlib import Path
+import sys
+import time
+
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("fixture 1.0.0")
+    sys.exit(0)
+mode = "--resume" if "--resume" in args else "--session-id"
+sid = args[args.index(mode) + 1]
+
+def event(value):
+    print(json.dumps(value), flush=True)
+
+def delta(text, kind="text_delta"):
+    event({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": kind, "text": text}}})
+
+event({"type": "system", "subtype": "init", "session_id": sid})
+delta("分析工程配置", "thinking_delta")
+event({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "read", "name": "Read"}]}})
+while Path("pause-tool").exists():
+    time.sleep(.05)
+event({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "read"}]}})
+first = "## 核对结果\n已读取工程配置。\x1b["
+rest = "31m\n\n- 会话保留原模型配置。\n- 中文路径可以在窄屏查看。\n\n```text\npython -m unittest\n```\n"
+delta(first)
+while Path("pause-turn").exists():
+    time.sleep(.05)
+delta(rest + "\x1b]52;")
+delta("c;fixture-payload\x1b\\")
+event({"type": "result", "session_id": sid, "result": first + rest + "\x1b]52;c;fixture-payload\x1b\\", "is_error": False})
+"""
+
+
+class Pty:
+    def __init__(self, argv, cwd, env, cols):
+        import fcntl
+        import pty
+        import termios
+
+        def use_terminal():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        self.master, slave = pty.openpty()
+        self.transcript = b""
+        self.cursor = 0
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, cols, 0, 0))
+            self.process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=slave,
+                                            stderr=slave, preexec_fn=use_terminal)
+        finally:
+            os.close(slave)
+
+    def send(self, value):
+        os.write(self.master, value.encode())
+
+    def expect(self, pattern):
+        while True:
+            match = re.search(pattern.encode(), self.transcript[self.cursor:])
+            if match:
+                self.cursor += match.end()
+                return match.group(0).decode()
+            if not select.select([self.master], [], [], 8)[0]:
+                raise AssertionError(f"PTY missing {pattern!r}\n{self.transcript.decode(errors='replace')}")
+            try:
+                self.transcript += os.read(self.master, 65536)
+            except OSError as exc:
+                if exc.errno != errno.EIO:
+                    raise
+                raise AssertionError(f"PTY closed before {pattern!r}\n{self.transcript.decode(errors='replace')}") from None
+
+    def wait(self):
+        return self.process.wait(timeout=8)
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.kill()
+            self.wait()
+        os.close(self.master)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "uses Linux loopback and temporary CLI executables")
@@ -103,6 +191,19 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         proc.stdin.close()
         proc.stdin = None
         return proc
+
+    def terminal_pty(self, *argv, cols=82, env=None):
+        test_env = {**self.env, "TERM": "xterm-256color", "COLORTERM": "truecolor", "LC_ALL": "C.UTF-8"}
+        test_env.pop("NO_COLOR", None)
+        session = Pty([*CLI, "chat", *argv], self.work, {**test_env, **(env or {})}, cols)
+        self.addCleanup(session.close)
+        return session
+
+    def executable(self, name, code):
+        path = self.bin / name
+        path.write_text(f"#!{sys.executable}\n{code}", encoding="utf-8")
+        path.chmod(0o700)
+        return path
 
     def project_request(self, uri, token, method, path, body=None):
         with bridge.terminal_request(uri, token, method, path, body, timeout=4) as response:
@@ -365,6 +466,157 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         output, status = cli.communicate(timeout=12)
         self.assertEqual(cli.returncode, 0, status.decode())
         self.assertIn("--session-id", output.decode())
+
+    def test_terminal_presentation_streams_safely_and_retains_command_history(self):
+        self.executable("claude", DISPLAY_FIXTURE)
+        editor = self.executable("draft-editor", """
+from pathlib import Path
+import sys
+file = Path(sys.argv[1])
+assert file.read_text() == "首行草稿\\n次行草稿"
+file.write_text("编辑后的草稿")
+""")
+        pause = self.work / "pause-turn"
+        pause.touch()
+        self.addCleanup(pause.unlink, missing_ok=True)
+        tool = self.work / "pause-tool"
+        tool.touch()
+        self.addCleanup(tool.unlink, missing_ok=True)
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture-model", env={"VISUAL": str(editor)})
+        terminal.expect("项目对话")
+        terminal.expect("工程 文件")
+        terminal.expect("fixture-model")
+        terminal.expect("official")
+        terminal.expect("新会话")
+        terminal.expect("你 ❯ ")
+        terminal.send(":he\t\r")
+        terminal.expect("输入帮助")
+        terminal.expect("补全命令和历史编号")
+        terminal.expect("你 ❯ ")
+        terminal.send(":multi\r")
+        terminal.expect("多行草稿")
+        terminal.expect("… ")
+        terminal.send("首行草稿\r次行草稿\r:send\r")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect(r"观看码 [A-Z2-7]{12}")
+        terminal.expect("执行工具  Read")
+        self.assertNotIn("工具完成", terminal.transcript.decode())
+        tool.unlink()
+        terminal.expect("工具完成  Read")
+        terminal.expect("已读取工程配置。")
+        self.assertNotIn("中文路径", terminal.transcript.decode())
+        pause.unlink()
+        terminal.expect("中文路径可以在窄屏查看。")
+        terminal.expect("你 ❯ ")
+        terminal.send(":history\r")
+        terminal.expect("输入历史")
+        terminal.expect(r"首行草稿  ·  2 行")
+        terminal.expect("你 ❯ ")
+        terminal.send("\x1b[A\r")
+        terminal.expect("工具完成  Read")
+        terminal.expect("你 ❯ ")
+        terminal.send(":edit 1\r")
+        terminal.expect("输入 send 发送")
+        terminal.send("send\r")
+        terminal.expect("工具完成  Read")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            prompts = db.execute("SELECT text FROM history ORDER BY id").fetchall()
+        self.assertEqual(prompts, [("首行草稿\n次行草稿",), ("首行草稿\n次行草稿",), ("编辑后的草稿",)])
+        self.assertIn(b"\x1b[38;2;", terminal.transcript)
+        self.assertNotIn(b"\x1b[31m", terminal.transcript)
+        self.assertNotIn(b"fixture-payload", terminal.transcript)
+        self.assertEqual(terminal.transcript.count(sid.encode()), 1)
+
+    def test_terminal_presentation_resumes_at_narrow_width_using_stored_model(self):
+        session = self.terminal("Create a session", "--backend", "claude", "--model", "team/审阅模型")
+        _, log = session.communicate(timeout=12)
+        sid = re.search(r"oxs_[0-9a-f]{16}", log.decode())[0]
+        terminal = self.terminal_pty("--resume", sid, cols=48)
+        terminal.expect("项目对话")
+        terminal.expect("team/审阅模型")
+        terminal.expect(sid)
+        terminal.expect("1 轮对话")
+        terminal.expect("你 ❯ ")
+        terminal.send("复核当前项目\r")
+        terminal.expect("工程 文件 --resume")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        self.assertEqual(terminal.transcript.count(sid.encode()), 1)
+        tui = bridge.desktop_module("ox_tui")
+        context = terminal.transcript.decode().split("你 ❯ ", 1)[0]
+        for line in tui.display_text(context).splitlines():
+            self.assertLessEqual(tui.columns(line), 48, line)
+
+    def test_terminal_presentation_distinguishes_tool_approval_and_default_rejection(self):
+        fixture = ACP_FIXTURE.replace('status="completed",',
+                                      'status="failed" if tool_id == "call-a" else "completed",', 1)
+        self.executable("opencode", fixture)
+        terminal = self.terminal_pty("--backend", "opencode", "--model", "fixture-model", "--approve-tools", cols=48)
+        terminal.expect("启用工具审批")
+        terminal.expect("你 ❯ ")
+        for prompt, response, outcome in (("approve fixture", "y", "已允许"), ("reject fixture", "", "已拒绝")):
+            terminal.send(prompt + "\r")
+            terminal.expect("工具审批")
+            terminal.expect("demo.txt")
+            terminal.expect(r"\[Enter\].*拒绝")
+            terminal.send(response + "\r")
+            terminal.expect(outcome + "本次调用")
+            terminal.expect("你好")
+            terminal.expect("2 个工具执行中")
+            terminal.expect("工具完成  read")
+            terminal.expect("工具失败  read")
+            terminal.expect("，世界")
+            terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        self.assertNotIn("工具结果待确认", terminal.transcript.decode())
+
+    def test_terminal_presentation_has_plain_fallback_and_cleans_up_after_interrupt(self):
+        cli = self.terminal("Fallback pipe", "--backend", "claude", "--model", "fixture-model")
+        output, status = cli.communicate(timeout=12)
+        self.assertEqual(output.decode(), "工程 文件 --session-id\n")
+        self.assertRegex(status.decode(), r"^会话 oxs_[0-9a-f]{16}\n观看码 [A-Z2-7]{12}\n可在 Ox 原对话中观看本轮\n$")
+        plain = self.terminal_pty("--backend", "claude", "--model", "fixture-model", env={"NO_COLOR": "1"})
+        plain.expect("输入消息或 :help")
+        plain.expect("发送 › ")
+        plain.send(":exit\r")
+        self.assertEqual(plain.wait(), 0)
+        self.assertNotIn(b"\x1b[38;", plain.transcript)
+
+        _, port = self.controller()
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture-model")
+        terminal.expect("你 ❯ ")
+        terminal.send("First turn\r")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        pause = self.work / "pause-turn"
+        pause.touch()
+        self.addCleanup(pause.unlink, missing_ok=True)
+        terminal.send("Abort this turn\r")
+        terminal.expect("工程 文件 --resume")
+        terminal.send("\x03")
+        terminal.expect("已请求停止本轮。")
+        terminal.expect("你 ❯ ")
+        deadline = time.monotonic() + 4
+        while True:
+            _, line = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}")
+            if not json.loads(line)["session"]["terminal_settings"]["busy"]:
+                break
+            self.assertLess(time.monotonic(), deadline, "Host did not release the cancelled turn")
+            time.sleep(.05)
+        pause.unlink()
+        terminal.send("Continue after abort\r")
+        terminal.expect("工程 文件 --resume")
+        terminal.expect("你 ❯ ")
+        terminal.send("\x04")
+        self.assertEqual(terminal.wait(), 0)
 
 
 if __name__ == "__main__":

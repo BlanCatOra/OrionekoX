@@ -181,7 +181,7 @@ class History:
             db.execute("INSERT INTO history (text) VALUES (?)", (text,))
             db.execute("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 100)")
 
-    def edit(self, prompt):
+    def edit(self, prompt, read=input):
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
         if not editor:
             editor = "notepad.exe" if os.name == "nt" else "vi"
@@ -192,45 +192,96 @@ class History:
             path = Path(temp) / "prompt.txt"
             path.write_text(prompt, encoding="utf-8")
             subprocess.run([*command, str(path)], check=True)
-            choice = input("保存草稿后输入 send 发送，回车放弃 › ")
+            choice = read("保存草稿后输入 send 发送，回车放弃 › ")
             if choice != "send":
                 return ""
             with path.open(encoding="utf-8-sig") as source:
                 return source.read(1_000_001)
 
 
-def prompt_reader(history, bridge):
+def prompt_reader(history, bridge, view=None):
     try:
         import readline
     except ImportError:
-        pass
+        readline = None
     else:
         for _, entry in reversed(history.recent()):
-            if "\n" not in entry:
+            visible = bridge.terminal_text(entry) == entry and (view is not None or "\n" not in entry)
+            if visible:
                 readline.add_history(entry)
 
-    print("输入消息或 :help。Ctrl+C 停止回复。", file=sys.stderr)
+    gnu_readline = False
+    if view is not None and readline is not None:
+        gnu_readline = "libedit" not in (readline.__doc__ or "").lower()
+        readline.set_auto_history(False)
+        readline.set_completer_delims(" \t\n")
+        readline.parse_and_bind("tab: complete" if gnu_readline else "bind ^I rl_complete")
+        matches = []
+
+        def complete(text, index):
+            nonlocal matches
+            if index == 0:
+                before = readline.get_line_buffer()[:readline.get_begidx()]
+                if before.strip() == ":edit":
+                    options = [str(ident) for ident, _ in history.recent(10)]
+                elif not before.strip() and text.startswith(":"):
+                    options = view.command_names
+                else:
+                    options = []
+                matches = [option for option in options if option.startswith(text)]
+            return matches[index] if index < len(matches) else None
+
+        readline.set_completer(complete)
+
+    if view is None:
+        print("输入消息或 :help。Ctrl+C 停止回复。", file=sys.stderr)
+    else:
+        view.hints(readline is not None)
+
+    def ask(prefix):
+        return input(prefix) if view is None else view.prompt(prefix, readline_colors=gnu_readline)
+
+    def notice(message):
+        if view is None:
+            print(bridge.terminal_text(message), file=sys.stderr)
+        else:
+            view.notice(message)
 
     def read():
         while True:
             try:
-                line = input("发送 › ")
+                line = ask("发送 › " if view is None else "  你 ❯ ")
                 if line == ":exit":
                     return None
                 if line == ":help":
-                    print(":multi 多行输入 · :edit [编号] 编辑草稿 · :history 历史 · :exit 退出",
-                          file=sys.stderr)
+                    if view is None:
+                        print(":multi 多行输入 · :edit [编号] 编辑草稿 · :history 历史 · :exit 退出",
+                              file=sys.stderr)
+                    else:
+                        view.help(readline is not None)
                     continue
                 if line == ":history":
-                    for ident, text in reversed(history.recent(10)):
-                        print(f"{ident:4}  {bridge.terminal_text(text.splitlines()[0][:96])}",
-                              file=sys.stderr)
+                    recent = history.recent(10)
+                    if view is not None:
+                        view.heading("输入历史")
+                        if not recent:
+                            view.notice("本项目暂无输入记录。")
+                    for ident, message in reversed(recent):
+                        first, *_ = message.splitlines() or [""]
+                        if view is None:
+                            print(f"{ident:4}  {bridge.terminal_text(first[:96])}", file=sys.stderr)
+                        else:
+                            view.history_item(ident, first, message.count("\n") + 1)
+                    if view is not None and recent:
+                        view.notice("使用 :edit 编号 打开历史草稿。")
                     continue
                 if line == ":multi":
-                    print(":send 发送 · :cancel 放弃", file=sys.stderr)
+                    if view is not None:
+                        view.heading("多行草稿")
+                    notice(":send 发送 · :cancel 放弃")
                     rows = []
                     size = 0
-                    while (part := input("   … ")) not in (":send", ":cancel"):
+                    while (part := ask("   … ")) not in (":send", ":cancel"):
                         rows.append(part)
                         size += len(part) + 1
                         if size > bridge.MAX_TEXT:
@@ -241,19 +292,21 @@ def prompt_reader(history, bridge):
                     rows = dict(history.recent())
                     if index and (not index.isdecimal() or int(index) not in rows):
                         raise ValueError("找不到历史编号。")
-                    line = history.edit(rows[int(index)] if index else "")
+                    line = history.edit(rows[int(index)] if index else "", ask)
                 if line.strip():
                     try:
                         history.save(line)
                     except sqlite3.Error:
-                        print("本条输入未写入历史。", file=sys.stderr)
+                        notice("本条输入未写入历史。")
+                    if view is not None and readline is not None and bridge.terminal_text(line) == line:
+                        readline.add_history(line)
                     return line
             except EOFError:
                 return None
             except KeyboardInterrupt:
                 print(file=sys.stderr)
             except (OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as exc:
-                print(bridge.terminal_text(str(exc)), file=sys.stderr)
+                notice(str(exc))
 
     return read
 
@@ -296,17 +349,26 @@ def doctor(bridge):
                 print(f"  当前终端  {bridge.terminal_text(local)}")
 
 
-def select_model(bridge, uri, token, name, cwd):
+def select_model(bridge, uri, token, name, cwd, view=None):
     if name not in bridge.MODEL_CATALOGS:
         return ""
+    if view is not None:
+        view.heading("选择模型")
     try:
         models = bridge.terminal_models(uri, token, name, str(cwd))
     except (OSError, ValueError, http.client.HTTPException):
         models = []
     for index, model in enumerate(models[:20], 1):
-        print(f"  {index}. {model}", file=sys.stderr)
+        if view is None:
+            print(f"  {index}. {model}", file=sys.stderr)
+        else:
+            view.option(f"{index}.", model)
     try:
-        response = input("模型编号或 ID（回车用 CLI 的默认模型） › ").strip()
+        if view is None:
+            response = input("模型编号或 ID（回车用 CLI 的默认模型） › ").strip()
+        else:
+            view.notice("输入编号或模型 ID。回车使用 CLI 默认模型。")
+            response = view.prompt("  模型 ❯ ").strip()
     except EOFError:
         return ""
     if (len(response) <= 2 and response.isascii() and response.isdecimal()
@@ -419,6 +481,30 @@ def route_command(bridge, uri, token, lease, args):
                 f'{route["name"]} · {route["backend"]} · {route["model"] or "CLI 默认模型"}{profile}{status}'))
 
 
+def show_chat_context(bridge, view, uri, token, args, cwd, route):
+    backend, model, profile = args.harness, args.model, args.profile
+    turns = None
+    approvals = args.approve_tools
+    if args.resume:
+        receipt = bridge.terminal_json(uri, token, "GET", f"/v1/sessions/{args.resume}")
+        session = receipt.get("session")
+        if not isinstance(session, dict) or session.get("session_id") != args.resume:
+            raise ValueError("Host 未返回所选会话。请核对项目与会话 ID。")
+        backend, model, profile = (session.get(key) for key in ("harness", "model", "provider_profile"))
+        recorded_cwd = session.get("cwd")
+        if isinstance(recorded_cwd, str) and recorded_cwd:
+            cwd = recorded_cwd
+        turns = session.get("turn_count")
+        turns = turns if type(turns) is int and turns >= 0 else None
+        settings = session.get("terminal_settings")
+        if isinstance(settings, dict):
+            approvals = settings.get("interactive_permissions") is True
+    backend_label = bridge.CAPABILITIES.get(backend, {}).get("label", backend) if isinstance(backend, str) else None
+    view.context(cwd, backend=backend_label or "未指定", model=model or "CLI 默认模型",
+                 profile=profile or "official", route=route, sid=args.resume, turns=turns,
+                 attachments=len(args.attach), approvals=approvals)
+
+
 def main(argv=None):
     if sys.version_info < (3, 10):
         print("Ox 需要 Python 3.10 或更新版本。", file=sys.stderr)
@@ -459,6 +545,9 @@ def main(argv=None):
     route_set.add_argument("--profile", help="配置名称，用 ox route profiles 查看")
     route_set.add_argument("--default", dest="make_default", action=argparse.BooleanOptionalAction)
     routes.add_parser("remove", help="移除项目路由").add_argument("name")
+    gateway = commands.add_parser("gateway", help="检查或启动本机模型网关")
+    gateway.add_argument("action", choices=("check", "serve"))
+    gateway.add_argument("--config", type=Path, metavar="文件")
     chat = commands.add_parser("chat", help="开始或恢复项目会话")
     chat.add_argument("-b", "--backend", dest="harness", help="选择 CLI，例如 codex、claude、opencode")
     chat.add_argument("--model", help="选择新会话的模型 ID")
@@ -468,6 +557,8 @@ def main(argv=None):
     chat.add_argument("--attach", action="append", default=[], metavar="文件")
     chat.add_argument("--approve-tools", action="store_true", help="用 OpenCode ACP 接收工具审批")
     args = parser.parse_args(values or ["chat"])
+    view = None
+    interactive = False
     try:
         if args.command == "register":
             register_windows_command(args.remove)
@@ -483,6 +574,14 @@ def main(argv=None):
             return 0
         if args.command == "backend":
             return backend_command(bridge, args)
+        if args.command == "gateway":
+            module = bridge.desktop_module("ox_model_gateway")
+            protocol = bridge.desktop_module("ox_gateway_protocol")
+            replay = bridge.desktop_module("ox_gateway_replay")
+            if not (module and protocol and replay):
+                raise ValueError("找不到模型网关组件。请重新解压完整的桌面包。")
+            args.config = args.config or module.config_path()
+            return module.run(args, protocol=protocol, receipts=replay.ReplayStore())
         if args.command not in ("chat", "route"):
             parser.print_help()
             return 0
@@ -499,11 +598,19 @@ def main(argv=None):
                 parser.error("Provider 配置名称无效。")
         cwd = Path.cwd().resolve(strict=True)
         state = project_state(desktop_home(), cwd)
+        interactive = args.command == "chat" and sys.stdin.isatty()
+        if interactive:
+            module = bridge.desktop_module("ox_tui")
+            if module is not None:
+                view = module.TerminalView.create(sys.stdin, sys.stdout, sys.stderr)
+            if view is not None:
+                view.title()
         with bridge.open_local_project(
                 state, state / "token", cwd, search_path=os.environ.get("PATH")) as (uri, token, lease):
             if args.command == "route":
                 route_command(bridge, uri, token, lease, args)
                 return 0
+            route_name = ""
             if not args.resume:
                 fields = {"action": "route.resolve", "provider_profiles": True}
                 for key, value in (("name", args.route), ("backend", args.harness), ("model", args.model),
@@ -513,19 +620,20 @@ def main(argv=None):
                 selected = request_route(bridge, uri, token, lease, fields, optional=args.route is None)["route"]
                 if selected:
                     args.harness, args.model, args.profile = selected["backend"], selected["model"], selected["profile"]
-                    if selected["name"]:
+                    route_name = selected["name"]
+                    if view is None and route_name:
                         profile = f' · {args.profile}' if args.profile != "official" else ""
-                        print(bridge.terminal_text(f'项目路由 {selected["name"]} · {args.harness} · '
+                        print(bridge.terminal_text(f'项目路由 {route_name} · {args.harness} · '
                               f'{args.model or "CLI 默认模型"}{profile}'), file=sys.stderr)
             if args.harness and args.harness not in bridge.terminal_backends(uri, token):
                 raise ValueError("项目 Host 找不到所选 CLI。请运行 ox doctor 检查安装和 PATH。")
-            interactive = sys.stdin.isatty()
             if interactive and not args.resume:
-                args.harness = args.harness or bridge.select_terminal_backend(uri, token, sys.stdin, sys.stderr)
+                args.harness = args.harness or bridge.select_terminal_backend(uri, token, sys.stdin, sys.stderr,
+                                                                               presentation=view)
                 if not args.harness:
                     return 0
                 if args.model is None and args.profile in (None, "official"):
-                    args.model = select_model(bridge, uri, token, args.harness, cwd)
+                    args.model = select_model(bridge, uri, token, args.harness, cwd, view)
             if args.profile not in (None, "official") and args.harness:
                 profiles = request_route(bridge, uri, token, lease, {
                     "action": "route.profiles", "backend": args.harness,
@@ -537,12 +645,21 @@ def main(argv=None):
             args.chat = uri.geturl()
             args.workdir = None  # use the work directory owned by this project Host
             args.share = args.sync = args.live_sync = True
-            read = prompt_reader(History(state), bridge) if interactive else None
-            bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr, read_prompt=read)
+            if view is not None:
+                show_chat_context(bridge, view, uri, token, args, cwd, route_name)
+            read = prompt_reader(History(state), bridge, view) if interactive else None
+            bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
+                                      read_prompt=read, presentation=view)
     except KeyboardInterrupt:
+        if view is not None:
+            view.end()
         return 130
     except (OSError, ValueError, sqlite3.Error, http.client.HTTPException) as exc:
-        print(str(exc), file=sys.stderr)
+        if view is None:
+            message = str(exc)
+            print(bridge.terminal_text(message) if interactive else message, file=sys.stderr)
+        else:
+            view.notice(str(exc), mark="!")
         return 2
     return 0
 

@@ -100,6 +100,10 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-harness-bridge.py"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_backends.py"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_backend_install.py"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_native_profiles.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_model_gateway.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_gateway_protocol.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_gateway_replay.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_tui.py"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/vendor/tomli"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec/vendor" COMPONENT Runtime

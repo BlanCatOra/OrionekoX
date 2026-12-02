@@ -88,7 +88,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.57"
+BRIDGE_VERSION = "0.61.58"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -109,22 +109,10 @@ HARNESSES = (
 # 模板是「最小可用」——真实 CLI 的参数各家不同，用户可以在
 # 设置里覆盖（generic 就是给这个用的）。
 CLI_TEMPLATES = {
-    "hermes": {
-        "binary": "hermes",
-        "args": ["run", "--prompt", "{prompt}", "--output", "jsonl"],
-        "resume": ["--resume", "{session}"],
-        "stream": "jsonl",
-    },
     "codebuddy": {
         "binary": "codebuddy",
         "args": ["-p", "{prompt}", "--output-format", "jsonl"],
         "resume": ["--resume", "{session}"],
-        "stream": "jsonl",
-    },
-    "dsh": {
-        "binary": "dsh",
-        "args": ["chat", "--message", "{prompt}", "--format", "jsonl"],
-        "resume": ["--session", "{session}"],
         "stream": "jsonl",
     },
     "generic": {
@@ -1664,15 +1652,20 @@ def find_cli(command, *, mode=None):
     return None
 
 
-def windows_npm_pi_command(mode):
-    package_name = "@earendil-works/pi-coding-agent"
-    bin_path = "dist/bundle/cli.js"
+WINDOWS_NPM_BINS = {
+    "dsh": ("@deepseek-ai/dsh", "lib/bin.js"),
+    "pi": ("@earendil-works/pi-coding-agent", "dist/bundle/cli.js"),
+}
+
+
+def windows_npm_command(command, mode):
+    package_name, bin_path = WINDOWS_NPM_BINS[command]
     search = [Path(folder.strip('"')) for folder in os.get_exec_path()]
     search = [folder for folder in search if folder.is_absolute()]
     for folder in search:
         try:
-            # The shim marks the npm prefix. Use Pi's published entry from that installation.
-            if not (folder / "pi.cmd").is_file():
+            # 用 npm shim 定位安装目录，再直接运行包声明的入口。
+            if not (folder / (command + ".cmd")).is_file():
                 continue
             package = folder.resolve(strict=True) / "node_modules" / package_name
             manifest_path = package / "package.json"
@@ -1687,7 +1680,7 @@ def windows_npm_pi_command(mode):
             if not isinstance(manifest, dict) or manifest.get("name") != package_name:
                 continue
             bins = manifest.get("bin")
-            if not isinstance(bins, dict) or bins.get("pi") != bin_path:
+            if not isinstance(bins, dict) or bins.get(command) != bin_path:
                 continue
             entry = package / bin_path
             if not entry.is_file() or entry.resolve(strict=True) != entry:
@@ -1705,8 +1698,8 @@ def find_cli_command(command, *, mode=None):
     binary = find_cli(command, mode=mode)
     if binary:
         return [binary]
-    if os.name == "nt" and command == "pi":
-        return windows_npm_pi_command(mode)
+    if os.name == "nt" and command in WINDOWS_NPM_BINS:
+        return windows_npm_command(command, mode)
     return None
 
 
@@ -2565,6 +2558,8 @@ class PiConnection(StdioRpcConnection):
 ACP_COMMANDS = {
     "opencode": (["acp"], "OpenCode login required; run opencode auth login on the host"),
     "agy": (["acp"], "Antigravity login required; run agy acp --login on the host"),
+    "hermes": (["acp"], "Hermes 需要 Provider 凭据。请在主机运行 hermes model 检查配置。"),
+    "dsh": (["acp"], "DeepSeek Harness 需要 Provider 凭据。请在主机检查 DSH 的 Provider 配置。"),
     "grok": (["--no-auto-update", "agent", "stdio"], "Grok login required; run grok login on the host"),
 }
 
@@ -2574,11 +2569,11 @@ class AcpLoginRequired(ValueError):
 
 
 class AcpConnection(StdioRpcConnection):
-    def __init__(self, binary, harness, cwd, timeout, on_idle=None, *, profile=None):
-        self.binary = binary
+    def __init__(self, command, harness, cwd, timeout, on_idle=None, *, profile=None):
+        self.binary = command[0]
         args, self.login_hint = ACP_COMMANDS[harness]
         env = opencode_provider_env(cwd, profile) if profile else None
-        super().__init__([binary, *args], cwd, timeout, jsonrpc=True, on_idle=on_idle, env=env)
+        super().__init__([*command, *args], cwd, timeout, jsonrpc=True, on_idle=on_idle, env=env)
 
     def result(self, message):
         error = message.get("error")
@@ -2596,53 +2591,81 @@ class AcpConnection(StdioRpcConnection):
             raise ValueError(self.login_hint)
         self.call("authenticate", {"methodId": method_id, "_meta": {"headless": True}})
 
+    @staticmethod
+    def permission_option(message, kind):
+        params = message.get("params")
+        options = params.get("options") if isinstance(params, dict) else None
+        if not isinstance(options, list):
+            return None
+        options = [option for option in options if isinstance(option, dict)]
+        choice = next((option["optionId"] for option in options
+                       if option.get("kind") == kind and isinstance(option.get("optionId"), str)
+                       and option["optionId"]), None)
+        if choice and sum(option.get("optionId") == choice for option in options) == 1:
+            return choice
+        return None
+
     def reply_to_agent(self, message, allow=False):
         if message["method"] != "session/request_permission":
             return super().reply_to_agent(message)
-        params = message.get("params")
-        options = params.get("options") if isinstance(params, dict) else None
-        options = options if isinstance(options, list) else []
-        choice = next((option.get("optionId") for option in options
-                       if isinstance(option, dict) and
-                       option.get("kind") == ("allow_once" if allow else "reject_once")), None)
+        choice = self.permission_option(message, "allow_once" if allow else "reject_once")
         outcome = {"outcome": "selected", "optionId": choice} if choice else {"outcome": "cancelled"}
         self.send({"id": message["id"], "result": {"outcome": outcome}})
         return {"type": "status", "state": "permission_allowed" if allow and choice else "permission_denied",
                 "message": "已允许本次调用" if allow and choice else "已拒绝本次调用"}
 
-    def close(self, session_id="", cancel=False):
-        if cancel and session_id:
-            try:
+    def close(self, session_id="", cancel=False, *, close_session=False):
+        try:
+            if cancel and session_id:
                 self.send(
                     {"method": "session/cancel", "params": {"sessionId": session_id}},
                     deadline=time.monotonic() + 0.1,
                 )
-            except OSError:
-                pass
-        super().close()
+            elif close_session and session_id:
+                self.on_idle = None
+                self.deadline = min(self.deadline, time.monotonic() + 1)
+                self.call("session/close", {"sessionId": session_id})
+        except (OSError, EOFError, ValueError):
+            pass
+        finally:
+            super().close()
 
 
 def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
              on_idle=None, approve=None):
-    binary = find_cli(sess.harness)
-    if not binary:
+    binary = sess.binary_override if sess.harness in ("hermes", "dsh") else ""
+    command = find_cli_command(binary or sess.harness)
+    if not command:
         yield {"type": "error", "message": f"{sess.harness} is not installed on the host"}
         return
     connection = None
     native_session = ""
     prompting = False
+    close_session = False
     try:
         profile = session_provider_file(sess)
-        connection = AcpConnection(binary, sess.harness, sess.cwd, timeout, on_idle,
+        connection = AcpConnection(command, sess.harness, sess.cwd, timeout, on_idle,
                                    **({"profile": profile} if profile else {}))
-        hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-        if hello.get("protocolVersion") != 1:
+        try:
+            hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        except (BrokenPipeError, EOFError):
+            if sess.harness == "hermes":
+                raise ValueError("Hermes ACP 启动后退出。请在主机运行 hermes acp --check 检查依赖。") from None
+            if sess.harness == "dsh":
+                raise ValueError("DeepSeek Harness ACP 启动后退出。请在主机检查 dsh acp 的输出。") from None
+            raise
+        version = hello.get("protocolVersion")
+        if type(version) is not int or version != 1:
             raise ValueError("Unsupported ACP version")
         if sess.harness == "grok":
             connection.authenticate_grok(hello)
         caps = hello.get("agentCapabilities") or {}
+        methods = caps.get("sessionCapabilities") or {}
+        close_session = sess.harness == "dsh" and isinstance(methods.get("close"), dict)
         params = {"cwd": sess.cwd, "mcpServers": []}
         if sess.native:
+            if not isinstance(sess.native, str) or not NATIVE_ID_RE.fullmatch(sess.native):
+                raise ValueError("invalid ACP session ID")
             source_info = None
             if sess.native_adopted:
                 require_workspace_capability(scoped_acp_capabilities(connection, sess.harness, sess.cwd, hello))
@@ -2655,15 +2678,18 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                     finally:
                         connection.frame_limit = MAX_BODY
             params["sessionId"] = sess.native
-            if "resume" in (caps.get("sessionCapabilities") or {}):
+            # Hermes 的 resume 在找不到原 ID 时可能创建新会话。
+            if sess.harness == "hermes" and caps.get("loadSession") is True:
+                opened = connection.call("session/load", params)
+            elif isinstance(methods.get("resume"), dict):
                 opened = connection.call("session/resume", params)
-            elif caps.get("loadSession"):
+            elif caps.get("loadSession") is True:
                 opened = connection.call("session/load", params)
             else:
                 raise ValueError("This ACP agent cannot resume its native session")
-            native_session = sess.native
-            if opened.get("sessionId", native_session) != native_session:
+            if opened.get("sessionId", sess.native) != sess.native:
                 raise SessionOperationError(409, "native_selection_changed", "the CLI opened a different session")
+            native_session = sess.native
             if sess.native_adopted:
                 if source_info is not None:
                     current = opencode_native_info(connection, sess.cwd, sess.native)
@@ -2723,15 +2749,24 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
             if "method" in message:
                 if "id" in message:
                     allow = False
-                    params = message.get("params") or {}
+                    params = message.get("params")
                     if (approve and final is None and message["method"] == "session/request_permission"
+                            and isinstance(params, dict)
                             and params.get("sessionId") == native_session
-                            and any(isinstance(option, dict) and option.get("kind") == "allow_once"
-                                    for option in (params.get("options") or []))):
-                        call = params.get("toolCall") or {}
-                        allow = yield from approve(
-                            call.get("title") or "工具调用", call.get("rawInput"),
-                            connection.deadline)
+                            and connection.permission_option(message, "allow_once")):
+                        call = params.get("toolCall")
+                        if isinstance(call, dict):
+                            tool_id = call.get("toolCallId")
+                            if not isinstance(tool_id, str):
+                                tool_id = ""
+                            if tool_id not in finished_tools:
+                                # DSH 的审批请求通过 toolCallId 引用先前的工具事件。
+                                title = call.get("title") or tool_names.get(tool_id) or "工具调用"
+                                detail = call.get("rawInput")
+                                if detail is None:
+                                    detail = tool_inputs.get(tool_id)
+                                if detail is not None:
+                                    allow = (yield from approve(title, detail, connection.deadline)) is True
                     event = connection.reply_to_agent(message, allow=allow)
                     if event is not None:
                         yield event
@@ -2758,7 +2793,7 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                             continue
                         if tool_id in finished_tools:
                             continue
-                        if update.get("rawInput"):
+                        if update.get("rawInput") is not None:
                             tool_inputs[tool_id] = clip(json.dumps(update["rawInput"], ensure_ascii=False), 12_000)
                         if tool_id not in tool_names:
                             name = update.get("title") or update.get("kind") or "tool"
@@ -2812,7 +2847,7 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
             yield {"type": "error", "message": clip(exc, 1000)}
     finally:
         if connection:
-            connection.close(native_session, prompting)
+            connection.close(native_session, prompting, close_session=close_session)
 
 
 class CodexConnection(StdioRpcConnection):
@@ -3227,9 +3262,9 @@ TURNERS = {
     "commandcode": commandcode_turn,
     "opencode": opencode_turn,
     "openclaw": openclaw_turn,
-    "hermes": generic_cli_turn,
+    "hermes": acp_turn,
     "codebuddy": generic_cli_turn,
-    "dsh": generic_cli_turn,
+    "dsh": acp_turn,
     "pi": pi_turn,
     "generic": generic_cli_turn,
 }
@@ -3276,18 +3311,16 @@ CAPABILITIES = {
                  "resume": True, "compact": True, "streaming": False,
                  "tools": "final text only", "multimodal": "payload mediaUrl",
                  "compact_transport": "Gateway sessions.compact"},
-    "hermes": {"label": "Hermes", "transport": "generic-cli",
+    "hermes": {"label": "Hermes", "transport": "acp-stdio",
                "resume": True, "compact": False, "streaming": True,
-               "tools": "CLI 自身", "multimodal": "path-handoff",
-               "compact_transport": "无（需自定义）"},
+               "tools": True, "multimodal": "path-handoff"},
     "codebuddy": {"label": "CodeBuddy", "transport": "generic-cli",
                   "resume": True, "compact": False, "streaming": True,
                   "tools": "CLI 自身", "multimodal": "path-handoff",
                   "compact_transport": "无（需自定义）"},
-    "dsh": {"label": "DeepSeek Harness", "transport": "generic-cli",
+    "dsh": {"label": "DeepSeek Harness", "transport": "acp-stdio",
             "resume": True, "compact": False, "streaming": True,
-            "tools": "CLI 自身", "multimodal": "path-handoff",
-            "compact_transport": "无（需自定义）"},
+            "tools": True, "multimodal": "path-handoff"},
     "pi": {"label": "Pi", "transport": "pi-json",
            "resume": True, "compact": False, "streaming": True,
            "tools": True, "multimodal": "path-handoff",
@@ -3503,7 +3536,8 @@ CLI_STARTUP_TIMEOUT = 6
 
 
 def probe_cli_startup(harness, command):
-    flags = ["--no-auto-update", "--version"] if harness == "grok" else ["--version"]
+    flags = {"grok": ["--no-auto-update", "--version"],
+             "hermes": ["acp", "--version"]}.get(harness, ["--version"])
     try:
         proc = cli_popen([*command, *flags], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -3629,7 +3663,8 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
                 "compact": cap.get("compact") is True,
                 "resume": cap.get("resume") is True,
                 "nonTextEvents": cap.get("tools") is True and cap.get("streaming") is True,
-                "interactivePermissions": harness in ("codex", "agy", "grok") or (harness == "opencode" and opencode_acp),
+                "interactivePermissions": harness == "codex" or (
+                    harness in ACP_COMMANDS and (harness != "opencode" or opencode_acp)),
             },
         })
         if selected and probe_startup and probe_login:
@@ -6740,7 +6775,7 @@ class Bridge:
                 return
             connection = CodexConnection(binary, cwd, 25)
         else:
-            connection = AcpConnection(binary, backend, cwd, 25)
+            connection = AcpConnection(command, backend, cwd, 25)
         with closing(connection):
             connection.frame_limit = 8 * 1024 * 1024
             if backend == "codex":
@@ -6760,7 +6795,7 @@ class Bridge:
         public = {"ok": True, "backend": backend, "cwd": cwd}
         state = "unsupported"
         command = None
-        if backend in ACP_COMMANDS or backend in ("codex", "claude", "pi") or backend in NATIVE_READ_ONLY:
+        if backend in ("agy", "claude", "codex", "opencode", "pi") or backend in NATIVE_READ_ONLY:
             command = find_cli_command(backend)
             state = "not_installed"
         if not command:
@@ -6884,7 +6919,9 @@ class Bridge:
         )
 
     def supports_interactive_permissions(self, sess: Session) -> bool:
-        return sess.harness in ("agy", "grok", "codex") or self.opencode_uses_acp(sess)
+        if sess.harness == "opencode":
+            return self.opencode_uses_acp(sess)
+        return sess.harness == "codex" or sess.harness in ACP_COMMANDS
 
     def session_info(self, sess: Session) -> dict:
         info = sess.public()
@@ -7565,32 +7602,55 @@ def terminal_text(value):
     return "".join(char for char in value if char in "\n\t" or char.isprintable())
 
 
+def terminal_notice(status, presentation, text, *, mark="·"):
+    if presentation is None:
+        print(text, file=status, flush=True)
+    else:
+        presentation.notice(text, mark=mark)
+
+
 class TerminalReply:
-    def __init__(self, output, status):
+    def __init__(self, output, status, presentation=None):
         self.output, self.status = output, status
+        self.presentation = presentation
         self.digest = hashlib.sha256()
         self.length = 0
         self.thinking = False
 
-    def write(self, event):
+    def write(self, event, *, tool_id=None):
         kind, text = event.get("type"), event.get("text", "")
+        view = self.presentation
         if not isinstance(text, str):
             raise ValueError("主机事件文本无效")
-        if self.thinking and kind not in ("thinking", "update"):
+        if view is None and self.thinking and kind not in ("thinking", "update"):
             print(file=self.status, flush=True)
             self.thinking = False
         if kind == "text":
             self.digest.update(text.encode())
             self.length += len(text)
-            print(terminal_text(text), file=self.output, end="", flush=True)
+            if view is None:
+                print(terminal_text(text), file=self.output, end="", flush=True)
+            else:
+                view.reply(text)
         elif kind == "thinking":
-            if not self.thinking:
-                print("[思考] ", file=self.status, end="")
-                self.thinking = True
-            print(terminal_text(text), file=self.status, end="", flush=True)
+            if view is None:
+                if not self.thinking:
+                    print("[思考] ", file=self.status, end="")
+                    self.thinking = True
+                print(terminal_text(text), file=self.status, end="", flush=True)
+            else:
+                view.stage("正在思考")
         elif kind in ("tool_call", "tool_result"):
-            label = "工具调用" if kind == "tool_call" else ("工具失败" if event.get("failed") else "工具完成")
-            print(f"\n[{label}] {terminal_text(str(event.get('name', '')))}", file=self.status, flush=True)
+            call = kind == "tool_call"
+            failed = event.get("failed")
+            label = "工具调用" if call else "工具失败" if failed else "工具完成"
+            name = terminal_text(str(event.get("name", "")))
+            if view is None:
+                print(f"\n[{label}] {name}", file=self.status, flush=True)
+            elif call:
+                view.tool_call(tool_id, name)
+            else:
+                view.tool_result(tool_id, name, failed)
         elif kind == "permission":
             print("\n[等待审批]", file=self.status, flush=True)
         elif kind == "error":
@@ -7598,10 +7658,17 @@ class TerminalReply:
         elif kind == "done":
             if text:
                 if hashlib.sha256(text[:self.length].encode()).digest() == self.digest.digest():
-                    self.output.write(terminal_text(text[self.length:]))
+                    tail = text[self.length:]
+                    if view is None:
+                        self.output.write(terminal_text(tail))
+                    else:
+                        view.reply(tail, final=True)
+                elif view is not None:
+                    view.final_reply(text)
                 else:
                     self.output.write("\n[最终回复]\n" + terminal_text(text))
-            print(file=self.output, flush=True)
+            if view is None:
+                print(file=self.output, flush=True)
             return True
         return False
 
@@ -7820,33 +7887,47 @@ def terminal_models(uri, token, harness, cwd):
     return ids
 
 
-def select_terminal_backend(uri, token, input_stream, status):
+def select_terminal_backend(uri, token, input_stream, status, *, presentation=None):
     options = terminal_backends(uri, token)
     if not options:
         raise ValueError("这台主机尚未发现受支持的 CLI，请先在主机安装并登录")
+    if presentation is not None:
+        presentation.heading("选择后端")
     for n, name in enumerate(options, 1):
-        print(f"  {n}. {CAPABILITIES[name]['label']} ({name})", file=status)
+        label = f"{CAPABILITIES[name]['label']} ({name})"
+        if presentation is None:
+            print(f"  {n}. {label}", file=status)
+        else:
+            presentation.option(f"{n}.", label)
+    if presentation is not None:
+        presentation.notice("输入编号或名称。回车退出。")
     while True:
-        print("选择 CLI（编号或名称，回车退出） › ", end="", file=status, flush=True)
+        if presentation is None:
+            print("选择 CLI（编号或名称，回车退出） › ", end="", file=status, flush=True)
+        else:
+            presentation.write("  后端 ❯ ")
         selection = input_stream.readline().strip().lower()
         if not selection:
             return None
         for n, name in enumerate(options, 1):
             if selection in (str(n), name):
                 return name
-        print("请输入列表中的编号或名称", file=status)
+        terminal_notice(status, presentation, "请输入列表中的编号或名称", mark="!")
 
 
-def terminal_approval(uri, token, sid, event, input_stream, status):
+def terminal_approval(uri, token, sid, event, input_stream, status, *, presentation=None):
     approval = event.get("approval_id")
     if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{32}", approval):
         raise ValueError("审批标识无效")
     allow = False
     if input_stream.isatty():
-        print(terminal_text(str(event.get("title", ""))), file=status)
-        print(terminal_text(str(event.get("detail", ""))), file=status)
-        print("允许本次工具调用？[y/N] ", end="", file=status, flush=True)
-        allow = input_stream.readline().strip().lower() == "y"
+        if presentation is None:
+            print(terminal_text(str(event.get("title", ""))), file=status)
+            print(terminal_text(str(event.get("detail", ""))), file=status)
+            print("允许本次工具调用？[y/N] ", end="", file=status, flush=True)
+            allow = input_stream.readline().strip().lower() == "y"
+        else:
+            allow = presentation.approval(str(event.get("title", "")), str(event.get("detail", "")))
     else:
         print("已拒绝需要交互审批的工具调用", file=status, flush=True)
     path = f"/v1/sessions/{sid}/permissions/{approval}"
@@ -7856,13 +7937,13 @@ def terminal_approval(uri, token, sid, event, input_stream, status):
         try:
             with terminal_request(uri, token, "POST", path, body) as response:
                 if response.status == 409:
-                    print("本次审批已结束", file=status, flush=True)
+                    terminal_notice(status, presentation, "本次审批已结束")
                     return
                 check_chat_response(response, 200)
                 return
         except (OSError, http.client.HTTPException):
             if attempt:
-                print("主机尚未确认审批结果", file=status, flush=True)
+                terminal_notice(status, presentation, "主机尚未确认审批结果", mark="!")
                 raise
 
 
@@ -7893,7 +7974,8 @@ def terminal_sync_result(uri, token, sid, turn_id, after, reply):
     raise ValueError("本轮已由 Host 接收，完整事件无法重放，请核对原会话")
 
 
-def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status, attachments=(), sync_after=None, live_view=False):
+def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status,
+                       attachments=(), sync_after=None, live_view=False, *, presentation=None):
     sync_id = uuid.uuid4().hex if sync_after is not None else None
     route = f"/v1/sessions/{sid}/turns"
     request_id = uuid.uuid4().hex if sync_id is None else None
@@ -7902,7 +7984,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
     turn = None
     cursor = retries = 0
     reconnect_until = None
-    reply = TerminalReply(output, status)
+    reply = TerminalReply(output, status, presentation)
     try:
         while True:
             recovering = turn is not None or (request_route is not None and submitted)
@@ -7947,12 +8029,19 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                                 if not isinstance(code, str) or not re.fullmatch(r"[A-Z2-7]{12}", code):
                                     raise ValueError("主机返回的观看码无效")
                             except (ValueError, OSError, http.client.HTTPException):
-                                print("本轮观看码不可用，回复继续", file=status, flush=True)
+                                terminal_notice(status, presentation, "本轮观看码不可用，回复继续", mark="!")
                             else:
-                                if share:
+                                if presentation is not None:
+                                    fields = [f"观看码 {code}"] if share else []
+                                    if live_view:
+                                        fields.append("可在 Ox 原对话观看")
+                                    presentation.notice(" · ".join(fields), mark="↗")
+                                elif share:
                                     print(f"观看码 {code}", file=status, flush=True)
-                                if live_view:
+                                if presentation is None and live_view:
                                     print("可在 Ox 原对话中观看本轮", file=status, flush=True)
+                        if presentation is not None:
+                            presentation.stage("等待回复")
                     for event in terminal_events(response, include_heartbeats=True):
                         if event is None:
                             retries = 0
@@ -7964,11 +8053,20 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                         retries = 0
                         reconnect_until = None
                         cursor = seq
-                        if event.get("type") == "permission_request":
-                            terminal_approval(uri, token, sid, event, input_stream, status)
-                        elif event.get("type") == "error":
-                            raise ValueError(terminal_text(str(event.get("message") or "本轮回复失败")))
-                        elif reply.write(public_turn_event(event)):
+                        kind = event.get("type")
+                        if kind == "permission_request":
+                            terminal_approval(uri, token, sid, event, input_stream, status, presentation=presentation)
+                        elif kind == "error":
+                            message = str(event.get("message") or "本轮回复失败")
+                            raise ValueError(terminal_text(message) if presentation is None else message)
+                        elif presentation is not None and kind == "status" and event.get("state") == "thinking":
+                            presentation.stage("正在思考")
+                        elif presentation is not None and kind == "permission_answered" and type(event.get("allowed")) is bool:
+                            allowed = event["allowed"]
+                            presentation.notice("已允许本次调用" if allowed else "已拒绝本次调用", mark="✓" if allowed else "·")
+                        elif presentation is not None and kind == "permission_expired":
+                            presentation.notice("本次审批已超时", mark="!")
+                        elif reply.write(public_turn_event(event), tool_id=event.get("id")):
                             return
             except BrokenPipeError:
                 raise
@@ -7980,7 +8078,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             elif sync_id and not turn and retries >= 3:
                 raise ValueError("回复连接已中断")
             if retries == 0:
-                print("连接中断，正在重新连接主机", file=status, flush=True)
+                terminal_notice(status, presentation, "连接中断，正在重新连接主机", mark="!")
             retries += 1
             delay = min(0.25 * retries, 2)
             if reconnect_until is not None and delay >= reconnect_until - time.monotonic():
@@ -7993,11 +8091,11 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             try:
                 terminal_json(uri, token, "DELETE", stop_route)
             except (ValueError, OSError, http.client.HTTPException):
-                print("主机未确认停止，请检查原会话", file=status)
+                terminal_notice(status, presentation, "主机未确认停止，请检查原会话", mark="!")
         raise
 
 
-def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt=None):
+def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt=None, presentation=None):
     uri = validated_endpoint(args.chat, token)
     sid = args.resume
     if sid is not None and not SESSION_ID_RE.fullmatch(sid):
@@ -8007,7 +8105,7 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
     if sid is None and not harness:
         if not interactive:
             raise ValueError("管道输入请用 --harness 指定 CLI，或用 --resume 继续已有会话")
-        harness = select_terminal_backend(uri, token, input_stream, status)
+        harness = select_terminal_backend(uri, token, input_stream, status, presentation=presentation)
         if harness is None:
             return
     pending_files = args.attach
@@ -8026,6 +8124,8 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
         if len(prompt) > MAX_TEXT:
             raise ValueError("消息超过主机长度上限")
         if prompt.strip():
+            if presentation is not None:
+                presentation.begin()
             with ExitStack() as stack:
                 staged = prepare_terminal_attachments(pending_files, stack)
                 if sid is None:
@@ -8041,23 +8141,32 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
                     sid = session.get("session_id") if isinstance(session, dict) else None
                     if not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
                         raise ValueError("主机未返回可接续的会话")
-                    print(f"会话 {sid}", file=status, flush=True)
+                    terminal_notice(status, presentation, f"会话 {sid}")
                 after = terminal_sync_head(uri, token, sid, prompt) if args.sync else None
                 files = upload_terminal_attachments(uri, token, sid, staged) if staged else []
             pending_files = ()
             if files:
-                print(f"主机已确认 {len(files)} 个附件", file=status, flush=True)
+                terminal_notice(status, presentation, f"主机已确认 {len(files)} 个附件")
             try:
                 terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status,
-                                   files, after, args.live_sync)
+                                   files, after, args.live_sync, presentation=presentation)
             except KeyboardInterrupt:
                 if not interactive or read_prompt is None:
                     raise
-                print("\n已请求停止本轮。", file=status, flush=True)
+                if presentation is None:
+                    print("\n已请求停止本轮。", file=status, flush=True)
+                else:
+                    presentation.notice("已请求停止本轮。")
             except ValueError as exc:
                 if not interactive or read_prompt is None:
                     raise
-                print(f"\n{terminal_text(str(exc))}", file=status, flush=True)
+                if presentation is None:
+                    print(f"\n{terminal_text(str(exc))}", file=status, flush=True)
+                else:
+                    presentation.notice(str(exc), mark="!")
+            finally:
+                if presentation is not None:
+                    presentation.end()
         if not interactive:
             return
 

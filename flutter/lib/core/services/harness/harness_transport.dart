@@ -1047,7 +1047,8 @@ class OxHarnessTransport {
           }
         }
 
-        final interactive = terminal?.interactivePermissions ?? const {'agy', 'grok', 'codex', 'opencode'}.contains(config.harness);
+        final interactive = terminal?.interactivePermissions ??
+            oxHarnessPermissionBackends.contains(config.harness);
         final requestId = config.usesContainer ? null : _secureHex(16);
         final body = <String, dynamic>{
           'text': prepared.prompt,

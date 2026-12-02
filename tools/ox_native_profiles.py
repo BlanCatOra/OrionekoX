@@ -48,7 +48,8 @@ def codex_provider_overrides(path):
         raise ValueError("Provider 配置文件超过 2 MiB。")
     config = toml_reader().loads(raw.decode("utf-8"))
     fields = ("model", "model_provider", "model_providers", "openai_base_url", "model_reasoning_effort",
-              "model_verbosity", "model_context_window", "model_auto_compact_token_limit", "service_tier")
+              "model_verbosity", "model_context_window", "model_auto_compact_token_limit", "service_tier",
+              "web_search")
     overrides = {key: config[key] for key in fields if key in config}
     selected = overrides.get("model_provider", "")
     providers = overrides.get("model_providers", {})

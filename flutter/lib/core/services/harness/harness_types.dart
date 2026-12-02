@@ -279,6 +279,9 @@ const Set<String> oxHarnessBridgeBackends = <String>{
 /// 支持从 CLI 查询模型目录的后端。
 const oxHarnessCatalogBackends = {'agy', 'claude', 'codex', 'grok', 'opencode', 'pi'};
 
+/// 会在聊天请求中接收工具审批的后端。
+const oxHarnessPermissionBackends = {'agy', 'codex', 'dsh', 'grok', 'hermes', 'opencode'};
+
 /// CLI 的交互登录参数，用于终端入口和连接状态提示。
 const oxHarnessLoginArguments = <String, String>{
   'codex': 'login --device-auth',

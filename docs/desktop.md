@@ -40,6 +40,8 @@ ox chat --resume oxs_SESSION_ID
 
 `ox` 打开当前目录的项目 Host，从已安装的 CLI 选择后端与模型。输入 `:multi` 增加多行，`:history` 查看本项目的提示词历史，`:edit` 用编辑器修改草稿。生成时按 `Ctrl+C` 停止本轮，交互提示仍可继续输入。
 
+Ox Host 0.61.58 的终端界面在输入前显示当前工作区、后端、模型和 Provider。输入 `:help` 查看快捷键。有 Readline 的终端可用 `Tab` 补全命令，或用方向键找回历史。输入 `:edit 编号` 可把历史提示词带到编辑器，返回后检查草稿再发送。工具执行时显示当前进度，完成后留下结果。设置 `NO_COLOR` 可切到纯文本。
+
 ## 后端安装与登录
 
 后端管理和下节的项目路由适用于包含 Ox Host 0.61.56 或更新版本的桌面构建。
@@ -56,6 +58,8 @@ ox backend rollback codex
 `ox backend list` 显示当前终端发现的 CLI、版本、安装来源和登录状态。已在 `PATH` 找到的原生 CLI 优先使用。Ox 安装的版本单独保存在当前用户目录，下载校验和启动检查通过后启用。升级保留上一份托管安装，`repair` 重新安装当前托管版本，`rollback` 切回此前的版本。用 `ox doctor` 比较当前终端与正在运行的项目 Host。
 
 从 Ox Host 0.61.57 起，`ox backend install` 会先检查 `PATH` 中的现有命令，发现可用版本即显示结果。指定 `--managed` 或 `--version` 可安装单独的托管版本。启动聊天、打开项目 Host 和查询后端清单只检查安装状态。
+
+从 Ox Host 0.61.58 起，`ox chat --backend hermes` 和 `ox chat --backend dsh` 也可以启动已安装的原生 ACP。模型与凭据沿用各自的主机配置，能否接续原生会话由后端报告的 ACP 能力决定。 [Hermes ACP](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp) · [DeepSeek Harness ACP](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/acp/acp)
 
 `ox backend login` 打开对应 CLI 的登录流程。使用 OpenCode 时，可在原生选择器连接 Provider。OpenCode 项目中已配置的自定义 Provider 可用 `provider/model` 格式指定模型。Codex 和 Claude Code 沿用各自的配置与登录状态。 [Codex 登录](https://learn.chatgpt.com/docs/auth) · [Claude Code 设置](https://code.claude.com/docs/en/settings) · [OpenCode Provider](https://opencode.ai/docs/providers/)
 
@@ -99,6 +103,37 @@ ox chat --backend claude --profile work
 GUI 与 `ox` 使用同一个项目 Host。在 Agent 的 Harness 设置选择「本机 Windows」或「本机 Linux」，工作目录选择终端所在项目。在「设备 → 远程会话」输入 `ox` 显示的观看码查看当前工具进度，或凭会话 ID 接入已完成的记录。接入时选用相同的 CLI 与模型。 [终端接续](HARNESS.md#从电脑开始在手机继续)
 
 关闭 GUI 后，打开的 `ox` 仍持有项目 Host。来自同一会话的并发发送会收到占用提示。观看端可以离开，发送端负责停止该轮和处理工具审批。退出所有项目客户端后，Host 等正在运行的轮次结束再退出。
+
+## 本机模型网关
+
+包含 Ox Host 0.61.58 的桌面构建可以用本机网关把一个模型别名指向自己的 Provider。支持原生 Responses、Chat Completions 和 Anthropic Messages。仅提供 Chat Completions 的上游也可单独开启 Responses 转换。
+
+在 Ox 配置目录建立 `gateway.json`。把地址和模型 ID 改成 Provider 提供的值，再把本机令牌和上游令牌分别设在下方两个环境变量。使用原生协议时将 `protocol` 改为 `responses` 或 `messages`，并移除 `responsesAdapter`。
+
+```json
+{
+  "port": 9079,
+  "tokenEnv": "OX_GATEWAY_TOKEN",
+  "providers": {
+    "work": {
+      "protocol": "chat-completions",
+      "baseUrl": "https://provider.example/v1",
+      "models": { "project-model": "provider/model-id" },
+      "keyEnv": "WORK_PROVIDER_KEY",
+      "responsesAdapter": true
+    }
+  }
+}
+```
+
+```text
+ox gateway check
+ox gateway serve
+```
+
+在 CLI 的 Provider 配置里填模型别名 `project-model`、本机令牌和网关地址 `http://127.0.0.1:9079/providers/work/v1`。Claude Code 的 `ANTHROPIC_BASE_URL` 使用路由根地址 `http://127.0.0.1:9079/providers/work`，客户端会附上 `/v1/messages`。需用不同配置文件时给网关命令追加 `--config 文件`。 [Codex 配置](https://learn.chatgpt.com/docs/config-file/config-reference) · [Claude Code 网关](https://code.claude.com/docs/en/llm-gateway)
+
+Responses 转换支持消息、函数调用、函数回执和用量。使用转换路由的 Codex 配置可设置 `web_search = "disabled"`，托管网页搜索请使用原生 Responses。请求带有相同的 `Idempotency-Key` 时，网关在当前进程内重放完整回执。已经提交但回执不完整的请求在 15 分钟内会返回原请求状态。停止当前轮次时，网关会关闭该轮上游连接。
 
 ## 对话旁的浏览器
 

@@ -123,6 +123,23 @@ print("fixture 1.2.3")
                 self.assertIn(str(binary), output)
                 manage.assert_not_called()
 
+    def test_existing_hermes_and_dsh_are_detected_with_their_version_commands(self):
+        for backend, flags in (("hermes", ["acp", "--version"]), ("dsh", ["--version"])):
+            self.executable(self.bin / backend, f"""
+import sys
+assert sys.argv[1:] == {flags!r}
+print('1.2.3')
+""")
+        managed_lookup = mock.Mock(return_value=None)
+        rows = self.inventory(managed_lookup)
+        for backend in ("hermes", "dsh"):
+            with self.subTest(backend=backend):
+                row = rows[backend]
+                self.assertEqual(row["command"], [str(self.bin / backend)])
+                self.assertEqual((row["version"], row["source"], row["startup"], row["authentication"]),
+                                 ("1.2.3", "path", {"state": "ready"}, "unknown"))
+        self.assertEqual({args[0] for args, _ in managed_lookup.call_args_list}, set(ox_backends.NATIVE_BACKENDS))
+
     def test_install_reports_failed_version_probe_for_existing_cli(self):
         binary = self.executable(self.bin / "codex", "raise SystemExit(127)")
         code, output, errors, manage = self.backend_command("install", "codex")
