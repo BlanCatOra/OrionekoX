@@ -63,6 +63,8 @@ ox backend rollback codex
 
 从 Ox Host 0.61.58 起，`ox chat --backend hermes` 和 `ox chat --backend dsh` 也可以启动已安装的原生 ACP。模型与凭据沿用各自的主机配置，能否接续原生会话由后端报告的 ACP 能力决定。 [Hermes ACP](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp) · [DeepSeek Harness ACP](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/acp/acp)
 
+Ox Host 0.61.61 可在桌面和终端发现 `PATH` 中已安装的 Kiro CLI。运行 `ox backend list` 查看版本和原生登录状态。需要登录时，运行 `ox backend login kiro`，再用 `ox chat --backend kiro` 开始对话，或者从桌面项目的后端列表选 Kiro CLI。Ox 调用 Kiro 的 V2 ACP，沿用 Kiro CLI 的登录，并按该会话报告的能力接续。V2 ACP 的引擎选择自 Kiro CLI 2.36 起提供。 [Kiro ACP](https://kiro.dev/docs/cli/acp/)
+
 `ox backend login` 打开对应 CLI 的登录流程。使用 OpenCode 时，可在原生选择器连接 Provider。OpenCode 项目中已配置的自定义 Provider 可用 `provider/model` 格式指定模型。Codex 和 Claude Code 沿用各自的配置与登录状态。 [Codex 登录](https://learn.chatgpt.com/docs/auth) · [Claude Code 设置](https://code.claude.com/docs/en/settings) · [OpenCode Provider](https://opencode.ai/docs/providers/)
 
 ## 项目路由

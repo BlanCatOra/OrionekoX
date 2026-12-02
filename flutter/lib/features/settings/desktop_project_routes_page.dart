@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
+import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -33,6 +34,9 @@ class _OxDesktopProjectRoutesPageState
   OxDesktopProjectRouteList? _routes;
   String? _error;
   bool _reading = false;
+  bool _kiroDiscovered = false;
+  String? _kiroUnavailable;
+  OxHarnessCall? _backendRequest;
 
   @override
   void initState() {
@@ -53,7 +57,19 @@ class _OxDesktopProjectRoutesPageState
       if (_directory == null) setState(() => _directory = directory);
       final routes = await widget.host.listProjectRoutes(directory);
       if (!mounted) return;
-      setState(() => _routes = routes);
+      final kiro =
+          !widget.pickForSession ||
+              routes.routes.any(
+                (route) => route.backend == oxKiroHarnessBackend,
+              )
+          ? await _readKiroAvailability(directory)
+          : (discovered: false, unavailable: null);
+      if (!mounted) return;
+      setState(() {
+        _routes = routes;
+        _kiroDiscovered = kiro.discovered;
+        _kiroUnavailable = kiro.unavailable;
+      });
     } on OxHarnessException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Exception {
@@ -61,6 +77,45 @@ class _OxDesktopProjectRoutesPageState
     } finally {
       if (mounted) setState(() => _reading = false);
     }
+  }
+
+  Future<({bool discovered, String? unavailable})> _readKiroAvailability(
+    String directory,
+  ) async {
+    final call = _backendRequest = OxHarnessCall();
+    final transport = OxHarnessTransport(resolveDesktop: widget.host.resolve);
+    final config = OxHarnessConnectionConfig(
+      harness: oxKiroHarnessBackend,
+      endpoint: oxDesktopHarnessEndpoint,
+      cwd: directory,
+    );
+    try {
+      if (widget.pickForSession) {
+        final health = await transport.health(config, call: call);
+        final available =
+            health.ok ||
+            health.capability.state == OxHarnessCapabilityState.discovered;
+        return (
+          discovered: available,
+          unavailable: available ? null : health.message,
+        );
+      }
+      final backends = await transport.installedBackends(config, call: call);
+      return (
+        discovered: backends?.contains(oxKiroHarnessBackend) == true,
+        unavailable: null,
+      );
+    } on OxHarnessException catch (error) {
+      return (discovered: false, unavailable: error.message);
+    } finally {
+      _backendRequest = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _backendRequest?.cancel();
+    super.dispose();
   }
 
   Future<void> _edit([OxDesktopProjectRoute? route]) async {
@@ -72,6 +127,7 @@ class _OxDesktopProjectRoutesPageState
         host: widget.host,
         directory: directory,
         initialBackend: widget.initialBackend,
+        kiroDiscovered: _kiroDiscovered,
         route: route,
         isDefault: route != null && route.name == _routes?.defaultName,
         existingNames: _routes!.routes.map((route) => route.name).toSet(),
@@ -79,6 +135,11 @@ class _OxDesktopProjectRoutesPageState
     );
     if (mounted && changed == true) await _read();
   }
+
+  bool _canPick(OxDesktopProjectRoute route) =>
+      !widget.pickForSession ||
+      route.backend != oxKiroHarnessBackend ||
+      _kiroDiscovered;
 
   @override
   Widget build(BuildContext context) {
@@ -144,6 +205,9 @@ class _OxDesktopProjectRoutesPageState
                       if (route.model.isNotEmpty) route.model,
                       if (route.profile != oxHarnessDefaultProviderProfile)
                         route.profile,
+                      if (_kiroUnavailable case final notice?
+                          when !_canPick(route))
+                        notice,
                     ].join(' · '),
                     wrapTitle: true,
                     subtitleMaxLines: 4,
@@ -151,8 +215,10 @@ class _OxDesktopProjectRoutesPageState
                     trailing: route.name == routes.defaultName
                         ? const OxBadge(label: '项目默认', tone: OxBadgeTone.accent)
                         : null,
-                    showChevron: true,
-                    onTap: widget.pickForSession
+                    showChevron: _canPick(route),
+                    onTap: !_canPick(route)
+                        ? null
+                        : widget.pickForSession
                         ? () => Navigator.of(context)
                               .pop((name: route.name, directory: _directory!))
                         : () => _edit(route),
@@ -184,6 +250,7 @@ class _OxDesktopProjectRouteEditor extends StatefulWidget {
     required this.host,
     required this.directory,
     required this.initialBackend,
+    required this.kiroDiscovered,
     required this.route,
     required this.isDefault,
     required this.existingNames,
@@ -192,7 +259,7 @@ class _OxDesktopProjectRouteEditor extends StatefulWidget {
   final OxDesktopHarnessHost host;
   final String directory, initialBackend;
   final OxDesktopProjectRoute? route;
-  final bool isDefault;
+  final bool isDefault, kiroDiscovered;
   final Set<String> existingNames;
 
   @override
@@ -202,9 +269,13 @@ class _OxDesktopProjectRouteEditor extends StatefulWidget {
 
 class _OxDesktopProjectRouteEditorState
     extends State<_OxDesktopProjectRouteEditor> {
-  static final _backends = {
+  late final _backends = {
     for (final backend in oxHarnessBridgeBackends)
-      if (backend != 'fake' && backend != 'generic')
+      if (backend != 'fake' &&
+          backend != 'generic' &&
+          (backend != oxKiroHarnessBackend ||
+              widget.kiroDiscovered ||
+              widget.route?.backend == oxKiroHarnessBackend))
         backend: oxHarnessLabel(backend),
   };
   static final _validName = RegExp(
@@ -353,6 +424,9 @@ class _OxDesktopProjectRouteEditorState
     final profiles = _profiles;
     final profileError = _profileError;
     final missingProfile = profiles != null && !profiles.containsKey(_profile);
+    final showProfiles =
+        _backend != oxKiroHarnessBackend ||
+        _profile != oxHarnessDefaultProviderProfile;
     return OxUnsavedChangesGuard(
       hasUnsavedChanges: _dirty && !_saving,
       child: PopScope(
@@ -413,38 +487,43 @@ class _OxDesktopProjectRouteEditorState
                     mono: true,
                     onChanged: (_) => setState(() {}),
                   ),
-                  SizedBox(height: sp.md),
-                  OxSelectField(
-                    label: 'Provider 配置',
-                    options: profiles ??
-                        const {oxHarnessDefaultProviderProfile: 'CLI 默认'},
-                    value: _profile,
-                    onChanged: _saving || profiles == null
-                        ? null
-                        : (value) => setState(() {
-                            _profile = value;
-                            _error = null;
-                          }),
-                    asListRow: true,
-                    searchHint: '搜索 Provider 配置',
-                  ),
-                  if (profileError != null) ...[
-                    SizedBox(height: sp.sm),
-                    OxStatusBanner(
-                      title: profileError,
-                      tone: OxStatusTone.error,
-                      actionLabel: '重试',
-                      onAction: _saving ? null : () => _readProfiles(_backend),
+                  if (showProfiles) ...[
+                    SizedBox(height: sp.md),
+                    OxSelectField(
+                      label: 'Provider 配置',
+                      options:
+                          profiles ??
+                          const {oxHarnessDefaultProviderProfile: 'CLI 默认'},
+                      value: _profile,
+                      onChanged: _saving || profiles == null
+                          ? null
+                          : (value) => setState(() {
+                              _profile = value;
+                              _error = null;
+                            }),
+                      asListRow: true,
+                      searchHint: '搜索 Provider 配置',
                     ),
-                  ] else if (profiles == null)
-                    Text('正在读取 Provider 配置', style: t.typography.bodyMuted)
-                  else if (missingProfile) ...[
-                    SizedBox(height: sp.sm),
-                    const OxStatusBanner(
-                      title: '当前 Provider 配置不可用',
-                      message: '请选择可用配置再保存。',
-                      tone: OxStatusTone.warning,
-                    ),
+                    if (profileError != null) ...[
+                      SizedBox(height: sp.sm),
+                      OxStatusBanner(
+                        title: profileError,
+                        tone: OxStatusTone.error,
+                        actionLabel: '重试',
+                        onAction: _saving
+                            ? null
+                            : () => _readProfiles(_backend),
+                      ),
+                    ] else if (profiles == null)
+                      Text('正在读取 Provider 配置', style: t.typography.bodyMuted)
+                    else if (missingProfile) ...[
+                      SizedBox(height: sp.sm),
+                      const OxStatusBanner(
+                        title: '当前 Provider 配置不可用',
+                        message: '请选择可用配置再保存。',
+                        tone: OxStatusTone.warning,
+                      ),
+                    ],
                   ],
                   OxListTile(
                     title: '设为项目默认',

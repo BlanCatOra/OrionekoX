@@ -2,7 +2,7 @@
 """OrionekoX's project terminal."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, suppress
 import hashlib
 import http.client
 import importlib.util
@@ -199,19 +199,13 @@ class History:
                 return source.read(1_000_001)
 
 
-def prompt_reader(history, bridge, view=None):
+def prepare_readline(view):
     try:
         import readline
     except ImportError:
-        readline = None
-    else:
-        for _, entry in reversed(history.recent()):
-            visible = bridge.terminal_text(entry) == entry and (view is not None or "\n" not in entry)
-            if visible:
-                readline.add_history(entry)
-
+        return None, False
     gnu_readline = False
-    if view is not None and readline is not None:
+    if view is not None:
         gnu_readline = "libedit" not in (readline.__doc__ or "").lower()
         readline.set_auto_history(False)
         readline.set_completer_delims(" \t\n")
@@ -224,6 +218,17 @@ def prompt_reader(history, bridge, view=None):
                     readline.parse_and_bind("set colored-completion-prefix off")
             if version >= 0x0802 and not view.color:
                 readline.parse_and_bind("set enable-active-region off")
+    return readline, gnu_readline
+
+
+def prompt_reader(history, bridge, view, editor):
+    readline, gnu_readline = editor
+    if readline is not None:
+        for _, entry in reversed(history.recent()):
+            visible = bridge.terminal_text(entry) == entry and (view is not None or "\n" not in entry)
+            if visible:
+                readline.add_history(entry)
+    if view is not None and readline is not None:
         matches = []
 
         def complete(text, index):
@@ -328,19 +333,29 @@ def doctor(bridge):
     cwd = Path.cwd().resolve(strict=True)
     state = project_state(desktop_home(), cwd)
     host = bridge.local_project_connection(state, state / "token")
+    inventory = bridge.desktop_module("ox_backends")
 
     def summary(name, info):
+        startup = info["startup"]
+        if startup["state"] == "failed":
+            detail = inventory._diagnostic(name, startup, "unknown") if inventory else ""
+            return " · ".join(filter(None, (info.get("version"), detail or "启动失败")))
         if not info["found"]:
             return "未安装或命令不在 PATH"
-        if info["startup"]["state"] != "ready":
-            return "启动失败"
+        if startup["state"] != "ready":
+            return "启动状态未知"
         auth = info.get("authentication", "unknown")
         status = f'{info["version"]} · {login.get(auth, "登录状态未知")}'
         if auth == "signed_out":
-            status += " · " + ("codex login" if name == "codex" else "claude auth login")
+            status += f" · ox backend login {name}"
         return status
 
-    for name in ("codex", "claude", "opencode"):
+    others = bridge.installed_backends()
+    if host:
+        with suppress(OSError, ValueError, http.client.HTTPException):
+            others += bridge.terminal_backends(*host)
+    known = (name for name in ("codex", "claude", "opencode", "kiro") if name in bridge.CAPABILITIES)
+    for name in dict.fromkeys((*known, *others)):
         info = bridge.harness_status(False, name, probe_login=True)[name]
         local = summary(name, info)
         print(f'{info["label"]}  {bridge.terminal_text(local)}' if not host else info["label"])
@@ -382,11 +397,14 @@ def select_model(bridge, uri, token, name, cwd, view=None):
                 response = view.prompt("  模型 ❯ ").strip()
         except EOFError:
             return ""
-        if not models or not (response.isascii() and response.isdecimal()):
+        if response and not response.isprintable():
+            error = "请输入一行模型 ID。"
+        elif models and response.isascii() and response.isdecimal():
+            if len(response) <= 2 and 1 <= (index := int(response)) <= len(models):
+                return models[index - 1]
+            error = "请输入列表中的编号。"
+        else:
             return response
-        if len(response) <= 2 and 1 <= (index := int(response)) <= len(models):
-            return models[index - 1]
-        error = "请输入列表中的编号。"
         if view is None:
             print(error, file=sys.stderr)
         else:
@@ -445,7 +463,7 @@ def render_backend(bridge, row):
     }
     origin = {"path": "现有安装", "managed": "Ox 托管", "missing": "未找到"}
     labels = [row["label"], row.get("version"), row.get("architecture"), origin.get(row["source"], row["source"])]
-    if row["found"]:
+    if row["found"] and row["startup"]["state"] == "ready":
         labels.append(authentication.get(row.get("authentication"), "登录状态未知"))
     print(bridge.terminal_text(" · ".join(filter(None, labels))))
     for field in ("path", "diagnostic"):
@@ -596,7 +614,8 @@ def main(argv=None):
     output.add_argument("--ids", action="store_true", help="只列出已安装的后端 ID")
     for action in ("install", "upgrade", "repair", "rollback", "login"):
         operation = backends.add_parser(action)
-        operation.add_argument("backend", choices=("codex", "claude", "opencode"))
+        options = ("codex", "claude", "opencode", "kiro") if action == "login" else ("codex", "claude", "opencode")
+        operation.add_argument("backend", choices=options)
         if action == "install":
             operation.description = "使用 PATH 中可运行的 CLI，或安装 Ox 托管版本。"
             operation.add_argument("--managed", action="store_true", help="安装 Ox 托管版本")
@@ -629,7 +648,8 @@ def main(argv=None):
     gateway_profile.add_argument("--config", type=Path, metavar="文件", default=argparse.SUPPRESS)
     gateway_actions.add_parser("auth-token").add_argument("--url", required=True)
     chat = commands.add_parser("chat", help="开始或恢复项目会话")
-    chat.add_argument("-b", "--backend", dest="harness", help="选择 CLI，例如 codex、claude、opencode")
+    chat.add_argument("-b", "--backend", dest="harness",
+                      help="选择已安装的 CLI，例如 codex、claude、opencode、kiro")
     chat.add_argument("--model", help="选择新会话的模型 ID")
     chat.add_argument("--route", help="选择当前项目已保存的路由")
     chat.add_argument("--profile", help="本次会话使用的 Provider 配置")
@@ -679,6 +699,7 @@ def main(argv=None):
                 view = module.TerminalView.create(sys.stdin, sys.stdout, sys.stderr)
             if view is not None:
                 view.title()
+        editor = prepare_readline(view) if interactive else None
         with bridge.open_local_project(
                 state, state / "token", cwd, search_path=os.environ.get("PATH")) as (uri, token, lease):
             if args.command == "route":
@@ -721,7 +742,7 @@ def main(argv=None):
             args.share = args.sync = args.live_sync = True
             if view is not None:
                 show_chat_context(bridge, view, uri, token, args, cwd, route_name)
-            read = prompt_reader(History(state), bridge, view) if interactive else None
+            read = prompt_reader(History(state), bridge, view, editor) if interactive else None
             bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
                                       read_prompt=read, presentation=view)
     except KeyboardInterrupt:

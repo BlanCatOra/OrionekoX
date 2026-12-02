@@ -5848,6 +5848,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     return _harnessService.shouldCompact(config, activeSessionId);
   }
 
+  bool get canRunHarnessCompact {
+    final config = harnessConfigForSession(activeSession);
+    return config == null ||
+        config.harness != oxKiroHarnessBackend ||
+        _harnessService.capabilityOf(config).compact == 'harness';
+  }
+
   /// 运行后端原生 compact。
   ///
   /// 用户操作到达当前会话对应的桥接会话；进行中、完成与失败都由真实
@@ -5874,6 +5881,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (config == null) {
       return '当前助手使用本地模型，无需远端上下文压缩';
     }
+    if (!canRunHarnessCompact) return '主机未确认支持 Kiro CLI 上下文压缩。';
     if (!config.isConfigured) {
       // 未配置桥接地址：与原生 `OxHarnessAdapter.requestCompact` 一致，
       // 有 compact 模板时走模板路径，否则报「未配置」。

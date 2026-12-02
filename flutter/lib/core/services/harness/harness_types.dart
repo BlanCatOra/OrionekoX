@@ -141,7 +141,8 @@ class OxHarnessCapability {
       harness: harness,
       state: OxHarnessCapabilityState.ready,
       protocolVersion: protocolVersion,
-      authentication: harness == 'codex' || harness == 'claude'
+      authentication:
+          const {'codex', 'claude', oxKiroHarnessBackend}.contains(harness)
           ? OxHarnessAuthentication.fromReport(handshake?['authentication'])
           : OxHarnessAuthentication.unknown,
       compact: compact,
@@ -223,6 +224,7 @@ const Map<String, String> oxHarnessLabels = <String, String>{
   'agy': 'Antigravity',
   'codex': 'Codex',
   'grok': 'Grok Build',
+  oxKiroHarnessBackend: 'Kiro CLI',
   'commandcode': 'CommandCode',
   'openclaw': 'OpenClaw',
   'hermes': 'Hermes',
@@ -237,6 +239,7 @@ const Map<String, String> oxHarnessLabels = <String, String>{
 
 const String oxContainerHarnessEndpoint = 'ox-container://local';
 const String oxDesktopHarnessEndpoint = 'ox-desktop://local';
+const String oxKiroHarnessBackend = 'kiro';
 
 const oxReadOnlyNativeClis = {'grok'};
 
@@ -267,6 +270,7 @@ const Set<String> oxHarnessBridgeBackends = <String>{
   'agy',
   'codex',
   'grok',
+  oxKiroHarnessBackend,
   'openclaw',
   'hermes',
   'codebuddy',

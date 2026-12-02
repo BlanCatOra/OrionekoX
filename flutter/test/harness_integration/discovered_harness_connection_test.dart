@@ -32,8 +32,15 @@ class _Discovery extends OxDeviceDiscoveryService {
 
 class _Transport extends OxHarnessTransport {
   final probes = <OxHarnessConnectionConfig>[];
-  final catalogs = <({OxHarnessConnectionConfig config, OxHarnessCall call,
-      Completer<Map<String, String>?> reply})>[];
+  OxHarnessHealthResult? kiroProbe;
+  final catalogs =
+      <
+        ({
+          OxHarnessConnectionConfig config,
+          OxHarnessCall call,
+          Completer<Map<String, String>?> reply,
+        })
+      >[];
 
   @override
   Future<Map<String, String>?> modelCatalog(OxHarnessConnectionConfig config,
@@ -80,6 +87,10 @@ class _Transport extends OxHarnessTransport {
     void Function(String)? onConnection,
   }) async {
     probes.add(config);
+    if (kiroProbe case final result?
+        when config.harness == oxKiroHarnessBackend) {
+      return result;
+    }
     return OxHarnessHealthResult(
       ok: true,
       message: '',
@@ -167,6 +178,15 @@ void main() {
   Future<void> chooseCli(WidgetTester tester, String name) async {
     await openCliPicker(tester);
     await tap(tester, name);
+  }
+
+  Future<void> discoverClis(WidgetTester tester, List<String> installed) async {
+    final button = find.text('读取已安装 CLI');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pump();
+    transport.inventories.last.reply.complete(installed);
+    await tester.pumpAndSettle();
   }
 
   Future<void> leaveConfig(WidgetTester tester) async {
@@ -761,6 +781,59 @@ void main() {
     expect(textOf(tester, '工作目录'), isEmpty);
     expect(textOf(tester, '访问令牌 (token)'), isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('桌面从 Host 清单选用 Kiro，未登录时显示登录入口', (tester) async {
+    transport.kiroProbe = const OxHarnessHealthResult(
+      ok: false,
+      message: '请在主机终端运行 kiro-cli login，完成登录后重试。',
+      capability: OxHarnessCapability(
+        harness: oxKiroHarnessBackend,
+        state: OxHarnessCapabilityState.failed,
+        authentication: OxHarnessAuthentication.signedOut,
+        error: '请在主机终端运行 kiro-cli login，完成登录后重试。',
+      ),
+    );
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await tap(tester, '本机 Linux');
+    await tap(tester, '手动选择 CLI');
+    await openCliPicker(tester);
+    expect(find.text('Kiro CLI'), findsNothing);
+    Navigator.of(tester.element(find.text('Codex').last)).pop();
+    await tester.pumpAndSettle();
+
+    await discoverClis(tester, ['opencode', 'kiro']);
+    await chooseCli(tester, 'Kiro CLI');
+    expect(transport.probes.single.endpoint, oxDesktopHarnessEndpoint);
+    expect(find.text('待登录'), findsOneWidget);
+    expect(find.textContaining('kiro-cli login'), findsOneWidget);
+    expect(find.textContaining('可在 Ox 中审批工具'), findsNothing);
+    expect(find.text('安装 CLI'), findsNothing);
+    expect(field('目标 Agent 名称'), findsNothing);
+    expect(field('Compact 命令模板'), findsNothing);
+    expect(field('指定模型 (model)'), findsOneWidget);
+
+    await tap(tester, '保存');
+    final saved = providers.currentAgent;
+    expect(saved.harness, oxKiroHarnessBackend);
+    expect(saved.harnessEndpoint, oxDesktopHarnessEndpoint);
+    await tester.pumpWidget(const SizedBox());
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    expect(find.text('Kiro CLI'), findsOneWidget);
+    expect(find.text('待登录'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Android 使用远端 Host 的 Kiro，不经过 Ubuntu 安装入口', (tester) async {
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await discoverClis(tester, ['kiro']);
+    await chooseCli(tester, 'Kiro CLI');
+    expect(transport.probes.single.endpoint, _agent.harnessEndpoint);
+    expect(find.text('安装 CLI'), findsNothing);
+    await tap(tester, '保存');
+    final saved = providers.currentAgent;
+    expect(saved.harness, oxKiroHarnessBackend);
+    expect(saved.harnessEndpoint, _agent.harnessEndpoint);
+    expect(saved.harnessCustomHeaders, _agent.harnessCustomHeaders);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('本机目录面板迟到时保留手填值、所选连接与新 Agent', (tester) async {
     const channel = MethodChannel('orionekox/file_picker');

@@ -604,24 +604,35 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                       size: OxButtonSize.compact,
                       onPressed: rt.messages.isEmpty ? null : _exportConversation,
                     ),
-                    OxButton(
-                      label: rt.isGeneratingLocalSummary ? '取消摘要生成' : '压缩上下文',
-                      icon: Icons.compress_rounded,
-                      tone: OxButtonTone.secondary,
-                      size: OxButtonSize.compact,
-                      onPressed: terminal || rt.activeAgentUsesHarness ? () async {
-                        final message = await rt.runHarnessCompact();
-                        if (context.mounted) OxToast.show(context, message);
-                      } : rt.isGeneratingLocalSummary ? rt.cancelLocalSummary : () async {
-                        final revision = rt.sessionSelectionRevision;
-                        final pending = rt.requestLocalSessionCompaction();
-                        setState(() {});
-                        final res = await pending;
-                        if (!context.mounted || rt.sessionSelectionRevision != revision) return;
-                        OxToast.show(context, res.message);
-                        setState(() {});
-                      },
-                    ),
+                    if (rt.canRunHarnessCompact)
+                      OxButton(
+                        label: rt.isGeneratingLocalSummary ? '取消摘要生成' : '压缩上下文',
+                        icon: Icons.compress_rounded,
+                        tone: OxButtonTone.secondary,
+                        size: OxButtonSize.compact,
+                        onPressed: terminal || rt.activeAgentUsesHarness
+                            ? () async {
+                                final message = await rt.runHarnessCompact();
+                                if (context.mounted) {
+                                  OxToast.show(context, message);
+                                }
+                              }
+                            : rt.isGeneratingLocalSummary
+                            ? rt.cancelLocalSummary
+                            : () async {
+                                final revision = rt.sessionSelectionRevision;
+                                final pending = rt
+                                    .requestLocalSessionCompaction();
+                                setState(() {});
+                                final res = await pending;
+                                if (!context.mounted ||
+                                    rt.sessionSelectionRevision != revision) {
+                                  return;
+                                }
+                                OxToast.show(context, res.message);
+                                setState(() {});
+                              },
+                      ),
                   ],
                 ),
               ],

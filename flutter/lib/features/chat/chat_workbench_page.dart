@@ -4890,8 +4890,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     return all
         .where(
           (item) =>
-              item.cmd.startsWith(q) ||
-              item.label.toLowerCase().contains(q.substring(1)),
+              (item.cmd != '/compact' || _runtime.canRunHarnessCompact) &&
+              (item.cmd.startsWith(q) ||
+                  item.label.toLowerCase().contains(q.substring(1))),
         )
         .toList();
   }

@@ -88,13 +88,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.60"
+BRIDGE_VERSION = "0.61.61"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
+KIRO_MIN_VERSION = (2, 36, 0)
+KIRO_MIN_VERSION_TEXT = ".".join(map(str, KIRO_MIN_VERSION))
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
-    "hermes", "codebuddy", "dsh", "pi", "generic", "agy", "codex", "grok",
+    "hermes", "codebuddy", "dsh", "pi", "generic", "agy", "codex", "grok", "kiro",
     "fake",
 )
 
@@ -1703,6 +1705,12 @@ def find_cli_command(command, *, mode=None):
     return None
 
 
+def backend_binary_name(harness):
+    if harness == "kiro":
+        return "kiro-cli"
+    return CLI_TEMPLATES.get(harness, {}).get("binary", harness)
+
+
 if os.name == "nt":
     import _winapi
     import ctypes
@@ -2498,10 +2506,12 @@ class StdioRpcConnection:
             elif "method" not in message and message.get("id") == request_id:
                 return self.result(message)
 
-    def close(self):
+    def close(self, *, exit_grace=0):
         try:
             self.proc.stdin.close()
-        except BrokenPipeError:
+            if exit_grace:
+                self.proc.wait(timeout=exit_grace)
+        except (BrokenPipeError, subprocess.TimeoutExpired):
             pass
         finally:
             close_cli_process(self.proc)
@@ -2561,6 +2571,7 @@ ACP_COMMANDS = {
     "hermes": (["acp"], "Hermes 需要 Provider 凭据。请在主机运行 hermes model 检查配置。"),
     "dsh": (["acp"], "DeepSeek Harness 需要 Provider 凭据。请在主机检查 DSH 的 Provider 配置。"),
     "grok": (["--no-auto-update", "agent", "stdio"], "Grok login required; run grok login on the host"),
+    "kiro": (["acp", "--agent-engine=v2"], "请在主机终端运行 kiro-cli login，然后继续对话。"),
 }
 
 
@@ -2570,8 +2581,18 @@ class AcpLoginRequired(ValueError):
 
 class AcpConnection(StdioRpcConnection):
     def __init__(self, command, harness, cwd, timeout, on_idle=None, *, profile=None):
-        self.binary = command[0]
+        self.harness = harness
         args, self.login_hint = ACP_COMMANDS[harness]
+        if harness == "kiro":
+            command = [os.path.abspath(command[0]), *command[1:]]
+            _, startup = probe_cli_startup(harness, command, on_idle=on_idle)
+            if startup.get("reason") == "unsupported_version":
+                raise SessionOperationError(409, "kiro_unsupported_version",
+                                            f"请在主机安装 Kiro CLI {KIRO_MIN_VERSION_TEXT} 或更新版本。")
+            if startup["state"] != "ready":
+                raise SessionOperationError(409, "kiro_acp_start_failed",
+                                            "请在主机终端运行 kiro-cli --version 检查安装。")
+        self.binary = command[0]
         env = opencode_provider_env(cwd, profile) if profile else None
         super().__init__([*command, *args], cwd, timeout, jsonrpc=True, on_idle=on_idle, env=env)
 
@@ -2628,15 +2649,20 @@ class AcpConnection(StdioRpcConnection):
         except (OSError, EOFError, ValueError):
             pass
         finally:
-            super().close()
+            # Kiro releases its session lock on a clean exit.
+            super().close(exit_grace=0.5 if self.harness == "kiro" else 0)
 
 
 def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
              on_idle=None, approve=None):
     binary = sess.binary_override if sess.harness in ("hermes", "dsh") else ""
-    command = find_cli_command(binary or sess.harness)
+    kiro = sess.harness == "kiro"
+    command = find_cli_command(binary or backend_binary_name(sess.harness))
     if not command:
-        yield {"type": "error", "message": f"{sess.harness} is not installed on the host"}
+        if kiro:
+            yield {"type": "error", "code": "missing_cli", "message": "请将主机上的 kiro-cli 加入 PATH。"}
+        else:
+            yield {"type": "error", "message": f"{sess.harness} is not installed on the host"}
         return
     connection = None
     native_session = ""
@@ -2648,17 +2674,26 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                                    **({"profile": profile} if profile else {}))
         try:
             hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-        except (BrokenPipeError, EOFError):
+        except (BrokenPipeError, EOFError) as exc:
             if sess.harness == "hermes":
                 raise ValueError("Hermes ACP 启动后退出。请在主机运行 hermes acp --check 检查依赖。") from None
             if sess.harness == "dsh":
                 raise ValueError("DeepSeek Harness ACP 启动后退出。请在主机检查 dsh acp 的输出。") from None
+            if kiro:
+                # 2.36 can exit before initialize when no account is signed in.
+                if probe_cli_login("kiro", command, on_idle=on_idle) == "signed_out":
+                    raise AcpLoginRequired(connection.login_hint) from None
+                raise SessionOperationError(409, "kiro_acp_start_failed",
+                                            "Kiro ACP 启动后退出。请在主机检查 kiro-cli acp --agent-engine=v2。") from exc
             raise
         version = hello.get("protocolVersion")
         if type(version) is not int or version != 1:
             raise ValueError("Unsupported ACP version")
         if sess.harness == "grok":
             connection.authenticate_grok(hello)
+        if kiro and any(isinstance(method, dict) and method.get("id") == "kiro-login"
+                        for method in (hello.get("authMethods") or [])):
+            raise AcpLoginRequired(connection.login_hint)
         caps = hello.get("agentCapabilities") or {}
         methods = caps.get("sessionCapabilities") or {}
         close_session = sess.harness == "dsh" and isinstance(methods.get("close"), dict)
@@ -2679,7 +2714,10 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                         connection.frame_limit = MAX_BODY
             params["sessionId"] = sess.native
             # Hermes 的 resume 在找不到原 ID 时可能创建新会话。
-            if sess.harness == "hermes" and caps.get("loadSession") is True:
+            if kiro and caps.get("loadSession") is not True:
+                raise SessionOperationError(409, "kiro_resume_unsupported",
+                                            "当前 Kiro ACP 会话不支持恢复。请新建会话。")
+            if (kiro or sess.harness == "hermes") and caps.get("loadSession") is True:
                 opened = connection.call("session/load", params)
             elif isinstance(methods.get("resume"), dict):
                 opened = connection.call("session/resume", params)
@@ -2715,7 +2753,7 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                 isinstance(row, dict) and row.get("modelId") == sess.model
                 for row in models.get("availableModels") or []
             )
-            if option is None or combined_choice:
+            if option is None or combined_choice or kiro:
                 if not models:
                     raise ValueError("This ACP agent does not expose model selection")
                 if models.get("currentModelId") != sess.model:
@@ -2738,19 +2776,24 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
         tool_inputs = {}
         finished_tools = set()
         final = None
+        turn_ended = False
         drain_until = drain_limit = None
         while True:
             try:
                 message = connection.read(drain_until)
-            except (TimeoutError, EOFError):
+            except (TimeoutError, EOFError) as exc:
                 if final is None:
                     raise
+                if kiro:
+                    raise SessionOperationError(502, "kiro_turn_incomplete",
+                                                "Kiro ACP 未报告本轮结束。") from exc
                 break
             if "method" in message:
                 if "id" in message:
                     allow = False
                     params = message.get("params")
-                    if (approve and final is None and message["method"] == "session/request_permission"
+                    if (approve and (not turn_ended if kiro else final is None)
+                            and message["method"] == "session/request_permission"
                             and isinstance(params, dict)
                             and params.get("sessionId") == native_session
                             and connection.permission_option(message, "allow_once")):
@@ -2778,7 +2821,12 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                         drain_until = min(drain_limit, time.monotonic() + 0.35)
                     update = params.get("update") or {}
                     kind = update.get("sessionUpdate")
-                    if kind in ("agent_message_chunk", "agent_thought_chunk"):
+                    if kiro and kind == "turn_end":
+                        turn_ended = True
+                        if final is not None:
+                            prompting = False
+                            break
+                    elif kind in ("agent_message_chunk", "agent_thought_chunk"):
                         content = update.get("content") or {}
                         chunk = content.get("text")
                         if content.get("type") == "text" and isinstance(chunk, str) and chunk:
@@ -2820,9 +2868,12 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                                 result["arguments"] = tool_inputs.pop(tool_id)
                             yield result
                 continue
-            if message.get("id") != request_id:
+            if message.get("id") != request_id or final is not None:
                 continue
             final = connection.result(message)
+            # Kiro V2 may acknowledge the prompt while the turn is still streaming.
+            if kiro and final.get("stopReason") == "end_turn" and not turn_ended:
+                continue
             prompting = False
             if sess.harness != "grok" or final.get("stopReason") != "end_turn":
                 break
@@ -2838,10 +2889,12 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
         else:
             yield {"type": "done", "text": "".join(text_parts), "stop_reason": reason,
                    "native_session": native_session}
+    except AcpLoginRequired as exc:
+        yield {"type": "error", "message": str(exc), **({"code": "kiro_login_required"} if kiro else {})}
     except SessionOperationError as exc:
         yield {"type": "error", "code": exc.code, "message": str(exc)}
     except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        if sess.native_adopted and not isinstance(exc, AcpLoginRequired):
+        if sess.native_adopted:
             yield {"type": "error", "code": "native_cli_error", "message": "the CLI could not continue this native session"}
         else:
             yield {"type": "error", "message": clip(exc, 1000)}
@@ -3264,6 +3317,7 @@ def codex_compact(sess: Session, timeout: int) -> dict:
 TURNERS = {
     "agy": acp_turn,
     "grok": acp_turn,
+    "kiro": acp_turn,
     "codex": codex_turn,
     "fake": fake_turn,
     "claude": claude_turn,
@@ -3279,6 +3333,7 @@ TURNERS = {
 COMPACTERS = {
     "agy": generic_cli_compact,
     "grok": generic_cli_compact,
+    "kiro": generic_cli_compact,
     "codex": codex_compact,
     "fake": lambda s, t: fake_compact(s),
     "claude": claude_compact,
@@ -3302,6 +3357,10 @@ CAPABILITIES = {
             "tools": True, "multimodal": "path-handoff"},
     "grok": {"label": "Grok Build", "transport": "acp-stdio",
              "resume": True, "compact": False, "streaming": True,
+             "tools": True, "multimodal": "path-handoff"},
+    # Host 创建的 Kiro 会话按 ACP 的 loadSession 能力续聊。
+    "kiro": {"label": "Kiro CLI", "transport": "acp-stdio",
+             "resume": False, "compact": False, "streaming": True,
              "tools": True, "multimodal": "path-handoff"},
     "claude": {"label": "Claude Code", "transport": "print-session",
                "resume": True, "compact": True, "streaming": True,
@@ -3349,9 +3408,10 @@ def installed_backends() -> list[str]:
     for harness in HARNESSES:
         if harness in ("fake", "generic"):
             continue
-        binary = CLI_TEMPLATES.get(harness, {}).get("binary", harness)
-        command = find_cli_command(binary)
+        command = find_cli_command(backend_binary_name(harness))
         if command and os.path.isfile(command[0]):
+            if harness == "kiro" and probe_cli_startup(harness, command)[1]["state"] != "ready":
+                continue
             installed.append(harness)
     return installed
 
@@ -3543,7 +3603,7 @@ def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
 CLI_STARTUP_TIMEOUT = 6
 
 
-def probe_cli_startup(harness, command):
+def probe_cli_startup(harness, command, *, on_idle=None):
     flags = {"grok": ["--no-auto-update", "--version"],
              "hermes": ["acp", "--version"]}.get(harness, ["--version"])
     try:
@@ -3551,7 +3611,7 @@ def probe_cli_startup(harness, command):
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         streams = [bytearray(), bytearray()]
         try:
-            for stdout, chunk in process_output(proc, CLI_STARTUP_TIMEOUT, None):
+            for stdout, chunk in process_output(proc, CLI_STARTUP_TIMEOUT, on_idle):
                 captured = streams[0 if stdout else 1]
                 captured.extend(chunk[:4096 - len(captured)])
             code = proc.wait()
@@ -3570,6 +3630,18 @@ def probe_cli_startup(harness, command):
     if code != 0:
         # Some usable CLIs reject the version option.
         return "", {"state": "unconfirmed", "exitCode": code}
+    if harness == "kiro":
+        for stream in streams:
+            output = strip_ansi(stream.decode("utf-8", "replace")).strip()
+            match = re.fullmatch(r"kiro-cli(?:\.exe)? (v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:\+[\w.-]+)?)", output)
+            if match:
+                version = match[1][:120]
+                if tuple(int(number) for number in match.groups()[1:]) >= KIRO_MIN_VERSION:
+                    return version, {"state": "ready"}
+                break
+        else:
+            version = ""
+        return version, {"state": "failed", "reason": "unsupported_version", "minimumVersion": KIRO_MIN_VERSION_TEXT}
     for stream in streams:
         text = strip_ansi(stream.decode("utf-8", "replace"))
         match = re.search(r"(?<![\w./])v?\d+(?:\.\d+)+(?:[-+][\w.-]+)?\b", text)
@@ -3582,12 +3654,19 @@ CLI_LOGIN_TIMEOUT = 4
 
 
 def cli_login_state(harness, code, output, diagnostics):
-    if harness == "claude":
+    if harness in ("claude", "kiro"):
         try:
             report = json.loads(output)
         except (ValueError, RecursionError):
             return "unknown"
         if not isinstance(report, dict):
+            return "unknown"
+        if harness == "kiro":
+            if code == 1 and report == {"account": None}:
+                return "signed_out"
+            account_type = report.get("accountType")
+            if code == 0 and isinstance(account_type, str) and account_type.strip():
+                return "signed_in"
             return "unknown"
         method = report.get("authMethod")
         if code == 1 and report.get("loggedIn") is False and method in (None, "none"):
@@ -3620,8 +3699,9 @@ def cli_login_state(harness, code, output, diagnostics):
     return "unknown"
 
 
-def probe_cli_login(harness, command):
-    commands = {"codex": ["login", "status"], "claude": ["auth", "status", "--json"]}
+def probe_cli_login(harness, command, *, on_idle=None):
+    commands = {"codex": ["login", "status"], "claude": ["auth", "status", "--json"],
+                "kiro": ["whoami", "--format", "json"]}
     if harness not in commands:
         return "unknown"
     env = {**os.environ, "NO_COLOR": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
@@ -3631,7 +3711,7 @@ def probe_cli_login(harness, command):
                          start_new_session=True, env=env)
         output, diagnostics = bytearray(), bytearray()
         try:
-            for is_stdout, chunk in process_output(proc, CLI_LOGIN_TIMEOUT, None):
+            for is_stdout, chunk in process_output(proc, CLI_LOGIN_TIMEOUT, on_idle):
                 if len(output) + len(diagnostics) + len(chunk) > 16384:
                     return "unknown"
                 (output if is_stdout else diagnostics).extend(chunk)
@@ -3651,7 +3731,8 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
         cap = dict(CAPABILITIES[harness])
         if harness == "opencode" and opencode_acp:
             cap.update(transport="acp", multimodal="path-handoff")
-        command = None if harness == "fake" else find_cli_command(harness)
+        binary = backend_binary_name(harness)
+        command = None if harness == "fake" else find_cli_command(binary or harness)
         found = enable_fake if harness == "fake" else command is not None
         version = ""
         startup = {"state": "found" if found else "missing"}
@@ -3660,7 +3741,9 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
         elif selected and probe_startup and harness != "fake":
             if command:
                 version, startup = probe_cli_startup(harness, command)
-            elif find_cli_command(harness, mode=os.F_OK):
+                if harness == "kiro":
+                    found = startup["state"] == "ready"
+            elif find_cli_command(binary or harness, mode=os.F_OK):
                 startup = {"state": "failed", "reason": "not_executable"}
         cap.update({
             "found": found,
@@ -6948,6 +7031,8 @@ class Bridge:
             info["transport"] = "acp" if self.opencode_uses_acp(sess) else "run-session"
             if sess.native_adopted:
                 info["interactivePermissions"] = True
+        elif sess.harness == "kiro":
+            info.update(transport=CAPABILITIES["kiro"]["transport"], interactivePermissions=True)
         elif sess.harness == "claude" and sess.native_adopted:
             info.update(transport="print-session", interactivePermissions=False)
         elif sess.harness == "pi" and sess.native_adopted:
@@ -7912,9 +7997,13 @@ def select_terminal_backend(uri, token, input_stream, status, *, presentation=No
     while True:
         if presentation is None:
             print("选择 CLI（编号或名称，回车退出） › ", end="", file=status, flush=True)
+            selection = input_stream.readline()
         else:
-            presentation.write("  后端 ❯ ")
-        selection = input_stream.readline().strip().lower()
+            try:
+                selection = presentation.prompt("  后端 ❯ ")
+            except EOFError:
+                return None
+        selection = selection.strip().lower()
         if not selection:
             return None
         for n, name in enumerate(options, 1):

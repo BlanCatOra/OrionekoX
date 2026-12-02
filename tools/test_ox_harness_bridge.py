@@ -151,6 +151,105 @@ for line in sys.stdin:
 """
 
 
+KIRO_ACP_FIXTURE = r"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+args = sys.argv[1:]
+signed_out = os.environ.get('OX_TEST_KIRO_SIGNED_OUT') == '1'
+if args == ['--version']:
+    print(os.environ.get('OX_TEST_KIRO_VERSION', 'kiro-cli 3.8.0'))
+    sys.exit(0)
+if args == ['whoami', '--format', 'json']:
+    print(json.dumps({'account': None} if signed_out else {
+        'accountType': 'BuilderId', 'email': 'private@example.invalid',
+    }))
+    sys.exit(1 if signed_out else 0)
+assert args == ['acp', '--agent-engine=v2']
+if signed_out and os.environ.get('OX_TEST_KIRO_VERSION') == 'kiro-cli 2.36.0':
+    sys.exit(1)
+
+native = 'kiro-fixture-native'
+session_lock = Path('kiro-session.lock')
+session_open = False
+
+def send(**fields):
+    print(json.dumps({'jsonrpc': '2.0', **fields}, ensure_ascii=False), flush=True)
+
+def update(kind, session=native, **fields):
+    send(method='session/update', params={'sessionId': session,
+         'update': {'sessionUpdate': kind, **fields}})
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, params = msg['method'], msg['params']
+    with Path('kiro-rpc').open('a') as log:
+        log.write(method + '\n')
+    if method == 'initialize':
+        assert params == {'protocolVersion': 1, 'clientCapabilities': {}}
+        can_load = not signed_out and not Path('disable-continuation').exists()
+        result = {'protocolVersion': 1, 'agentCapabilities': {'loadSession': can_load},
+                  'authMethods': [{'id': 'kiro-login'}] if signed_out else []}
+    elif method in ('session/new', 'session/load'):
+        assert not signed_out and params['cwd'] == str(Path.cwd()) and params['mcpServers'] == []
+        session_lock.touch(exist_ok=False)
+        session_open = True
+        result = {'models': {'currentModelId': 'auto', 'availableModels': [{'modelId': 'fixture-model'}]}}
+        if method == 'session/new':
+            result['sessionId'] = native
+        else:
+            assert params['sessionId'] == native
+            update('agent_message_chunk', content={'type': 'text', 'text': '旧回复'})
+            update('turn_end')
+            if Path('changed-session-id').exists():
+                result['sessionId'] = 'foreign-native'
+    elif method == 'session/set_model':
+        assert params == {'sessionId': native, 'modelId': 'fixture-model'}
+        result = {}
+    elif method == 'session/prompt':
+        assert params['sessionId'] == native
+        prompt = params['prompt'][0]['text']
+        if prompt == 'refuse':
+            send(id=msg['id'], result={'stopReason': 'refusal'})
+            continue
+        answer_early = prompt in ('approve', 'exit before turn end')
+        result = {'stopReason': 'end_turn'}
+        if answer_early:
+            send(id=msg['id'], result=result)
+        if prompt == 'exit before turn end':
+            session_lock.unlink()
+            sys.exit(0)
+        update('turn_end', session='foreign-native')
+        update('agent_message_chunk', session='foreign-native', content={'type': 'text', 'text': '错会话'})
+        update('agent_thought_chunk', content={'type': 'text', 'text': '检查'})
+        update('tool_call', toolCallId='call-1', title='Read sample', status='pending', rawInput={'path': 'sample.txt'})
+        send(id='permission', method='session/request_permission', params={
+            'sessionId': native, 'toolCall': {'toolCallId': 'call-1'}, 'options': [
+                {'kind': 'allow_always', 'optionId': 'always'},
+                {'kind': 'allow_once', 'optionId': 'allow'},
+                {'kind': 'reject_once', 'optionId': 'deny'},
+            ]})
+        reply = json.loads(sys.stdin.readline())
+        assert reply == {'jsonrpc': '2.0', 'id': 'permission', 'result': {'outcome': {
+            'outcome': 'selected', 'optionId': 'allow' if prompt == 'approve' else 'deny',
+        }}}
+        update('tool_call_update', toolCallId='call-1', status='completed', rawOutput='sample')
+        update('agent_message_chunk', content={'type': 'text', 'text': '收到 ' + prompt})
+        update('turn_end')
+        if answer_early:
+            continue
+    else:
+        raise AssertionError(method)
+    send(id=msg['id'], result=result)
+if session_open:
+    time.sleep(.05)
+    session_lock.unlink()
+"""
+
+
 REUSED_ACP_FIXTURE = r"""
 import json
 import sys
@@ -2897,6 +2996,155 @@ class BridgeHttpTest(unittest.TestCase):
         binary.chmod(0o700)
         return mock.patch.object(bridge.shutil, "which", return_value=str(binary))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_kiro_discovery_and_turn_gate_the_version(self):
+        headers = {"X-Ox-Health-Harness": "kiro", "X-Ox-Health-Auth": "status"}
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd, \
+                self.executable_fixture("kiro-cli", KIRO_ACP_FIXTURE) as locate:
+            for output in ("kiro-cli 2.35.9", "unsupported binary 9.9.9", "kiro-cli 2.36.0-beta.1"):
+                with self.subTest(output=output), mock.patch.dict(os.environ, {"OX_TEST_KIRO_VERSION": output}):
+                    _, report = self.request("GET", "/v1/health", headers=headers)
+                    entry = report["harnesses"]["kiro"]
+                    self.assertFalse(entry["found"])
+                    self.assertEqual(entry["startup"], {"state": "failed", "reason": "unsupported_version",
+                                                        "minimumVersion": "2.36.0"})
+                    self.assertEqual(entry["authentication"], "unknown")
+                    self.assertNotIn("kiro", self.request("GET", "/v1/backends")[1]["backends"])
+                    sid = self.create(harness="kiro", cwd=cwd)["session_id"]
+                    events = self.turn(sid, "hello")
+                    self.assertEqual([(e["type"], e["code"]) for e in events],
+                                     [("error", "kiro_unsupported_version")])
+                    self.assertIn("2.36.0", events[0]["message"])
+            self.assertFalse((Path(cwd) / "kiro-rpc").exists())
+            with mock.patch.object(bridge, "probe_cli_startup") as probe:
+                _, general = self.request("GET", "/v1/health")
+                _, metadata = self.request("GET", "/v1/health", headers={
+                    "X-Ox-Health-Harness": "kiro", "X-Ox-Health-Probe": "capabilities",
+                })
+                for report in (general, metadata):
+                    self.assertEqual(report["harnesses"]["kiro"]["startup"], {"state": "found"})
+                probe.assert_not_called()
+            locate.reset_mock()
+            _, report = self.request("GET", "/v1/health", headers=headers)
+            locate.assert_called_once_with("kiro-cli")
+            entry = report["harnesses"]["kiro"]
+            self.assertEqual((entry["found"], entry["version"], entry["authentication"]),
+                             (True, "3.8.0", "signed_in"))
+            self.assertEqual(entry["startup"], {"state": "ready"})
+            self.assertEqual(entry["capabilities"], {"compact": False, "resume": False,
+                                                     "nonTextEvents": True, "interactivePermissions": True})
+            self.assertNotIn("private@example.invalid", json.dumps(report))
+            self.assertIn("kiro", self.request("GET", "/v1/backends")[1]["backends"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_kiro_signed_out_uses_native_login_without_creating_a_session(self):
+        headers = {"X-Ox-Health-Harness": "kiro", "X-Ox-Health-Auth": "status"}
+        with self.executable_fixture("kiro-cli", KIRO_ACP_FIXTURE):
+            for version, calls in (("3.8.0", ["initialize"]), ("2.36.0", [])):
+                with self.subTest(version=version), tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd, \
+                        mock.patch.dict(os.environ, {"OX_TEST_KIRO_SIGNED_OUT": "1",
+                                                    "OX_TEST_KIRO_VERSION": "kiro-cli " + version}):
+                    _, report = self.request("GET", "/v1/health", headers=headers)
+                    entry = report["harnesses"]["kiro"]
+                    self.assertTrue(entry["found"])
+                    self.assertEqual(entry["authentication"], "signed_out")
+                    sid = self.create(harness="kiro", cwd=cwd)["session_id"]
+                    session = self.bridge.registry.get(sid)
+                    for native in ("", "kiro-existing-native"):
+                        session.native = native
+                        events = self.turn(sid, "hello")
+                        self.assertEqual([(e["type"], e["code"]) for e in events],
+                                         [("error", "kiro_login_required")])
+                        self.assertIn("kiro-cli login", events[0]["message"])
+                        self.assertEqual(session.native, native)
+                    rpc = Path(cwd) / "kiro-rpc"
+                    self.assertEqual(rpc.read_text().splitlines() if rpc.exists() else [], calls * 2)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_kiro_turn_replays_approval_and_resumes_its_own_session(self):
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd, \
+                self.executable_fixture("kiro-cli", KIRO_ACP_FIXTURE):
+            info = self.create(harness="kiro", model="fixture-model", cwd=cwd)
+            self.assertEqual((info["transport"], info["interactivePermissions"]), ("acp-stdio", True))
+            sid = info["session_id"]
+            session_path = f"/v1/sessions/{sid}"
+            request_id = "d" * 32
+            with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+                conn.request("POST", session_path + "/turns", json.dumps({
+                    "text": "approve", "resume_event_stream": True, "interactive_permissions": True,
+                }), {"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                     "X-Ox-Turn-Request-Id": request_id})
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    for line in response:
+                        if line.strip() and (event := json.loads(line))["type"] == "permission_request":
+                            break
+                    else:
+                        self.fail("the Kiro tool did not receive an approval request")
+            self.assertEqual((event["title"], json.loads(event["detail"])), ("Read sample", {"path": "sample.txt"}))
+            self.assertEqual(self.request("POST", session_path + "/permissions/" + event["approval_id"],
+                                          {"decision": "allow_once"})[0], 200)
+            path = session_path + f"/turn-requests/{request_id}?after={event['event_seq']}"
+            _, raw = self.request("GET", path, raw=True)
+            remaining = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            self.assertEqual([e["content"] for e in remaining if e["type"] == "tool_result"], ["sample"])
+            first = remaining[-1]
+            followup = self.turn(sid, "continue")[-1]
+            for event, text in ((first, "收到 approve"), (followup, "收到 continue")):
+                self.assertEqual((event["type"], event["text"], event["native_session"]),
+                                 ("done", text, "kiro-fixture-native"))
+            self.assertEqual((Path(cwd) / "kiro-rpc").read_text().splitlines(), [
+                "initialize", "session/new", "session/set_model", "session/prompt",
+                "initialize", "session/load", "session/set_model", "session/prompt",
+            ])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_kiro_terminal_sync_runs_followup_on_the_same_native_session(self):
+        class Keyboard(io.StringIO):
+            def isatty(self):
+                return True
+
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd, \
+                self.executable_fixture("kiro-cli", KIRO_ACP_FIXTURE):
+            args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}",
+                                      "--harness", "kiro", "--workdir", cwd, "--live-sync"])
+            output, status = io.StringIO(), io.StringIO()
+            bridge.chat_from_terminal(args, self.token, Keyboard("approve\ny\ncontinue\nn\n"), output, status)
+            self.assertEqual(output.getvalue().splitlines(), ["收到 approve", "收到 continue"], status.getvalue())
+            sid = re.search(r"会话 (oxs_[0-9a-f]{16})", status.getvalue())[1]
+            _, page = self.request("GET", f"/v1/sessions/{sid}/continuations?after=0")
+            self.assertEqual([e["status"] for e in page["continuations"]], ["completed", "completed"])
+            info = self.bridge.session_info(self.bridge.registry.get(sid))
+            self.assertEqual(info["native_session"], "kiro-fixture-native")
+            self.assertFalse(info["terminal_settings"]["ready"])
+            self.assertEqual((Path(cwd) / "kiro-rpc").read_text().splitlines(), [
+                "initialize", "session/new", "session/prompt", "initialize", "session/load", "session/prompt",
+            ])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_kiro_rejects_unverified_resume_and_premature_completion(self):
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd, \
+                self.executable_fixture("kiro-cli", KIRO_ACP_FIXTURE):
+            sid = self.create(harness="kiro", cwd=cwd)["session_id"]
+            events = self.turn(sid, "exit before turn end")
+            self.assertEqual([e["type"] for e in events], ["session", "error"])
+            self.assertEqual(events[-1]["code"], "kiro_turn_incomplete")
+            native = events[0]["native_session"]
+            events = self.turn(sid, "refuse")
+            self.assertEqual([e["type"] for e in events], ["error"])
+            self.assertIn("refusal", events[0]["message"])
+            (Path(cwd) / "changed-session-id").touch()
+            events = self.turn(sid, "continue")
+            self.assertEqual([(e["type"], e["code"]) for e in events], [("error", "native_selection_changed")])
+            (Path(cwd) / "disable-continuation").touch()
+            events = self.turn(sid, "continue")
+            self.assertEqual([(e["type"], e["code"]) for e in events], [("error", "kiro_resume_unsupported")])
+            self.assertEqual(self.bridge.registry.get(sid).native, native)
+            self.assertEqual((Path(cwd) / "kiro-rpc").read_text().splitlines(), [
+                "initialize", "session/new", "session/prompt", "initialize", "session/load", "session/prompt",
+                "initialize", "session/load", "initialize",
+            ])
+
     def test_reused_clis_continue_their_native_ids_and_stream_current_updates(self):
         for backend in ("hermes", "dsh"):
             with self.subTest(backend=backend), tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd:
@@ -2980,7 +3228,7 @@ class BridgeHttpTest(unittest.TestCase):
 
     def test_reused_acp_native_history_does_not_start_a_cli(self):
         with mock.patch.object(bridge, "find_cli_command") as find:
-            for backend in ("hermes", "dsh"):
+            for backend in ("hermes", "dsh", "kiro"):
                 status, report = self.request("POST", f"/v1/backends/{backend}/native-sessions/capabilities",
                                               {"cwd": self.tmp.name})
                 self.assertEqual((status, report["state"], report["list"], report["load"]),

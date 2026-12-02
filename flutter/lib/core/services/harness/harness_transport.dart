@@ -169,6 +169,9 @@ class OxHarnessTransport {
   final Map<String, DateTime> _lastCompactAt = <String, DateTime>{};
 
   static const int _maxBodyBytes = 1000000;
+  static const _kiroTransport = 'acp-stdio';
+  static const _kiroLoginMessage = '请在主机终端运行 kiro-cli login，完成登录后重试。';
+  static const _kiroSessionMissing = '主机已找不到原 Kiro CLI 会话。请新建会话。';
 
   /// 读取主机 PATH 中的 CLI 标识。旧主机缺少清单接口时返回 null。
   Future<List<String>?> installedBackends(
@@ -179,7 +182,11 @@ class OxHarnessTransport {
     if (ids == null) return null;
     return [
       for (final id in oxHarnessBridgeBackends)
-        if (id != 'fake' && id != 'generic' && ids.contains(id)) id,
+        if (id != 'fake' &&
+            id != 'generic' &&
+            (id != oxKiroHarnessBackend || !config.usesContainer) &&
+            ids.contains(id))
+          id,
     ];
   }
 
@@ -309,6 +316,15 @@ class OxHarnessTransport {
         capability: OxHarnessCapability.unconfigured(config.harness),
       );
     }
+    final kiro = config.harness == oxKiroHarnessBackend;
+    if (kiro && config.usesContainer) {
+      const message = '请选用本机桌面或远端主机上的 Kiro CLI。';
+      return OxHarnessHealthResult(
+        ok: false,
+        message: message,
+        capability: OxHarnessCapability.failed(config.harness, message),
+      );
+    }
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
       final response = await _open(
@@ -323,7 +339,7 @@ class OxHarnessTransport {
           else 'X-Ox-Health-Probe': 'capabilities',
         },
         call: call,
-        followRedirects: call == null,
+        followRedirects: call == null && !kiro,
         onConnection: onConnection,
       );
       final code = response.statusCode;
@@ -376,6 +392,8 @@ class OxHarnessTransport {
       if (startup is Map && startupState == 'failed') {
         final code = startup['exitCode'];
         final detail = switch (startup['reason']) {
+          'unsupported_version' when kiro =>
+            '版本暂不可用。${_kiroMinimumVersionNotice(startup['minimumVersion'])}',
           'timeout' => '版本检查超时，请在主机终端确认 CLI 能正常启动。',
           'not_executable' => '当前文件无法执行，请检查执行权限。',
           'cannot_start' => '无法启动，请检查安装包架构及所需的解释器或运行库。',
@@ -391,10 +409,39 @@ class OxHarnessTransport {
         );
       }
       if (!found) {
+        final message = switch (startupState) {
+          'unconfirmed' when kiro =>
+            '未能确认 Kiro CLI 版本。请在主机终端运行 kiro-cli --version。',
+          _ when kiro => '主机 PATH 中找不到 kiro-cli。请核对 CLI 路径后重试。',
+          _ => '后端未安装',
+        };
         return OxHarnessHealthResult(
           ok: false,
-          message: '桥接 $version · $label 未安装',
-          capability: OxHarnessCapability.failed(config.harness, '后端未安装'),
+          message: kiro ? message : '桥接 $version · $label 未安装',
+          capability: OxHarnessCapability.failed(config.harness, message),
+        );
+      }
+      if (kiro && handshake['transport'] != _kiroTransport) {
+        const message = '主机未确认支持 Kiro CLI ACP。请更新 Ox Host 后重试。';
+        return OxHarnessHealthResult(
+          ok: false,
+          message: message,
+          capability: OxHarnessCapability.failed(config.harness, message),
+        );
+      }
+      final authentication = OxHarnessAuthentication.fromReport(
+        handshake['authentication'],
+      );
+      if (kiro && authentication == OxHarnessAuthentication.signedOut) {
+        return OxHarnessHealthResult(
+          ok: false,
+          message: _kiroLoginMessage,
+          capability: OxHarnessCapability(
+            harness: config.harness,
+            state: OxHarnessCapabilityState.failed,
+            authentication: authentication,
+            error: _kiroLoginMessage,
+          ),
         );
       }
       final caps = handshake['capabilities'];
@@ -412,9 +459,13 @@ class OxHarnessTransport {
       final memoryContext = body['memory_context'] is int && body['memory_context'] == 1;
       final legacyReady = startup == null &&
           (binaryVersion.isNotEmpty || config.harness == 'fake');
-      if (startupState != 'ready' && !legacyReady) {
+      final kiroUnverified =
+          kiro && authentication != OxHarnessAuthentication.signedIn;
+      if ((startupState != 'ready' && !legacyReady) || kiroUnverified) {
         final code = startup is Map ? startup['exitCode'] : null;
-        final note = code is int
+        final note = kiroUnverified && startupState == 'ready'
+            ? '请在主机终端运行 kiro-cli whoami 核对登录状态。'
+            : code is int
             ? '$label 已发现，版本检查返回 $code。可发送一条消息验证。'
             : '$label 已发现，当前 Host 未报告 CLI 的启动结果。';
         return OxHarnessHealthResult(
@@ -423,6 +474,9 @@ class OxHarnessTransport {
           capability: OxHarnessCapability(
             harness: config.harness,
             state: OxHarnessCapabilityState.discovered,
+            authentication: kiro
+                ? authentication
+                : OxHarnessAuthentication.unknown,
             memoryContext: memoryContext,
             discoveryNote: note,
           ),
@@ -461,6 +515,18 @@ class OxHarnessTransport {
     }
   }
 
+  static String _kiroMinimumVersionNotice(Object? minimum) {
+    final version =
+        minimum is String &&
+            minimum.length <= 24 &&
+            RegExp(r'^\d+\.\d+\.\d+$').hasMatch(minimum)
+        ? minimum
+        : null;
+    return version == null
+        ? '请在主机更新 Kiro CLI 后重试。'
+        : '请在主机将 Kiro CLI 更新至 $version 或更高版本。';
+  }
+
   /// 创建桥接会话。
   Future<OxHarnessSessionInfo> createSession(
     OxHarnessConnectionConfig config, {
@@ -468,6 +534,9 @@ class OxHarnessTransport {
     OxHarnessCall? call,
     void Function()? checkHostContext,
   }) async {
+    if (config.harness == oxKiroHarnessBackend && config.usesContainer) {
+      throw const OxHarnessException('请选用本机桌面或远端主机上的 Kiro CLI。');
+    }
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
       final body = <String, dynamic>{
@@ -488,6 +557,7 @@ class OxHarnessTransport {
         requestReadTimeout,
         body: body,
         call: call,
+        followRedirects: config.harness != oxKiroHarnessBackend,
         beforeBody: checkHostContext == null ? null : (_) => checkHostContext(),
       );
       call?.throwIfCancelled();
@@ -533,7 +603,8 @@ class OxHarnessTransport {
         'GET',
         requestReadTimeout,
         call: call,
-        followRedirects: !verifyContinuation,
+        followRedirects:
+            !verifyContinuation && config.harness != oxKiroHarnessBackend,
         onConnection: onConnection,
       );
       call?.throwIfCancelled();
@@ -557,8 +628,14 @@ class OxHarnessTransport {
           session['native_session'] is! String)) {
         throw OxHarnessException('主机返回的会话与当前桥接或后端不匹配。');
       }
-      if (session is! Map && !config.requestsOpenCodeApproval) return null;
-      if (verifyContinuation && session is Map && session['terminal_sync'] == true &&
+      if (session is! Map &&
+          !config.requestsOpenCodeApproval &&
+          config.harness != oxKiroHarnessBackend) {
+        return null;
+      }
+      if (verifyContinuation &&
+          session is Map &&
+          session['terminal_sync'] == true &&
           ['cwd', 'model', 'agent'].any((key) => session[key] is! String)) {
         throw OxHarnessException('主机未返回完整的电脑会话设置。');
       }
@@ -849,14 +926,22 @@ class OxHarnessTransport {
     Object? session, {
     String? expectedId,
   }) {
-    if (config.requestsOpenCodeApproval &&
+    final kiro = config.harness == oxKiroHarnessBackend;
+    final transport = kiro
+        ? _kiroTransport
+        : (config.requestsOpenCodeApproval ? 'acp' : null);
+    if (transport != null &&
         (session is! Map ||
-            session['harness'] != 'opencode' ||
-            session['transport'] != 'acp' ||
+            session['harness'] != config.harness ||
+            session['transport'] != transport ||
+            (kiro && session['interactivePermissions'] != true) ||
             session['session_id'] is! String ||
             !RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(session['session_id'] as String) ||
             (expectedId != null && session['session_id'] != expectedId))) {
-      throw OxHarnessException('本机 Host 未确认这个会话使用 OpenCode ACP，消息尚未发送。');
+      final message = kiro
+          ? '主机未确认此 Kiro CLI 会话的 ACP 工具审批。请核对主机版本后重试。'
+          : '本机 Host 未确认这个会话使用 OpenCode ACP，消息尚未发送。';
+      throw OxHarnessException(message);
     }
     return OxHarnessSessionInfo.fromJson(Map<String, dynamic>.from(session as Map));
   }
@@ -917,6 +1002,7 @@ class OxHarnessTransport {
     String? preparedTerminalAttempt;
     var usingBackup = false;
     var submissionStarted = false;
+    final kiro = config.harness == oxKiroHarnessBackend;
     try {
       if (!config.isConfigured) {
         throw OxHarnessException('Harness 桥接地址未配置');
@@ -1029,9 +1115,15 @@ class OxHarnessTransport {
         call.throwIfCancelled();
 
         // 重用审批会话前核对实际传输；附件也要确认宿主会话仍然存在。
-        if (!adopted && ((prepared.bridge.isNotEmpty && config.requestsOpenCodeApproval) ||
-            prepared.inputRowIds.any(attachments.containsKey))) {
+        if (!adopted &&
+            ((prepared.bridge.isNotEmpty &&
+                    (config.requestsOpenCodeApproval || kiro)) ||
+                prepared.inputRowIds.any(attachments.containsKey))) {
           final existing = await readSession(config, bridge, call: call);
+          // Kiro 的原生续聊由 Host 在原会话中执行。桥接失效时保留原归属。
+          if (existing == null && kiro) {
+            throw const OxHarnessException(_kiroSessionMissing);
+          }
           if (existing == null && retryAttempt == null) {
             await sessions.expired(
               owner: owner,
@@ -1047,8 +1139,10 @@ class OxHarnessTransport {
           }
         }
 
-        final interactive = terminal?.interactivePermissions ??
-            oxHarnessPermissionBackends.contains(config.harness);
+        // Kiro 的创建与读取回执都已确认 ACP 工具审批。
+        final interactive =
+            terminal?.interactivePermissions ??
+            (kiro || oxHarnessPermissionBackends.contains(config.harness));
         final requestId = config.usesContainer ? null : _secureHex(16);
         final body = <String, dynamic>{
           'text': prepared.prompt,
@@ -1261,7 +1355,12 @@ class OxHarnessTransport {
           }
           final code = response.statusCode;
           call.throwIfCancelled();
-          if (code == 404 && adopted) throw OxHarnessException('原电脑会话不存在（HTTP 404）。');
+          if (code == 404 && adopted) {
+            throw OxHarnessException('原电脑会话不存在（HTTP 404）。');
+          }
+          if (code == 404 && kiro) {
+            throw const OxHarnessException(_kiroSessionMissing);
+          }
           if (code == 404 && retryAttempt == null) {
             await sessions.expired(
               owner: owner,

@@ -307,8 +307,26 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   bool get _isBridgeBackend => oxHarnessSupports(_harness) &&
       (widget.remoteEndpointDraft == null || _harness != 'fake');
 
+  bool get _savedKiroConnection {
+    final savedEndpoint = _savedAgent.harnessEndpoint;
+    return _savedAgent.harness == oxKiroHarnessBackend &&
+        (_local
+            ? _localEndpoint == savedEndpoint
+            : _credentialTarget != null &&
+                  _credentialTarget ==
+                      OxAppProviders.harnessCredentialTarget(savedEndpoint));
+  }
+
+  bool get _canSelectKiro =>
+      _localEndpoint != oxContainerHarnessEndpoint &&
+      (_savedKiroConnection ||
+          _installedBackends?.contains(oxKiroHarnessBackend) == true);
+
   bool get _backendSelected =>
-      _isBridgeBackend && (_installedBackends?.contains(_harness) ?? true);
+      _isBridgeBackend &&
+      (_harness == oxKiroHarnessBackend
+          ? _canSelectKiro
+          : (_installedBackends?.contains(_harness) ?? true));
 
   bool get _canReadBackends =>
       !_saving &&
@@ -761,11 +779,19 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
 
   Widget _buildBackendCard(OxThemeTokens t) {
     final sp = t.spacing;
-    final choices = _manualBackends
-        ? oxHarnessBridgeBackends.where(
-            (id) => widget.remoteEndpointDraft == null || id != 'fake',
-          )
-        : _installedBackends ?? [if (_isBridgeBackend) _harness];
+    final choices = <String>{
+      if (_manualBackends)
+        ...oxHarnessBridgeBackends.where(
+          (id) =>
+              id != oxKiroHarnessBackend &&
+              (widget.remoteEndpointDraft == null || id != 'fake'),
+        )
+      else
+        ...?_installedBackends?.where(
+          (id) => id != oxKiroHarnessBackend || _canSelectKiro,
+        ),
+      if (_backendSelected) _harness,
+    };
     return OxCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -815,7 +841,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               options: {for (final id in choices) id: _backendDisplayName(id)},
               value: choices.contains(_harness) ? _harness : null,
               searchHint: choices.length > 6 ? '搜索 CLI' : null,
-              onChanged: (id) => setState(() => _selectBackend(id)),
+              onChanged: (id) {
+                setState(() => _selectBackend(id));
+                if (id == oxKiroHarnessBackend) _testConnection();
+              },
             ),
           ],
         ],
@@ -849,7 +878,12 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final String statusDetail;
     final Color detailColor;
 
-    final showAuthentication = !testing && hasEndpoint &&
+    final kiro = capability.harness == oxKiroHarnessBackend;
+    final showAuthentication =
+        !testing &&
+        hasEndpoint &&
+        (!kiro ||
+            capability.authentication == OxHarnessAuthentication.signedIn) &&
         capability.state != OxHarnessCapabilityState.unprobed;
     if (testing) {
       badgeTone = OxBadgeTone.accent;
@@ -879,7 +913,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           ? 'login'
           : oxHarnessLoginArguments[capability.harness];
       final terminal = ubuntu ? 'Ubuntu 终端' : '主机终端';
-      statusDetail = arguments == null
+      statusDetail = kiro
+          ? capability.error
+          : arguments == null
           ? '在 CLI 中完成登录后重试。'
           : '在$terminal运行 ${capability.harness} $arguments';
       detailColor = c.inkSecondary;
@@ -1189,23 +1225,28 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
                 ),
               ),
             if (_modelMessage != null)
-              Semantics(liveRegion: true, child: Text(_modelMessage!, style: t.typography.bodyMuted)),
-            SizedBox(height: sp.sm),
-            OxTextField(
-              label: '目标 Agent 名称',
-              hint: 'OpenClaw 等多 Agent 后端使用',
-              controller: _harnessAgentCtrl,
-              mono: true,
-              onChanged: (_) => setState(() {}),
-            ),
-            SizedBox(height: sp.sm),
-            OxTextField(
-              label: 'Compact 命令模板',
-              hint: '可选，支持 {session} 与 {cwd} 占位符',
-              controller: _compactCmdCtrl,
-              mono: true,
-              onChanged: (_) => setState(() {}),
-            ),
+              Semantics(
+                liveRegion: true,
+                child: Text(_modelMessage!, style: t.typography.bodyMuted),
+              ),
+            if (_harness != oxKiroHarnessBackend) ...[
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: '目标 Agent 名称',
+                hint: 'OpenClaw 等多 Agent 后端使用',
+                controller: _harnessAgentCtrl,
+                mono: true,
+                onChanged: (_) => setState(() {}),
+              ),
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: 'Compact 命令模板',
+                hint: '可选，支持 {session} 与 {cwd} 占位符',
+                controller: _compactCmdCtrl,
+                mono: true,
+                onChanged: (_) => setState(() {}),
+              ),
+            ],
           ],
         ],
       ),

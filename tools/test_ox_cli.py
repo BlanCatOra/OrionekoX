@@ -552,6 +552,31 @@ file.write_text("编辑后的草稿")
         terminal.send(":exit\r")
         self.assertEqual(terminal.wait(), 0)
 
+    def test_terminal_menus_keep_multiline_paste_out_of_the_chat(self):
+        try:
+            import readline
+        except ImportError:
+            self.skipTest("requires GNU Readline")
+        if "libedit" in (readline.__doc__ or "").lower() or getattr(readline, "_READLINE_RUNTIME_VERSION", 0) < 0x0700:
+            self.skipTest("requires GNU Readline 7 or newer")
+
+        terminal = self.terminal_pty(cols=48)
+        terminal.expect("后端 ❯ ")
+        terminal.send("\x1b[200~claude\rnever-send-this\x1b[201~\r")
+        terminal.expect("请输入列表中的编号或名称")
+        terminal.expect("后端 ❯ ")
+        terminal.send("claude\r")
+        terminal.expect("模型 ❯ ")
+        terminal.send("\x1b[200~2\rnever-send-this\x1b[201~\r")
+        terminal.expect("请输入一行模型 ID")
+        terminal.expect("模型 ❯ ")
+        terminal.send("2\r")
+        terminal.expect("Claude Code  /  fixture/review")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        self.assertNotIn(b"oxs_", terminal.transcript)
+
     def test_terminal_monochrome_completion_and_bracketed_paste(self):
         try:
             import readline
@@ -627,7 +652,16 @@ file.write_text("编辑后的草稿")
         terminal = self.terminal_pty("--backend", "opencode", "--model", "fixture-model", "--approve-tools", cols=48)
         terminal.expect("启用工具审批")
         terminal.expect("你 ❯ ")
-        for prompt, response, outcome in (("approve fixture", "y", "已允许"), ("reject fixture", "", "已拒绝")):
+        replies = [("approve fixture", "y", "已允许"), ("reject fixture", "", "已拒绝")]
+        try:
+            import readline
+        except ImportError:
+            pass
+        else:
+            if ("libedit" not in (readline.__doc__ or "").lower()
+                    and getattr(readline, "_READLINE_RUNTIME_VERSION", 0) >= 0x0700):
+                replies.append(("paste fixture", "\x1b[200~y\rnot-a-confirmation\x1b[201~", "已拒绝"))
+        for prompt, response, outcome in replies:
             terminal.send(prompt + "\r")
             terminal.expect("工具审批")
             terminal.expect("demo.txt")

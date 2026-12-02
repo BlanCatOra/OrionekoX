@@ -10,8 +10,9 @@ LOGIN_COMMANDS = {
     "codex": ("login",),
     "claude": ("auth", "login"),
     "opencode": ("auth", "login"),
+    "kiro": ("login",),
 }
-NATIVE_BACKENDS = tuple(LOGIN_COMMANDS)
+NATIVE_BACKENDS = ("codex", "claude", "opencode")
 
 
 def binary_architecture(path):
@@ -38,7 +39,7 @@ def binary_architecture(path):
 
 
 def resolve_backend_command(bridge, backend, *, mode=None):
-    binary = bridge.CLI_TEMPLATES.get(backend, {}).get("binary", backend)
+    binary = bridge.backend_binary_name(backend)
     command = bridge.find_cli_command(binary, mode=mode)
     if command and os.path.isfile(command[0]):
         return [os.path.abspath(command[0]), *command[1:]]
@@ -68,11 +69,17 @@ def _installation(path, source, version, *, selected):
 def _diagnostic(backend, startup, authentication):
     state, reason = startup["state"], startup.get("reason")
     if state == "missing":
+        if backend == "kiro":
+            return "请将已安装的 kiro-cli 加入 PATH。"
         return f"请将 {backend} 加入 PATH，或运行 ox backend install {backend}。"
     if reason == "not_executable":
         return "请检查文件的执行权限。"
     if reason == "shell_launcher":
+        if backend == "kiro":
+            return "请将 Kiro CLI 的原生可执行文件加入 PATH。"
         return f"找到脚本启动器。请将原生 .exe 加入 PATH，或运行 ox backend install {backend}。"
+    if reason == "unsupported_version" and backend == "kiro":
+        return f'Kiro 的 V2 ACP 需要 Kiro CLI {startup.get("minimumVersion", "2.36.0")} 或更新版本。'
     if reason == "timeout":
         return f'版本探测在 {startup["seconds"]} 秒后超时。'
     if reason == "signal":
@@ -83,7 +90,7 @@ def _diagnostic(backend, startup, authentication):
         return "无法启动 CLI。请检查安装路径和依赖。"
     if authentication == "signed_out":
         return f"运行 ox backend login {backend} 登录。"
-    if authentication == "unknown" and backend in NATIVE_BACKENDS:
+    if authentication == "unknown" and backend in LOGIN_COMMANDS:
         if backend == "opencode":
             return "OpenCode 按 Provider 管理凭据。运行 opencode auth list 查看连接。"
         return "原生 CLI 未返回可识别的登录状态。"
@@ -92,24 +99,25 @@ def _diagnostic(backend, startup, authentication):
 
 def list_backends(bridge, *, managed_lookup=None):
     """列出桌面支持的安装项，以及 Host 已发现的其它后端。"""
+    known = tuple(name for name in LOGIN_COMMANDS if name in bridge.CAPABILITIES)
     other_backends = [name for name in bridge.HARNESSES
-                      if name not in (*NATIVE_BACKENDS, "fake", "generic")]
+                      if name not in (*known, "fake", "generic")]
     entries = []
-    for backend in (*NATIVE_BACKENDS, *other_backends):
+    for backend in (*known, *other_backends):
         command = resolve_backend_command(bridge, backend)
         native = backend in NATIVE_BACKENDS
-        if command is None and not native:
+        if command is None and backend not in known:
             continue
         managed = managed_lookup(backend) if managed_lookup and native else None
         version, authentication = "", "unknown"
         if command:
             path = command[0]
             version, startup = bridge.probe_cli_startup(backend, command)
-            if startup["state"] == "ready" and native:
+            if startup["state"] == "ready" and backend in LOGIN_COMMANDS:
                 authentication = bridge.probe_cli_login(backend, command)
         else:
             present = resolve_backend_command(bridge, backend, mode=os.F_OK)
-            path = present[0] if present else _windows_launcher(backend)
+            path = present[0] if present else _windows_launcher(bridge.backend_binary_name(backend))
             startup = {"state": "missing"}
             if path:
                 startup = {"state": "failed",
@@ -135,7 +143,7 @@ def list_backends(bridge, *, managed_lookup=None):
 def login_backend(bridge, backend, *, cwd=None):
     """通过当前终端运行原生登录命令，返回退出状态。"""
     if backend not in LOGIN_COMMANDS:
-        raise ValueError("原生登录目前支持 Codex、Claude Code 和 OpenCode。")
+        raise ValueError("请选择支持原生登录的 CLI。")
     command = resolve_backend_command(bridge, backend)
     if not command or (sys.platform == "win32" and not command[0].lower().endswith(".exe")):
         raise ValueError(f"找不到可运行的 {backend}。请运行 ox backend list 查看安装状态。")

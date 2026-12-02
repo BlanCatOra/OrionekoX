@@ -257,6 +257,121 @@ print(json.dumps({'type': 'result', 'session_id': sid, 'result': result, 'is_err
   );
 
   testWidgets(
+    '项目路由选用发现的 Kiro，登录后可用于新会话',
+    (tester) => HttpOverrides.runWithHttpOverrides(() async {
+      narrowWindow(tester);
+      final login = File('${root.path}/bin/kiro_login');
+      final cli = File('${root.path}/bin/kiro-cli')
+        ..writeAsStringSync('''#!/usr/bin/python3
+import sys
+from pathlib import Path
+if sys.argv[1:] == ['--version']:
+    print('kiro-cli 2.36.0')
+elif sys.argv[1:] == ['whoami', '--format', 'json']:
+    if Path(__file__).with_name('kiro_login').is_file():
+        print('{"accountType":"managed"}')
+    else:
+        print('{"account":null}')
+        sys.exit(1)
+else:
+    sys.exit(2)
+''');
+      final chmod = await tester.runAsync(
+        () => Process.run('/usr/bin/chmod', ['700', cli.path]),
+      );
+      expect(chmod?.exitCode, 0);
+      final theme = OxThemeController();
+      addTearDown(theme.dispose);
+      OxDesktopProjectRouteChoice? choice;
+      await tester.pumpWidget(
+        OxThemeHost(
+          controller: theme,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) {
+                  Future<void> open({bool pick = false}) async {
+                    choice = await Navigator.of(context)
+                        .push<OxDesktopProjectRouteChoice>(
+                          MaterialPageRoute(
+                            builder: (_) => OxDesktopProjectRoutesPage(
+                              host: host,
+                              directory: project.path,
+                              initialBackend: 'claude',
+                              pickForSession: pick,
+                            ),
+                          ),
+                        );
+                  }
+
+                  return Column(
+                    children: [
+                      TextButton(onPressed: open, child: const Text('管理路由')),
+                      TextButton(
+                        onPressed: () => open(pick: true),
+                        child: const Text('选择路由'),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('管理路由'));
+      await waitFor(tester, () => find.text('暂无项目路由').evaluate().isNotEmpty);
+      await tester.tap(find.text('新增路由'));
+      await tester.pumpAndSettle();
+      final backend = selectField('执行后端');
+      expect(tester.widget<OxSelectField>(backend).options['kiro'], 'Kiro CLI');
+      await choose(tester, backend, 'Kiro CLI');
+      expect(selectField('Provider 配置'), findsNothing);
+      await tester.enterText(
+        find.widgetWithText(TextField, '例如 review'),
+        'kiro-review',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, '留空使用 CLI 默认模型'),
+        'review-model',
+      );
+      await tester.tap(find.widgetWithText(OxButton, '保存'));
+      final row = find.widgetWithText(OxListTile, 'kiro-review');
+      await waitFor(tester, () => row.evaluate().isNotEmpty);
+      final saved = await tester.runAsync(
+        () => host.resolveProjectRoute(project.path, name: 'kiro-review'),
+      );
+      expect(saved?.backend, 'kiro');
+      expect(saved?.model, 'review-model');
+      expect(saved?.profile, 'official');
+
+      Navigator.of(tester.element(row)).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('选择路由'));
+      await waitFor(tester, () => row.evaluate().isNotEmpty);
+      expect(tester.widget<OxListTile>(row).onTap, isNull);
+      expect(find.textContaining('kiro-cli login'), findsOneWidget);
+      login.writeAsStringSync('ready');
+      await tester.ensureVisible(find.text('刷新路由'));
+      await tester.tap(find.text('刷新路由'));
+      await waitFor(
+        tester,
+        () =>
+            row.evaluate().isNotEmpty &&
+            tester.widget<OxListTile>(row).onTap != null,
+      );
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(choice, (name: 'kiro-review', directory: project.path));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, _LocalHttpOverrides()),
+    skip: !Platform.isLinux,
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
+  testWidgets(
     'Provider 配置列表读取失败可重试并修复已移除的选择',
     (tester) async {
       narrowWindow(tester);

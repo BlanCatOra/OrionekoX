@@ -370,17 +370,19 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                         onPressed: _refreshing ? null : _refreshHarness,
                       ),
                     ),
-                    SizedBox(width: sp.sm),
-                    Expanded(
-                      child: OxButton(
-                        label: _compacting ? '压缩中…' : '压缩',
-                        tone: OxButtonTone.primary,
-                        size: OxButtonSize.compact,
-                        expanded: true,
-                        busy: _compacting,
-                        onPressed: _compacting ? null : _compactNow,
+                    if (rt?.canRunHarnessCompact == true) ...[
+                      SizedBox(width: sp.sm),
+                      Expanded(
+                        child: OxButton(
+                          label: _compacting ? '压缩中…' : '压缩',
+                          tone: OxButtonTone.primary,
+                          size: OxButtonSize.compact,
+                          expanded: true,
+                          busy: _compacting,
+                          onPressed: _compacting ? null : _compactNow,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ],

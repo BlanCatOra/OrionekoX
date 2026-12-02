@@ -123,6 +123,29 @@ print("fixture 1.2.3")
                 self.assertIn(str(binary), output)
                 manage.assert_not_called()
 
+    def test_kiro_inventory_and_explicit_login_use_existing_executable(self):
+        binary = self.executable(self.bin / "kiro-cli", '''
+import sys
+if sys.argv[1:] == ["--version"]:
+    print("kiro-cli 3.8.0")
+elif sys.argv[1:] == ["whoami", "--format", "json"]:
+    print('{"account":null}')
+    raise SystemExit(1)
+elif sys.argv[1:] == ["login"]:
+    print("fixture native login")
+else:
+    raise AssertionError(sys.argv)
+''')
+        managed_lookup = mock.Mock(return_value=None)
+        row = self.inventory(managed_lookup)["kiro"]
+        self.assertEqual(row["command"], [str(binary)])
+        self.assertEqual((row["source"], row["version"], row["authentication"]), ("path", "3.8.0", "signed_out"))
+        self.assertEqual(row["diagnostic"], "运行 ox backend login kiro 登录。")
+        self.assertNotIn(mock.call("kiro"), managed_lookup.call_args_list)
+        code, _, errors, manage = self.backend_command("login", "kiro")
+        self.assertEqual(code, 0, errors)
+        manage.assert_not_called()
+
     def test_existing_hermes_and_dsh_are_detected_with_their_version_commands(self):
         for backend, flags in (("hermes", ["acp", "--version"]), ("dsh", ["--version"])):
             self.executable(self.bin / backend, f"""

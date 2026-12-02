@@ -444,7 +444,8 @@ class TerminalView:
             if block:
                 self.write("".join("  " + line + "\n" for line in wrapped(display_text(block), self.width - 2)))
         self.write("  " + styled("[y]", "1") + " 允许本次    " + styled("[Enter]", "1") + " 拒绝  ❯ ")
-        choice = self.input.readline()
-        if not choice:
+        try:
+            return self.prompt("").strip().lower() == "y"
+        except EOFError:
             self.write("\n")
-        return choice.strip().lower() == "y"
+            return False

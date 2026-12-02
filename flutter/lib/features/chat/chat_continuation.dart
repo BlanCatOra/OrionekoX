@@ -92,6 +92,11 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     OxHarnessConnectionConfig config,
     String origin,
   ) {
+    // 同一 Host 会话内的 ACP 续聊与跨端接续分别由 Host 确认。
+    if (config.harness == oxKiroHarnessBackend &&
+        !_harnessService.capabilityOf(config).resume) {
+      return null;
+    }
     final reply = messagesOf(session.id).reversed
         .where(
           (m) =>

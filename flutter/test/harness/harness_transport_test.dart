@@ -78,6 +78,7 @@ class _FakeBridge {
   String cliVersion = '1.2.3';
   Map<String, dynamic>? cliStartup;
   Object? cliAuthentication;
+  Map<String, Object?>? kiroHealth;
 
   List<Object> workspaces = [];
   int workspaceStatus = 200;
@@ -90,6 +91,7 @@ class _FakeBridge {
   Future<void>? uploadReceiptGate;
   String sessionHarness = 'claude';
   String? sessionTransport;
+  bool? sessionInteractivePermissions;
   String? readbackSessionId;
 
   int _sessionCounter = 0;
@@ -180,6 +182,7 @@ class _FakeBridge {
             'version': '',
             'transport': 'acp-stdio',
           },
+          if (kiroHealth != null) 'kiro': kiroHealth,
         },
       });
       return;
@@ -194,6 +197,7 @@ class _FakeBridge {
           'session_id': id,
           'harness': sessionHarness,
           if (sessionTransport != null) 'transport': sessionTransport,
+          'interactivePermissions': ?sessionInteractivePermissions,
           'native_session': 'native-$_sessionCounter',
           'cwd': '/work',
           'model': '',
@@ -301,6 +305,7 @@ class _FakeBridge {
           'session_id': readbackSessionId ?? sessionId,
           'harness': sessionHarness,
           if (sessionTransport != null) 'transport': sessionTransport,
+          'interactivePermissions': ?sessionInteractivePermissions,
           'native_session': 'native-1',
         },
       });
@@ -508,6 +513,28 @@ void main() {
   });
 
   group('CLI 清单', () {
+    test('Kiro 只出现在报告其可用的桌面和远端 Host 清单', () async {
+      final transport = OxHarnessTransport(
+        resolveDesktop: (_) async => (endpoint: bridge.baseUrl, token: 'local'),
+        resolveContainer: () async =>
+            (endpoint: bridge.baseUrl, token: 'container'),
+      );
+      bridge.backendListStatus = 200;
+      bridge.backendList = ['opencode', 'kiro'];
+      for (final config in [
+        configFor(),
+        configFor().copyWith(endpoint: oxDesktopHarnessEndpoint),
+        configFor().copyWith(endpoint: oxContainerHarnessEndpoint),
+      ]) {
+        expect(await transport.installedBackends(config), [
+          'opencode',
+          if (!config.usesContainer) 'kiro',
+        ]);
+      }
+      bridge.backendList = ['opencode'];
+      expect(await transport.installedBackends(configFor()), ['opencode']);
+    });
+
     test('复用自定义鉴权，只接受已知的 CLI 标识', () async {
       bridge.backendListStatus = 200;
       bridge.backendList = [
@@ -603,6 +630,78 @@ void main() {
   });
 
   group('健康探测', () {
+    test('Kiro 版本、启动、登录和审批状态按 Host 回执显示', () async {
+      final transport = OxHarnessTransport();
+      final config = configFor().copyWith(harness: 'kiro');
+      const report = {
+        'found': true,
+        'version': '2.36.0',
+        'startup': {'state': 'ready'},
+        'transport': 'acp-stdio',
+        'protocolVersion': '1',
+        'capabilities': {
+          'interactivePermissions': true,
+          'nonTextEvents': true,
+          'resume': false,
+          'compact': false,
+        },
+      };
+
+      bridge.kiroHealth = {...report, 'authentication': 'signed_out'};
+      final signedOut = await transport.health(config);
+      expect(signedOut.ok, isFalse);
+      expect(
+        signedOut.capability.authentication,
+        OxHarnessAuthentication.signedOut,
+      );
+      expect(signedOut.capability.interactivePermissions, isFalse);
+      expect(signedOut.message, contains('kiro-cli login'));
+
+      bridge.kiroHealth = report;
+      final discovered = await transport.health(config);
+      expect(discovered.ok, isFalse);
+      expect(discovered.capability.state, OxHarnessCapabilityState.discovered);
+      expect(discovered.capability.interactivePermissions, isFalse);
+
+      bridge.kiroHealth = {...report, 'authentication': 'signed_in'};
+      final ready = await transport.health(config);
+      expect(ready.ok, isTrue);
+      expect(ready.capability.authentication, OxHarnessAuthentication.signedIn);
+      expect(ready.capability.interactivePermissions, isTrue);
+      expect(ready.capability.resume, isFalse);
+      expect(ready.capability.compact, 'none');
+
+      bridge.kiroHealth = {
+        ...report,
+        'found': false,
+        'startup': {
+          'state': 'failed',
+          'reason': 'unsupported_version',
+          'minimumVersion': '2.36.0',
+        },
+      };
+      final unsupported = await transport.health(config);
+      expect(unsupported.ok, isFalse);
+      expect(unsupported.message, contains('2.36.0'));
+      expect(unsupported.capability.interactivePermissions, isFalse);
+
+      bridge.kiroHealth = {
+        ...report,
+        'found': false,
+        'startup': {'state': 'missing'},
+      };
+      expect((await transport.health(config)).message, contains('PATH'));
+
+      bridge.kiroHealth = {
+        ...report,
+        'transport': 'unknown',
+        'authentication': 'signed_in',
+      };
+      final unsupportedTransport = await transport.health(config);
+      expect(unsupportedTransport.ok, isFalse);
+      expect(unsupportedTransport.capability.interactivePermissions, isFalse);
+    });
+
     test('桥接明确关闭 compact 时不展示压缩能力', () {
       final result = OxHarnessCapability.ready('grok', {
         'protocolVersion': '1',
@@ -964,6 +1063,77 @@ void main() {
   });
 
   group('轮次与 done 边界', () {
+    test('Kiro 校验 ACP 工具审批回执，桥接失效时保留原会话', () async {
+      final transport = OxHarnessTransport();
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      final config = configFor().copyWith(harness: 'kiro');
+      const owner = 'kiro-chat';
+      const first = OxHarnessHistoryRow(
+        id: 'm1',
+        role: 'user',
+        content: '读取文档',
+      );
+      const second = OxHarnessHistoryRow(id: 'm2', role: 'user', content: '继续');
+      bridge.sessionHarness = 'kiro';
+      bridge.sessionTransport = 'acp-stdio';
+
+      Future<_TurnRecorder> send(List<OxHarnessHistoryRow> rows) async {
+        final recorder = _TurnRecorder();
+        await transport
+            .turn(
+              config: config,
+              sessions: sessions,
+              owner: owner,
+              userId: rows.last.id,
+              rows: rows,
+              callbacks: recorder.callbacks,
+            )
+            .done;
+        return recorder;
+      }
+
+      expect((await send([first])).errors.single, contains('ACP 工具审批'));
+      expect(bridge.requests.single.path, '/v1/sessions');
+      expect(
+        bridge.requests.single.json.containsKey('permission_mode'),
+        isFalse,
+      );
+
+      bridge.sessionInteractivePermissions = true;
+      final done = await send([first]);
+      expect(done.errors, isEmpty);
+      expect(bridge.requests.last.json['interactive_permissions'], isTrue);
+      final saved = await sessions.read(owner, config);
+      final history = [
+        first,
+        OxHarnessHistoryRow(
+          id: 'a1',
+          role: 'assistant',
+          turn: first.id,
+          content: done.dones.single.split('|').first,
+          finalRow: true,
+        ),
+        second,
+      ];
+
+      bridge.sessionTransport = 'unknown';
+      expect((await send(history)).errors.single, contains('ACP 工具审批'));
+      expect(bridge.requests.last.path, '/v1/sessions/${saved.bridge}');
+      expect(bridge.requests.last.method, 'GET');
+
+      bridge.sessionTransport = 'acp-stdio';
+      bridge.expiredSessions.add(saved.bridge);
+      expect((await send(history)).errors.single, contains('请新建会话'));
+      expect(bridge.requests.last.path, '/v1/sessions/${saved.bridge}');
+      expect(
+        bridge.requests.where((r) => r.path == '/v1/sessions'),
+        hasLength(2),
+      );
+      final retained = await sessions.read(owner, config);
+      expect(retained.bridge, saved.bridge);
+      expect(retained.nativeSession, saved.nativeSession);
+    });
+
     test('Hermes 和 DeepSeek Harness 的聊天轮次请求工具审批', () async {
       final transport = OxHarnessTransport();
       for (final backend in ['hermes', 'dsh']) {
