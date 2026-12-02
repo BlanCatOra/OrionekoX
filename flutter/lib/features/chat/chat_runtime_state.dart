@@ -20,7 +20,8 @@ import 'package:orionekox/core/services/agents/ox_character_card.dart';
 import 'package:orionekox/core/services/device_usage/ox_device_usage_sharing.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart'
-    show OxDesktopHarnessSharing;
+    show OxDesktopHarnessHost, OxDesktopHarnessProjectRoutes, OxDesktopHarnessSharing,
+        OxDesktopProjectRoute, OxDesktopProjectRoutesUnsupported;
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
@@ -97,6 +98,7 @@ export 'package:orionekox/core/services/providers/ox_image_generation.dart'
     show OxImageContextScope, OxImageGenerationRequest, OxImageGenerationSize;
 
 part 'chat_desktop_pet.dart';
+part 'chat_project_routes.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_quote_draft.dart';
@@ -845,6 +847,9 @@ class OxChatSessionMeta {
   String desktopPetId;
   final String transcriptDigest;
   _ReplyFork? _fork;
+  _DesktopProjectChatBinding? _projectBinding;
+  bool _initialProjectRoutePending = false;
+  OxDesktopProjectRoute? get desktopProjectRoute => _projectBinding?.route;
   _TerminalLink? _terminalLink;
   OxHarnessReplay? _parkedTerminalReplay;
   bool _terminalReplayTemporarilyDisconnected = false;
@@ -873,6 +878,8 @@ class OxChatSessionMeta {
     if (_pendingChatFeedback.isNotEmpty)
       'pendingChatFeedback': _pendingChatFeedback.map((event) => event.toJson()).toList(),
     if (_fork != null) 'replyFork': _fork!.toJson(),
+    if (_projectBinding case final binding?) 'desktopProjectRoute': binding.toJson(),
+    if (_initialProjectRoutePending) 'initialProjectRoutePending': true,
     if (usesDesktopSettings && _terminalLink != null) 'terminalSession': _terminalLink!.toJson(),
     if (_parkedTerminalReplay case final replay?)
       'terminalReplay': replay.toJson(),
@@ -906,6 +913,11 @@ class OxChatSessionMeta {
       if (replay != null && meta._ownsTerminalReplay(replay)) {
         meta._parkedTerminalReplay = replay;
       }
+    } else {
+      meta._projectBinding = _DesktopProjectChatBinding.read(json['desktopProjectRoute']);
+      meta._initialProjectRoutePending =
+          meta.id == 's_main' && meta._projectBinding == null &&
+          json['initialProjectRoutePending'] == true;
     }
     if (json['desktopSync'] case final String key) meta._desktopSync = key;
     if (json['desktopReceipt'] case [final String key, final int seq] when seq > 0) {
@@ -1608,7 +1620,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           title: '新对话',
           agentId: _appProviders?.currentAgentId ?? 'ox',
           updatedAt: '刚刚',
-        ),
+        ).._initialProjectRoutePending = _appProviders?.desktopHarnessHost != null,
       );
       activeSessionId = defaultId;
       final initial = seedCardGreeting
@@ -1925,24 +1937,30 @@ class OxChatRuntimeController extends ChangeNotifier {
         : null;
   }
 
-  ({Object operation, String session})? _attachmentPreparation;
+  ({Object operation, String session, bool projectRoute})? _sendPreparation;
 
-  String? get preparingAttachmentSession {
-    final preparation = _attachmentPreparation;
+  String? get preparingSendSession {
+    final preparation = _sendPreparation;
     return preparation != null &&
             identical(_activeOperationToken, preparation.operation)
         ? preparation.session
         : null;
   }
 
-  void _prepareAttachments(Object operation, String session) {
-    _attachmentPreparation = (operation: operation, session: session);
+  bool get preparingProjectRoute =>
+      preparingSendSession != null && _sendPreparation?.projectRoute == true;
+
+  String? get preparingAttachmentSession =>
+      preparingProjectRoute ? null : preparingSendSession;
+
+  void _prepareSend(Object operation, String session, {bool projectRoute = false}) {
+    _sendPreparation = (operation: operation, session: session, projectRoute: projectRoute);
     _notifySafely();
   }
 
-  void _endAttachmentPreparation(Object operation) {
-    if (_attachmentPreparation?.operation == operation) {
-      _attachmentPreparation = null;
+  void _endSendPreparation(Object operation) {
+    if (_sendPreparation?.operation == operation) {
+      _sendPreparation = null;
     }
     _cancelledOperations.remove(operation);
   }
@@ -2020,13 +2038,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     final failure = _sessionErrors[activeSessionId];
     final id = failure?.userMessageId;
     if (id == null) return null;
-    final providers = _appProviders;
-    final agent = providers?.activeAgentById(activeSession.agentId);
+    final config = harnessConfigForSession(activeSession);
     final canRetryFiles = failure?.attachmentOwner != null &&
-        agent != null &&
-        providers != null &&
-        providers.agentUsesHarness(agent) &&
-        failure!.attachmentOwner == (agent.id, providers.resolveHarnessConfig(agent).binding);
+        config != null &&
+        failure!.attachmentOwner == (activeSession.agentId, config.binding);
     final hasDraft = currentDraft.trim().isNotEmpty || pendingAttachments.isNotEmpty;
     return messages
         .where((row) =>
@@ -2432,9 +2447,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     var changed = false;
     for (final session in List.of(sessions)) {
       if (session.usesDesktopSettings) continue;
-      final agent = providers.activeAgentById(session.agentId);
-      if (agent == null || !oxHarnessSupports(agent.harness) || agent.harness == 'fake') continue;
-      final config = providers.resolveHarnessConfig(agent);
+      final config = harnessConfigForSession(session);
+      if (config == null || config.harness == 'fake') continue;
       final origin = OxAppProviders.harnessEndpointOrigin(config.endpoint);
       if (origin == null) continue;
       final rows = messagesOf(session.id);
@@ -2445,9 +2459,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       try {
         final record = await _harnessService.sessions.read(session.id, config);
         if (_disposed) return;
-        final current = providers.activeAgentById(session.agentId);
-        if (!sessions.contains(session) || current == null ||
-            providers.resolveHarnessConfig(current).binding != config.binding) {
+        if (!sessions.contains(session) ||
+            harnessConfigForSession(session)?.binding != config.binding) {
           continue;
         }
         final pending = record.pending;
@@ -3136,8 +3149,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (providers == null) return (model: session.modelOverride, harness: '');
     final agent = providers.activeAgentById(session.agentId);
     if (agent == null) return (model: '', harness: '');
-    if (providers.agentUsesHarness(agent)) {
-      final config = providers.resolveHarnessConfig(agent);
+    if (harnessConfigForSession(session) case final config?) {
       return (model: config.model.trim(), harness: config.harness);
     }
     return (
@@ -3173,12 +3185,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   /// 当前会话绑定的智能体是否使用外部 Harness 桥接。
-  bool get activeAgentUsesHarness {
-    final pv = _appProviders;
-    if (pv == null) return false;
-    final agent = pv.activeAgentById(activeSession.agentId);
-    return agent != null && pv.agentUsesHarness(agent);
-  }
+  bool get activeAgentUsesHarness => harnessConfigForSession(activeSession) != null;
 
   /// 对齐 Java OxDrafts.save：上限 8000 字符，空内容直接移除记录，300ms 节流写盘。
   void saveDraft(String text) {
@@ -3335,21 +3342,33 @@ class OxChatRuntimeController extends ChangeNotifier {
     String? agentId,
     String modelOverride = '',
     bool select = true,
+  }) => _createSession(
+    title,
+    agentId: agentId ?? _appProviders?.currentAgentId ?? 'ox',
+    modelOverride: modelOverride,
+    select: select,
+  );
+
+  OxChatSessionMeta _createSession(
+    String title, {
+    required String agentId,
+    String modelOverride = '',
+    bool select = true,
+    _DesktopProjectChatBinding? projectBinding,
   }) {
     if (select) flushDraftNow();
     final id = _allocateSessionId();
-    final targetAgentId = agentId ?? _appProviders?.currentAgentId ?? 'ox';
     final baseTitle = title.trim().isEmpty ? '新会话' : title.trim();
     final uniqueTitle = _deduplicateSessionTitle(baseTitle);
     final session = OxChatSessionMeta(
       id: id,
       title: uniqueTitle,
-      agentId: targetAgentId,
+      agentId: agentId,
       updatedAt: '刚刚',
       modelOverride: modelOverride,
-    );
+    ).._projectBinding = projectBinding;
     sessions.insert(0, session);
-    _sessionMessages[id] = _newChatMessages(id, targetAgentId);
+    _sessionMessages[id] = _newChatMessages(id, agentId);
     if (select) {
       activeSessionId = id;
       highlightedMessageId = null;
@@ -3394,6 +3413,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (nextAgent != null && nextAgent.isNotEmpty) {
       if (session.agentId != nextAgent) {
         _expirePendingApprovalsForSession(session.id);
+        session._projectBinding = null;
         session.memoryScope = OxHarnessMemoryScope.off;
         session.memoryBinding = '';
         session.desktopPetId = '';
@@ -3428,15 +3448,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (session == null || session.usesDesktopSettings) return false;
     String binding = '';
     if (scope != OxHarnessMemoryScope.off) {
-      final providers = _appProviders;
-      if (providers == null) return false;
-      final agent = providers.resolveAgent(session.agentId);
-      final config = providers.resolveHarnessConfig(agent);
-      if (agent.id != session.agentId ||
-          !providers.agentUsesHarness(agent) ||
-          !config.isConfigured) {
-        return false;
-      }
+      final config = harnessConfigForSession(session);
+      if (config == null || !config.isConfigured) return false;
       binding = config.memoryBinding;
     }
     final previous = session.memoryScope;
@@ -3455,15 +3468,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   OxHarnessMemoryScope effectiveMemoryScope(OxChatSessionMeta session) {
-    final providers = _appProviders;
-    if (session.usesDesktopSettings || providers == null || session.memoryBinding.isEmpty) {
+    if (session.usesDesktopSettings || session.memoryBinding.isEmpty) {
       return OxHarnessMemoryScope.off;
     }
-    final agent = providers.resolveAgent(session.agentId);
-    return agent.id == session.agentId &&
-            providers.agentUsesHarness(agent) &&
-            providers.resolveHarnessConfig(agent).memoryBinding ==
-                session.memoryBinding
+    return harnessConfigForSession(session)?.memoryBinding == session.memoryBinding
         ? session.memoryScope
         : OxHarnessMemoryScope.off;
   }
@@ -3979,6 +3987,18 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
+    if (session._initialProjectRoutePending && retry == null &&
+        (inputSource == OxChatInputSource.chat ||
+            inputSource == OxChatInputSource.voice && assistantRequestId == null) &&
+        messagesOf(session.id).every((row) => row.isCardGreeting)) {
+      final base = providersState.resolveHarnessConfig(agent);
+      final host = providersState.desktopHarnessHost;
+      if (host != null && base.usesDesktop && oxHarnessSupports(base.harness) &&
+          !await _prepareInitialProjectRoute(session, host, base, inputIsCurrent: inputIsCurrent)) {
+        return false;
+      }
+    }
+
     final OxReplyRules rules;
     try {
       rules = providersState.waifuStore.resolve(
@@ -3992,7 +4012,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     // Harness 分流必须在 Provider 校验之前：Harness 后端不需要本地
     // Provider，也不需要本地 model。
-    if (providersState.agentUsesHarness(agent)) {
+    if (harnessConfigForSession(session) case final config?) {
       if (planClarification != null) return false;
       if (inputSource == OxChatInputSource.planImplementation) {
         _setSessionError(session.id, '请在原 API 会话中发送实施指令。');
@@ -4010,6 +4030,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         return false;
       }
       return _sendHarnessTurn(
+        config: config,
         composer: composer,
         inputSource: inputSource,
         prompt: effectivePrompt,
@@ -4186,6 +4207,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 用户输入只入库一次；回复行带 turnId 指回本轮输入。所有回调按
   /// 发起时的会话归档，切走再切回不会串到别的对话。
   Future<bool> _sendHarnessTurn({
+    required OxHarnessConnectionConfig config,
     OxChatComposerTurn? composer,
     required OxChatInputSource inputSource,
     void Function(OxChatMessage reply, Object operation)? onReplyBound,
@@ -4198,7 +4220,6 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxAgentSummary agent,
     required OxAppProviders providersState,
   }) async {
-    final config = providersState.resolveHarnessConfig(agent);
     if (!config.isConfigured) {
       _setSessionError(target.id, 'Harness 桥接地址未配置。请先在 Agent 设置里填写地址并测试连接。');
       notifyListeners();
@@ -4260,7 +4281,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final draftAtSend = _drafts[originSessionId];
     final localFiles = pending.where((a) => a.hasLocalFile).toList();
     if (pending.isNotEmpty) {
-      _prepareAttachments(operation, originSessionId);
+      _prepareSend(operation, originSessionId);
       try {
         if (localFiles.length != pending.length) {
           throw OxHarnessException('有附件缺少本地文件，请移除并重新选择。');
@@ -4299,7 +4320,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         notifyListeners();
         return false;
       } finally {
-        _endAttachmentPreparation(operation);
+        _endSendPreparation(operation);
       }
     }
 
@@ -4523,9 +4544,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           agent.id != originAgentId) {
         return OxHarnessMemorySnapshot(agentId: originSession.agentId);
       }
-      if (!providersState.agentUsesHarness(liveAgent) ||
-          providersState.resolveHarnessConfig(liveAgent).memoryBinding !=
-              config.memoryBinding) {
+      if (harnessConfigForSession(originSession)?.memoryBinding != config.memoryBinding) {
         return OxHarnessMemorySnapshot(
           agentId: originAgentId,
           notice: initialMemoryScope == OxHarnessMemoryScope.off
@@ -4672,9 +4691,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           sessions.contains(originSession) &&
           originSession.agentId == originAgentId &&
           liveAgent != null &&
-          providersState.agentUsesHarness(liveAgent) &&
-          providersState.resolveHarnessConfig(liveAgent).memoryBinding ==
-              config.memoryBinding;
+          harnessConfigForSession(originSession)?.memoryBinding == config.memoryBinding;
     }
 
     OxOperitPreparedHostContext? adjusted;
@@ -5294,16 +5311,10 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   bool _matchesReplayOwner(OxHarnessReplay replay) {
     final session = sessions.where((s) => s.id == replay.owner).firstOrNull;
-    final providers = _appProviders;
-    final agent = providers?.activeAgentById(replay.agent);
-    if (session?.agentId != replay.agent ||
-        providers == null ||
-        agent == null ||
-        !providers.agentUsesHarness(agent)) {
-      return false;
-    }
-    final config = providers.resolveHarnessConfig(agent);
-    return (!session!.usesDesktopSettings ||
+    if (session == null || session.agentId != replay.agent) return false;
+    final config = harnessConfigForSession(session);
+    if (config == null) return false;
+    return (!session.usesDesktopSettings ||
             (_terminalTarget(session) != null && session._terminalLink?.bridge == replay.bridge)) &&
         config.isConfigured &&
         (config.usesDesktop
@@ -5477,11 +5488,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _persistSafely();
       return;
     }
-    final providers = _appProviders;
-    final agent = providers?.activeAgentById(replay.agent);
-    final config = agent == null
-        ? null
-        : providers!.resolveHarnessConfig(agent);
+    final config = harnessConfigForSession(session);
     if (config == null ||
         !_matchesReplayOwner(replay) ||
         prior.backend != config.harness) {
@@ -5575,12 +5582,8 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 当前会话在当前连接下的上下文键；无法解析配置时为 null。
   String? get _currentContextKey {
-    final providersState = _appProviders;
-    if (providersState == null) return null;
-    final agent = providersState.activeAgentById(activeSession.agentId);
-    if (agent == null || !providersState.agentUsesHarness(agent)) return null;
-    final config = providersState.resolveHarnessConfig(agent);
-    return _contextKeyFor(activeSessionId, config.binding);
+    final config = harnessConfigForSession(activeSession);
+    return config == null ? null : _contextKeyFor(activeSessionId, config.binding);
   }
 
   /// 上下文缓存键：会话归属 + 连接指纹。
@@ -5599,7 +5602,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final session = activeSession;
     if (_disposed || providers == null || session.usesDesktopSettings) return null;
     final agent = providers.activeAgentById(session.agentId);
-    return agent == null || providers.agentUsesHarness(agent) ? null : agent.id;
+    return agent == null || harnessConfigForSession(session) != null ? null : agent.id;
   }
 
   bool get hasOperitLocalContextEstimate {
@@ -5800,13 +5803,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (agent == null) {
       return const OxHarnessContextResult(ok: false, message: '请先恢复此会话的 Agent。');
     }
-    if (!providersState.agentUsesHarness(agent)) {
+    final config = harnessConfigForSession(activeSession);
+    if (config == null) {
       return const OxHarnessContextResult(
         ok: false,
         message: '当前会话通过 API 直连模型，上下文由本机直接管理与压缩',
       );
     }
-    final config = providersState.resolveHarnessConfig(agent);
     if (!config.isConfigured) {
       return const OxHarnessContextResult(
         ok: false,
@@ -5829,12 +5832,8 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 该会话的后端是否建议压缩上下文。
   bool get harnessShouldCompact {
-    final providersState = _appProviders;
-    if (providersState == null) return false;
-    final agent = providersState.activeAgentById(activeSession.agentId);
-    if (agent == null || !providersState.agentUsesHarness(agent)) return false;
-    final config = providersState.resolveHarnessConfig(agent);
-    if (!config.isConfigured) return false;
+    final config = harnessConfigForSession(activeSession);
+    if (config == null || !config.isConfigured) return false;
     return _harnessService.shouldCompact(config, activeSessionId);
   }
 
@@ -5860,10 +5859,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (_activeCompactToken != null) return '正在压缩上下文，请等待完成';
     final agent = providersState.activeAgentById(activeSession.agentId);
     if (agent == null) return '请先恢复此会话的 Agent。';
-    if (!providersState.agentUsesHarness(agent)) {
+    final config = harnessConfigForSession(activeSession);
+    if (config == null) {
       return '当前助手使用本地模型，无需远端上下文压缩';
     }
-    final config = providersState.resolveHarnessConfig(agent);
     if (!config.isConfigured) {
       // 未配置桥接地址：与原生 `OxHarnessAdapter.requestCompact` 一致，
       // 有 compact 模板时走模板路径，否则报「未配置」。
@@ -6211,7 +6210,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     var currentAttachmentText = '';
     var verified = selected;
     if (selected.isNotEmpty || rows.any((row) => row['_attachments'] is List)) {
-      if (selected.isNotEmpty) _prepareAttachments(operation, originSessionId);
+      if (selected.isNotEmpty) _prepareSend(operation, originSessionId);
       try {
         final prepared = await _ApiAttachments(supportsImages, protocol.id)
             .prepareMessages(
@@ -6247,7 +6246,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         return false;
       } finally {
-        _endAttachmentPreparation(operation);
+        _endSendPreparation(operation);
       }
     } else {
       initialMessages = [for (final row in rows) _apiMessage(row, '', const [])];
@@ -8910,7 +8909,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     _activeOperationToken = null;
     if (cancelled != null) _appProviders?.agentPresence.end(cancelled);
-    _attachmentPreparation = null;
+    _sendPreparation = null;
     // 压缩不在这里释放：远端压缩没有取消能力，仍在执行时必须保留
     // 进行中状态与互斥，否则第二次压缩会被放行。
     if (harnessReply != null && harnessReply.deliveryState == 'streaming') {
@@ -9437,6 +9436,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             modelOverride: source.modelOverride,
             updatedAt: '刚刚',
           )
+          .._projectBinding = source._projectBinding
           .._fork = _ReplyFork(
             source.agentId,
             rootSession,

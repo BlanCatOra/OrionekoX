@@ -40,6 +40,35 @@ ox chat --resume oxs_SESSION_ID
 
 `ox` 打开当前目录的项目 Host，从已安装的 CLI 选择后端与模型。输入 `:multi` 增加多行，`:history` 查看本项目的提示词历史，`:edit` 用编辑器修改草稿。生成时按 `Ctrl+C` 停止本轮，交互提示仍可继续输入。
 
+## 后端安装与登录
+
+```text
+ox backend list
+ox backend install codex
+ox backend login codex
+ox backend upgrade codex
+ox backend repair codex
+ox backend rollback codex
+```
+
+`ox backend list` 显示当前终端发现的 CLI、版本、安装来源和登录状态。已在 `PATH` 找到的原生 CLI 优先使用。Ox 安装的版本单独保存在当前用户目录，下载校验和启动检查通过后启用。升级保留上一份托管安装，`repair` 重新安装当前托管版本，`rollback` 切回此前的版本。用 `ox doctor` 比较当前终端与正在运行的项目 Host。
+
+`ox backend login` 打开对应 CLI 的登录流程。使用 OpenCode 时，可在原生选择器连接 Provider。OpenCode 项目中已配置的自定义 Provider 可用 `provider/model` 格式指定模型。Codex 和 Claude Code 沿用各自的配置与登录状态。 [Codex 登录](https://learn.chatgpt.com/docs/auth) · [Claude Code 设置](https://code.claude.com/docs/en/settings) · [OpenCode Provider](https://opencode.ai/docs/providers/)
+
+## 项目路由
+
+在项目目录保存常用后端和模型。可在桌面 Harness 的「项目路由」中编辑同一份设置，也可从聊天菜单新建一条按路由运行的会话。
+
+```text
+ox route set review --backend claude --model MODEL_ID --default
+ox route set code --backend codex
+ox route list
+ox chat --route code
+ox route remove review
+```
+
+`--default` 设为当前项目的新会话默认项，`--no-default` 清除该标记。新会话可用 `--route` 指定一项，或用 `--backend` 和 `--model` 临时选择。保存路由时留空模型即可沿用原生 CLI 的默认配置。接续已有会话仍使用创建时的后端和模型。
+
 在 OpenCode 项目中配置工具审批后，用 `ox chat --backend opencode --approve-tools` 从终端处理 ACP 审批。
 
 GUI 与 `ox` 使用同一个项目 Host。在 Agent 的 Harness 设置选择「本机 Windows」或「本机 Linux」，工作目录选择终端所在项目。在「设备 → 远程会话」输入 `ox` 显示的观看码查看当前工具进度，或凭会话 ID 接入已完成的记录。接入时选用相同的 CLI 与模型。 [终端接续](HARNESS.md#从电脑开始在手机继续)

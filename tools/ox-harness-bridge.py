@@ -57,6 +57,7 @@ import functools
 import hmac
 import http.client
 import hashlib
+import importlib.util
 import io
 import ipaddress
 import json
@@ -87,7 +88,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.55"
+BRIDGE_VERSION = "0.61.56"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -1528,7 +1529,22 @@ def strip_ansi(text: str) -> str:
 _current_host = ContextVar("ox_host", default=None)
 
 
-def find_cli(command, *, mode=None):
+@functools.lru_cache(maxsize=None)
+def desktop_module(name):
+    # The desktop launchers run with -I. Android and standalone Hosts ship only this script.
+    path = Path(__file__).with_name(name + ".py")
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def find_cli_on_path(command, *, mode=None):
     if os.name != "nt":
         return shutil.which(command) if mode is None else shutil.which(command, mode=mode)
     directory, name = os.path.split(command)
@@ -1542,6 +1558,18 @@ def find_cli(command, *, mode=None):
             path = os.path.abspath(os.path.join(folder.strip('"'), name))
             if os.path.isfile(path) and os.access(path, os.X_OK if mode is None else mode):
                 return path
+    return None
+
+
+def find_cli(command, *, mode=None):
+    binary = find_cli_on_path(command, mode=mode)
+    if binary or command not in ("codex", "claude", "opencode"):
+        return binary
+    installer = desktop_module("ox_backend_install")
+    if installer is not None:
+        selected = installer.read_managed_backend(command)
+        if selected:
+            return find_cli_on_path(selected["path"], mode=mode)
     return None
 
 
@@ -9361,12 +9389,142 @@ def project_add_search_path(value):
     os.environ["PATH"] = os.pathsep.join(current)
 
 
+class ProjectRoutes:
+    fields = {
+        "route.list": set(),
+        "route.set": {"name", "backend", "model", "profile", "make_default"},
+        "route.remove": {"name"},
+        "route.resolve": {"name", "backend", "model", "profile"},
+    }
+    backends = frozenset(HARNESSES) - {"fake", "generic"}
+    limit = 128
+    max_bytes = 256 * 1024
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def parse_name(value):
+        if not isinstance(value, str) or not re.fullmatch(r"[^\W_][\w.-]{0,47}", value):
+            raise ValueError("路由名称使用字母、数字、下划线、连字符或点。")
+        return value
+
+    @classmethod
+    def parse_selection(cls, fields):
+        backend = fields.get("backend")
+        if backend is not None and (not isinstance(backend, str) or backend not in cls.backends):
+            raise ValueError("请选择已有的 CLI 后端。")
+        model = fields.get("model")
+        if model is not None and model != "":
+            if (not isinstance(model, str) or len(model) > 200 or not model.isprintable() or
+                    model.startswith("-") or model.strip() != model):
+                raise ValueError("模型 ID 格式无效。")
+        profile = fields.get("profile")
+        if profile is not None and profile != "official":
+            raise ValueError("请选择 CLI 默认配置。")
+        return backend, model, profile
+
+    def load(self):
+        try:
+            with self.path.open("rb") as stream:
+                raw = stream.read(self.max_bytes + 1)
+        except FileNotFoundError:
+            return {}, ""
+        if len(raw) > self.max_bytes:
+            raise ValueError("项目路由文件过大。")
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get("version") != 1:
+            raise ValueError("项目路由文件格式无效。")
+        routes = data.get("routes")
+        if not isinstance(routes, list) or len(routes) > self.limit:
+            raise ValueError("项目路由文件格式无效。")
+        by_name = {}
+        for route in routes:
+            if not isinstance(route, dict) or route.keys() != {"name", "backend", "model", "profile"}:
+                raise ValueError("项目路由文件格式无效。")
+            name = self.parse_name(route["name"])
+            if name in by_name or None in self.parse_selection(route):
+                raise ValueError("项目路由文件格式无效。")
+            by_name[name] = route
+        default = data.get("default")
+        if not isinstance(default, str) or (default and default not in by_name):
+            raise ValueError("项目默认路由无效。")
+        return by_name, default
+
+    def save(self, routes, default):
+        fd, filename = tempfile.mkstemp(prefix=".routes-", dir=self.path.parent)
+        tmp = Path(filename)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump({"version": 1, "default": default, "routes": list(routes.values())},
+                          stream, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            replace_sibling(tmp, self.path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def command(self, body, action):
+        try:
+            if action not in self.fields or body.keys() - {"action", "id"} - self.fields[action]:
+                raise ValueError("项目路由请求无效。")
+            name = self.parse_name(body["name"]) if "name" in body else ""
+            backend, model, profile = self.parse_selection(body)
+            make_default = body.get("make_default")
+            if action in ("route.set", "route.remove") and not name:
+                raise ValueError("请填写路由名称。")
+            if action == "route.set" and (backend is None or
+                                          "make_default" in body and type(make_default) is not bool):
+                raise ValueError("请检查后端和默认路由设置。")
+        except ValueError as exc:
+            raise SessionOperationError(400, "invalid_route", str(exc)) from None
+
+        with self.lock:
+            try:
+                routes, default = self.load()
+                if action == "route.resolve":
+                    route = routes.get(name or default)
+                    if name and route is None:
+                        raise SessionOperationError(404, "route_not_found", "未找到这个项目路由。")
+                    if route is None:
+                        return {"route": None}
+                    if backend is not None and backend != route["backend"]:
+                        # A different backend uses its own defaults, including model selection.
+                        return {"route": {"name": "", "backend": backend,
+                                          "model": model, "profile": profile or "official"}}
+                    return {"route": {**route, "model": route["model"] if model is None else model,
+                                      "profile": profile or route["profile"]}}
+                if action == "route.set":
+                    if name not in routes and len(routes) >= self.limit:
+                        raise SessionOperationError(400, "invalid_route", "项目路由数量已达上限。")
+                    routes[name] = {"name": name, "backend": backend, "model": model or "",
+                                    "profile": profile or "official"}
+                    if make_default:
+                        default = name
+                    elif make_default is False and default == name:
+                        default = ""
+                    self.save(routes, default)
+                elif action == "route.remove":
+                    if name not in routes:
+                        raise SessionOperationError(404, "route_not_found", "未找到这个项目路由。")
+                    del routes[name]
+                    if default == name:
+                        default = ""
+                    self.save(routes, default)
+                return {"routes": list(routes.values()), "default": default}
+            except (OSError, ValueError, RecursionError):
+                raise SessionOperationError(503, "route_storage_unavailable",
+                                            "无法读取或保存项目路由。") from None
+
+
 class LocalProjectHost:
     lease_seconds = 45
 
     def __init__(self, bridge, sharing):
         self.bridge = bridge
         self.sharing = sharing
+        self.routes = ProjectRoutes(Path(bridge.args.state_dir) / "project-routes.json")
         self.lock = threading.Lock()
         self.leases = {}
         self.startup_until = time.monotonic() + 10
@@ -9395,6 +9553,8 @@ class LocalProjectHost:
             self.leases[lease] = now + self.lease_seconds
             if action == "keepalive" and body.keys() == {"action"}:
                 return {"ok": True}
+        if isinstance(action, str) and action.startswith("route."):
+            return {"ok": True, **self.routes.command(body, action)}
         return {"ok": True, **self.sharing.command(body)}
 
     def idle(self):
@@ -9433,10 +9593,11 @@ def local_project_connection(state, token_path):
 def local_project_command(uri, token, lease, message, *, timeout=4):
     with terminal_request(uri, token, "POST", "/v1/local-host",
                           {**message, "lease": lease}, timeout=timeout) as response:
-        reply = terminal_receipt(response, ManagedSharing.max_line * 8)
+        limit = ProjectRoutes.max_bytes if str(message.get("action")).startswith("route.") else ManagedSharing.max_line * 8
+        reply = terminal_receipt(response, limit)
         if response.status != 200 or reply.get("ok") is not True:
             raise SessionOperationError(response.status, reply.get("code", "host_disconnected"),
-                                        "本机 Host 无法完成请求。")
+                                        reply.get("error", "本机 Host 无法完成请求。"))
         return reply
 
 

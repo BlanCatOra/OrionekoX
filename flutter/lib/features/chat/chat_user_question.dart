@@ -164,7 +164,7 @@ extension OxChatUserQuestion on OxChatRuntimeController {
         .firstOrNull;
     if (agent == null ||
         session == null ||
-        providers.agentUsesHarness(agent) ||
+        harnessConfigForSession(session) != null ||
         !recipient.hasSameChatDestination(
           providers.resolveProviderForAgent(agent),
         ) ||

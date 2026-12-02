@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/settings/desktop_project_routes_page.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/features/settings/harness_pairing_sheet.dart';
 
@@ -1149,6 +1150,24 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               liveRegion: true,
               child: Text(_workspaceMessage!, style: t.typography.bodyMuted),
             ),
+          if (widget.providers.desktopHarnessHost case final host? when _desktopLocal) ...[
+            SizedBox(height: sp.sm),
+            OxListTile(
+              title: '项目路由',
+              subtitle: '为此工作目录设置常用 CLI 和默认模型。',
+              horizontalPadding: 0,
+              showChevron: true,
+              showDivider: false,
+              onTap: _saving ? null : () => oxPushPage<void>(
+                context,
+                OxDesktopProjectRoutesPage(
+                  host: host,
+                  directory: _cwdCtrl.text.trim(),
+                  initialBackend: _harness,
+                ),
+              ),
+            ),
+          ],
           if (_backendSelected) ...[
             SizedBox(height: sp.sm),
             OxTextField(

@@ -64,13 +64,8 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       if (session._terminalLink?.nativeAdopted == true) return null;
       return _terminalTarget(session);
     }
-    final agent = pv.activeAgentById(session.agentId);
-    if (agent == null ||
-        !pv.agentUsesHarness(agent) ||
-        agent.harness == 'fake') {
-      return null;
-    }
-    final config = pv.resolveHarnessConfig(agent);
+    final config = harnessConfigForSession(session);
+    if (config == null || config.harness == 'fake') return null;
     final origin = OxAppProviders.harnessEndpointOrigin(config.endpoint);
     if (config.usesManagedHost || origin == null) return null;
     return _completedDesktopTarget(session, config, origin);
@@ -84,8 +79,11 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     if (pv.currentAgentId != session.agentId || session.usesDesktopSettings) {
       return null;
     }
-    final config = _terminalConfig(session.agentId, allowManagedHost: true);
-    if (config == null || !config.usesDesktop) return null;
+    final config = harnessConfigForSession(session);
+    if (config == null || !config.usesDesktop || config.harness == 'fake' ||
+        pv.desktopHarnessHost == null) {
+      return null;
+    }
     return _completedDesktopTarget(session, config, '');
   }
 
@@ -126,8 +124,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
   }) {
     final current = allowLocal ? localDesktopTarget ?? desktopTarget : desktopTarget;
     if (current != target) throw OxHarnessException('当前对话或主机连接已切换。');
-    final pv = _appProviders!;
-    return pv.resolveHarnessConfig(pv.activeAgentById(target.agent)!);
+    return harnessConfigForSession(activeSession)!;
   }
 
   Future<OxGuiShare?> shareLocalDesktopConversation(

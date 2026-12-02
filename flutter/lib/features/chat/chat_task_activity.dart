@@ -103,7 +103,7 @@ extension on OxChatRuntimeController {
       final agent = providers.activeAgentById(owner.agentId);
       if (session != null &&
           agent != null &&
-          !providers.agentUsesHarness(agent)) {
+          harnessConfigForSession(session) == null) {
         addLocal(session, api, OxAgentConversationSource.api);
       }
     }
@@ -119,10 +119,7 @@ extension on OxChatRuntimeController {
         active != null &&
         active.agentId == run.agent &&
         _sessionMessages[active.id]?.contains(reply) == true) {
-      final agent = providers.activeAgentById(run.agent);
-      final config = agent == null || !providers.agentUsesHarness(agent)
-          ? null
-          : providers.resolveHarnessConfig(agent);
+      final config = harnessConfigForSession(active);
       if (config != null &&
           config.isConfigured &&
           config.usesContainer == run.usesContainer &&

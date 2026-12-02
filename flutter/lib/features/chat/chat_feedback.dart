@@ -172,7 +172,7 @@ extension OxChatFeedback on OxChatRuntimeController {
         agent == null ||
         _groupDispatch != null ||
         session.usesDesktopSettings ||
-        providers.agentUsesHarness(agent)) {
+        harnessConfigForSession(session) != null) {
       return;
     }
     final provider = providers.resolveProviderForAgent(agent);

@@ -190,6 +190,58 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         self.assertEqual(result["native_session"], session["native_session"])
         self.assertEqual(result["turn_count"], 3)
 
+    def test_project_routes_round_trip_between_terminal_and_desktop(self):
+        gui, port = self.controller()
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+
+        def run(*arguments, cwd=None, success=True):
+            result = subprocess.run([*CLI, *arguments], cwd=cwd or self.work, env=self.env,
+                                    timeout=12, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0 if success else 2, result.stderr)
+            return result
+
+        run("route", "set", "审阅", "--backend", "claude", "--model", "review-model", "--default")
+        self.assertEqual(self.share(gui, "route.list")["default"], "审阅")
+        self.share(gui, "route.set", name="编写", backend="claude", model="write-model",
+                   profile="official", make_default=False)
+        self.assertEqual(json.loads(run("route", "list", "--json").stdout)["routes"][1]["name"], "编写")
+        self.assertEqual(self.share(gui, "route.resolve", name="编写")["route"]["model"], "write-model")
+        overridden = self.share(gui, "route.resolve", backend="codex")["route"]
+        self.assertEqual((overridden["backend"], overridden["model"]), ("codex", None))
+        other = self.root / "另一项目"
+        other.mkdir()
+        self.assertEqual(json.loads(run("route", "list", "--json", cwd=other).stdout)["routes"], [])
+
+        def turn(*arguments):
+            cli = self.terminal("project turn", *arguments)
+            output, status = cli.communicate(timeout=12)
+            self.assertEqual(cli.returncode, 0, status.decode())
+            return output.decode(), status.decode()
+
+        _, status = turn()
+        original_id = re.search(r"oxs_[0-9a-f]{16}", status)[0]
+        path = f"/v1/sessions/{original_id}"
+        session = json.loads(self.project_request(uri, token, "GET", path)[1])["session"]
+        self.assertEqual(session["model"], "review-model")
+        self.share(gui, "route.set", name="审阅", backend="claude", model="updated-model",
+                   profile="official", make_default=True)
+        _, overrides = turn("--route", "编写", "--model", "one-time-model")
+        override_id = re.search(r"oxs_[0-9a-f]{16}", overrides)[0]
+        override = json.loads(self.project_request(uri, token, "GET", f"/v1/sessions/{override_id}")[1])["session"]
+        self.assertEqual(override["model"], "one-time-model")
+        output, _ = turn("--resume", original_id)
+        self.assertIn("--resume", output)
+        resumed = json.loads(self.project_request(uri, token, "GET", path)[1])["session"]
+        self.assertEqual(resumed["native_session"], session["native_session"])
+        self.assertEqual(resumed["model"], "review-model")
+
+        self.stop(gui)
+        self.assertEqual(json.loads(run("route", "list", "--json").stdout)["default"], "审阅")
+        run("route", "remove", "审阅")
+        self.assertEqual(json.loads(run("route", "list", "--json").stdout)["default"], "")
+        self.assertIn("未找到", run("route", "remove", "审阅", success=False).stderr)
+
     def test_simultaneous_controllers_share_one_project_port(self):
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             left, right = [future.result() for future in [pool.submit(self.controller) for _ in range(2)]]
@@ -218,6 +270,24 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
                                 capture_output=True, timeout=15, check=True)
         self.assertRegex(result.stdout, r"项目 Host\s+.*0\.8\.0")
         self.assertRegex(result.stdout, r"当前终端\s+.*1\.0\.0")
+
+    def test_managed_cli_runs_a_turn_when_path_does_not_have_it(self):
+        installer = bridge.desktop_module("ox_backend_install")
+        self.assertIsNotNone(installer)
+        target = installer._target("claude")
+        directory = Path(self.env["XDG_DATA_HOME"]) / "orionekox" / "desktop-harness" / "backends" / "claude"
+        identifier = "1.0.0-0123456789ab"
+        binary = directory / identifier / target.executable
+        binary.parent.mkdir(parents=True)
+        (self.bin / "claude").rename(binary)
+        (directory / "active.json").write_text(json.dumps({
+            "current": {"version": "1.0.0", "directory": identifier, "target": target.vendor, "sha256": "a" * 64},
+            "previous": None,
+        }))
+        cli = self.terminal("use managed installation", "--backend", "claude")
+        output, status = cli.communicate(timeout=12)
+        self.assertEqual(cli.returncode, 0, status.decode())
+        self.assertIn("--session-id", output.decode())
 
 
 if __name__ == "__main__":

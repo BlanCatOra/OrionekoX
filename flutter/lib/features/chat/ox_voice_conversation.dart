@@ -176,10 +176,8 @@ class OxVoiceConversation extends OxVoiceChainService {
   String? get chatUnavailable {
     if (!ownsSession) return '原会话已关闭或切换，请返回聊天。';
     final current = providers.resolveAgent(agent);
-    if (providers.agentUsesHarness(current)) {
-      return providers.resolveHarnessConfig(current).isConfigured
-          ? null
-          : '请先为当前 Agent 配置 Harness 地址。';
+    if (chat.harnessConfigForSession(_owner) case final config?) {
+      return config.isConfigured ? null : '请先为当前 Agent 配置 Harness 地址。';
     }
     return providers.resolveProviderForAgent(current)?.isConfigured == true &&
             chat.effectiveModelOf(_owner).isNotEmpty
@@ -232,13 +230,11 @@ class OxVoiceConversation extends OxVoiceChainService {
   ({String model, String harness, OxProviderConfig? provider})
   _currentChatDestination() {
     final current = providers.resolveAgent(agent);
-    final harness = providers.agentUsesHarness(current);
+    final harness = chat.harnessConfigForSession(_owner);
     return (
       model: chat.effectiveModelOf(_owner),
-      harness: harness
-          ? providers.resolveHarnessConfig(current).memoryBinding
-          : '',
-      provider: harness ? null : providers.resolveProviderForAgent(current),
+      harness: harness?.memoryBinding ?? '',
+      provider: harness == null ? providers.resolveProviderForAgent(current) : null,
     );
   }
 
@@ -377,6 +373,7 @@ class OxVoiceConversation extends OxVoiceChainService {
       if (!_live(t)) return;
       final answer = Completer<bool>();
       _answer = answer;
+      final routeAtSubmit = _owner.desktopProjectRoute;
       final accepted = await chat.sendVoiceMessage(
         transcript,
         sessionId: session,
@@ -387,6 +384,9 @@ class OxVoiceConversation extends OxVoiceChainService {
           if (!_live(t)) {
             chat.cancelVoiceReply(session, reply);
             return;
+          }
+          if (routeAtSubmit == null && _owner.desktopProjectRoute != null) {
+            _chatDestination = _currentChatDestination();
           }
           _reply = reply;
           _replyRevision = chat.requestRevision;

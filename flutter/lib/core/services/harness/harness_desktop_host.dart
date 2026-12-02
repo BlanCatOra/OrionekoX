@@ -8,6 +8,7 @@ import 'harness_private_address.dart';
 import 'harness_types.dart';
 
 part 'harness_desktop_sharing.dart';
+part 'harness_project_routes.dart';
 
 typedef OxLocalHarnessConnection = ({String endpoint, String token});
 
@@ -48,14 +49,18 @@ class OxDesktopHarnessHost {
 
   Future<String> projectDirectory(String requestedDirectory) async {
     if (_closed) throw OxHarnessException('本机 Host 已关闭。');
-    final dir = requestedDirectory.isEmpty
-        ? await Directory('${dataDirectory.path}/workspace')
-              .create(recursive: true)
-        : Directory(requestedDirectory);
-    if (!dir.isAbsolute || !await dir.exists()) {
-      throw OxHarnessException('请选择已存在的本机工作目录。');
+    try {
+      final dir = requestedDirectory.isEmpty
+          ? await Directory('${dataDirectory.path}/workspace')
+                .create(recursive: true)
+          : Directory(requestedDirectory);
+      if (!dir.isAbsolute || !await dir.exists()) {
+        throw OxHarnessException('请选择已存在的本机工作目录。');
+      }
+      return await dir.resolveSymbolicLinks();
+    } on FileSystemException {
+      throw const OxHarnessException('无法访问本机工作目录，请检查目录权限。');
     }
-    return dir.resolveSymbolicLinks();
   }
 
   Future<OxLocalHarnessConnection> resolve(String requestedDirectory) async =>
@@ -231,17 +236,26 @@ class _DesktopHost {
     if (_disconnected) throw OxHarnessException('本机 Host 控制连接已关闭。');
     final id = ++_nextId;
     final result = _commands[id] = Completer<Map<String, dynamic>>();
+    final isRoute = action.startsWith('route.');
     try {
       process.stdin.writeln(
         jsonEncode({...fields, 'id': id, 'action': action}),
       );
       final message = await result.future.timeout(timeout);
       if (message['ok'] != true) {
-        throw OxHarnessException(_shareError(message['code']));
+        final code = message['code'];
+        if (isRoute && code == 'invalid_action') {
+          throw const OxDesktopProjectRoutesUnsupported();
+        }
+        throw OxHarnessException(
+          isRoute ? _projectRouteError(code) : _shareError(code),
+        );
       }
       return message;
     } on TimeoutException {
-      throw OxHarnessException('等待本机 Host 响应超时，请刷新共享状态。');
+      throw OxHarnessException(isRoute
+          ? '读取本机 Host 的路由响应超时，请重试。'
+          : '等待本机 Host 响应超时，请刷新共享状态。');
     } on IOException {
       throw OxHarnessException('无法连接本机 Host。');
     } on StateError {

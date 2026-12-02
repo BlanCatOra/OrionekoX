@@ -36,7 +36,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
       return null;
     }
     final agent = providers.activeAgentById(session.agentId);
-    if (agent == null || providers.agentUsesHarness(agent)) return null;
+    if (agent == null || harnessConfigForSession(session) != null) return null;
     final provider = providers.resolveProviderForAgent(agent);
     if (provider == null || !provider.isConfigured) return null;
     final model = providers.resolveEffectiveModel(
@@ -167,8 +167,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     final files = _pendingAttachments[session.id];
     final merged = _mergeDraftAttachments(files, attachments);
     if (attachments.isNotEmpty &&
-        _appProviders?.agentUsesHarness(_appProviders.resolveAgent(agent)) ==
-            true &&
+        harnessConfigForSession(session) != null &&
         merged.length > OxHarnessAttachment.countLimit) {
       return '这条消息最多可带 ${OxHarnessAttachment.countLimit} 个附件。';
     }

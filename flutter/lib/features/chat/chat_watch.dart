@@ -116,12 +116,13 @@ extension OxChatTurnWatch on OxChatRuntimeController {
   Future<void> issueWatchCode(String session, String reply) async {
     final replay = _watchable(session, reply);
     if (replay == null) throw const OxWatchException('本轮已结束或连接已变更。');
+    final owner = sessions.firstWhere((row) => row.id == replay.owner);
+    final config = harnessConfigForSession(owner)!;
     final key = (session, reply);
     if (!_watchRequests.add(key)) return;
     _notifySafely();
     try {
       final providers = _appProviders!;
-      final config = providers.resolveHarnessConfig(providers.activeAgentById(replay.agent)!);
       Uri? endpoint;
       if (config.usesDesktop) {
         final status = await providers.desktopHarnessHost?.shareStatus(config.cwd);
@@ -160,14 +161,12 @@ extension OxChatTurnWatch on OxChatRuntimeController {
     _pruneWatchCodes();
     final replay = _watchCodes[key]?.replay ?? _watchable(session, reply);
     if (replay == null) throw const OxWatchException('本轮已结束或连接已变更。');
+    final owner = sessions.firstWhere((row) => row.id == replay.owner);
+    final config = harnessConfigForSession(owner)!;
     if (!_watchRequests.add(key)) return;
     _notifySafely();
     try {
-      final agent = _appProviders!.activeAgentById(replay.agent)!;
-      await _harnessService.revokeWatch(
-        _appProviders.resolveHarnessConfig(agent),
-        replay,
-      );
+      await _harnessService.revokeWatch(config, replay);
       _watchCodes.remove(key);
     } on OxWatchException catch (error) {
       if (error.expired) _watchCodes.remove(key);

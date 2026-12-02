@@ -45,7 +45,9 @@ class OxPhoneDisplayPage extends StatefulWidget {
     if (conversation == null) return '请先打开要授权的对话。';
     final agent = providers.activeAgentById(conversation.agentId);
     if (agent == null) return '请选择一个可用的 Agent。';
-    if (conversation.usesDesktopSettings || providers.agentUsesHarness(agent)) {
+    if (conversation.usesDesktopSettings ||
+        conversation.desktopProjectRoute != null ||
+        providers.agentUsesHarness(agent)) {
       return '请选择使用本机工具的对话。';
     }
     if (!agent.allowsAppToolCalls ||

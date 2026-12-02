@@ -108,6 +108,8 @@ install(PROGRAMS desktop/install-desktop.sh desktop/orionekox-host desktop/ox
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-harness-bridge.py"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-cli.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_backends.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox_backend_install.py"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
 
 install(TARGETS ox-operit-worker ox-desktop-control RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec"

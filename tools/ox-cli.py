@@ -6,6 +6,7 @@ from contextlib import closing
 import hashlib
 import http.client
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shlex
@@ -314,6 +315,85 @@ def select_model(bridge, uri, token, name, cwd):
     return response
 
 
+def backend_command(bridge, args):
+    inventory = bridge.desktop_module("ox_backends")
+    installer = bridge.desktop_module("ox_backend_install")
+    if args.action == "list" and args.ids:
+        for name in bridge.installed_backends():
+            print(name)
+        return 0
+    if inventory is None or installer is None:
+        raise ValueError("桌面包缺少后端管理组件。请重新解压完整的桌面包。")
+    if args.action == "list":
+        rows = inventory.list_backends(bridge, managed_lookup=installer.read_managed_backend)
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False))
+        else:
+            for row in rows:
+                render_backend(bridge, row)
+        return 0
+    if args.action == "login":
+        return inventory.login_backend(bridge, args.backend, cwd=Path.cwd())
+    result = installer.manage_backend(args.action, args.backend, version=getattr(args, "backend_version", None))
+    status = {
+        "installed": "已安装", "upgraded": "已升级", "repaired": "已修复",
+        "rolled_back": "已回退", "up_to_date": "已是目标版本",
+    }
+    print(bridge.terminal_text(f'{result["backend"]} {result["version"]} · {status[result["status"]]}'))
+    print(bridge.terminal_text(str(result["path"])))
+    selected = bridge.find_cli_command(args.backend)
+    if selected and Path(selected[0]).resolve() != Path(result["path"]).resolve():
+        print(bridge.terminal_text(f"当前仍使用 {selected[0]}"))
+    return 0
+
+
+def render_backend(bridge, row):
+    authentication = {
+        "signed_in": "已登录", "signed_out": "需要登录", "api_key": "API Key",
+        "token": "访问令牌", "external": "外部认证", "unknown": "登录状态未知",
+    }
+    origin = {"path": "现有安装", "managed": "Ox 托管", "missing": "未找到"}
+    labels = [row["label"], row.get("version"), row.get("architecture"), origin.get(row["source"], row["source"])]
+    if row["found"]:
+        labels.append(authentication.get(row.get("authentication"), "登录状态未知"))
+    print(bridge.terminal_text(" · ".join(filter(None, labels))))
+    for field in ("path", "diagnostic"):
+        if row.get(field):
+            print("  " + bridge.terminal_text(str(row[field])))
+    for item in row["installations"]:
+        if item["source"] == "managed" and not item["selected"]:
+            print("  " + bridge.terminal_text(f'Ox 托管 {item["version"]} · {item["path"]}'))
+
+
+def request_route(bridge, uri, token, lease, fields, *, optional=False):
+    try:
+        return bridge.local_project_command(uri, token, lease, fields)
+    except bridge.SessionOperationError as exc:
+        if exc.code == "invalid_action":
+            if optional:
+                return {"route": None}
+            raise ValueError("当前项目 Host 版本较旧。退出打开此项目的界面和终端后重试。") from None
+        raise ValueError(str(exc)) from None
+
+
+def route_command(bridge, uri, token, lease, args):
+    fields = {"action": f"route.{args.action}"}
+    for key in ("name", "backend", "model", "profile", "make_default"):
+        value = getattr(args, key, None)
+        if value is not None:
+            fields[key] = value
+    result = request_route(bridge, uri, token, lease, fields)
+    if getattr(args, "json", False):
+        print(json.dumps({"routes": result["routes"], "default": result["default"]}, ensure_ascii=False))
+    elif not result["routes"]:
+        print("本项目还没有路由。")
+    else:
+        for route in result["routes"]:
+            status = " · 默认" if route["name"] == result["default"] else ""
+            print(bridge.terminal_text(
+                f'{route["name"]} · {route["backend"]} · {route["model"] or "CLI 默认模型"}{status}'))
+
+
 def main(argv=None):
     if sys.version_info < (3, 10):
         print("Ox 需要 Python 3.10 或更新版本。", file=sys.stderr)
@@ -327,11 +407,32 @@ def main(argv=None):
     if os.name == "nt":
         register = commands.add_parser("register", help="注册当前用户的 ox 命令")
         register.add_argument("--remove", action="store_true")
-    backend = commands.add_parser("backend", help="查看已安装的 CLI")
-    backend.add_argument("action", choices=["list"])
+    backend = commands.add_parser("backend", help="查看、安装或登录 CLI")
+    backends = backend.add_subparsers(dest="action", required=True)
+    inventory = backends.add_parser("list", help="查看安装与登录状态")
+    output = inventory.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--ids", action="store_true", help="只列出已安装的后端 ID")
+    for action in ("install", "upgrade", "repair", "rollback", "login"):
+        operation = backends.add_parser(action)
+        operation.add_argument("backend", choices=("codex", "claude", "opencode"))
+        if action == "install":
+            operation.add_argument("--version", dest="backend_version", metavar="版本")
+    route = commands.add_parser("route", help="管理当前项目的后端和模型")
+    routes = route.add_subparsers(dest="action", required=True)
+    route_list = routes.add_parser("list", help="查看项目路由")
+    route_list.add_argument("--json", action="store_true")
+    route_set = routes.add_parser("set", help="保存项目路由")
+    route_set.add_argument("name")
+    route_set.add_argument("-b", "--backend", required=True)
+    route_set.add_argument("--model")
+    route_set.add_argument("--profile", choices=("official",))
+    route_set.add_argument("--default", dest="make_default", action=argparse.BooleanOptionalAction)
+    routes.add_parser("remove", help="移除项目路由").add_argument("name")
     chat = commands.add_parser("chat", help="开始或恢复项目会话")
     chat.add_argument("-b", "--backend", dest="harness", help="选择 CLI，例如 codex、claude、opencode")
     chat.add_argument("--model", help="选择新会话的模型 ID")
+    chat.add_argument("--route", help="选择当前项目已保存的路由")
     chat.add_argument("--resume", metavar="会话 ID", help="恢复已有的 Ox Host 会话")
     chat.add_argument("--attach", action="append", default=[], metavar="文件")
     chat.add_argument("--approve-tools", action="store_true", help="用 OpenCode ACP 接收工具审批")
@@ -350,22 +451,36 @@ def main(argv=None):
             doctor(bridge)
             return 0
         if args.command == "backend":
-            for name in bridge.installed_backends():
-                print(name)
-            return 0
-        if args.command != "chat":
+            return backend_command(bridge, args)
+        if args.command not in ("chat", "route"):
             parser.print_help()
             return 0
-        if args.resume and (args.harness or args.model or args.approve_tools):
+        if args.command == "chat" and args.resume is not None and (
+                args.harness is not None or args.model is not None or args.route is not None or args.approve_tools):
             parser.error("--resume 使用原会话的 CLI 和模型。")
-        if args.harness and args.harness not in bridge.CAPABILITIES.keys() - {"fake", "generic"}:
-            parser.error("请选择 ox backend list 中的 CLI。")
-        if args.resume and not bridge.SESSION_ID_RE.fullmatch(args.resume):
-            parser.error("请输入终端显示的 oxs_ 会话 ID。")
+        if args.command == "chat":
+            if args.harness and args.harness not in bridge.ProjectRoutes.backends:
+                parser.error("请选择 ox backend list 中的 CLI。")
+            if args.resume and not bridge.SESSION_ID_RE.fullmatch(args.resume):
+                parser.error("请输入终端显示的 oxs_ 会话 ID。")
         cwd = Path.cwd().resolve(strict=True)
         state = project_state(desktop_home(), cwd)
         with bridge.open_local_project(
-                state, state / "token", cwd, search_path=os.environ.get("PATH")) as (uri, token, _):
+                state, state / "token", cwd, search_path=os.environ.get("PATH")) as (uri, token, lease):
+            if args.command == "route":
+                route_command(bridge, uri, token, lease, args)
+                return 0
+            if not args.resume and (args.route is not None or args.harness is None or args.model is None):
+                fields = {"action": "route.resolve"}
+                for key, value in (("name", args.route), ("backend", args.harness), ("model", args.model)):
+                    if value is not None:
+                        fields[key] = value
+                selected = request_route(bridge, uri, token, lease, fields, optional=args.route is None)["route"]
+                if selected:
+                    args.harness, args.model = selected["backend"], selected["model"]
+                    if selected["name"]:
+                        print(f'项目路由 {selected["name"]} · {args.harness} · '
+                              f'{args.model or "CLI 默认模型"}', file=sys.stderr)
             if args.harness and args.harness not in bridge.terminal_backends(uri, token):
                 raise ValueError("项目 Host 找不到所选 CLI。请运行 ox doctor 检查安装和 PATH。")
             interactive = sys.stdin.isatty()

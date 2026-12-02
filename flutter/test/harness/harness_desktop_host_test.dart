@@ -19,8 +19,8 @@ class _DesktopProviders extends OxAppProviders {
 void main() {
   late Directory root, project, bin;
   late OxDesktopHarnessHost host;
-  OxDesktopHarnessHost createHost() => OxDesktopHarnessHost(
-    dataDirectory: Directory('${root.path}/service'),
+  OxDesktopHarnessHost createHost({Directory? dataDirectory}) => OxDesktopHarnessHost(
+    dataDirectory: dataDirectory ?? Directory('${root.path}/service'),
     bridgePath: File('../tools/ox-harness-bridge.py').absolute.path,
     python: '/usr/bin/python3',
     environment: {'HOME': root.path, 'PATH': bin.path},
@@ -39,6 +39,8 @@ if '--version' in sys.argv:
 mode = '--resume' if '--resume' in sys.argv else '--session-id'
 sid = sys.argv[sys.argv.index(mode) + 1]
 text = os.path.basename(os.getcwd()) + ' ' + mode
+if '--model' in sys.argv:
+    text += ' ' + sys.argv[sys.argv.index('--model') + 1]
 print(json.dumps({'type':'system','subtype':'init','session_id':sid}))
 print(json.dumps({'type':'stream_event','event':{'type':'content_block_delta','delta':{'type':'text_delta','text':text}}}))
 print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':False}))
@@ -290,6 +292,154 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
       endpoint: oxDesktopHarnessEndpoint,
       cwd: project.path,
     )), ['claude']);
+  }, skip: !Platform.isLinux);
+
+  test('桌面与终端共用项目路由，默认变更后保留原会话配置和原生会话', () async {
+    await host.close();
+    final xdg = Directory('${root.path}/data');
+    host = createHost(
+      dataDirectory: Directory('${xdg.path}/orionekox/desktop-harness'),
+    );
+    final opencode = File('${bin.path}/opencode');
+    await opencode.writeAsString('''#!/usr/bin/python3
+import json, sys
+if '--version' in sys.argv:
+    print('1.2.3')
+    sys.exit()
+model = sys.argv[sys.argv.index('--model') + 1]
+print(json.dumps({'type': 'text', 'sessionID': 'ses_fixture', 'part': {'text': model}}))
+''');
+    await Process.run('chmod', ['700', opencode.path]);
+    final other = await Directory('${root.path}/other-project').create();
+
+    Future<String> cliRoute(Directory directory, List<String> arguments) async {
+      final result = await Process.run(
+        '/usr/bin/python3',
+        [
+          '-I',
+          File('../tools/ox-cli.py').absolute.path,
+          'route',
+          ...arguments,
+        ],
+        workingDirectory: directory.path,
+        environment: {
+          'HOME': root.path,
+          'XDG_DATA_HOME': xdg.path,
+          'PATH': bin.path,
+        },
+      );
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      return result.stdout as String;
+    }
+
+    await host.saveProjectRoute(
+      project.path,
+      const OxDesktopProjectRoute(name: 'review', backend: 'claude', model: 'review-model'),
+      makeDefault: true,
+    );
+    final firstList = jsonDecode(await cliRoute(project, ['list', '--json'])) as Map;
+    expect(firstList['default'], 'review');
+    expect((firstList['routes'] as List).single, {
+      'name': 'review', 'backend': 'claude', 'model': 'review-model', 'profile': 'official',
+    });
+    await cliRoute(other, ['set', 'review', '--backend', 'opencode', '--default']);
+    expect((await host.resolveProjectRoute(other.path))?.backend, 'opencode');
+    expect((await host.resolveProjectRoute(project.path))?.backend, 'claude');
+
+    final store = OxPersistenceService(filePath: '${root.path}/routed-chat.json');
+    final providers = _DesktopProviders(host);
+    providers.upsertAgent(OxAgentSummary(
+      id: 'project',
+      name: '项目助理',
+      harness: 'codex',
+      harnessEndpoint: oxDesktopHarnessEndpoint,
+      harnessCwd: project.path,
+    ));
+    providers.upsertAgent(const OxAgentSummary(id: 'direct', name: 'API 助理'));
+    providers.setAgent('project');
+    OxChatRuntimeController chatRuntime() => OxChatRuntimeController(
+      appProviders: providers,
+      persistence: store,
+      seedInitialDemo: false,
+    );
+    var chat = chatRuntime();
+    addTearDown(providers.dispose);
+    addTearDown(() => chat.dispose());
+    Future<OxChatMessage> waitForReply(OxChatRuntimeController runtime) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 8));
+      while (runtime.messages.last.deliveryState == 'streaming' &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(runtime.messages.last.deliveryState, 'sent', reason: runtime.lastErrorMessage);
+      return runtime.messages.last;
+    }
+    Future<OxChatMessage> turn(String prompt) async {
+      expect(await chat.sendMessageWithActiveConfig(prompt), isTrue);
+      return waitForReply(chat);
+    }
+
+    expect(chat.activeSessionId, 's_main');
+    chat.saveDraft('开始审阅');
+    chat.flushDraftNow();
+    chat.dispose();
+    chat = chatRuntime();
+    final old = chat.activeSession;
+    expect(old.agentId, 'project');
+    expect(old.desktopProjectRoute, isNull);
+    final first = await turn('开始审阅');
+    expect(old.desktopProjectRoute?.name, 'review');
+    expect(first.backend, 'claude');
+    expect(first.text, '本机 项目 --session-id review-model');
+    expect(first.nativeSession, isNotEmpty);
+
+    await cliRoute(project, [
+      'set', 'write', '--backend', 'opencode', '--model', 'vendor/write-model', '--default',
+    ]);
+    final next = (await chat.createInteractiveSession('编写', agentId: 'project'))!;
+    expect(next.desktopProjectRoute?.name, 'write');
+    final second = await turn('开始编写');
+    expect(second.backend, 'opencode');
+    expect(second.text, 'vendor/write-model');
+
+    final selected = await chat.createInteractiveSession(
+      '指定审阅', agentId: 'project', routeName: 'review',
+    );
+    expect(selected?.desktopProjectRoute?.backend, 'claude');
+    final direct = await chat.createInteractiveSession('直连', agentId: 'direct');
+    expect(direct?.agentId, 'direct');
+    expect(direct?.desktopProjectRoute, isNull);
+
+    await host.removeProjectRoute(project.path, 'review');
+    chat.dispose();
+    chat = chatRuntime();
+    chat.switchSession(old.id);
+    expect(chat.activeSession.desktopProjectRoute?.name, 'review');
+    final resumed = await turn('继续审阅');
+    expect(resumed.backend, 'claude');
+    expect(resumed.text, '本机 项目 --resume review-model');
+    expect(resumed.nativeSession, first.nativeSession);
+
+    final voice = OxChatRuntimeController(
+      appProviders: providers,
+      persistence: OxPersistenceService(filePath: '${root.path}/voice-chat.json'),
+      seedInitialDemo: false,
+    );
+    addTearDown(voice.dispose);
+    voice.saveDraft('保留编辑中的草稿');
+    OxChatMessage? bound;
+    expect(await voice.sendVoiceMessage(
+      '语音首轮',
+      sessionId: voice.activeSessionId,
+      agentId: 'project',
+      onBound: (reply, _) => bound = reply,
+    ), isTrue);
+    final spoken = await waitForReply(voice);
+    expect(voice.activeSession.desktopProjectRoute?.name, 'write');
+    expect(spoken, same(bound));
+    expect(spoken.backend, 'opencode');
+    expect(spoken.text, 'vendor/write-model');
+    expect(voice.currentDraft, '保留编辑中的草稿');
   }, skip: !Platform.isLinux);
 
   test('桌面会话入口接入同一项目的终端记录', () async {

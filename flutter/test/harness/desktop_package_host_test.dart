@@ -40,6 +40,13 @@ void main() {
       final local = await host.resolve(project.path);
       expect(await status(Uri.parse(local.endpoint), local.token), 200);
       expect(await status(Uri.parse(local.endpoint), ''), 401);
+      const route = OxDesktopProjectRoute(
+        name: '项目审阅',
+        backend: 'opencode',
+        model: 'provider/review-model',
+      );
+      await host.saveProjectRoute(project.path, route, makeDefault: true);
+      expect((await host.resolveProjectRoute(project.path))?.model, route.model);
       const privateLoopback = '127.0.0.2';
       final shared = await host.startSharing(project.path, privateLoopback);
       final invitation = await host.issuePairingCode(project.path);
@@ -54,6 +61,7 @@ void main() {
 
       await host.close();
       host = start();
+      expect((await host.resolveProjectRoute(project.path))?.name, route.name);
       expect((await host.shareStatus(project.path)).lastEndpoint, shared);
       expect(await host.startSharing(project.path, privateLoopback), shared);
       expect(await status(shared, device.token), 200);

@@ -27,6 +27,7 @@ import 'package:orionekox/core/services/attachments/ox_clipboard_image.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/harness/harness_digest.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart' show OxHarnessException;
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
@@ -362,7 +363,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   bool get _requestInFlight =>
-      _runtime.preparingAttachmentSession != null ||
+      _runtime.preparingSendSession != null ||
       _runtime.phase == OxStreamPhase.streaming ||
       _runtime.phase == OxStreamPhase.reconnecting;
 
@@ -386,7 +387,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       _runtime.streamingSessionId == _runtime.activeSessionId;
 
   bool get _preparingThisSession =>
-      _runtime.preparingAttachmentSession == _runtime.activeSessionId;
+      _runtime.preparingSendSession == _runtime.activeSessionId;
 
   @override
   void initState() {
@@ -4100,9 +4101,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   Widget? _buildComposerStatus(OxChatMessage? reply) {
     final visible = widget.chatVisible;
     if (_preparingThisSession) {
+      final projectRoute = _runtime.preparingProjectRoute;
       return OxChatTurnStatus(
-        label: '正在读取附件',
-        icon: Icons.attach_file_rounded,
+        label: projectRoute ? '正在读取项目路由' : '正在读取附件',
+        icon: projectRoute ? Icons.route_outlined : Icons.attach_file_rounded,
         motionVisible: visible,
       );
     }
@@ -4378,9 +4380,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               );
               if (_requestInFlight && !streaming) {
                 return Tooltip(
-                  message: _runtime.preparingAttachmentSession != null
-                      ? '其他会话正在发送附件'
-                      : '其他会话正在生成',
+                  message: _runtime.preparingProjectRoute
+                      ? '其他会话正在读取项目路由'
+                      : _runtime.preparingAttachmentSession != null
+                          ? '其他会话正在发送附件'
+                          : '其他会话正在生成',
                   child: control,
                 );
               }
@@ -4899,11 +4903,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     setState(() {});
     switch (cmd) {
       case '/new':
-        _runtime.createSession(
-          '新对话',
-          agentId: widget.providers.currentAgentId,
-        );
-        OxToast.show(context, '已开启新对话', tone: OxToastTone.info);
+        unawaited(_createInteractiveChat('新对话'));
       case '/model':
         unawaited(_openQuickModelSwitcherSheet());
       case '/export':
@@ -4918,6 +4918,35 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         }
       case '/profile':
         unawaited(_openQuickProfileSheet());
+    }
+  }
+
+  Future<void> _createInteractiveChat(String title, {BuildContext? sheet}) async {
+    final source = sheet ?? context;
+    final owner = ModalRoute.of(source);
+    final runtime = _runtime;
+    final agent = widget.providers.currentAgentId;
+    bool current() => mounted && source.mounted &&
+        identical(_runtime, runtime) &&
+        widget.providers.currentAgentId == agent &&
+        owner?.isCurrent != false;
+    try {
+      final session = await runtime.createInteractiveSession(
+        title,
+        agentId: agent,
+        stillCurrent: current,
+      );
+      if (!mounted || session == null || !current() || runtime.activeSessionId != session.id) return;
+      _syncDraftInputOnSessionChange();
+      if (sheet != null && sheet.mounted) {
+        Navigator.of(sheet).pop();
+      } else {
+        OxToast.show(context, '已开启新对话', tone: OxToastTone.info);
+      }
+    } on OxHarnessException catch (error) {
+      if (mounted && current()) OxToast.show(context, error.message, tone: OxToastTone.error);
+    } on Exception {
+      if (mounted && current()) OxToast.show(context, '无法创建会话，请检查应用存储后重试。', tone: OxToastTone.error);
     }
   }
 
@@ -5314,9 +5343,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                         ),
                     ],
                   ),
-                  if (boundProvider != null) ...[
+                  if (boundProvider != null && _runtime.activeSession.desktopProjectRoute == null) ...[
                     SizedBox(height: sp.md),
-                    if (!widget.providers.agentUsesHarness(activeAgent))
+                    if (!_runtime.activeAgentUsesHarness)
                       AgentSamplingFields(
                         agent: activeAgent,
                         provider: boundProvider,
@@ -5374,7 +5403,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ],
                   ],
                   SizedBox(height: sp.md),
-                  if (configuredProviders.isNotEmpty) ...[
+                  if (configuredProviders.isNotEmpty && _runtime.activeSession.desktopProjectRoute == null) ...[
                     Text('可用模型（点击立即切换）', style: t.typography.label),
                     SizedBox(height: sp.xs + 2),
                     for (final p in configuredProviders) ...[
@@ -5799,7 +5828,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       setSheetState(() {});
                     },
                   ),
-                  if (availableModels.isNotEmpty) ...[
+                  if (availableModels.isNotEmpty &&
+                      _runtime.activeSession.desktopProjectRoute == null) ...[
                     const SizedBox(height: 14),
                     Row(
                       children: [
@@ -5847,13 +5877,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       OxButton(
                         label: '新建会话',
                         size: OxButtonSize.compact,
-                        onPressed: () {
-                          _runtime.createSession(
-                            '新对话 ${_runtime.sessions.length + 1}',
-                          );
-                          _syncDraftInputOnSessionChange();
-                          Navigator.of(ctx).pop();
-                        },
+                        onPressed: () => _createInteractiveChat(
+                          '新对话 ${_runtime.sessions.length + 1}',
+                          sheet: ctx,
+                        ),
                       ),
                       if (widget.onOpenProviders != null)
                         OxButton(

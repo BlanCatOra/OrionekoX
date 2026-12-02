@@ -26,6 +26,7 @@ import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
+import 'package:orionekox/features/settings/desktop_project_routes_page.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/services/settings/ox_display_service.dart';
@@ -183,6 +184,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   bool _terminalReplyRetrying = false;
   bool _moreMenuOpen = false;
   bool _choosingTerminalFolder = false;
+  bool _creatingChat = false;
   bool _desktopSheetOpen = false;
   final _desktopGuiSharing = OxDesktopGuiSharing();
   Future<List<OxInstalledOperitPackage>>? _chatMenuPackages;
@@ -1474,22 +1476,49 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       );
 
   void _selectAgent(String agentId) {
-    widget.providers.setAgent(agentId);
     final matching = _chatRuntime.sessions.where((s) => s.agentId == agentId);
     if (matching.isNotEmpty) {
-      _chatRuntime.switchSession(matching.first.id);
+      _selectChatSession(matching.first.id);
     } else {
-      _chatRuntime.createSession('新对话', agentId: agentId);
+      unawaited(_createChatForAgent(agentId, title: '新对话'));
     }
-    _selectDestination(OxV4NavDestination.chat);
   }
 
-  void _createNewChat() {
-    _chatRuntime.createSession(
-      '新会话',
-      agentId: widget.providers.currentAgentId,
-    );
-    _selectDestination(OxV4NavDestination.chat);
+  void _createNewChat() => unawaited(_createChatForAgent(widget.providers.currentAgentId));
+
+  Future<void> _createChatForAgent(
+    String agentId, {
+    String title = '新会话',
+    OxDesktopProjectRouteChoice? route,
+  }) async {
+    if (_creatingChat) return;
+    _creatingChat = true;
+    final router = widget.router;
+    final tab = router.tab;
+    final entry = router.activeSubEntry;
+    final selection = widget.providers.currentAgentId;
+    bool current() => mounted && identical(widget.router, router) &&
+        router.tab == tab && identical(router.activeSubEntry, entry) &&
+        widget.providers.currentAgentId == selection &&
+        ModalRoute.of(context)?.isCurrent != false;
+    try {
+      final session = await _chatRuntime.createInteractiveSession(
+        title,
+        agentId: agentId,
+        routeName: route?.name,
+        expectedProjectDirectory: route?.directory,
+        stillCurrent: current,
+      );
+      if (mounted && session != null && _chatRuntime.activeSessionId == session.id) {
+        _selectDestination(OxV4NavDestination.chat);
+      }
+    } on OxHarnessException catch (error) {
+      if (mounted && current()) OxToast.show(context, error.message, tone: OxToastTone.error);
+    } on Exception {
+      if (mounted && current()) OxToast.show(context, '无法创建会话，请检查应用存储后重试。', tone: OxToastTone.error);
+    } finally {
+      _creatingChat = false;
+    }
   }
 
   void _selectTerminalSession(int index) {
@@ -1512,6 +1541,28 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final agent = widget.providers.currentAgent;
     return agent.id == owner && widget.providers.agentUsesHarness(agent) &&
         agent.harnessEndpoint == oxDesktopHarnessEndpoint ? agent : null;
+  }
+
+  Future<void> _openProjectRoutes(OxAgentSummary agent, {bool pickForSession = false}) async {
+    final host = widget.providers.desktopHarnessHost;
+    if (host == null) return;
+    final selection = _chatRuntime.sessionSelectionRevision;
+    final route = await oxPushPage<OxDesktopProjectRouteChoice>(
+      context,
+      OxDesktopProjectRoutesPage(
+        host: host,
+        directory: agent.harnessCwd,
+        initialBackend: agent.harness,
+        pickForSession: pickForSession,
+      ),
+    );
+    if (!mounted || route == null ||
+        _chatRuntime.sessionSelectionRevision != selection ||
+        _chatProjectAgent?.id != agent.id ||
+        _chatProjectAgent?.harnessCwd != agent.harnessCwd) {
+      return;
+    }
+    await _createChatForAgent(agent.id, route: route);
   }
 
   Future<void> _openTerminalInFolder({OxAgentSummary? project}) async {
@@ -3077,6 +3128,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         if (project != null && _terminalController.isPlatformSupported)
           _popoverMenuItem(t, '在项目中打开终端', '', itemFg,
             () => _openTerminalInFolder(project: project), icon: Icons.terminal_rounded),
+        if (project != null && widget.providers.desktopHarnessHost != null) ...[
+          _popoverMenuItem(t, '按项目路由新建', '', itemFg,
+            () => _openProjectRoutes(project, pickForSession: true), icon: Icons.add_circle_outline_rounded),
+          _popoverMenuItem(t, '管理项目路由', '', itemFg,
+            () => _openProjectRoutes(project), icon: Icons.route_outlined),
+        ],
         if (nativeConfig != null && cli != null)
           _popoverMenuItem(
             t,
@@ -3146,7 +3203,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           _openChatAgentProfile(_chatRuntime.activeSession.agentId);
         }, icon: Icons.person_outline_rounded),
         if (widget.providers.desktopWindowControl case final control?)
-          if (!widget.providers.agentUsesHarness(widget.providers.resolveAgent(_chatRuntime.activeSession.agentId)) &&
+          if (!_chatRuntime.activeAgentUsesHarness &&
               widget.providers.resolveAgent(_chatRuntime.activeSession.agentId).allowsAppToolCalls)
             _popoverMenuItem(t, '共享窗口', '', itemFg, () {
               final owner = _desktopToolOwner();

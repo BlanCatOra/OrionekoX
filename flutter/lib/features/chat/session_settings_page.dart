@@ -2,6 +2,7 @@ import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart' show oxHarnessLabel;
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -327,14 +328,9 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
         .where((session) => session.id == _sessionId)
         .firstOrNull;
     final terminal = memorySession?.usesDesktopSettings == true;
-    final memoryAgent = memorySession == null
-        ? null
-        : pv?.resolveAgent(memorySession.agentId);
-    final canShareMemory = pv != null &&
-        memoryAgent != null &&
-        memoryAgent.id == memorySession?.agentId &&
-        pv.agentUsesHarness(memoryAgent) &&
-        pv.resolveHarnessConfig(memoryAgent).isConfigured;
+    final route = memorySession?.desktopProjectRoute;
+    final harness = memorySession == null ? null : rt?.harnessConfigForSession(memorySession);
+    final canShareMemory = harness?.isConfigured == true;
 
     return OxPageScaffold(
       title: '会话设置',
@@ -393,7 +389,30 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
           SizedBox(height: sp.md),
         ],
         if (terminal) _desktopSettings(memorySession!),
-        if (!terminal)
+        if (route != null)
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('项目路由 · ${route.name}', style: t.typography.sectionTitle),
+                SizedBox(height: sp.sm),
+                Text(
+                  '${oxHarnessLabel(route.backend)} · ${route.model.isEmpty ? 'CLI 默认模型' : route.model}',
+                  style: t.typography.body,
+                ),
+                SizedBox(height: sp.xs),
+                Text(
+                  'Provider 配置 · ${route.profile == 'official' ? 'CLI 默认' : route.profile}',
+                  style: t.typography.bodyMuted,
+                ),
+                if (harness?.cwd case final String directory) ...[
+                  SizedBox(height: sp.xs),
+                  SelectableText(directory, style: t.typography.mono),
+                ],
+              ],
+            ),
+          ),
+        if (!terminal && route == null)
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

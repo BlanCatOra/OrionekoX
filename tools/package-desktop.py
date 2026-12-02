@@ -21,7 +21,7 @@ TARGETS = {
     "windows-x64": ("windows/x64/runner/Release", "windows-x64", 0x8664),
     "windows-arm64": ("windows/arm64/runner/Release", "windows-arm64", 0xAA64),
 }
-BUILD_ARTIFACTS = {".pdb", ".lib", ".exp", ".obj", ".ilk", ".debug"}
+BUILD_ARTIFACTS = {".pdb", ".lib", ".exp", ".obj", ".ilk", ".debug", ".pyc"}
 
 
 def desktop_version():
@@ -71,6 +71,8 @@ def release_files(bundle, windows, expected):
         "data/flutter_assets/AssetManifest.bin",
         "libexec/ox-harness-bridge.py",
         "libexec/ox-cli.py",
+        "libexec/ox_backends.py",
+        "libexec/ox_backend_install.py",
         *(("ox",) if not windows else ()),
     ):
         path = bundle / name
