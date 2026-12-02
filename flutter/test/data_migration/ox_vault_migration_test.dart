@@ -688,7 +688,7 @@ void main() {
         await tester.tap(find.text('保存'));
         await tester.pump(const Duration(milliseconds: 200));
 
-        expect(find.text('已保存'), findsNothing);
+        expect(find.text('凭据已加密保存'), findsNothing);
         expect(
           find.textContaining('Synthetic keystore wrap failure'),
           findsOneWidget,
@@ -699,7 +699,11 @@ void main() {
         await tester.tap(find.text('保存'));
         await tester.pump(const Duration(milliseconds: 200));
 
-        expect(find.text('已保存'), findsOneWidget);
+        expect(find.text('凭据已加密保存'), findsOneWidget);
+        expect(
+          find.textContaining('Synthetic keystore wrap failure'),
+          findsNothing,
+        );
         expect(providers.activeProvider?.apiKey, 'synthetic-ui-provider-key');
       },
     );

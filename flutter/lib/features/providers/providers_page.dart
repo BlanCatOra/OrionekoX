@@ -749,6 +749,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final sp = t.spacing;
     final providers = _visibleProviders;
     final testFeedback = _lastTestOk != null;
+    final credentialError = _store.lastCredentialError;
+    final showCredentialError =
+        credentialError != null &&
+        credentialError.isNotEmpty &&
+        (_lastSaveOk != false || credentialError != _lastSaveDetail);
 
     return SingleChildScrollView(
       controller: _formScroll,
@@ -760,12 +765,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_store.lastCredentialError != null &&
-              _store.lastCredentialError!.isNotEmpty)
+          if (showCredentialError)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: OxErrorState(
-                whatHappened: _store.lastCredentialError!,
+                whatHappened: credentialError,
                 howToFix: '请检查设备锁屏与密钥库状态，重新保存后即可恢复加密存储。',
                 onRetry: _store.clearCredentialError,
               ),
