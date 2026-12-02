@@ -11,8 +11,9 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/core/services/desktop/ox_chromium_session.dart';
 import 'package:orionekox/core/services/desktop/ox_desktop_browser.dart';
 
-Future<bool> _showsNewPage(
+Future<bool> _showsPageBackground(
   OxDesktopBrowser browser, {
+  required Color color,
   Size? expectedSize,
 }) async {
   final frame = browser.frames.value;
@@ -30,9 +31,9 @@ Future<bool> _showsNewPage(
       final offset =
           (image.width * (image.height * 3 ~/ 4) + image.width ~/ 2) * 4;
       return pixels != null &&
-          pixels.getUint8(offset) > 200 &&
-          pixels.getUint8(offset + 1) < 130 &&
-          pixels.getUint8(offset + 2) < 95;
+          (pixels.getUint8(offset) - (color.r * 255).round()).abs() < 12 &&
+          (pixels.getUint8(offset + 1) - (color.g * 255).round()).abs() < 12 &&
+          (pixels.getUint8(offset + 2) - (color.b * 255).round()).abs() < 12;
     } finally {
       image.dispose();
     }
@@ -60,6 +61,8 @@ void main() {
   test(
     'Chromium 网页预览、控件点击和用户接管使用同一个标签',
     () async {
+      const formColor = Color(0xff2b5478);
+      const nextColor = Color(0xffe46334);
       final root = await Directory.systemTemp.createTemp('ox-browser-test-');
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
@@ -70,6 +73,7 @@ void main() {
 <style>html{background:#e46334;margin:0}</style><h1>Another page</h1>'''
               : '''
 <!doctype html><html lang="en"><meta charset="utf-8"><title>Browser test</title>
+<style>html{background:#2b5478;color:white;margin:0}a{color:white}</style>
 <a href="/next" style="position:absolute;left:8px;top:8px;padding:4px">Next page</a>
 <h1 style="margin-top:44px">Workspace form</h1>
 <label for="note">Note</label><input id="note" />
@@ -143,19 +147,25 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
       expect(browser.inputFrameReady, isTrue);
-      await browser.userClick(const Offset(25, 18));
-      final deadlinePreview = Stopwatch()..start();
-      var newPage = false;
-      while (deadlinePreview.elapsed < const Duration(seconds: 6)) {
-        if (browser.activeTab?.url.endsWith('/next') == true &&
-            browser.activeTab?.title == 'Another page' &&
-            await _showsNewPage(browser)) {
-          newPage = true;
-          break;
+      Future<void> expectPage(String path, String title, Color color) async {
+        final deadlinePreview = Stopwatch()..start();
+        while (deadlinePreview.elapsed < const Duration(seconds: 6)) {
+          if (browser.activeTab?.url.endsWith(path) == true &&
+              browser.activeTab?.title == title &&
+              await _showsPageBackground(browser, color: color)) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 45));
         }
-        await Future<void>.delayed(const Duration(milliseconds: 45));
+        fail('地址、标签和网页画面应同步显示 $title，实际标签为 ${browser.activeTab}');
       }
-      expect(newPage, isTrue, reason: '普通链接应刷新实际预览，无需调整分栏');
+
+      await browser.userClick(const Offset(25, 18));
+      await expectPage('/next', 'Another page', nextColor);
+      await browser.userHistory(-1);
+      await expectPage('/', 'Browser test', formColor);
+      await browser.userHistory(1);
+      await expectPage('/next', 'Another page', nextColor);
       final initial = browser.activeTab!.id;
       await browser.newTab();
       expect(browser.activeTab!.id, isNot(initial));
@@ -184,7 +194,11 @@ void main() {
       expect(browser.inputFrameReady, isTrue);
       expect(browser.viewport, narrowViewport);
       expect(
-        await _showsNewPage(browser, expectedSize: narrowViewport),
+        await _showsPageBackground(
+          browser,
+          color: nextColor,
+          expectedSize: narrowViewport,
+        ),
         isTrue,
         reason: 'Chromium 回传与浅分栏同高的完整网页帧',
       );

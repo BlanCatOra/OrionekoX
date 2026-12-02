@@ -206,6 +206,12 @@ class OxDesktopBrowser extends ChangeNotifier {
               if (frame['parentId'] == null) {
                 _mainFrame = id;
                 _documentChanged();
+                if (params['type'] == 'BackForwardCacheRestore') {
+                  // 恢复缓存中的页面时没有新的 load 事件。
+                  _loading = false;
+                  _requestNavigationFrame();
+                  _notify();
+                }
               }
             }
           case 'Page.navigatedWithinDocument':
