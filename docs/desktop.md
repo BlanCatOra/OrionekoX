@@ -42,6 +42,8 @@ ox chat --resume oxs_SESSION_ID
 
 ## 后端安装与登录
 
+后端管理和下节的项目路由适用于包含 Ox Host 0.61.56 或更新版本的桌面构建。
+
 ```text
 ox backend list
 ox backend install codex
