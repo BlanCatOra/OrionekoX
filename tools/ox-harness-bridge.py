@@ -90,7 +90,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.62"
+BRIDGE_VERSION = "0.61.63"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 KIRO_MIN_VERSION = (2, 36, 0)
@@ -3764,8 +3764,14 @@ def probe_backend_diagnostics(harness, command, check_running):
     issue = {"backend": harness, "state": state}
     if state == "unsupported_version":
         issue["minimumVersion"] = KIRO_MIN_VERSION_TEXT
-    if startup.get("reason") == "not_executable":
-        issue["reason"] = "not_executable"
+    if state == "startup_failed":
+        reason = startup.get("reason")
+        if reason in ("timeout", "not_executable", "cannot_start", "signal", "exit"):
+            issue["reason"] = reason
+        if reason == "signal":
+            issue["signal"] = startup["signal"]
+        if reason == "exit":
+            issue["exitCode"] = startup["exitCode"]
     # Kiro 的版本探针验证完整输出。诊断仅返回其 ASCII 版本号主体。
     if harness == "kiro":
         version = version.split("+", 1)[0]

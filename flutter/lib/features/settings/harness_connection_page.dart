@@ -102,6 +102,11 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   String? _backendMessage;
   bool _manualBackends = false;
   int _hostRevision = 0;
+  // 清单与测试按发起顺序对比。测试结果绑定完整的连接草稿。
+  int _checkSequence = 0;
+  int _backendScanSequence = 0;
+  final _backendChecks =
+      <String, ({int sequence, OxHarnessCapability capability})>{};
 
   final _endpointCtrl = TextEditingController();
   final _tokenCtrl = TextEditingController();
@@ -322,13 +327,25 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   bool get _canSelectKiro =>
       _localEndpoint != oxContainerHarnessEndpoint &&
       (_savedKiroConnection ||
-          _installedBackends?.contains(oxKiroHarnessBackend) == true);
+          _installedBackends?.contains(oxKiroHarnessBackend) == true ||
+          (_harness == oxKiroHarnessBackend && _selectedBackendPassedStartup));
 
-  bool get _backendSelected =>
-      _isBridgeBackend &&
-      (_harness == oxKiroHarnessBackend
-          ? _canSelectKiro
-          : (_installedBackends?.contains(_harness) ?? true));
+  bool get _selectedBackendPassedStartup {
+    final check = _checkAfterScan(_buildDraftConnectionConfig());
+    return check?.state == OxHarnessCapabilityState.ready ||
+        check?.authentication == OxHarnessAuthentication.signedOut;
+  }
+
+  bool get _backendSelected {
+    if (!_isBridgeBackend) return false;
+    if (_harness == oxKiroHarnessBackend) return _canSelectKiro;
+    final discovery = _backendDiscovery;
+    return _manualBackends ||
+        discovery == null ||
+        discovery.backends.contains(_harness) ||
+        discovery.diagnostics.any((issue) => issue.backend == _harness) ||
+        _selectedBackendPassedStartup;
+  }
 
   bool get _canReadBackends =>
       !_saving &&
@@ -458,12 +475,14 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _backendRequest = null;
     _backendDiscovery = null;
     _backendMessage = null;
+    _backendChecks.clear();
     _manualBackends = false;
   }
 
   Future<void> _readInstalledBackends() async {
     if (!_canReadBackends) return;
     final call = OxHarnessCall();
+    final sequence = ++_checkSequence;
     setState(() {
       _backendRequest = call;
       _backendMessage = null;
@@ -483,6 +502,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       setState(() {
         _backendRequest = null;
         _backendDiscovery = discovery;
+        _backendScanSequence = sequence;
         _manualBackends = discovery == null;
         if (discovery == null) {
           _backendMessage = '主机未提供 CLI 清单，请手动选择。';
@@ -490,11 +510,17 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           _backendMessage = '主机上未找到支持的 CLI。';
         }
       });
+      if (discovery != null &&
+          discovery.backends.contains(_harness) &&
+          !discovery.diagnostics.any((issue) => issue.backend == _harness)) {
+        final config = _buildDraftConnectionConfig();
+        final capability = widget.providers.harnessService.capabilityOf(config);
+        if (_hasConnectionProblem(capability, null)) _testConnection();
+      }
     } on OxHarnessException catch (error) {
       if (!current()) return;
       setState(() {
         _backendRequest = null;
-        _backendDiscovery = null;
         _backendMessage = error.message;
       });
     }
@@ -658,7 +684,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   void _testConnection() {
-    if (_targetUnavailable || !_canUseRemoteDraft) return;
+    if (_saving || _targetUnavailable || !_canUseRemoteDraft) return;
     final config = _buildDraftConnectionConfig();
     final service = widget.providers.harnessService;
     if (!config.isConfigured ||
@@ -666,43 +692,66 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         service.pendingHealth(config) != null) {
       return;
     }
-    final issue = _loginIssue(config.harness);
     final revision = _hostRevision;
+    final sequence = ++_checkSequence;
     service.health(config).then((result) {
-      final discovery = _backendDiscovery;
-      final authenticated = const {
-        OxHarnessAuthentication.signedIn,
-        OxHarnessAuthentication.apiKey,
-        OxHarnessAuthentication.token,
-        OxHarnessAuthentication.external,
-      }.contains(result.capability.authentication);
+      final capability = result.capability;
       if (!mounted ||
           revision != _hostRevision ||
-          issue == null ||
-          discovery == null ||
-          !result.ok ||
-          !authenticated ||
-          !discovery.diagnostics.contains(issue)) {
+          !identical(service.capabilityOf(config), capability) ||
+          (capability.state != OxHarnessCapabilityState.ready &&
+              capability.state != OxHarnessCapabilityState.failed)) {
         return;
       }
       setState(() {
-        _backendDiscovery = OxHarnessBackendDiscovery(
-          backends: discovery.backends,
-          diagnostics: discovery.diagnostics
-              .where((entry) => !identical(entry, issue))
-              .toList(),
+        _backendChecks[config.memoryBinding] = (
+          sequence: sequence,
+          capability: capability,
         );
       });
     }).ignore();
     setState(() {});
   }
 
-  OxHarnessBackendIssue? _loginIssue(String backend) => _backendDiscovery
-      ?.diagnostics
-      .where(
-        (issue) => issue.backend == backend && issue.state == 'login_required',
-      )
-      .firstOrNull;
+  OxHarnessCapability? _checkAfterScan(OxHarnessConnectionConfig config) {
+    final check = _backendChecks[config.memoryBinding];
+    return check != null && check.sequence > _backendScanSequence
+        ? check.capability
+        : null;
+  }
+
+  List<OxHarnessBackendIssue> _visibleBackendIssues(
+    OxHarnessConnectionConfig config,
+  ) =>
+      _backendDiscovery?.diagnostics.where((issue) {
+        if (oxHarnessBackendIssueStatus(issue) == null) return false;
+        // 切换 CLI 时会清空该后端专用的运行参数。
+        final issueConfig = issue.backend == config.harness
+            ? config
+            : config.copyWith(
+                harness: issue.backend,
+                model: '',
+                agent: '',
+                openCodeApprovalOwner: '',
+              );
+        final capability = _checkAfterScan(issueConfig);
+        if (capability == null) return true;
+        if (capability.authentication == OxHarnessAuthentication.signedOut) {
+          return issue.state == 'login_required';
+        }
+        if (capability.state == OxHarnessCapabilityState.failed) return false;
+        return issue.state == 'login_required' &&
+            capability.authentication == OxHarnessAuthentication.unknown;
+      }).toList() ??
+      const [];
+
+  bool _hasConnectionProblem(
+    OxHarnessCapability? capability,
+    OxHarnessBackendIssue? issue,
+  ) =>
+      issue != null ||
+      capability?.state == OxHarnessCapabilityState.failed ||
+      capability?.authentication == OxHarnessAuthentication.signedOut;
 
   Future<void> _saveAndClose() async {
     if (!_canSave) return;
@@ -710,6 +759,14 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final providers = widget.providers;
     final original = _savedAgent;
     final updated = _buildDraftAgent();
+    final config = providers.resolveHarnessConfig(updated);
+    final savingHost = _editingHost;
+    final hostRevision = _hostRevision;
+    OxHarnessBackendIssue? lookupIssue() =>
+        _visibleBackendIssues(config)
+            .where((issue) => issue.backend == config.harness)
+            .firstOrNull;
+    final draftIssue = savingHost ? lookupIssue() : null;
 
     setState(() {
       _clearWorkspaceRequest();
@@ -743,6 +800,19 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     if (!mounted || _targetUnavailable || revision != _targetRevision) return;
     _savedAgent = saved;
     _saving = false;
+    if (savingHost &&
+        providers.resolveHarnessConfig(saved).memoryBinding ==
+            config.memoryBinding &&
+        _hasConnectionProblem(
+          providers.harnessService.capabilityOf(config),
+          hostRevision == _hostRevision ? lookupIssue() : draftIssue,
+        )) {
+      OxToast.show(
+        context,
+        '已保存连接配置。${oxHarnessLabel(saved.harness)} 尚未就绪。',
+        tone: OxToastTone.warning,
+      );
+    }
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop(true);
     } else {
@@ -771,23 +841,68 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final sp = t.spacing;
 
     if (_targetUnavailable) {
       return const OxPageScaffold(
-        title: 'Harness 连接配置',
+        title: 'Harness 连接',
         children: [
           OxErrorState(whatHappened: '此助手已删除或归档。', howToFix: '请在助手列表选择要配置的助手。'),
         ],
       );
     }
 
+    final config = _editingHost && _available
+        ? _buildDraftConnectionConfig()
+        : null;
+    final service = config == null ? null : widget.providers.harnessService;
+    return FutureBuilder<OxHarnessHealthResult>(
+      future: config != null && _backendSelected
+          ? service!.pendingHealth(config)
+          : null,
+      builder: (context, snapshot) {
+        final capability = config != null && _backendSelected
+            ? service!.capabilityOf(config)
+            : null;
+        final issues = config == null
+            ? const <OxHarnessBackendIssue>[]
+            : _visibleBackendIssues(config);
+        final selectedIssue = capability == null
+            ? null
+            : issues
+                  .where((issue) => issue.backend == capability.harness)
+                  .firstOrNull;
+        final hasProblem = _hasConnectionProblem(capability, selectedIssue);
+        return _buildPage(
+          t,
+          hasProblem: hasProblem,
+          backendCard: config == null ? null : _buildBackendCard(t, issues),
+          healthCard: capability == null
+              ? null
+              : _buildHealthStatus(
+                  t,
+                  capability,
+                  selectedIssue,
+                  hasProblem: hasProblem,
+                  testing: snapshot.connectionState == ConnectionState.waiting,
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPage(
+    OxThemeTokens t, {
+    required bool hasProblem,
+    required Widget? backendCard,
+    required Widget? healthCard,
+  }) {
+    final sp = t.spacing;
     return OxPageScaffold(
-      title: 'Harness 连接配置',
+      title: 'Harness 连接',
       subtitle: _savedAgent.name,
       onBack: _cancelAndDiscard,
       trailing: OxButton(
-        label: '保存',
+        label: hasProblem ? '保存配置' : '保存',
         tone: OxButtonTone.primary,
         size: OxButtonSize.compact,
         busy: _saving,
@@ -803,11 +918,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           SizedBox(height: sp.md),
         ],
         _buildConnectionCard(t),
-        if (_editingHost && _available) ...[SizedBox(height: sp.md), _buildBackendCard(t)],
-        if (_editingHost && _available && _backendSelected) ...[
-          SizedBox(height: sp.md),
-          _buildHealthCard(t),
-        ],
+        if (backendCard != null) ...[SizedBox(height: sp.md), backendCard],
+        if (healthCard != null) ...[SizedBox(height: sp.md), healthCard],
         if (_editingHost && _available && (_backendSelected || _desktopLocal)) ...[
           SizedBox(height: sp.md),
           _buildRuntimeCard(t),
@@ -816,20 +928,25 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     );
   }
 
-  Widget _buildBackendCard(OxThemeTokens t) {
+  Widget _buildBackendCard(
+    OxThemeTokens t,
+    List<OxHarnessBackendIssue> issues,
+  ) {
     final sp = t.spacing;
-    final discovery = _backendDiscovery;
     final choices = <String>{
       if (_manualBackends)
         ...oxHarnessBridgeBackends.where(
           (id) =>
-              id != oxKiroHarnessBackend &&
+              (id != oxKiroHarnessBackend || _canSelectKiro) &&
               (widget.remoteEndpointDraft == null || id != 'fake'),
         )
       else
         ...?_installedBackends?.where(
           (id) => id != oxKiroHarnessBackend || _canSelectKiro,
         ),
+      for (final issue in issues)
+        if (issue.backend != oxKiroHarnessBackend || _canSelectKiro)
+          issue.backend,
       if (_backendSelected) _harness,
     };
     return OxCard(
@@ -860,10 +977,14 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
                   label: '手动选择 CLI',
                   tone: OxButtonTone.ghost,
                   size: OxButtonSize.compact,
-                  onPressed: () => setState(() {
-                    _clearBackendList();
-                    _manualBackends = true;
-                  }),
+                  onPressed: _saving
+                      ? null
+                      : () => setState(() {
+                          _backendRequest?.cancel();
+                          _backendRequest = null;
+                          _backendMessage = null;
+                          _manualBackends = true;
+                        }),
                 ),
             ],
           ),
@@ -879,9 +1000,12 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             OxSelectField(
               label: 'CLI',
               options: {for (final id in choices) id: _backendDisplayName(id)},
-              optionSubtitles: discovery == null
-                  ? const {}
-                  : oxHarnessBackendOptionStatus(discovery),
+              optionSubtitles: oxHarnessBackendOptionStatus(
+                OxHarnessBackendDiscovery(
+                  backends: _installedBackends ?? const [],
+                  diagnostics: issues,
+                ),
+              ),
               value: choices.contains(_harness) ? _harness : null,
               searchHint: choices.length > 6 ? '搜索 CLI' : null,
               onChanged: (id) {
@@ -891,7 +1015,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             ),
           ],
           OxHarnessBackendDiscoveryNotice(
-            diagnostics: discovery?.diagnostics ?? const [],
+            diagnostics: issues
+                .where((issue) => !choices.contains(issue.backend))
+                .toList(),
             ubuntu: _localEndpoint == oxContainerHarnessEndpoint,
           ),
         ],
@@ -899,22 +1025,11 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     );
   }
 
-  Widget _buildHealthCard(OxThemeTokens t) {
-    final config = _buildDraftConnectionConfig();
-    final service = widget.providers.harnessService;
-    return FutureBuilder<OxHarnessHealthResult>(
-      future: service.pendingHealth(config),
-      builder: (context, snapshot) => _buildHealthStatus(
-        t,
-        service.capabilityOf(config),
-        testing: snapshot.connectionState == ConnectionState.waiting,
-      ),
-    );
-  }
-
   Widget _buildHealthStatus(
     OxThemeTokens t,
-    OxHarnessCapability capability, {
+    OxHarnessCapability capability,
+    OxHarnessBackendIssue? issue, {
+    required bool hasProblem,
     required bool testing,
   }) {
     final sp = t.spacing;
@@ -926,11 +1041,15 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final Color detailColor;
 
     final kiro = capability.harness == oxKiroHarnessBackend;
+    final ubuntu = _localEndpoint == oxContainerHarnessEndpoint;
     final showAuthentication =
         !testing &&
+        issue == null &&
         hasEndpoint &&
         (!kiro ||
             capability.authentication == OxHarnessAuthentication.signedIn) &&
+        (capability.state != OxHarnessCapabilityState.failed ||
+            capability.authentication != OxHarnessAuthentication.unknown) &&
         capability.state != OxHarnessCapabilityState.unprobed;
     if (testing) {
       badgeTone = OxBadgeTone.accent;
@@ -942,6 +1061,13 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       badgeLabel = '未配置';
       statusDetail = '请先填写桥接地址后再测试连接。';
       detailColor = c.inkMuted;
+    } else if (issue != null) {
+      badgeTone = issue.state == 'startup_failed'
+          ? OxBadgeTone.danger
+          : OxBadgeTone.warning;
+      badgeLabel = oxHarnessBackendIssueStatus(issue) ?? '待处理';
+      statusDetail = oxHarnessBackendIssueDescription(issue, ubuntu: ubuntu);
+      detailColor = c.inkSecondary;
     } else if (capability.state == OxHarnessCapabilityState.unprobed) {
       badgeTone = OxBadgeTone.warning;
       badgeLabel = '未测试';
@@ -955,12 +1081,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     } else if (capability.authentication == OxHarnessAuthentication.signedOut) {
       badgeTone = OxBadgeTone.warning;
       badgeLabel = '待登录';
-      if (_loginIssue(capability.harness) != null) {
-        statusDetail = null;
-      } else if (kiro) {
+      if (kiro) {
         statusDetail = capability.error;
       } else {
-        final ubuntu = _localEndpoint == oxContainerHarnessEndpoint;
         final command = oxHarnessBackendLoginCommand(
           capability.harness,
           ubuntu: ubuntu,
@@ -978,7 +1101,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       detailColor = c.success;
     } else {
       badgeTone = OxBadgeTone.danger;
-      badgeLabel = '失败';
+      badgeLabel = '连接失败';
       final err = capability.error.trim().isNotEmpty
           ? capability.error.trim()
           : '连接握手失败';
@@ -1004,9 +1127,11 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               liveRegion: true,
               child: testing
                   ? OxBlueFlutedGlassBanner(label: statusDetail)
-                  : Text(
-                      statusDetail,
-                      style: t.typography.body.copyWith(color: detailColor),
+                  : SelectionArea(
+                      child: Text(
+                        statusDetail,
+                        style: t.typography.body.copyWith(color: detailColor),
+                      ),
                     ),
             ),
           ],
@@ -1014,12 +1139,17 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             SizedBox(height: sp.xs),
             Text(capability.authentication.label, style: t.typography.body),
           ],
+          if (hasProblem && !testing && _canSave) ...[
+            SizedBox(height: sp.xs),
+            Text('保存后仍需修复并测试连接。', style: t.typography.bodyMuted),
+          ],
           SizedBox(height: sp.sm),
           OxButton(
             label: '测试连接',
             tone: OxButtonTone.secondary,
             size: OxButtonSize.compact,
             onPressed: hasEndpoint &&
+                    !_saving &&
                     !testing &&
                     (_local || _credentialTarget != null)
                 ? _testConnection

@@ -279,7 +279,7 @@ void main() {
     expect(find.text('就绪'), findsOneWidget);
     await edit(first);
     expect(find.text('后端未安装'), findsOneWidget);
-    expect(find.text('主机 CLI 登录状态未知'), findsOneWidget);
+    expect(find.text('主机 CLI 登录状态未知'), findsNothing);
     await probe();
     transport.finish(2, ready: true, authentication: 'signed_out');
     await tester.pump();

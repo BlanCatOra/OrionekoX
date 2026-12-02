@@ -217,6 +217,8 @@ class OxHarnessTransport {
           value is String && value.trim() == value && version.hasMatch(value)
           ? value
           : '';
+      int? boundedInt(Object? value, int min, int max) =>
+          value is int && value >= min && value <= max ? value : null;
       for (final row in rows.take(64)) {
         if (row case {
           'backend': final String backend,
@@ -228,15 +230,31 @@ class OxHarnessTransport {
               'login_required',
             }.contains(state) &&
             seen.add(backend)) {
+          final reportedReason = row['reason'];
+          final reason = state == 'startup_failed' &&
+                  reportedReason is String &&
+                  const {
+                    'timeout',
+                    'not_executable',
+                    'cannot_start',
+                    'signal',
+                    'exit',
+                  }.contains(reportedReason)
+              ? reportedReason
+              : '';
           diagnostics.add(
             OxHarnessBackendIssue(
               backend: backend,
               state: state,
               version: field(row['version']),
               minimumVersion: field(row['minimumVersion']),
-              reason: state == 'startup_failed' && row['reason'] == 'not_executable'
-                  ? 'not_executable'
-                  : '',
+              reason: reason,
+              exitCode: reason == 'exit'
+                  ? boundedInt(row['exitCode'], -0x80000000, 0xffffffff)
+                  : null,
+              signal: reason == 'signal'
+                  ? boundedInt(row['signal'], 1, 127)
+                  : null,
             ),
           );
         }
@@ -460,18 +478,16 @@ class OxHarnessTransport {
       final startup = handshake['startup'];
       final startupState = startup is Map ? startup['state'] : null;
       if (startup is Map && startupState == 'failed') {
-        final code = startup['exitCode'];
-        final detail = switch (startup['reason']) {
-          'unsupported_version' when kiro =>
-            '版本暂不可用。${_kiroMinimumVersionNotice(startup['minimumVersion'])}',
-          'timeout' => '版本检查超时，请在主机终端确认 CLI 能正常启动。',
-          'not_executable' => '当前文件无法执行，请检查执行权限。',
-          'cannot_start' => '无法启动，请检查安装包架构及所需的解释器或运行库。',
-          'signal' when startup['signal'] is int =>
-            '启动时被信号 ${startup['signal']} 终止，请在主机终端检查安装。',
-          'exit' when code is int => '启动时退出（退出码 $code），请在主机终端检查安装。',
-          _ => '启动失败，请在主机终端检查安装。',
-        };
+        final reason = startup['reason'];
+        final exitCode = startup['exitCode'];
+        final signal = startup['signal'];
+        final detail = reason == 'unsupported_version' && kiro
+            ? '版本暂不可用。${_kiroMinimumVersionNotice(startup['minimumVersion'])}'
+            : oxHarnessStartupFailureDetail(
+                reason is String ? reason : '',
+                exitCode: exitCode is int ? exitCode : null,
+                signal: signal is int ? signal : null,
+              );
         final message = '$label $detail';
         return OxHarnessHealthResult(
           ok: false, message: message,

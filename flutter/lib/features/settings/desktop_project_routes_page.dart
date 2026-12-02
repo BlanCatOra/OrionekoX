@@ -303,6 +303,19 @@ class _OxDesktopProjectRouteEditorState
   bool _saving = false;
   String? _error;
 
+  OxHarnessBackendIssue? _issueFor(String backend) => _backendDiscovery
+      ?.diagnostics
+      .where((issue) => issue.backend == backend)
+      .firstOrNull;
+
+  OxHarnessBackendIssue? get _selectedIssue {
+    final issue = _issueFor(_backend);
+    return issue?.state == 'login_required' &&
+            _profile != oxHarnessDefaultProviderProfile
+        ? null
+        : issue;
+  }
+
   bool get _dirty =>
       _name.text != (widget.route?.name ?? '') ||
       _model.text != (widget.route?.model ?? '') ||
@@ -343,7 +356,7 @@ class _OxDesktopProjectRouteEditorState
     try {
       final discovery = await transport.discoverBackends(
         OxHarnessConnectionConfig(
-          harness: _initialBackend,
+          harness: _backend,
           endpoint: oxDesktopHarnessEndpoint,
           cwd: widget.directory,
         ),
@@ -354,7 +367,8 @@ class _OxDesktopProjectRouteEditorState
         if (discovery != null) {
           _backendDiscovery = discovery;
         }
-        _backendDiagnosticsError = discovery == null && _backendDiscovery != null
+        _backendDiagnosticsError =
+            discovery == null && _backendDiscovery != null
             ? '主机未返回 CLI 清单。'
             : null;
       });
@@ -401,7 +415,10 @@ class _OxDesktopProjectRouteEditorState
     super.dispose();
   }
 
-  Future<void> _write(Future<void> Function() write) async {
+  Future<void> _write(
+    Future<void> Function() write, {
+    bool savingRoute = false,
+  }) async {
     if (_saving) return;
     setState(() {
       _saving = true;
@@ -410,6 +427,13 @@ class _OxDesktopProjectRouteEditorState
     try {
       await write();
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        if (savingRoute && _selectedIssue != null) {
+          OxToast.show(
+            context,
+            '路由已保存。使用前请处理 CLI 问题。',
+            tone: OxToastTone.warning,
+          );
+        }
         Navigator.of(context).pop(true);
       }
     } on OxHarnessException catch (error) {
@@ -436,6 +460,7 @@ class _OxDesktopProjectRouteEditorState
       ),
       makeDefault: _makeDefault == widget.isDefault ? null : _makeDefault,
     ),
+    savingRoute: true,
   );
 
   Future<void> _remove(OxDesktopProjectRoute route) async {
@@ -463,10 +488,12 @@ class _OxDesktopProjectRouteEditorState
     final diagnosticsError = _backendDiagnosticsError;
     final detecting = _diagnosticsCall != null;
     final discovery = _backendDiscovery;
-    final kiroAvailable = discovery?.backends.contains(oxKiroHarnessBackend) ??
+    final kiroAvailable =
+        discovery?.backends.contains(oxKiroHarnessBackend) ??
         widget.kiroDiscovered;
     final options = _backendOptions(
-      showKiro: kiroAvailable ||
+      showKiro:
+          kiroAvailable ||
           _backend == oxKiroHarnessBackend ||
           route?.backend == oxKiroHarnessBackend,
     );
@@ -474,6 +501,28 @@ class _OxDesktopProjectRouteEditorState
         ? const <String, String>{}
         : oxHarnessBackendOptionStatus(discovery, includeMissing: true);
     final detected = discovery?.backends ?? const <String>[];
+    final selectedIssue = _selectedIssue;
+    if (_profile != oxHarnessDefaultProviderProfile &&
+        optionSubtitles[_backend] == '待登录') {
+      optionSubtitles[_backend] = 'CLI 默认待登录';
+    }
+    final selectedMissing = selectedIssue == null &&
+        discovery != null && !detected.contains(_backend);
+    final visibleIssue =
+        selectedIssue ??
+        (!selectedMissing && !options.containsKey(oxKiroHarnessBackend)
+            ? _issueFor(oxKiroHarnessBackend)
+            : null);
+    final String? diagnosticsNote;
+    if (diagnosticsError != null && !detecting) {
+      diagnosticsNote = discovery == null
+          ? 'CLI 检测失败。$diagnosticsError'
+          : '仍显示上次检测结果。$diagnosticsError';
+    } else if (selectedMissing) {
+      diagnosticsNote = '主机未发现 ${oxHarnessLabel(_backend)}。';
+    } else {
+      diagnosticsNote = null;
+    }
     final backends = {
       for (final id in detected)
         if (options[id] case final label? when !optionSubtitles.containsKey(id))
@@ -495,7 +544,7 @@ class _OxDesktopProjectRouteEditorState
         child: OxPageScaffold(
           title: route == null ? '新增项目路由' : '编辑项目路由',
           trailing: OxButton(
-            label: '保存',
+            label: selectedIssue == null ? '保存' : '保存配置',
             size: OxButtonSize.compact,
             busy: _saving,
             onPressed:
@@ -539,32 +588,40 @@ class _OxDesktopProjectRouteEditorState
                     onChanged: _saving ? null : _readProfiles,
                     searchHint: '搜索 CLI',
                   ),
-                  OxHarnessBackendDiscoveryNotice(
-                    diagnostics: discovery?.diagnostics ?? const [],
-                  ),
-                  if (diagnosticsError != null && !detecting)
-                    Padding(
-                      padding: EdgeInsets.only(top: sp.sm),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          'CLI 检测失败。$diagnosticsError',
-                          style: t.typography.bodyMuted,
+                  if (detecting || discovery != null || diagnosticsError != null)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (visibleIssue != null)
+                                OxHarnessBackendDiscoveryNotice(
+                                  diagnostics: [visibleIssue],
+                                ),
+                              if (diagnosticsNote != null)
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    diagnosticsNote,
+                                    style: t.typography.bodyMuted,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
-                  if (discovery != null || diagnosticsError != null)
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: OxButton(
-                        label: detecting ? '正在检测' : '重新检测',
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        busy: detecting,
-                        onPressed: detecting || _saving
-                            ? null
-                            : _readBackendDiagnostics,
-                      ),
+                        SizedBox(width: sp.sm),
+                        OxButton(
+                          label: detecting ? '正在检测' : '重新检测',
+                          tone: OxButtonTone.ghost,
+                          size: OxButtonSize.compact,
+                          busy: detecting &&
+                              (discovery != null || diagnosticsError != null),
+                          onPressed: detecting || _saving
+                              ? null
+                              : _readBackendDiagnostics,
+                        ),
+                      ],
                     ),
                   SizedBox(height: sp.md),
                   OxTextField(

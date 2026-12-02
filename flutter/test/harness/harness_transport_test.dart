@@ -569,6 +569,57 @@ void main() {
       expect(bridge.requests.last.headers['x-ox-backend-diagnostics'], isNull);
     });
 
+    test('仅接受受支持的启动原因与合法数字', () async {
+      bridge.backendListStatus = 200;
+      bridge.backendList = ['opencode', 'codex', 'claude', 'hermes', 'pi'];
+      bridge.backendDiagnostics = [
+        {
+          'backend': 'opencode',
+          'state': 'startup_failed',
+          'reason': 'exit',
+          'exitCode': 127,
+          'signal': 9,
+        },
+        {
+          'backend': 'claude',
+          'state': 'startup_failed',
+          'reason': 'signal',
+          'signal': 6,
+          'exitCode': -6,
+        },
+        {
+          'backend': 'codex',
+          'state': 'startup_failed',
+          'reason': '/fixture/private',
+          'exitCode': 1,
+        },
+        {
+          'backend': 'hermes',
+          'state': 'startup_failed',
+          'reason': 'signal',
+          'signal': 128,
+        },
+        {
+          'backend': 'pi',
+          'state': 'startup_failed',
+          'reason': 'exit',
+          'exitCode': '127',
+        },
+      ];
+
+      final discovery = await OxHarnessTransport().discoverBackends(configFor());
+      expect(
+        discovery!.diagnostics.map((row) => (row.backend, row.reason, row.exitCode, row.signal)),
+        [
+          ('opencode', 'exit', 127, null),
+          ('claude', 'signal', null, 6),
+          ('codex', '', null, null),
+          ('hermes', 'signal', null, null),
+          ('pi', 'exit', null, null),
+        ],
+      );
+    });
+
     test('Kiro 只出现在报告其可用的桌面和远端 Host 清单', () async {
       final transport = OxHarnessTransport(
         resolveDesktop: (_) async => (endpoint: bridge.baseUrl, token: 'local'),

@@ -33,6 +33,7 @@ class _Discovery extends OxDeviceDiscoveryService {
 class _Transport extends OxHarnessTransport {
   final probes = <OxHarnessConnectionConfig>[];
   final probeResults = <String, OxHarnessHealthResult>{};
+  final pendingProbes = <String, Completer<OxHarnessHealthResult>>{};
   final catalogs =
       <
         ({
@@ -93,6 +94,9 @@ class _Transport extends OxHarnessTransport {
     void Function(String)? onConnection,
   }) async {
     probes.add(config);
+    if (pendingProbes.remove(config.harness) case final pending?) {
+      return pending.future;
+    }
     if (probeResults[config.harness] case final result?) {
       return result;
     }
@@ -152,8 +156,12 @@ void main() {
   });
   tearDown(() => providers.dispose());
 
-  Future<void> pump(WidgetTester tester, Widget page) async {
-    tester.view.physicalSize = const Size(600, 2100);
+  Future<void> pump(
+    WidgetTester tester,
+    Widget page, {
+    Size size = const Size(600, 2100),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -812,6 +820,11 @@ void main() {
       state: 'login_required',
       version: '2.1.0',
     );
+    const permissionIssue = OxHarnessBackendIssue(
+      backend: 'codex',
+      state: 'startup_failed',
+      reason: 'not_executable',
+    );
     await pump(tester, HarnessConnectionPage(providers: providers));
     await tap(tester, '本机 Linux');
 
@@ -827,16 +840,21 @@ void main() {
     await discoverClis(
       tester,
       ['opencode', 'claude'],
-      diagnostics: [oldKiro, signedOut],
+      diagnostics: [oldKiro, signedOut, permissionIssue],
     );
     expect(minimumNotice, findsOneWidget);
-    expect(find.textContaining('Claude Code 2.1.0 待登录。'), findsOneWidget);
-    expect(find.textContaining('claude auth login'), findsOneWidget);
+    expect(find.textContaining('claude auth login'), findsNothing);
     await openCliPicker(tester);
     expect(find.text('Kiro CLI'), findsNothing);
+    expect(
+      tester.widget<OxListTile>(find.widgetWithText(OxListTile, 'Codex').last).subtitle,
+      '缺少执行权限',
+    );
     final claudeOption = find.widgetWithText(OxListTile, 'Claude Code');
     expect(tester.widget<OxListTile>(claudeOption).subtitle, '待登录');
     await tap(tester, 'Claude Code');
+    expect(find.textContaining('Claude Code 2.1.0 待登录。'), findsOneWidget);
+    expect(find.textContaining('claude auth login'), findsOneWidget);
     transport.probeResults['claude'] = const OxHarnessHealthResult(
       ok: true,
       message: '',
@@ -886,7 +904,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await discoverClis(tester, ['opencode', 'kiro'], diagnostics: issues);
-    expect(login, findsOneWidget);
+    expect(login, findsNothing);
     await openCliPicker(tester);
     final openCodeOption = find.widgetWithText(OxListTile, 'OpenCode');
     expect(tester.widget<OxListTile>(openCodeOption).subtitle, '启动失败');
@@ -894,14 +912,14 @@ void main() {
     expect(transport.probes.single.endpoint, oxDesktopHarnessEndpoint);
     expect(find.text('待登录'), findsOneWidget);
     expect(login, findsOneWidget);
-    expect(startupFailed, findsOneWidget);
+    expect(startupFailed, findsNothing);
     expect(find.textContaining('可在 Ox 中审批工具'), findsNothing);
     expect(find.text('安装 CLI'), findsNothing);
     expect(field('目标 Agent 名称'), findsNothing);
     expect(field('Compact 命令模板'), findsNothing);
     expect(field('指定模型 (model)'), findsOneWidget);
 
-    await tap(tester, '保存');
+    await tap(tester, '保存配置');
     final saved = providers.currentAgent;
     expect(saved.harness, oxKiroHarnessBackend);
     expect(saved.harnessEndpoint, oxDesktopHarnessEndpoint);
@@ -923,7 +941,15 @@ void main() {
     await tap(tester, '测试连接');
     expect(find.text('主机 CLI 账号已登录'), findsOneWidget);
     expect(login, findsNothing);
-    expect(startupFailed, findsOneWidget);
+    await openCliPicker(tester);
+    expect(
+      tester
+          .widget<OxListTile>(find.widgetWithText(OxListTile, 'OpenCode'))
+          .subtitle,
+      '启动失败',
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     await tap(tester, '远端主机');
     expect(startupFailed, findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
@@ -940,6 +966,144 @@ void main() {
     expect(saved.harnessEndpoint, _agent.harnessEndpoint);
     expect(saved.harnessCustomHeaders, _agent.harnessCustomHeaders);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('窄窗中单处显示所选 CLI 的启动问题，手动选择仍可保存配置', (tester) async {
+    const startupFailure = OxHarnessBackendIssue(
+      backend: 'opencode',
+      state: 'startup_failed',
+      reason: 'exit',
+      exitCode: 126,
+    );
+    providers.upsertAgent(
+      _agent.copyWith(
+        harness: 'opencode',
+        harnessEndpoint: oxDesktopHarnessEndpoint,
+      ),
+    );
+    final platform = tester.binding.platformDispatcher;
+    platform.textScaleFactorTestValue = 1.4;
+    addTearDown(platform.clearTextScaleFactorTestValue);
+    await pump(
+      tester,
+      Builder(
+        builder: (context) => OxButton(
+          label: '打开 Harness',
+          onPressed: () => Navigator.of(context).push<bool>(
+            OxPageRoute<bool>(
+              builder: (_) => HarnessConnectionPage(providers: providers),
+            ),
+          ),
+        ),
+      ),
+      size: const Size(360, 780),
+    );
+    await tap(tester, '打开 Harness');
+    await discoverClis(tester, ['opencode'], diagnostics: [startupFailure]);
+    final diagnostic = find.textContaining('退出码 126');
+    expect(diagnostic, findsOneWidget);
+    expect(find.text('主机 CLI 登录状态未知'), findsNothing);
+    expect(find.text('保存后仍需修复并测试连接。'), findsOneWidget);
+    expect(find.text('保存'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tap(tester, '手动选择 CLI');
+    expect(diagnostic, findsOneWidget);
+    expect(transport.probes, isEmpty);
+    await tap(tester, '保存配置');
+    expect(find.byType(HarnessConnectionPage), findsNothing);
+    expect(find.text('已保存连接配置。OpenCode 尚未就绪。'), findsOneWidget);
+    expect(providers.currentAgent.harnessEndpoint, oxDesktopHarnessEndpoint);
+    expect(providers.currentAgent.harnessModel, _agent.harnessModel);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('新探测覆盖旧扫描，重新扫描诊断优先于缓存的就绪结果', (tester) async {
+    const discovery = OxHarnessBackendDiscovery(
+      backends: ['codex'],
+      diagnostics: [
+        OxHarnessBackendIssue(backend: 'codex', state: 'startup_failed'),
+      ],
+    );
+    final diagnostic = find.textContaining('Codex 启动失败。');
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    final read = find.text('读取已安装 CLI');
+    await tester.ensureVisible(read);
+    await tester.tap(read);
+    await tester.pump();
+    final testConnection = find.text('测试连接');
+    await tester.ensureVisible(testConnection);
+    await tester.tap(testConnection);
+    await tester.pump();
+    transport.inventories.single.reply.complete(discovery);
+    await tester.pumpAndSettle();
+    expect(diagnostic, findsNothing);
+    expect(find.text('就绪'), findsOneWidget);
+    expect(find.text('保存'), findsOneWidget);
+
+    await discoverClis(
+      tester,
+      discovery.backends,
+      diagnostics: discovery.diagnostics,
+    );
+    expect(diagnostic, findsOneWidget);
+    expect(find.text('就绪'), findsNothing);
+    expect(find.text('保存配置'), findsOneWidget);
+    transport.probeResults['codex'] = OxHarnessHealthResult(
+      ok: false,
+      message: '401 令牌被拒',
+      capability: OxHarnessCapability.failed('codex', '401 令牌被拒'),
+    );
+    await tap(tester, '测试连接');
+    expect(diagnostic, findsNothing);
+    expect(find.text('401 令牌被拒'), findsOneWidget);
+    expect(find.text('保存配置'), findsOneWidget);
+
+    transport.probeResults['codex'] = OxHarnessHealthResult(
+      ok: true,
+      message: '',
+      capability: OxHarnessCapability.ready('codex', null),
+    );
+    final previousProbes = transport.probes.length;
+    await discoverClis(tester, ['codex']);
+    expect(transport.probes, hasLength(previousProbes + 1));
+    expect(find.text('401 令牌被拒'), findsNothing);
+    expect(find.text('就绪'), findsOneWidget);
+    expect(find.text('保存'), findsOneWidget);
+  });
+
+  testWidgets('旧草稿的探测结果只影响该配置的启动诊断', (tester) async {
+    const startupFailure = OxHarnessBackendIssue(
+      backend: 'codex',
+      state: 'startup_failed',
+      reason: 'timeout',
+    );
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await discoverClis(tester, ['codex'], diagnostics: [startupFailure]);
+    final pending = transport.pendingProbes['codex'] =
+        Completer<OxHarnessHealthResult>();
+    final testConnection = find.text('测试连接');
+    await tester.ensureVisible(testConnection);
+    await tester.tap(testConnection);
+    await tester.pump();
+    expect(find.text('测试中'), findsOneWidget);
+    await enter(tester, '指定模型 (model)', 'new-model');
+    pending.complete(
+      OxHarnessHealthResult(
+        ok: true,
+        message: '',
+        capability: OxHarnessCapability.ready('codex', null),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final timeout = find.text('版本检查超时');
+    expect(timeout, findsOneWidget);
+    expect(find.text('保存配置'), findsOneWidget);
+    expect(transport.probes.single.model, _agent.harnessModel);
+    await tap(tester, '测试连接');
+    expect(transport.probes.last.model, 'new-model');
+    expect(timeout, findsNothing);
+    expect(find.text('就绪'), findsOneWidget);
+    expect(find.text('保存'), findsOneWidget);
+  });
 
   testWidgets('本机目录面板迟到时保留手填值、所选连接与新 Agent', (tester) async {
     const channel = MethodChannel('orionekox/file_picker');

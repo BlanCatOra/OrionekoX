@@ -101,6 +101,11 @@ print(json.dumps({'type': 'result', 'session_id': sid, 'result': result, 'is_err
     (widget) => widget is OxSelectField && widget.label == label,
   );
 
+  Finder draftField(String label) => find.descendant(
+    of: find.byWidgetPredicate((w) => w is OxTextField && w.label == label),
+    matching: find.byType(TextField),
+  );
+
   Future<void> choose(WidgetTester tester, Finder field, String option) async {
     await tester.ensureVisible(field);
     await tester.tap(field);
@@ -331,11 +336,12 @@ else:
       await waitFor(tester, () => outdated.evaluate().isNotEmpty);
       expect(find.textContaining('更新至 2.36.0'), findsOneWidget);
       expect(tester.widget<OxSelectField>(backend).options['kiro'], isNull);
+      await choose(tester, backend, 'Codex');
+      expect(find.text('主机未发现 Codex。'), findsOneWidget);
+      expect(outdated, findsNothing);
+      await choose(tester, backend, 'Claude Code');
+      expect(outdated, findsOneWidget);
 
-      Finder draftField(String label) => find.descendant(
-        of: find.byWidgetPredicate((w) => w is OxTextField && w.label == label),
-        matching: find.byType(TextField),
-      );
       final name = draftField('路由名称');
       final model = draftField('模型');
       await tester.ensureVisible(name);
@@ -366,17 +372,24 @@ else:
       await detect('2.35.0', () => outdated.evaluate().isNotEmpty);
       expect(tester.widget<OxSelectField>(backend).options['kiro'], isNull);
       login.deleteSync();
-      await detect('2.36.0', () => loginInstructions.evaluate().isNotEmpty);
+      await detect(
+        '2.36.0',
+        () =>
+            tester.widget<OxSelectField>(backend).optionSubtitles['kiro'] ==
+            '待登录',
+      );
       final selector = tester.widget<OxSelectField>(backend);
       expect(selector.options.keys.take(2), ['claude', 'kiro']);
       expect(selector.optionSubtitles['codex'], '未发现');
-      expect(selector.optionSubtitles['kiro'], '待登录');
+      expect(loginInstructions, findsNothing);
       await choose(tester, backend, 'Kiro CLI');
+      expect(loginInstructions, findsOneWidget);
       expect(selectField('Provider 配置'), findsNothing);
       expect(tester.widget<TextField>(model).controller!.text, 'review-model');
-      await tester.tap(find.widgetWithText(OxButton, '保存'));
+      await tester.tap(find.widgetWithText(OxButton, '保存配置'));
       final row = find.widgetWithText(OxListTile, 'kiro-review');
       await waitFor(tester, () => row.evaluate().isNotEmpty);
+      expect(find.text('路由已保存。使用前请处理 CLI 问题。'), findsOneWidget);
       final saved = await tester.runAsync(
         () => host.resolveProjectRoute(project.path, name: 'kiro-review'),
       );
@@ -390,6 +403,7 @@ else:
       await waitFor(tester, () => outdated.evaluate().isNotEmpty);
       expect(tester.widget<OxSelectField>(backend).value, 'kiro');
       expect(tester.widget<OxSelectField>(backend).options['kiro'], 'Kiro CLI');
+      expect(find.widgetWithText(OxButton, '保存配置'), findsOneWidget);
       expect(tester.widget<TextField>(model).controller!.text, 'review-model');
       Navigator.of(tester.element(backend)).pop();
       await tester.pumpAndSettle();

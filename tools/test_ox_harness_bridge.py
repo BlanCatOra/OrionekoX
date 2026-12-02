@@ -6383,7 +6383,8 @@ else:
                         "ok": True,
                         "backends": [*base, "kiro"] if available else base,
                         "diagnostics": [
-                            {"backend": "opencode", "state": "startup_failed"},
+                            {"backend": "opencode", "state": "startup_failed",
+                             "reason": "exit", "exitCode": 127},
                             {"backend": "codex", "state": "login_required"},
                             {"backend": "kiro", **kiro_issue},
                         ],

@@ -1758,12 +1758,12 @@ void main() {
           await tester.pump();
           await tester.runAsync(() => tester.tap(settings));
           for (var attempt = 0;
-              attempt < 30 && find.text('Harness 连接配置').evaluate().isEmpty;
+              attempt < 30 && find.text('Harness 连接').evaluate().isEmpty;
               attempt++) {
             await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
             await tester.pump(const Duration(milliseconds: 30));
           }
-          expect(find.text('Harness 连接配置'), findsOneWidget);
+          expect(find.text('Harness 连接'), findsOneWidget);
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
           for (var attempt = 0;

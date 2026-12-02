@@ -67,6 +67,8 @@ Ox Host 0.61.61 可在桌面和终端发现 `PATH` 中已安装的 Kiro CLI。�
 
 Ox Host 0.61.62 起，连接页的「读取已安装 CLI」和项目路由的后端选择会显示发现的启动问题。版本过旧时会显示实际版本和最低要求，需要登录时会显示对应命令。安装或更新 CLI 后，可以在路由编辑器里重新检测，继续编辑当前路由。
 
+Ox Host 0.61.63 会在探测确认后显示启动退出码、超时或文件执行权限问题。选择暂未就绪的后端时，可以先保存配置，处理提示的问题后再检测。
+
 `ox backend login` 打开对应 CLI 的登录流程。使用 OpenCode 时，可在原生选择器连接 Provider。OpenCode 项目中已配置的自定义 Provider 可用 `provider/model` 格式指定模型。Codex 和 Claude Code 沿用各自的配置与登录状态。 [Codex 登录](https://learn.chatgpt.com/docs/auth) · [Claude Code 设置](https://code.claude.com/docs/en/settings) · [OpenCode Provider](https://opencode.ai/docs/providers/)
 
 ## 项目路由
