@@ -17,6 +17,8 @@
 
 Windows 解压后打开 `orionekox.exe`，使用终端前安装 PowerShell 7。Linux 解压后运行 `./orionekox`，或用 `./install-desktop.sh` 添加到应用菜单。 [桌面安装](docs/desktop.md) · [版本记录](CHANGELOG.md)
 
+在终端输入 `ox` 可以在当前项目开始 CLI 对话，或接回已保存的会话。 [注册 ox 命令](docs/desktop.md#从项目目录运行-ox)
+
 ## 用你已有的模型和工具
 
 - **模型 API。** 在「Provider」填入地址和密钥，测试连接并从上游选择模型。支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 接口。各模型的输入能力、Thinking Effort 和输出限制可分别调整。 [首次配置](docs/getting-started.md#3-连接模型)

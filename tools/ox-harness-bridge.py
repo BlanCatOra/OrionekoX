@@ -87,7 +87,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.54"
+BRIDGE_VERSION = "0.61.55"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -7817,7 +7817,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                 raise ValueError("回复连接已中断")
             time.sleep(delay)
     except KeyboardInterrupt:
-        stop_route = f"{route}/{turn}" if turn else request_route if submitted else None
+        accepted = turn or (sync_id if submitted else None)
+        stop_route = f"{route}/{accepted}" if accepted else request_route if submitted else None
         if stop_route:
             try:
                 terminal_json(uri, token, "DELETE", stop_route)
@@ -7826,7 +7827,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
         raise
 
 
-def chat_from_terminal(args, token, input_stream, output, status):
+def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt=None):
     uri = validated_endpoint(args.chat, token)
     sid = args.resume
     if sid is not None and not SESSION_ID_RE.fullmatch(sid):
@@ -7841,7 +7842,9 @@ def chat_from_terminal(args, token, input_stream, output, status):
             return
     pending_files = args.attach
     while True:
-        if interactive:
+        if interactive and read_prompt is not None:
+            prompt = read_prompt()
+        elif interactive:
             print("发送 › ", file=status, end="", flush=True)
             prompt = input_stream.readline(MAX_TEXT + 2)
         else:
@@ -7870,7 +7873,17 @@ def chat_from_terminal(args, token, input_stream, output, status):
             pending_files = ()
             if files:
                 print(f"主机已确认 {len(files)} 个附件", file=status, flush=True)
-            terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status, files, after, args.live_sync)
+            try:
+                terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status,
+                                   files, after, args.live_sync)
+            except KeyboardInterrupt:
+                if not interactive or read_prompt is None:
+                    raise
+                print("\n已请求停止本轮。", file=status, flush=True)
+            except ValueError as exc:
+                if not interactive or read_prompt is None:
+                    raise
+                print(f"\n{terminal_text(str(exc))}", file=status, flush=True)
         if not interactive:
             return
 
@@ -8068,6 +8081,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path.startswith("/v1/local-host?") and self.server.project_host:
+            self.close_connection = True
+            nonce = re.fullmatch(r"/v1/local-host\?nonce=([a-f0-9]{32})", self.path)
+            if nonce:
+                self.send_json(200, {"proof": project_proof(self.bridge.token, nonce[1])})
+            else:
+                self.send_json(400, {"ok": False, "code": "invalid_nonce"})
+            return
         if self.path == "/v1/gui-link":
             self.handle_gui_link()
             return
@@ -8318,6 +8339,20 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
+        if self.path == "/v1/local-host" and self.server.project_host:
+            self.close_connection = True
+            if not self.gui_share_owner():
+                self.send_json(403, {"ok": False, "code": "local_owner_required"})
+                return
+            try:
+                self.connection.settimeout(5)
+                body = self.read_body(ManagedSharing.max_line)
+                self.send_json(200, self.server.project_host.command(body))
+            except SessionOperationError as exc:
+                self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
+            except (ValueError, OSError):
+                self.send_json(400, {"ok": False, "code": "invalid_request"})
+            return
         if self.path == "/v1/pairing/redeem":
             self.redeem_device()
             return
@@ -8700,6 +8735,7 @@ class BridgeHTTPServer(ThreadingHTTPServer):
         self.requests_changed = threading.Condition()
         self.open_requests = set()
         self.transport_closing = False
+        self.project_host = None
         super().__init__(addr, SharedHandler if sharing else Handler)
         if not sharing:
             try:
@@ -9261,11 +9297,12 @@ class ManagedSharing:
                 return {}
             return self.status()
 
-    def read_commands(self, source, output):
-        while line := source.readline(self.max_line + 1):
-            if len(line) > self.max_line:
+    @classmethod
+    def read_commands(cls, source, output, command):
+        while line := source.readline(cls.max_line + 1):
+            if len(line) > cls.max_line:
                 while line and not line.endswith(b"\n"):
-                    line = source.readline(self.max_line + 1)
+                    line = source.readline(cls.max_line + 1)
                 continue
             if not line.endswith(b"\n"):
                 break
@@ -9277,10 +9314,175 @@ class ManagedSharing:
             if type(ident) is not int or ident <= 0:
                 continue
             try:
-                reply = {"id": ident, "ok": True, **self.command(request)}
+                reply = {"id": ident, "ok": True, **command(request)}
             except SessionOperationError as exc:
                 reply = {"id": ident, "ok": False, "code": exc.code}
             print(json.dumps(reply, ensure_ascii=False), file=output, flush=True)
+
+
+def project_proof(token, nonce):
+    return hmac.new(token.encode("utf-8"), b"ox-local-project-v1\0" + nonce.encode("ascii"),
+                    hashlib.sha256).hexdigest()
+
+
+class LocalProjectHost:
+    lease_seconds = 45
+
+    def __init__(self, bridge, sharing):
+        self.bridge = bridge
+        self.sharing = sharing
+        self.lock = threading.Lock()
+        self.leases = {}
+        self.startup_until = time.monotonic() + 10
+        self.stopping = False
+
+    def command(self, body):
+        lease = body.pop("lease", None)
+        if not isinstance(lease, str) or not re.fullmatch(r"[0-9a-f]{32}", lease):
+            raise ValueError("invalid project lease")
+        action = body.get("action")
+        with self.lock:
+            if self.stopping:
+                raise SessionOperationError(503, "host_stopping", "Host is stopping")
+            now = time.monotonic()
+            if action == "attach" and body.keys() == {"action"}:
+                self.leases[lease] = now + self.lease_seconds
+                return {"ok": True}
+            if self.leases.get(lease, 0) <= now:
+                raise SessionOperationError(409, "project_client_expired", "reconnect to the project Host")
+            if action == "detach" and body.keys() == {"action"}:
+                del self.leases[lease]
+                self.startup_until = min(self.startup_until, now)
+                return {"ok": True, "last": not any(end > now for end in self.leases.values())}
+            self.leases[lease] = now + self.lease_seconds
+            if action == "keepalive" and body.keys() == {"action"}:
+                return {"ok": True}
+        return {"ok": True, **self.sharing.command(body)}
+
+    def idle(self):
+        with self.lock:
+            now = time.monotonic()
+            self.leases = {key: end for key, end in self.leases.items() if end > now}
+            if self.leases or now < self.startup_until:
+                return False
+            with self.bridge.registry.lock:
+                self.stopping = not any(session.lock.locked() for session in self.bridge.registry.sessions.values())
+            return self.stopping
+
+
+def local_project_connection(state, token_path):
+    raw = ManagedSharing.read_endpoint(state / "local-port", 6)
+    token = ManagedSharing.read_endpoint(token_path, 2050)
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", raw) or int(raw) > 65535:
+        return None
+    if not re.fullmatch(r"[!-~]{1,2048}", token):
+        return None
+    nonce = uuid.uuid4().hex
+    try:
+        with closing(http.client.HTTPConnection("127.0.0.1", int(raw), timeout=0.4)) as conn:
+            conn.request("GET", f"/v1/local-host?nonce={nonce}", headers={"Connection": "close"})
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    return None
+                proof = terminal_receipt(response, 1024).get("proof")
+        if isinstance(proof, str) and proof.isascii() and hmac.compare_digest(proof, project_proof(token, nonce)):
+            return validated_endpoint(f"http://127.0.0.1:{raw}", token), token
+    except (OSError, http.client.HTTPException, ValueError):
+        pass
+    return None
+
+
+def local_project_command(uri, token, lease, message, *, timeout=4):
+    with terminal_request(uri, token, "POST", "/v1/local-host",
+                          {**message, "lease": lease}, timeout=timeout) as response:
+        reply = terminal_receipt(response, ManagedSharing.max_line * 8)
+        if response.status != 200 or reply.get("ok") is not True:
+            raise SessionOperationError(response.status, reply.get("code", "host_disconnected"),
+                                        "本机 Host 无法完成请求。")
+        return reply
+
+
+@contextmanager
+def open_local_project(state, token_path, cwd, *, on_disconnect=None):
+    lease = uuid.uuid4().hex
+    deadline = time.monotonic() + 7.5
+    launcher = None
+    retry_at = 0
+    attempts = 0
+    while True:
+        found = local_project_connection(state, token_path)
+        if found:
+            uri, token = found
+            try:
+                local_project_command(uri, token, lease, {"action": "attach"})
+                break
+            except (OSError, ValueError, http.client.HTTPException, SessionOperationError):
+                pass
+        if time.monotonic() >= deadline:
+            raise ValueError("无法连接项目 Host，请检查 Python 版本、项目目录和 Ox 数据目录。")
+        if not found and attempts < 3 and (launcher is None or
+                                            (launcher.poll() is not None and time.monotonic() >= retry_at)):
+            args = [sys.executable, "-I", str(Path(__file__).resolve()),
+                    "--project-daemon", "--managed-sharing", "--exclusive-state",
+                    "--port", "0", "--state-dir", str(state), "--token-file", str(token_path),
+                    "--workdir", str(cwd), "--allow-root", str(cwd)]
+            options = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+                       if os.name == "nt" else {"start_new_session": True})
+            launcher = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL,
+                                        env={**os.environ, "OX_BRIDGE_TOKEN": ""}, **options)
+            attempts += 1
+            retry_at = time.monotonic() + 0.4
+        time.sleep(0.08)
+    stopped = threading.Event()
+
+    def keepalive():
+        failures = 0
+        while not stopped.wait(10):
+            try:
+                local_project_command(uri, token, lease, {"action": "keepalive"}, timeout=2)
+                failures = 0
+            except SessionOperationError as exc:
+                failures = 2 if exc.code == "project_client_expired" else failures + 1
+            except (OSError, ValueError, http.client.HTTPException):
+                failures += 1
+            if failures >= 2:
+                if on_disconnect and not stopped.is_set():
+                    on_disconnect()
+                return
+
+    threading.Thread(target=keepalive, name="project-keepalive", daemon=True).start()
+    try:
+        yield uri, token, lease
+    finally:
+        stopped.set()
+        try:
+            result = local_project_command(uri, token, lease, {"action": "detach"}, timeout=1)
+        except (OSError, ValueError, http.client.HTTPException, SessionOperationError):
+            result = {"last": True}
+        if result.get("last"):
+            until = time.monotonic() + 1.5
+            while (time.monotonic() < until and
+                   ManagedSharing.read_endpoint(state / "local-port", 6) == str(uri.port)):
+                time.sleep(0.05)
+        if launcher is not None:
+            launcher.poll()
+
+
+def project_controller(args):
+    with open_local_project(Path(args.state_dir), Path(args.token_file), args.workdir,
+                            on_disconnect=lambda: os._exit(2)) as (uri, token, lease):
+        print(json.dumps({"port": uri.port}), flush=True)
+
+        def command(message):
+            timeout = 30 if message.get("action") == "share_start_tailscale" else 6
+            try:
+                return local_project_command(uri, token, lease, message, timeout=timeout)
+            except (OSError, ValueError, http.client.HTTPException):
+                raise SessionOperationError(503, "host_disconnected", "本机 Host 已断开。") from None
+
+        ManagedSharing.read_commands(sys.stdin.buffer, sys.stdout, command)
+    return 0
 
 
 @contextmanager
@@ -9364,6 +9566,8 @@ def parse_args(argv=None):
     mode.add_argument("--list-models", metavar="URL", help="list model IDs for --harness and optional --workdir")
     mode.add_argument("--watch", metavar="URL",
                         help="follow a shared turn on the specified host; enter its viewing code on stdin")
+    mode.add_argument("--project-client", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--project-daemon", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--announce-stdio", action="store_true",
                         help="write the bound port as JSON to stdout after startup")
     parser.add_argument("--exclusive-state", action="store_true",
@@ -9378,10 +9582,15 @@ def parse_args(argv=None):
             args.list_devices or args.revoke_device is not None or args.chat or args.watch or
             args.list_harnesses or args.list_models or args.tailscale_address or args.connection_code):
         parser.error("--exclusive-state is available when starting a Host")
+    launcher_managed = args.announce_stdio and args.stop_on_stdin_eof
+    if args.project_daemon and not (args.managed_sharing and args.port == 0 and not launcher_managed):
+        parser.error("--project-daemon requires --managed-sharing and --port 0")
     if args.managed_sharing and (args.host != "127.0.0.1" or args.advertise_lan or not (
-            args.announce_stdio and args.stop_on_stdin_eof and args.exclusive_state)):
+            args.exclusive_state and (launcher_managed or args.project_daemon))):
         parser.error("--managed-sharing requires --host 127.0.0.1, --announce-stdio, "
                      "--stop-on-stdin-eof and --exclusive-state")
+    if args.project_client and (not args.workdir or args.managed_sharing or args.exclusive_state):
+        parser.error("--project-client requires --workdir")
     args.workspace_choices = [args.workdir, *(args.allow_root or [])]
     args.sync = args.sync or args.live_sync
     if (args.pair_device or args.list_devices or args.revoke_device is not None) and (
@@ -9421,6 +9630,12 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.project_client:
+        try:
+            return project_controller(args)
+        except (OSError, ValueError, SessionOperationError) as exc:
+            log(str(exc))
+            return 2
     if args.pair_device or args.list_devices or args.revoke_device is not None:
         try:
             devices = DevicePairing(Path(args.state_dir), load_token(args, create=False))
@@ -9553,7 +9768,7 @@ def serve_host(args):
 
     def control_sharing(sharing):
         try:
-            sharing.read_commands(sys.stdin.buffer, sys.stdout)
+            sharing.read_commands(sys.stdin.buffer, sys.stdout, sharing.command)
         except OSError:
             pass
         finally:
@@ -9588,12 +9803,19 @@ def serve_host(args):
                 f"state={args.state_dir} fake={args.enable_fake}")
             if args.announce_stdio:
                 print(json.dumps({"port": server.server_port}), flush=True)
-            if sharing is not None:
+            if args.project_daemon:
+                server.project_host = LocalProjectHost(bridge, sharing)
+                discovery = Path(args.state_dir) / "local-port"
+                ManagedSharing.save_endpoint(discovery, str(server.server_port))
+                handlers.callback(discovery.unlink, missing_ok=True)
+            elif sharing is not None:
                 threading.Thread(target=control_sharing, args=(sharing,), name="bridge-launcher", daemon=True).start()
             server.timeout = 0.5
             while not stopping:
                 server.handle_request()
                 server.service_actions()
+                if server.project_host and server.project_host.idle():
+                    break
     except Exception as exc:
         log(f"bridge failed: {exc}")
         return 2

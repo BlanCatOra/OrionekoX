@@ -13,6 +13,8 @@
 | Windows 11 | [x64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-x64.zip) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-windows-arm64.zip) |
 | Linux | [x86_64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-x86_64.tar.gz) · [ARM64](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.0/OrionekoX-Desktop-0.9.0-linux-arm64.tar.gz) |
 
+Run `ox` in a project directory to start or resume a CLI conversation. [Register the command](docs/desktop.md#从项目目录运行-ox)
+
 **Use Android 5.1.0 or later. We recommend against installing any version older than 5.1.0.**
 
 On Windows, extract the entire archive and open `orionekox.exe`. Install PowerShell 7 to use the terminal. On Linux, run `./orionekox` after extracting the archive, or run `./install-desktop.sh` to add it to the application menu. [Desktop setup](docs/desktop.md) · [Changelog](CHANGELOG.md)

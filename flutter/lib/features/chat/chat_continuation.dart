@@ -124,9 +124,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     OxDesktopTarget target, {
     bool allowLocal = false,
   }) {
-    final current = allowLocal && target.endpoint == oxDesktopHarnessEndpoint
-        ? localDesktopTarget
-        : desktopTarget;
+    final current = allowLocal ? localDesktopTarget ?? desktopTarget : desktopTarget;
     if (current != target) throw OxHarnessException('当前对话或主机连接已切换。');
     final pv = _appProviders!;
     return pv.resolveHarnessConfig(pv.activeAgentById(target.agent)!);
@@ -259,7 +257,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       activeSession._desktopSync.isNotEmpty;
 
   bool desktopSyncEnabled(OxDesktopTarget target) =>
-      (target.endpoint == oxDesktopHarnessEndpoint ? localDesktopTarget : desktopTarget) == target &&
+      (localDesktopTarget ?? desktopTarget) == target &&
       activeSession._desktopSync.startsWith('${_desktopKey(target)}/');
 
   bool desktopSyncMatches(OxDesktopHandoff handoff) =>
@@ -478,7 +476,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     final ids = {for (final row in list) row.id};
     final added = <OxChatMessage>[];
     final digests = <String, String>{};
-    final fromPhone = config.usesDesktop;
+    final fromPhone = config.usesDesktop && !session.usesDesktopSettings;
     void checkSelection() {
       call?.throwIfCancelled();
       _desktopConfig(target, allowLocal: true);

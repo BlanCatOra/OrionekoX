@@ -13,7 +13,7 @@
 
 Windows 上的终端使用 PowerShell 7。安装后重新打开 OrionekoX，再从左上角字标进入「终端」。在 Windows 11 上可使用 `winget install --id Microsoft.PowerShell --source winget` 安装，ARM64 也可选择对应的官方安装包。 [Microsoft PowerShell 7 安装说明](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows)
 
-使用本机 CLI 或从手机连接 Windows 项目时，请安装系统 Python 3。在 PowerShell 运行 `py -3 --version` 确认安装，再打开 Agent 的 Harness 设置并选择「本机 Windows」。 [Python Windows 安装说明](https://docs.python.org/3/using/windows.html)
+使用本机 CLI 或从手机连接 Windows 项目时，请安装 Python 3.10 或更新版本和 Python Launcher。在 PowerShell 运行 `py -3 --version` 确认安装，再打开 Agent 的 Harness 设置并选择「本机 Windows」。 [Python Windows 安装说明](https://docs.python.org/3/using/windows.html)
 
 Linux 发行包需要 glibc 2.38 或更新版本，并使用 GTK 3、OpenSSL、zlib 与 Secret Service。在 Arch Linux 上可用 `gtk3`、`openssl`、`zlib`、`libsecret` 安装运行库，在可解锁的系统钥匙环中保存凭据。使用窗口共享时需要桌面会话能够提供 AT-SPI，例如安装 `at-spi2-core`。从 niri 的应用菜单或当前桌面终端启动 Ox，可以连接同一会话内的应用。 [构建环境](DEVELOPMENT.md#环境)
 
@@ -24,6 +24,25 @@ Windows 和 Linux 可分别在 Agent 的「人设与资料」中编辑运行环�
 对话输入框中使用 `Ctrl+Enter` 发送消息，`Enter` 换行。按 `Esc` 返回上一级，悬停左上角 OrionekoX 字标可查看导航入口。
 
 工作区用 FFmpeg 提取录音、字幕和视频画面。Windows 可将 `ffmpeg.exe` 与 `ffprobe.exe` 所在目录加入 `PATH`，然后重新打开应用。图片和扫描件的本机识别使用 Tesseract。PDF 页图另需 Poppler 的 `pdfinfo` 与 `pdftoppm`。 [FFmpeg 下载](https://ffmpeg.org/download.html) · [Tesseract 安装说明](https://tesseract-ocr.github.io/tessdoc/Installation.html)
+
+## 从项目目录运行 ox
+
+Linux 执行 `./install-desktop.sh` 后，命令入口为 `~/.local/bin/ox`。若 shell 尚未包含 `~/.local/bin`，将它加入用户 `PATH`。使用 `./install-desktop.sh --uninstall` 移除安装的桌面应用和命令。
+
+Windows 在保留解压包的目录打开 PowerShell 7，执行 `./Register-Ox.ps1` 并重新打开终端。移动或更新桌面包后，在新目录重新注册。使用 `./Register-Ox.ps1 -Unregister` 移除注册项。
+
+```text
+ox doctor
+ox
+ox chat --backend codex --model MODEL_ID
+ox chat --resume oxs_SESSION_ID
+```
+
+`ox` 打开当前目录的项目 Host，从已安装的 CLI 选择后端与模型。输入 `:multi` 增加多行，`:history` 查看本项目的提示词历史，`:edit` 用编辑器修改草稿。生成时按 `Ctrl+C` 停止本轮，交互提示仍可继续输入。
+
+GUI 与 `ox` 使用同一个项目 Host。在 Agent 的 Harness 设置选择「本机 Windows」或「本机 Linux」，工作目录选择终端所在项目。在「设备 → 远程会话」输入 `ox` 显示的观看码查看当前工具进度，或凭会话 ID 接入已完成的记录。接入时选用相同的 CLI 与模型。 [终端接续](HARNESS.md#从电脑开始在手机继续)
+
+关闭 GUI 后，打开的 `ox` 仍持有项目 Host。来自同一会话的并发发送会收到占用提示。观看端可以离开，发送端负责停止该轮和处理工具审批。退出所有项目客户端后，Host 等正在运行的轮次结束再退出。
 
 ## 对话旁的浏览器
 

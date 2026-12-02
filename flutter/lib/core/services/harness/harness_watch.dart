@@ -94,8 +94,8 @@ class OxWatchException implements Exception {
 }
 
 extension OxWatchTransport on OxHarnessTransport {
-  void _checkWatchConfig(OxHarnessConnectionConfig config, {bool source = false}) {
-    if (source && config.usesDesktop && config.isConfigured) return;
+  void _checkWatchConfig(OxHarnessConnectionConfig config) {
+    if (config.usesDesktop && config.isConfigured) return;
     final uri = Uri.tryParse(config.normalizedEndpoint);
     if (!config.isConfigured ||
         config.usesManagedHost ||
@@ -161,7 +161,7 @@ extension OxWatchTransport on OxHarnessTransport {
     OxHarnessReplay replay,
     String method,
   ) async {
-    _checkWatchConfig(config, source: true);
+    _checkWatchConfig(config);
     if (config.usesDesktop && config.memoryBinding != replay.watchSourceBinding) {
       throw const OxWatchException('本轮所属的 Agent 连接已变更。');
     }

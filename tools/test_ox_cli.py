@@ -1,0 +1,183 @@
+import concurrent.futures
+from contextlib import closing
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.parse
+
+from test_ox_harness_bridge import bridge
+
+
+ROOT = Path(__file__).resolve().parent
+CLI = (sys.executable, "-I", str(ROOT / "ox-cli.py"))
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "uses Linux loopback and temporary CLI executables")
+class ProjectCliTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="ox-cli-project-")))
+        self.work = self.root / "工程 文件"
+        self.work.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        data = self.root / "xdg"
+        self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.defpath,
+                    "XDG_DATA_HOME": str(data), "HOME": str(self.root), "OX_BRIDGE_TOKEN": ""}
+        self.state = data / "orionekox" / "desktop-harness" / "hosts" / bridge.hashlib.sha256(
+            str(self.work).encode("utf-8")).hexdigest()
+        exe = self.bin / "claude"
+        exe.write_text(
+            "#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' -u -c ' + shlex.quote("""
+import json, os, pathlib, sys, time
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("fixture 1.0.0")
+    sys.exit(0)
+if args == ["auth", "status", "--json"]:
+    print('{"loggedIn":true,"authMethod":"claude.ai"}')
+    sys.exit(0)
+mode = "--resume" if "--resume" in args else "--session-id"
+sid = args[args.index(mode) + 1]
+def event(value):
+    print(json.dumps(value))
+event({"type":"system","subtype":"init","session_id":sid})
+text = pathlib.Path.cwd().name + " " + mode
+event({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":text}}})
+while pathlib.Path("pause-turn").exists():
+    time.sleep(.05)
+event({"type":"result","session_id":sid,"result":text,"is_error":False})
+""") + ' "$@"\n', encoding="utf-8")
+        exe.chmod(0o700)
+
+    def stop(self, process):
+        if process.stdin and not process.stdin.closed:
+            process.stdin.close()
+        if process.poll() is None:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        for stream in (process.stdout, process.stderr):
+            if stream:
+                stream.close()
+
+    def controller(self):
+        proc = subprocess.Popen([
+            sys.executable, "-I", str(ROOT / "ox-harness-bridge.py"),
+            "--project-client", "--workdir", str(self.work), "--state-dir", str(self.state),
+            "--token-file", str(self.state / "token"),
+        ], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(self.stop, proc)
+        self.assertTrue(select.select([proc.stdout], [], [], 9)[0])
+        line = proc.stdout.readline()
+        self.assertTrue(line, proc.stderr.read().decode("utf-8") if not line else "")
+        return proc, json.loads(line)["port"]
+
+    def share(self, controller, operation, **body):
+        controller.stdin.write(json.dumps({"id": 1, "action": operation, **body}).encode() + b"\n")
+        controller.stdin.flush()
+        self.assertTrue(select.select([controller.stdout], [], [], 8)[0])
+        result = json.loads(controller.stdout.readline())
+        self.assertTrue(result["ok"], result)
+        return result
+
+    def terminal(self, text, *argv):
+        proc = subprocess.Popen([*CLI, "chat", *argv], cwd=self.work, env=self.env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(self.stop, proc)
+        proc.stdin.write(text.encode())
+        proc.stdin.close()
+        proc.stdin = None
+        return proc
+
+    def project_request(self, uri, token, method, path, body=None):
+        with bridge.terminal_request(uri, token, method, path, body, timeout=4) as response:
+            return response.status, response.read()
+
+    def test_gui_attaches_while_cli_works_and_leaves_turn_running_on_close(self):
+        gate = self.work / "pause-turn"
+        gate.touch()
+        cli = self.terminal("first turn", "--backend", "claude")
+        self.addCleanup(gate.unlink, missing_ok=True)
+        self.assertTrue(select.select([cli.stdout], [], [], 12)[0])
+        self.assertEqual(cli.stdout.read(len("工程 文件 --session-id".encode())), "工程 文件 --session-id".encode())
+        original = (self.state / "local-port").read_text()
+        gui, port = self.controller()
+        self.assertEqual(int(original), port)
+        self.stop(gui)
+        self.assertIsNone(cli.poll())
+        self.assertEqual((self.state / "local-port").read_text(), original)
+        gate.unlink()
+        output, status = cli.communicate(timeout=8)
+        self.assertEqual(cli.returncode, 0, status.decode())
+        self.assertEqual(output, b"\n")
+        self.assertRegex(status.decode(), r"oxs_[0-9a-f]{16}")
+
+    def test_existing_gui_host_supports_terminal_watch_and_paired_resume(self):
+        gui, port = self.controller()
+        share = self.share(gui, "share_start", address="127.0.0.2", port=0)
+        invitation = self.share(gui, "pair_issue")
+        desktop_uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        remote_uri = urllib.parse.urlsplit(share["endpoint"])
+        with closing(http.client.HTTPConnection(remote_uri.hostname, remote_uri.port, timeout=4)) as conn:
+            conn.request("POST", "/v1/pairing/redeem",
+                         json.dumps({"code": invitation["code"], "name": "Fixture phone"}),
+                         {"Content-Type": "application/json"})
+            with conn.getresponse() as reply:
+                obj = json.loads(reply.read())
+                self.assertEqual(reply.status, 201, obj.get("code"))
+                token = obj["token"]
+        cli = self.terminal("project question", "--backend", "claude", "--model", "fixture-model")
+        output, status = cli.communicate(timeout=12)
+        self.assertEqual(cli.returncode, 0, status.decode())
+        self.assertIn("--session-id", output.decode())
+        text = status.decode()
+        sid = re.search(r"oxs_[0-9a-f]{16}", text)[0]
+        code = re.search(r"观看码 ([A-Z2-7]{12})", text)[1]
+        route = f"/v1/sessions/{sid}"
+        owner = (self.state / "token").read_text().strip()
+        seen, stream = self.project_request(desktop_uri, owner, "POST", "/v1/watch", {"code": code, "after": 0})
+        self.assertEqual(seen, 200, stream)
+        self.assertEqual(json.loads(stream.splitlines()[-1])["type"], "done")
+        status, before = self.project_request(remote_uri, token, "GET", route)
+        self.assertEqual(status, 200)
+        session = json.loads(before)["session"]
+        self.assertEqual(session["cwd"], str(self.work))
+        self.assertEqual(session["model"], "fixture-model")
+        event = {"text": "phone follow-up", "resume_event_stream": True,
+                 "terminal_receipt": session["terminal_settings"]["receipt"]}
+        status, page = self.project_request(remote_uri, token, "POST", route + "/turns", event)
+        self.assertEqual(status, 200, page)
+        finish = json.loads(page.splitlines()[-1])
+        self.assertEqual(finish["type"], "done")
+        self.assertIn("--resume", finish["text"])
+        self.assertEqual(finish["native_session"], session["native_session"])
+        next_cli = self.terminal("terminal follow-up", "--resume", sid)
+        output, log = next_cli.communicate(timeout=12)
+        self.assertEqual(next_cli.returncode, 0, log.decode())
+        self.assertIn("--resume", output.decode())
+        _, final = self.project_request(desktop_uri, owner, "GET", route)
+        result = json.loads(final)["session"]
+        self.assertEqual(result["native_session"], session["native_session"])
+        self.assertEqual(result["turn_count"], 3)
+
+    def test_simultaneous_controllers_share_one_project_port(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            left, right = [future.result() for future in [pool.submit(self.controller) for _ in range(2)]]
+        self.assertEqual(left[1], right[1])
+        self.stop(left[0])
+        self.assertIsNone(right[0].poll())
+        self.assertIsNone(self.share(right[0], "share_status")["endpoint"])
+
+
+if __name__ == "__main__":
+    unittest.main()

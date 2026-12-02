@@ -56,7 +56,12 @@ add_executable(ox-voice-audio voice_audio/ox_voice_audio.cpp)
 apply_standard_settings(ox-voice-audio)
 target_compile_definitions(ox-voice-audio PRIVATE NOMINMAX _WIN32_WINNT=0x0a00)
 target_link_libraries(ox-voice-audio PRIVATE ole32 uuid)
-add_dependencies(${BINARY_NAME} ox-desktop-control ox-voice-audio)
+add_executable(ox cli/ox.cpp)
+apply_standard_settings(ox)
+target_compile_options(ox PRIVATE /GS- /Zl)
+target_link_options(ox PRIVATE /ENTRY:OxEntry /SUBSYSTEM:CONSOLE /NODEFAULTLIB)
+target_link_libraries(ox PRIVATE kernel32)
+add_dependencies(${BINARY_NAME} ox-desktop-control ox-voice-audio ox)
 
 
 # Generated plugin build rules, which manage building the plugins and adding
@@ -80,6 +85,8 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
+install(TARGETS ox RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+install(FILES cli/Register-Ox.ps1 DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 install(TARGETS ox-desktop-control ox-voice-audio
   RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
 
@@ -90,6 +97,7 @@ install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-harness-bridge.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-cli.py"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../TMessagesProj_Terminal/src/main/cpp/libvterm/LICENSE"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/licenses" RENAME libvterm.txt COMPONENT Runtime)

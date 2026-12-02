@@ -576,7 +576,7 @@ class OxHarnessTransport {
     OxHarnessTerminalSettings? terminal,
   }) async {
     String? connection;
-    String? localProjectDirectory;
+    String? localProjectDirectory = config.usesDesktop ? terminal?.info.cwd : null;
     void verifyConnection(String current) {
       if (connection != null && connection != current) {
         throw OxHarnessException('主机连接已改变，请重新读取电脑会话。');

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+launcher=$(readlink -f -- "$0")
+if ! command -v python3 >/dev/null 2>&1; then
+  printf '%s\n' 'Ox 需要 Python 3.10 或更新版本。安装后运行 ox doctor。' >&2
+  exit 2
+fi
+exec python3 -I "${launcher%/*}/libexec/ox-cli.py" "$@"

@@ -48,7 +48,7 @@ def machine(path):
 def release_files(bundle, windows, expected):
     executables = (
         (
-            "orionekox.exe", "flutter_windows.dll",
+            "orionekox.exe", "ox.exe", "flutter_windows.dll",
             "libexec/ox-desktop-control.exe", "libexec/ox-voice-audio.exe",
         )
         if windows
@@ -70,6 +70,8 @@ def release_files(bundle, windows, expected):
         "data/icudtl.dat",
         "data/flutter_assets/AssetManifest.bin",
         "libexec/ox-harness-bridge.py",
+        "libexec/ox-cli.py",
+        "Register-Ox.ps1" if windows else "ox",
     ):
         path = bundle / name
         if not path.is_file() or path.stat().st_size == 0:

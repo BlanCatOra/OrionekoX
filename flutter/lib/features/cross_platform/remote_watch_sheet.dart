@@ -199,7 +199,8 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
   String? _binding;
   String _notice = '';
   OxRemoteWatchReader? _reader;
-  List<OxAgentSummary> get _agents => remoteHarnessAgents(widget.providers);
+  List<OxAgentSummary> get _agents =>
+      remoteHarnessAgents(widget.providers, includeDesktop: true);
 
   @override
   void initState() {
@@ -235,7 +236,7 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
       _discard();
       _agent = null;
       _binding = null;
-      _notice = '连接已更改，请重新选择远端 Agent。';
+      _notice = '连接已更改，请重新选择 Agent。';
     }
     setState(() {});
   }
@@ -303,7 +304,7 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
                 children: [
                   if (agents.isEmpty)
                     Text(
-                      '请先在 Agent 的 Harness 连接中配置远端主机。',
+                      '请先为 Agent 配置项目 Host。',
                       style: t.typography.body,
                     )
                   else ...[

@@ -60,7 +60,11 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
   @override
   void initState() {
     super.initState();
-    final agents = remoteHarnessAgents(widget.providers, requireAuth: true);
+    final agents = remoteHarnessAgents(
+      widget.providers,
+      requireAuth: true,
+      includeDesktop: true,
+    );
     if (agents.length == 1) {
       final agent = agents.single;
       _agentId = agent.id;
@@ -90,7 +94,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
         _discard();
         _agentId = null;
         _binding = null;
-        _notice = '连接已更改，请重新选择远端 Agent。';
+        _notice = '连接已更改，请重新选择 Agent。';
       }
     });
   }
@@ -204,7 +208,11 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final agents = remoteHarnessAgents(widget.providers, requireAuth: true);
+    final agents = remoteHarnessAgents(
+      widget.providers,
+      requireAuth: true,
+      includeDesktop: true,
+    );
     final agent = agents.where((a) => a.id == _agentId).firstOrNull;
     final preview = _preview;
     final review = preview != null && agent != null;
@@ -225,7 +233,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (agents.isEmpty)
-            Text('请先在 Agent 的 Harness 连接中配置远端主机和鉴权。', style: t.typography.body)
+            Text('请先为 Agent 配置项目 Host。', style: t.typography.body)
           else if (review)
             _TerminalSettings(
               preview: preview,
@@ -252,7 +260,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
             OxTextField(
               label: '电脑会话 ID',
               hint: 'oxs_…',
-              helperText: '在电脑终端用 --sync 新建会话后，复制显示的 ID。',
+              helperText: '复制 ox 或 Host 终端显示的会话 ID。',
               controller: _bridge,
               mono: true,
               errorText: _inputError,

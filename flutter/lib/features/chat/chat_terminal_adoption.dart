@@ -232,9 +232,8 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     }
     final config = providers.resolveHarnessConfig(agent);
     if (config.usesManagedHost) {
-      if (!allowManagedHost) return null;
       final supported = config.usesContainer
-          ? defaultTargetPlatform == TargetPlatform.android
+          ? allowManagedHost && defaultTargetPlatform == TargetPlatform.android
           : const {TargetPlatform.linux, TargetPlatform.windows}
               .contains(defaultTargetPlatform);
       return supported ? config : null;
@@ -287,7 +286,9 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
       return null;
     }
     final config = _terminalConfig(link.agent);
-    if (config == null || config.harness != link.harness) return null;
+    if (config == null || config.usesDesktop || config.harness != link.harness) {
+      return null;
+    }
     return (
       owner: session.id,
       agent: link.agent,

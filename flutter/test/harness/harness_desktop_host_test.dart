@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
@@ -277,13 +278,59 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     );
   }, skip: !Platform.isLinux);
 
-  test('第二个桌面实例会等待项目释放后再打开原会话存储', () async {
-    await host.resolve(project.path);
+  test('两个桌面客户端共用项目 Host，关闭一个后另一个继续使用', () async {
+    final original = await host.resolve(project.path);
     final second = createHost();
     addTearDown(second.close);
-    await expectLater(second.resolve(project.path), throwsA(isA<OxHarnessException>()));
+    expect(await second.resolve(project.path), original);
     await host.close();
-    expect(Uri.parse((await second.resolve(project.path)).endpoint).hasPort, isTrue);
+    final transport = OxHarnessTransport(resolveDesktop: second.resolve);
+    expect(await transport.installedBackends(OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: oxDesktopHarnessEndpoint,
+      cwd: project.path,
+    )), ['claude']);
+  }, skip: !Platform.isLinux);
+
+  test('桌面会话入口接入同一项目的终端记录', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final local = await host.resolve(project.path);
+    final terminal = await Process.start(
+      '/usr/bin/python3',
+      [
+        '-I',
+        File('../tools/ox-harness-bridge.py').absolute.path,
+        '--chat', local.endpoint, '--harness', 'claude', '--live-sync',
+      ],
+      environment: {'OX_BRIDGE_TOKEN': local.token},
+    );
+    final output = terminal.stdout.transform(utf8.decoder).join();
+    final status = terminal.stderr.transform(utf8.decoder).join();
+    terminal.stdin.writeln('检查项目说明');
+    await terminal.stdin.close();
+    expect(await terminal.exitCode, 0);
+    expect(await output, contains('本机 项目 --session-id'));
+    final id = RegExp(r'oxs_[a-f0-9]{16}').firstMatch(await status)!.group(0)!;
+    final providers = _DesktopProviders(host);
+    providers.upsertAgent(OxAgentSummary(
+      id: 'project',
+      name: '项目助理',
+      harness: 'claude',
+      harnessEndpoint: oxDesktopHarnessEndpoint,
+      harnessCwd: project.path,
+    ));
+    final chat = OxChatRuntimeController(
+      appProviders: providers,
+      persistence: OxPersistenceService(filePath: '${root.path}/terminal.json'),
+      seedInitialDemo: false,
+    );
+    addTearDown(providers.dispose);
+    addTearDown(chat.dispose);
+    final preview = await chat.previewTerminalConversation('project', id);
+    expect(preview.page.turns.single.assistantText, '本机 项目 --session-id');
+    final owner = await chat.acceptTerminalConversation('project', preview);
+    expect(chat.sessions.singleWhere((session) => session.id == owner).usesDesktopSettings, isTrue);
   }, skip: !Platform.isLinux);
 
   test('已配对设备继续桌面图形对话并读回同一份接续记录', () async {

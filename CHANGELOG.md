@@ -21,6 +21,7 @@
 ### 首个桌面发布
 
 - 提供 Windows 11 x64、Windows 11 ARM64、Linux x86_64 和 Linux ARM64 四种桌面包。
+- 在项目目录运行 `ox` 开始或恢复 CLI 对话。终端与界面共用项目 Host，支持浏览模型、多行输入、提示词历史、观看码和会话接续。通过 `ox doctor` 查看 Python 和后端登录状态。
 - 桌面聊天可打开浏览器侧栏，并将当前页面或所选应用窗口交给 Agent。终端会自动保存滚动历史，Windows 使用 PowerShell 7，Linux 使用系统 shell。
 - 正文里的网址可直接在桌面对话旁打开。输入框内 `Ctrl+Enter` 发送，`Enter` 换行，设置首页可用 `Esc` 返回来源。
 - 已配对的手机可以继续桌面 CLI 对话，同步消息、附件和工具状态。
