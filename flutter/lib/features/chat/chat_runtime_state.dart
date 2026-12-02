@@ -1671,7 +1671,9 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void Function(String agent)? onHumanTurnAccepted;
   bool get hasSavedHarnessTurn =>
-      _harnessReplay != null || _routableTerminalReplay() != null;
+      _harnessReplay != null ||
+      _deferredNamedHarnessReplays.isNotEmpty ||
+      _routableTerminalReplay() != null;
   void resumeRetainedHarnessTurn() {
     _resumeSavedHarnessTurn();
   }
@@ -1815,6 +1817,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxChatMessage? _harnessReply;
   _HarnessPendingApproval? _harnessApproval;
   OxHarnessReplay? _harnessReplay;
+  final _deferredNamedHarnessReplays = <String, OxHarnessReplay>{};
   OxHarnessReplay? _desktopWatchReplay;
   ({
     int token,
@@ -2143,14 +2146,33 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     final savedReplay = OxHarnessReplay.fromJson(data['chatHarnessReplay']);
+    _harnessReplay = null;
     if (savedReplay != null && rawMessages is Map) {
       final rows = rawMessages[savedReplay.owner];
-      if (rows is List &&
-          rows.isNotEmpty &&
-          rows.last is Map &&
-          rows.last['id'] == savedReplay.reply &&
-          rows.last['deliveryState'] == 'streaming') {
+      final last = rows is List ? rows.lastOrNull : null;
+      if (last is Map &&
+          last['deliveryState'] == 'streaming' &&
+          _savedReplayReply(savedReplay) != null) {
         _harnessReplay = savedReplay;
+      }
+    }
+    final deferred = data[OxNamedDesktopChatState.deferredReplaysKey];
+    _deferredNamedHarnessReplays.clear();
+    if (deferred is Map) {
+      for (final session in sessions) {
+        final replay = OxHarnessReplay.fromJson(deferred[session.id]);
+        final prior = replay == null ? null : _savedReplayReply(replay);
+        if (replay != null &&
+            session._protectsNamedDesktopHistory &&
+            session._parkedTerminalReplay == null &&
+            replay.owner == session.id &&
+            replay.owner != _harnessReplay?.owner &&
+            prior != null &&
+            prior._terminalStop == null &&
+            !prior._terminalWaitEnded &&
+            !prior.hostTurnInterrupted) {
+          _deferredNamedHarnessReplays[session.id] = replay;
+        }
       }
     }
 
@@ -2189,7 +2211,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (sessions.isNotEmpty &&
         activeSessionId.isNotEmpty &&
         (restored.rewriteRoutes ||
-            data['chatHarnessReplay'] != null && _harnessReplay == null)) {
+            (data['chatHarnessReplay'] != null && _harnessReplay == null) ||
+            (_harnessReplay == null &&
+                deferred is Map &&
+                deferred.length != _deferredNamedHarnessReplays.length))) {
       _persistSafely();
     }
     for (final entry in _sessionMessages.entries) {
@@ -2290,6 +2315,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final existing = service.loadSync();
     existing.addAll(_chatState(clearReplay: existing.containsKey('chatHarnessReplay')));
+    final deferredKey = OxNamedDesktopChatState.deferredReplaysKey;
+    if (_deferredNamedHarnessReplays.isEmpty) {
+      existing.remove(deferredKey);
+    } else {
+      existing[deferredKey] = _deferredNamedHarnessReplays.map(
+        (owner, replay) => MapEntry(owner, replay.toJson()),
+      );
+    }
     service.saveSync(existing);
     _releaseCommittedReplies();
   }
@@ -3587,6 +3620,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     _pendingApprovals.removeWhere((_, pending) => pending.sessionId == id);
     sessions.removeWhere((s) => s.id == id);
+    _deferredNamedHarnessReplays.remove(id);
     _sessionMessages.remove(id);
     _drafts.remove(id);
     _sessionErrors.remove(id);
@@ -3618,6 +3652,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final removed = sessions.length;
     final keepId = sessions.where((s) => !s.usesDesktopSettings).firstOrNull?.id ?? '';
     sessions.clear();
+    _deferredNamedHarnessReplays.clear();
     _sessionMessages.clear();
     _drafts.clear();
     _sessionErrors.clear();
@@ -5500,6 +5535,13 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void _resumeSavedHarnessTurn({OxHarnessReplay? reconnected}) {
     if (!_canResumeSavedHarnessTurn) return;
+    if (reconnected == null &&
+        _harnessReplay == null &&
+        _deferredNamedHarnessReplays.isNotEmpty) {
+      _harnessReplay = _deferredNamedHarnessReplays.remove(
+        _deferredNamedHarnessReplays.keys.first,
+      );
+    }
     final replay =
         reconnected ??
         _harnessReplay ??
@@ -5518,6 +5560,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
       if (identical(_harnessReplay, replay)) _forgetReplay();
       _persistSafely();
+      scheduleMicrotask(_resumeDeferredNamedHarnessTurn);
       return;
     }
     final config = harnessConfigForSession(session);
@@ -5532,6 +5575,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
       _forgetReplay();
       _persistSafely();
+      scheduleMicrotask(_resumeDeferredNamedHarnessTurn);
       return;
     }
     final projection = OxChatMessage(
@@ -5591,6 +5635,16 @@ class OxChatRuntimeController extends ChangeNotifier {
     _syncAgentTaskActivity();
   }
 
+  void _resumeDeferredNamedHarnessTurn() {
+    if (_deferredNamedHarnessReplays.isEmpty ||
+        _harnessReplay != null ||
+        !_canResumeSavedHarnessTurn) {
+      return;
+    }
+    _resumeSavedHarnessTurn();
+    _notifySafely();
+  }
+
   void _watchHarnessCall(OxHarnessTurnHandle handle) {
     _activeHarnessCall = handle;
     // 句柄可能已经结束（例如配置错误），结束后清掉引用。
@@ -5599,6 +5653,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (identical(_activeHarnessCall, handle)) {
           _activeHarnessCall = null;
         }
+        _resumeDeferredNamedHarnessTurn();
       }),
     );
   }

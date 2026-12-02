@@ -9,7 +9,7 @@ class OxNamedDesktopChatStateException extends FormatException {
 abstract final class OxNamedDesktopChatState {
   static const key = 'chatNamedDesktopSessions';
   static const historyMarker = 'namedDesktopProfileHistory';
-  static const _deferredReplaysKey = 'chatDeferredNamedHarnessReplays';
+  static const deferredReplaysKey = 'chatDeferredNamedHarnessReplays';
   static const _selectionKeys = ['sessionId', 'activeChatSessionId'];
   static const perSessionKeys = [
     'chatMessages',
@@ -50,15 +50,15 @@ abstract final class OxNamedDesktopChatState {
     if (rows is! List) return state;
     final isolated = rows.where(protectsSession).toList();
     if (isolated.isEmpty) {
-      if (!state.containsKey(_deferredReplaysKey)) return state;
-      return Map.of(state)..remove(_deferredReplaysKey);
+      if (!state.containsKey(deferredReplaysKey)) return state;
+      return Map.of(state)..remove(deferredReplaysKey);
     }
     final ids = isolated.map(_id).toSet();
     final visible = rows.where((row) => !protectsSession(row)).toList();
     if (ids.length != isolated.length || visible.any((row) => ids.contains(_id(row)))) {
       throw const OxNamedDesktopChatStateException('命名 Provider 会话与普通会话的标识重复。');
     }
-    final packed = Map<String, dynamic>.of(state)..remove(_deferredReplaysKey);
+    final packed = Map<String, dynamic>.of(state)..remove(deferredReplaysKey);
     final section = <String, dynamic>{
       'version': 1,
       'chatSessions': isolated,
@@ -78,7 +78,7 @@ abstract final class OxNamedDesktopChatState {
       if (private.isNotEmpty) section[field] = private;
     }
     final deferredReplays = <String, dynamic>{};
-    if (state[_deferredReplaysKey] case final Map replays) {
+    if (state[deferredReplaysKey] case final Map replays) {
       for (final entry in replays.entries) {
         if (ids.contains(entry.key) && _replayOwner(entry.value) == entry.key) {
           deferredReplays[entry.key as String] = entry.value;
@@ -210,7 +210,7 @@ abstract final class OxNamedDesktopChatState {
         pending[owner] = privateReplay;
       }
     }
-    if (pending.isNotEmpty) restored[_deferredReplaysKey] = pending;
+    if (pending.isNotEmpty) restored[deferredReplaysKey] = pending;
     return restored;
   }
 

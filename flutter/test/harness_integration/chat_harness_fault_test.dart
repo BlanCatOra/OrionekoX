@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/agents/ox_standalone_character_book.dart';
+import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_state.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
@@ -457,10 +458,14 @@ void main() {
       jsonDecode(File(providers.persistence!.filePath).readAsStringSync())
           as Map<String, dynamic>;
 
-  void restartChat({void Function(OxAppProviders)? update}) {
+  void restartChat({
+    void Function()? beforeRestore,
+    void Function(OxAppProviders)? update,
+  }) {
     final path = providers.persistence!.filePath;
     runtime.dispose();
     providers.dispose();
+    beforeRestore?.call();
     final persistence = OxPersistenceService(filePath: path);
     providers = OxAppProviders(persistence: persistence)..restoreFromDisk();
     update?.call(providers);
@@ -837,7 +842,8 @@ void main() {
         bridge.holdPostHeaders = true;
         expect(await runtime.sendMessageWithActiveConfig(question), isTrue);
         await bridge.turnSubmitted.future.timeout(const Duration(seconds: 4));
-        final marker = readDisk()['chatHarnessReplay'] as Map;
+        final marker = providers.persistence!.loadSync()['chatHarnessReplay']
+            as Map;
         final requestId = bridge.turnRequestId!;
         expect(marker['request_id'], requestId);
         expect(marker['owner'], runtime.activeSessionId);
@@ -883,6 +889,122 @@ void main() {
         expect(bridge.turnPosts, 1);
         expect(readDisk()['chatHarnessReplay'], isNull);
       });
+
+      for (final (name, changed, stoppedOrdinary, stoppedNamed) in [
+        ('普通回复完成后自动续收命名历史会话', false, false, false),
+        ('延期回复的连接已变更时提示中断', true, false, false),
+        ('忽略已停止的普通回复，恢复中间阶段写盘的延期回复', false, true, false),
+        ('忽略已有停止回执的延期回复', false, false, true),
+      ]) {
+        test(name, () async {
+          final ordinary = await setUpBridge();
+          final named = await _FaultBridge.start();
+          addTearDown(ordinary.close);
+          addTearDown(named.close);
+          final disk = File(providers.persistence!.filePath);
+          final ordinaryId = runtime.activeSessionId;
+          final namedAgent = OxAgentSummary(
+            id: 'named',
+            name: 'Named conversation',
+            harness: 'claude',
+            harnessEndpoint: named.baseUrl,
+            harnessAuthType: 'none',
+          );
+          providers.upsertAgent(namedAgent);
+          final namedId = runtime
+              .createSession('整理笔记', agentId: namedAgent.id)
+              .id;
+          const isolated = OxNamedDesktopChatState.key;
+          restartChat(beforeRestore: () {
+            final state = readDisk();
+            final row = (state['chatSessions'] as List)
+                .whereType<Map>()
+                .singleWhere((row) => row['id'] == namedId);
+            row[OxNamedDesktopChatState.historyMarker] = true;
+            disk.writeAsStringSync(jsonEncode(state));
+          });
+
+          final namedRequest = await submitBeforeHeaders(named);
+          late Map protected;
+          restartChat(beforeRestore: () {
+            final state = readDisk();
+            protected = state.remove(isolated) as Map;
+            disk.writeAsStringSync(jsonEncode(state));
+          });
+          runtime.switchSession(ordinaryId);
+          final ordinaryRequest = await submitBeforeHeaders(ordinary);
+          ordinary.resolveTurnRequest = true;
+          ordinary.finishReplay = Completer<void>();
+          named.resolveTurnRequest = true;
+
+          restartChat(
+            beforeRestore: () {
+              final state = readDisk()..[isolated] = protected;
+              if (stoppedOrdinary) {
+                final regularRows = state['chatMessages'][ordinaryId] as List;
+                regularRows.last['deliveryState'] = 'interrupted';
+              }
+              if (stoppedOrdinary || stoppedNamed) {
+                final namedRows = protected['chatMessages'][namedId] as List;
+                namedRows.last['deliveryState'] = 'interrupted';
+                if (stoppedNamed) namedRows.last['terminalStop'] = 'accepted';
+              }
+              disk.writeAsStringSync(jsonEncode(state));
+            },
+            update: changed
+                ? (app) => app.upsertAgent(OxAgentSummary(
+                    id: namedAgent.id,
+                    name: namedAgent.name,
+                    harness: 'claude',
+                    harnessEndpoint: ordinary.baseUrl,
+                    harnessAuthType: 'none',
+                  ))
+                : null,
+          );
+
+          final selected = runtime.activeSessionId;
+          if (!stoppedOrdinary) {
+            await ordinary.resumeRequested.future.timeout(
+              const Duration(seconds: 4),
+            );
+            expect(runtime.streamingSessionId, ordinaryId);
+            expect(named.turnLookupIds, isEmpty);
+            if (!stoppedNamed) {
+              final state = providers.persistence!.loadSync();
+              final queued = state[OxNamedDesktopChatState.deferredReplaysKey]
+                  as Map;
+              expect(queued[namedId]['request_id'], namedRequest);
+            }
+            ordinary.finishReplay!.complete();
+          }
+
+          final ordinaryResult = stoppedOrdinary ? 'interrupted' : 'sent';
+          final namedResult = changed || stoppedNamed ? 'interrupted' : 'sent';
+          await waitForChat(
+            () => !runtime.hasSavedHarnessTurn &&
+                runtime.messagesOf(ordinaryId).last.deliveryState == ordinaryResult &&
+                runtime.messagesOf(namedId).last.deliveryState == namedResult,
+          );
+          expect(runtime.activeSessionId, selected);
+          final namedRows = runtime.messagesOf(namedId);
+          expect(namedRows.where((row) => row.isUser).single.text, question);
+          expect(ordinary.turnLookupIds, stoppedOrdinary ? [] : [ordinaryRequest]);
+          expect(named.turnLookupIds, changed || stoppedNamed ? [] : [namedRequest]);
+          if (changed) {
+            expect(runtime.errorForSession(namedId), contains('已更改'));
+          } else if (!stoppedNamed) {
+            expect(namedRows.last.text, '首段续接正文');
+          }
+          final saved = readDisk()[isolated] as Map;
+          expect(saved, isNot(contains('replay')));
+          expect(saved, isNot(contains('deferredReplays')));
+          restartChat();
+          expect(runtime.hasSavedHarnessTurn, isFalse);
+          expect(runtime.messagesOf(namedId).last.deliveryState, namedResult);
+          expect(ordinary.turnPosts, 1);
+          expect(named.turnPosts, 1);
+        });
+      }
 
       test('原提交已中断时冷启结束续收并保留空回复及草稿', () async {
         final bridge = await setUpBridge();
