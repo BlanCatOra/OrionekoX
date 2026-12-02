@@ -28,6 +28,7 @@ ROUTE_ID = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}"
 ROUTE = re.compile(rf"/providers/({ROUTE_ID})/v1/(responses|chat/completions|messages(?:/count_tokens)?|models)")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 REPLAY_KEY = re.compile(r"[!-~]{1,128}")
+CODEX_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 MAX_JSON = 32 * 1024 * 1024
 MAX_SSE_EVENT = 8 * 1024 * 1024
 MAX_CONFIG = 256 * 1024
@@ -335,6 +336,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         super().setup()
         self.started = False
         self.receipt = None
+        self.codex_retry = False
         self.endpoint = ""
         self.query = ""
         self.request_id = uuid.uuid4().hex[:16]
@@ -445,7 +447,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
         keys = self.headers.get_all("Idempotency-Key", [])
         if keys and (len(keys) != 1 or not REPLAY_KEY.fullmatch(keys[0])):
             raise GatewayError(400, "idempotency_key_invalid", "Idempotency-Key 格式无效。")
-        decision = self.server.receipts.begin((provider.name, self.endpoint), keys[0] if keys else None, body)
+        scope = (provider.name, self.endpoint)
+        if not keys and self.endpoint == "responses" and (turn := self._codex_turn()):
+            scope += turn
+            self.codex_retry = True
+        decision = self.server.receipts.begin(
+            scope, keys[0] if keys else None, body, by_content=self.codex_retry)
         if decision.action == "replay":
             reply = decision.response
             self._begin(reply.status, reply.content_type, sum(map(len, reply.chunks)))
@@ -463,6 +470,17 @@ class GatewayHandler(BaseHTTPRequestHandler):
             raise GatewayError(code, decision.action, message)
         self.receipt = decision.receipt
         return True
+
+    def _codex_turn(self):
+        values = self.headers.get_all("x-codex-turn-metadata", [])
+        if len(values) != 1 or len(values[0]) > 8192:
+            return ()
+        try:
+            meta = json_object(values[0])
+        except (ValueError, RecursionError):
+            return ()
+        ids = (meta.get("thread_id"), meta.get("turn_id"))
+        return ids if all(isinstance(value, str) and CODEX_ID.fullmatch(value) for value in ids) else ()
 
     def _vendor_headers(self, provider):
         if provider.protocol != "messages":
@@ -560,6 +578,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
                         else:
                             raise GatewayError(502, "upstream_protocol_invalid", "上游返回的内容类型与所选协议不符。")
         except GatewayError as error:
+            if self.codex_retry and error.status == 429 and error.code == "upstream_error":
+                # 429 明确拒绝了本次请求，允许原客户端按其节奏重试。
+                self.server.receipts.release(self.receipt)
+                self.receipt = None
             complete = self._fail(error) and error.code == "upstream_error"
         except socket.timeout:
             self._fail(GatewayError(504 if submitted else 408, "request_timeout", "等待请求或上游响应超时。"))

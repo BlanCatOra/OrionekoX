@@ -85,13 +85,14 @@ class ReplayStore:
         self._entries: dict[bytes, _Entry] = {}
         self._cached_bytes = 0
 
-    def begin(self, scope: tuple[str, ...], key: str | None, body: object) -> ReplayDecision:
-        """按 Provider 路由和协议占位。body 是路由改写前解析得到的 JSON。"""
-        if key is None:
+    def begin(self, scope: tuple[str, ...], key: str | None, body: object,
+              *, by_content: bool = False) -> ReplayDecision:
+        """为显式请求键或同一轮内的正文摘要保留回执。"""
+        if key is None and not by_content:
             return ReplayDecision("bypass")
 
-        identity = _canonical_digest((scope, key))
         digest = _canonical_digest(body)
+        identity = _canonical_digest((scope, digest.hex() if by_content else key))
         with self._lock:
             self._prune_expired()
             entry = self._entries.get(identity)

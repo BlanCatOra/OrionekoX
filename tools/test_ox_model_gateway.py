@@ -140,6 +140,51 @@ class ModelGatewayTest(unittest.TestCase):
         self.assertEqual(self.call("native/v1/responses", body, **key)[0], 409)
         self.assertEqual(len(self.upstream.requests), 1)
 
+    def test_codex_retry_recovers_only_same_thread_turn_and_body(self):
+        replies = [b'{"id":"first"}', b'{"id":"tool"}', b'{"id":"next"}', b'{"id":"other"}']
+        for reply in replies:
+            self.upstream.handlers.append(lambda stub, result=reply: stub.answer(result))
+        body = {"model": "local", "input": "write a heading", "stream": False}
+
+        def call(fields, thread="thread-one", turn="turn-one", **headers):
+            metadata = json.dumps({"thread_id": thread, "turn_id": turn, "window_id": "ignored"})
+            return self.call("native/v1/responses", fields, **{"x-codex-turn-metadata": metadata, **headers})
+
+        self.assertEqual(call(body)[2], replies[0])
+        self.assertEqual(call(dict(reversed(list(body.items()))))[2], replies[0])
+        self.assertEqual(call({**body, "input": [{"type": "function_call_output", "call_id": "call_one",
+                                                 "output": "result"}]})[2], replies[1])
+        self.assertEqual(call(body, turn="turn-two")[2], replies[2])
+        self.assertEqual(call(body, thread="thread-two")[2], replies[3])
+        self.assertEqual(len(self.upstream.requests), 4)
+
+    def test_codex_retry_does_not_resubmit_after_uncertain_disconnect(self):
+        def disconnect(stub):
+            stub.connection.shutdown(socket.SHUT_RDWR)
+            stub.close_connection = True
+
+        self.upstream.handlers.append(disconnect)
+        body = {"model": "local", "input": "fixture"}
+        headers = {"x-codex-turn-metadata": '{"thread_id":"thread-one","turn_id":"turn-one"}'}
+        self.assertEqual(self.call("native/v1/responses", body, **headers)[0], 502)
+        status, _, result = self.call("native/v1/responses", body, **headers)
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(result)["error"]["code"], "unavailable")
+        self.assertEqual(len(self.upstream.requests), 1)
+
+    def test_codex_can_retry_explicit_rate_limit_but_explicit_key_has_precedence(self):
+        self.upstream.handlers.append(lambda stub: stub.answer(b'{"error":{"message":"busy"}}', status=429))
+        self.upstream.handlers.append(lambda stub: stub.answer(b'{"id":"retry-ok"}'))
+        self.upstream.handlers.append(lambda stub: stub.answer(b'{"id":"separate-key"}'))
+        body = {"model": "local", "input": "fixture"}
+        headers = {"x-codex-turn-metadata": '{"thread_id":"thread-one","turn_id":"turn-one"}'}
+        self.assertEqual(self.call("native/v1/responses", body, **headers)[0], 429)
+        self.assertEqual(self.call("native/v1/responses", body, **headers)[2], b'{"id":"retry-ok"}')
+        headers["Idempotency-Key"] = "explicit"
+        self.assertEqual(self.call("native/v1/responses", body, **headers)[2], b'{"id":"separate-key"}')
+        self.assertEqual(self.call("native/v1/responses", {**body, "input": "modified"}, **headers)[0], 409)
+        self.assertEqual(len(self.upstream.requests), 3)
+
     def test_explicit_upstream_error_is_redacted_and_replayed(self):
         payload = gateway.encode_json({"error": {"message": f"Limited {self.key} and {self.local}"}})
         self.upstream.handlers.append(lambda stub: stub.answer(payload, status=429))

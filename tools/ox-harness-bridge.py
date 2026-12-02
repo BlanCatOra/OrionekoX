@@ -88,7 +88,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.58"
+BRIDGE_VERSION = "0.61.59"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -7644,9 +7644,9 @@ class TerminalReply:
             call = kind == "tool_call"
             failed = event.get("failed")
             label = "工具调用" if call else "工具失败" if failed else "工具完成"
-            name = terminal_text(str(event.get("name", "")))
+            name = str(event.get("name", ""))
             if view is None:
-                print(f"\n[{label}] {name}", file=self.status, flush=True)
+                print(f"\n[{label}] {terminal_text(name)}", file=self.status, flush=True)
             elif call:
                 view.tool_call(tool_id, name)
             else:
@@ -7974,6 +7974,23 @@ def terminal_sync_result(uri, token, sid, turn_id, after, reply):
     raise ValueError("本轮已由 Host 接收，完整事件无法重放，请核对原会话")
 
 
+def terminal_wait_for_stop(uri, token, path, sid, cursor):
+    deadline = time.monotonic() + 3
+    with terminal_request(uri, token, "GET", f"{path}?after={cursor}", timeout=3) as response:
+        check_chat_response(response, 200)
+        stopped = False
+        for event in terminal_events(response, include_heartbeats=True):
+            if time.monotonic() >= deadline:
+                return False
+            if event is not None:
+                if event.get("session_id") != sid or event.get("event_seq") != cursor + 1:
+                    return False
+                cursor += 1
+                stopped = event.get("type") == "error" and event.get("message") == "turn stopped"
+        # 等到事件流结束，避免收到终态后仍抢在 Host 释放会话之前打开输入。
+        return stopped
+
+
 def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status,
                        attachments=(), sync_after=None, live_view=False, *, presentation=None):
     sync_id = uuid.uuid4().hex if sync_after is not None else None
@@ -8088,9 +8105,22 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
         accepted = turn or (sync_id if submitted else None)
         stop_route = f"{route}/{accepted}" if accepted else request_route if submitted else None
         if stop_route:
+            requested = False
+            stopped = False
             try:
                 terminal_json(uri, token, "DELETE", stop_route)
+                requested = True
+                if input_stream.isatty():
+                    if presentation is not None:
+                        presentation.stage("正在停止本轮", prefer_tools=False)
+                    stopped = terminal_wait_for_stop(uri, token, stop_route, sid, cursor)
             except (ValueError, OSError, http.client.HTTPException):
+                pass
+            if stopped:
+                terminal_notice(status, presentation, "已停止本轮。")
+            elif input_stream.isatty():
+                terminal_notice(status, presentation, "主机尚未确认停止，请稍后发送。", mark="!")
+            elif not requested:
                 terminal_notice(status, presentation, "主机未确认停止，请检查原会话", mark="!")
         raise
 
@@ -8119,7 +8149,7 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
             prompt = input_stream.read(MAX_TEXT + 1)
         if not prompt:
             return
-        if interactive:
+        if interactive and read_prompt is None:
             prompt = prompt.removesuffix("\n")
         if len(prompt) > MAX_TEXT:
             raise ValueError("消息超过主机长度上限")
@@ -8153,10 +8183,6 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
             except KeyboardInterrupt:
                 if not interactive or read_prompt is None:
                     raise
-                if presentation is None:
-                    print("\n已请求停止本轮。", file=status, flush=True)
-                else:
-                    presentation.notice("已请求停止本轮。")
             except ValueError as exc:
                 if not interactive or read_prompt is None:
                     raise

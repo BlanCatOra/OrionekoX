@@ -40,7 +40,9 @@ ox chat --resume oxs_SESSION_ID
 
 `ox` 打开当前目录的项目 Host，从已安装的 CLI 选择后端与模型。输入 `:multi` 增加多行，`:history` 查看本项目的提示词历史，`:edit` 用编辑器修改草稿。生成时按 `Ctrl+C` 停止本轮，交互提示仍可继续输入。
 
-Ox Host 0.61.58 的终端界面在输入前显示当前工作区、后端、模型和 Provider。输入 `:help` 查看快捷键。有 Readline 的终端可用 `Tab` 补全命令，或用方向键找回历史。输入 `:edit 编号` 可把历史提示词带到编辑器，返回后检查草稿再发送。工具执行时显示当前进度，完成后留下结果。设置 `NO_COLOR` 可切到纯文本。
+Ox Host 0.61.58 起，终端界面在输入前显示当前工作区、后端、模型和 Provider。输入 `:help` 查看快捷键。有 Readline 的终端可用 `Tab` 补全命令，或用方向键找回历史。输入 `:edit 编号` 可把历史提示词带到编辑器，返回后检查草稿再发送。
+
+Ox Host 0.61.59 起，支持括号粘贴的 GNU Readline 会把粘贴的多行保留在同一条输入，按 `Enter` 发送。工具运行时显示进度，回复正文结束后集中呈现期间收到的工具结果。停止本轮时，终端会等到 Host 确认停止再恢复输入。设置 `NO_COLOR` 可关闭颜色与字重，继续使用终端布局、补全和历史浏览。
 
 ## 后端安装与登录
 
@@ -134,6 +136,8 @@ ox gateway serve
 在 CLI 的 Provider 配置里填模型别名 `project-model`、本机令牌和网关地址 `http://127.0.0.1:9079/providers/work/v1`。Claude Code 的 `ANTHROPIC_BASE_URL` 使用路由根地址 `http://127.0.0.1:9079/providers/work`，客户端会附上 `/v1/messages`。需用不同配置文件时给网关命令追加 `--config 文件`。 [Codex 配置](https://learn.chatgpt.com/docs/config-file/config-reference) · [Claude Code 网关](https://code.claude.com/docs/en/llm-gateway)
 
 Responses 转换支持消息、函数调用、函数回执和用量。使用转换路由的 Codex 配置可设置 `web_search = "disabled"`，托管网页搜索请使用原生 Responses。请求带有相同的 `Idempotency-Key` 时，网关在当前进程内重放完整回执。已经提交但回执不完整的请求在 15 分钟内会返回原请求状态。停止当前轮次时，网关会关闭该轮上游连接。
+
+Ox Host 0.61.59 起，带 Codex 对话与轮次标识的 Responses 请求可按同一步的原始请求正文恢复。同轮新增的工具回执会继续转发。客户端收到明确的 429 限流时可按原有节奏重试。
 
 ## 对话旁的浏览器
 

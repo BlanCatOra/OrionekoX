@@ -216,6 +216,14 @@ def prompt_reader(history, bridge, view=None):
         readline.set_auto_history(False)
         readline.set_completer_delims(" \t\n")
         readline.parse_and_bind("tab: complete" if gnu_readline else "bind ^I rl_complete")
+        if gnu_readline:
+            version = getattr(readline, "_READLINE_RUNTIME_VERSION", 0)
+            if version >= 0x0700:
+                readline.parse_and_bind("set enable-bracketed-paste on")
+                if not view.color:
+                    readline.parse_and_bind("set colored-completion-prefix off")
+            if version >= 0x0802 and not view.color:
+                readline.parse_and_bind("set enable-active-region off")
         matches = []
 
         def complete(text, index):
@@ -355,26 +363,34 @@ def select_model(bridge, uri, token, name, cwd, view=None):
     if view is not None:
         view.heading("选择模型")
     try:
-        models = bridge.terminal_models(uri, token, name, str(cwd))
+        models = bridge.terminal_models(uri, token, name, str(cwd))[:20]
     except (OSError, ValueError, http.client.HTTPException):
         models = []
-    for index, model in enumerate(models[:20], 1):
+    for index, model in enumerate(models, 1):
         if view is None:
             print(f"  {index}. {model}", file=sys.stderr)
         else:
             view.option(f"{index}.", model)
-    try:
+    if view is not None:
+        view.notice("输入编号或模型 ID。回车使用 CLI 默认模型。" if models else "输入模型 ID。回车使用 CLI 默认模型。")
+    while True:
+        try:
+            if view is None:
+                label = "模型编号或 ID" if models else "模型 ID"
+                response = input(f"{label}（回车使用 CLI 默认模型） › ").strip()
+            else:
+                response = view.prompt("  模型 ❯ ").strip()
+        except EOFError:
+            return ""
+        if not models or not (response.isascii() and response.isdecimal()):
+            return response
+        if len(response) <= 2 and 1 <= (index := int(response)) <= len(models):
+            return models[index - 1]
+        error = "请输入列表中的编号。"
         if view is None:
-            response = input("模型编号或 ID（回车用 CLI 的默认模型） › ").strip()
+            print(error, file=sys.stderr)
         else:
-            view.notice("输入编号或模型 ID。回车使用 CLI 默认模型。")
-            response = view.prompt("  模型 ❯ ").strip()
-    except EOFError:
-        return ""
-    if (len(response) <= 2 and response.isascii() and response.isdecimal()
-            and 1 <= int(response) <= min(20, len(models))):
-        return models[int(response) - 1]
-    return response
+            view.notice(error, mark="!")
 
 
 def backend_command(bridge, args):

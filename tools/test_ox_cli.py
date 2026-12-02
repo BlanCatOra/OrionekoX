@@ -133,6 +133,13 @@ if args == ["--version"]:
 if args == ["auth", "status", "--json"]:
     print('{"loggedIn":true,"authMethod":"claude.ai"}')
     sys.exit(0)
+if "--no-session-persistence" in args:
+    request = json.loads(sys.stdin.readline())
+    models = [{"value": model} for model in ("fixture/fast", "fixture/review")]
+    print(json.dumps({"type": "control_response", "response": {
+        "subtype": "success", "request_id": request["request_id"], "response": {"models": models},
+    }}))
+    sys.exit(0)
 mode = "--resume" if "--resume" in args else "--session-id"
 sid = args[args.index(mode) + 1]
 def event(value):
@@ -193,7 +200,8 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         return proc
 
     def terminal_pty(self, *argv, cols=82, env=None):
-        test_env = {**self.env, "TERM": "xterm-256color", "COLORTERM": "truecolor", "LC_ALL": "C.UTF-8"}
+        test_env = {**self.env, "TERM": "xterm-256color", "COLORTERM": "truecolor",
+                    "LC_ALL": "C.UTF-8", "INPUTRC": os.devnull}
         test_env.pop("NO_COLOR", None)
         session = Pty([*CLI, "chat", *argv], self.work, {**test_env, **(env or {})}, cols)
         self.addCleanup(session.close)
@@ -530,6 +538,67 @@ file.write_text("编辑后的草稿")
         self.assertNotIn(b"fixture-payload", terminal.transcript)
         self.assertEqual(terminal.transcript.count(sid.encode()), 1)
 
+    def test_terminal_model_selection_retries_unknown_numbers(self):
+        terminal = self.terminal_pty("--backend", "claude", cols=48)
+        terminal.expect("fixture/review")
+        terminal.expect("模型 ❯ ")
+        for invalid in ("0", "99", "123"):
+            terminal.send(invalid + "\r")
+            terminal.expect("请输入列表中的编号")
+            terminal.expect("模型 ❯ ")
+        terminal.send("2\r")
+        terminal.expect("Claude Code  /  fixture/review")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+
+    def test_terminal_monochrome_completion_and_bracketed_paste(self):
+        try:
+            import readline
+        except ImportError:
+            self.skipTest("requires GNU Readline")
+        if "libedit" in (readline.__doc__ or "").lower() or getattr(readline, "_READLINE_RUNTIME_VERSION", 0) < 0x0700:
+            self.skipTest("requires GNU Readline 7 or newer")
+
+        _, port = self.controller()
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture-model", env={"NO_COLOR": "1"})
+        terminal.expect("项目对话")
+        terminal.expect("Tab 补全")
+        terminal.expect(re.escape("\x1b[?2004h"))
+        terminal.expect("你 ❯ ")
+        terminal.send(":he\t\r")
+        terminal.expect("输入帮助")
+        terminal.expect("你 ❯ ")
+
+        terminal.send(":multi\r")
+        terminal.expect("多行草稿")
+        terminal.expect("… ")
+        terminal.send("待放弃的草稿\r")
+        terminal.expect("… ")
+        terminal.send("尚未提交")
+        terminal.expect("尚未提交")
+        terminal.send("\x03")
+        terminal.expect("你 ❯ ")
+
+        pasted = "首行贴入\n:exit\n末行贴入\n"
+        terminal.send("\x1b[200~" + pasted.replace("\n", "\r") + "\x1b[201~")
+        terminal.expect("末行贴入")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone(), (0,))
+        terminal.send("\r")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send("\x04")
+        self.assertEqual(terminal.wait(), 0)
+        status, result = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after=0")
+        self.assertEqual(status, 200, result)
+        self.assertEqual([row["user_text"] for row in json.loads(result)["continuations"]], [pasted])
+        self.assertNotIn(b"\x1b[38;", terminal.transcript)
+        self.assertNotIn(b"\x1b[1m", terminal.transcript)
+
     def test_terminal_presentation_resumes_at_narrow_width_using_stored_model(self):
         session = self.terminal("Create a session", "--backend", "claude", "--model", "team/审阅模型")
         _, log = session.communicate(timeout=12)
@@ -566,11 +635,16 @@ file.write_text("编辑后的草稿")
             terminal.send(response + "\r")
             terminal.expect(outcome + "本次调用")
             terminal.expect("你好")
+            output_start = terminal.cursor
             terminal.expect("2 个工具执行中")
+            terminal.expect("，世界")
+            self.assertNotIn(b"\n", terminal.transcript[output_start:terminal.cursor])
             terminal.expect("工具完成  read")
             terminal.expect("工具失败  read")
-            terminal.expect("，世界")
             terminal.expect("你 ❯ ")
+            output = terminal.transcript[output_start:terminal.cursor].decode()
+            self.assertEqual(output.count("工具完成  read"), 1)
+            self.assertEqual(output.count("工具失败  read"), 1)
         terminal.send(":exit\r")
         self.assertEqual(terminal.wait(), 0)
         self.assertNotIn("工具结果待确认", terminal.transcript.decode())
@@ -580,12 +654,12 @@ file.write_text("编辑后的草稿")
         output, status = cli.communicate(timeout=12)
         self.assertEqual(output.decode(), "工程 文件 --session-id\n")
         self.assertRegex(status.decode(), r"^会话 oxs_[0-9a-f]{16}\n观看码 [A-Z2-7]{12}\n可在 Ox 原对话中观看本轮\n$")
-        plain = self.terminal_pty("--backend", "claude", "--model", "fixture-model", env={"NO_COLOR": "1"})
+        plain = self.terminal_pty("--backend", "claude", "--model", "fixture-model", env={"TERM": "dumb"})
         plain.expect("输入消息或 :help")
         plain.expect("发送 › ")
         plain.send(":exit\r")
         self.assertEqual(plain.wait(), 0)
-        self.assertNotIn(b"\x1b[38;", plain.transcript)
+        self.assertNotIn(b"\x1b", plain.transcript)
 
         _, port = self.controller()
         uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
@@ -602,19 +676,15 @@ file.write_text("编辑后的草稿")
         terminal.send("Abort this turn\r")
         terminal.expect("工程 文件 --resume")
         terminal.send("\x03")
-        terminal.expect("已请求停止本轮。")
+        terminal.expect("已停止本轮。")
         terminal.expect("你 ❯ ")
-        deadline = time.monotonic() + 4
-        while True:
-            _, line = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}")
-            if not json.loads(line)["session"]["terminal_settings"]["busy"]:
-                break
-            self.assertLess(time.monotonic(), deadline, "Host did not release the cancelled turn")
-            time.sleep(.05)
+        _, line = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}")
+        self.assertFalse(json.loads(line)["session"]["terminal_settings"]["busy"])
         pause.unlink()
         terminal.send("Continue after abort\r")
         terminal.expect("工程 文件 --resume")
         terminal.expect("你 ❯ ")
+        self.assertNotIn("会话正在使用", terminal.transcript.decode())
         terminal.send("\x04")
         self.assertEqual(terminal.wait(), 0)
 

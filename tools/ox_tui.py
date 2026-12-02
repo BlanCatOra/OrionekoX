@@ -21,9 +21,11 @@ _ESCAPES = re.compile(
     r"(?:\x07|\x1b\\|\x9c|(?P<string>\x1b?\Z))"
     r"|\x1b[ -/]*(?:[0-~]|(?P<escape>\Z))"
 )
-_MARKER_PREFIX = re.compile(r" {0,3}(?:#{1,6}|`{1,2}|~{1,2})?")
+_MARKER_PREFIX = re.compile(r" {0,3}(?:#{1,6}|`+|~+)?")
 _HEADING = re.compile(r" {0,3}#{1,6} ")
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+_FENCE_CLOSE = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*\n?")
+_TOOL_NOTICE_LIMIT = 12
 
 
 class DisplayText:
@@ -49,6 +51,10 @@ def display_text(value):
     return DisplayText().feed(str(value), final=True)
 
 
+def tool_name(value):
+    return display_text(value).replace("\n", " ").replace("\t", " ").strip()[:96]
+
+
 def cell_width(char):
     if unicodedata.category(char) in ("Mn", "Me"):
         return 0
@@ -59,13 +65,22 @@ def columns(text):
     return sum(map(cell_width, text))
 
 
-def fit(text, width):
-    if columns(text) <= width:
+def conservative_cell_width(char):
+    if char == "\t":
+        return 8
+    if char in "\ufe0f\u20e3":
+        return 1
+    cells = cell_width(char)
+    return 2 if cells == 1 and unicodedata.east_asian_width(char) == "A" else cells
+
+
+def fit(text, width, *, measure=cell_width):
+    if sum(map(measure, text)) <= width:
         return text
     end = 0
-    remaining = width - 1
+    remaining = width - measure("…")
     for char in text:
-        remaining -= cell_width(char)
+        remaining -= measure(char)
         if remaining < 0:
             break
         end += 1
@@ -98,7 +113,7 @@ def supports_vt(stream):
 
 
 def styled(text, sgr):
-    return f"\x1b[{sgr}m{text}\x1b[0m" if text and sgr else text
+    return f"\x1b[{sgr}m{text}\x1b[0m" if text and sgr and "NO_COLOR" not in os.environ else text
 
 
 class Answer:
@@ -111,6 +126,8 @@ class Answer:
         self.style = None
         self.fence = ""
         self.at_margin = True
+        self.margin = "  "
+        self.line_width = 0
 
     def feed(self, value, *, end=False):
         text = self.prefix + self.clean.feed(value, final=end)
@@ -119,10 +136,14 @@ class Answer:
         for line in text.splitlines(keepends=True):
             newline = line.endswith("\n")
             if self.style is None:
-                if not newline and not end and _MARKER_PREFIX.fullmatch(line):
+                fence = _FENCE_CLOSE.fullmatch(line) if self.fence else _FENCE.match(line)
+                prefix = _MARKER_PREFIX.fullmatch(line) or (self.fence and fence)
+                if not newline and not end and len(line) <= 128 and prefix:
                     self.prefix = line
                     break
-                fence = _FENCE.match(line)
+                if self.fence and not newline and not end:
+                    fence = None
+                self.margin = "" if self.fence or fence or line.startswith(("    ", "\t")) else "  "
                 if fence and (not self.fence or fence[1].startswith(self.fence)):
                     self.fence = "" if self.fence else fence[1]
                     self.style = self.accent
@@ -134,13 +155,16 @@ class Answer:
             body = line.removesuffix("\n")
             if body:
                 if self.at_margin:
-                    parts.append("  ")
+                    parts.append(self.margin)
+                    self.line_width = len(self.margin)
                     self.at_margin = False
                 parts.append(styled(body, self.style))
+                self.line_width += sum(map(conservative_cell_width, body))
             if newline:
                 parts.append("\n")
                 self.style = None
                 self.at_margin = True
+                self.line_width = 0
         return "".join(parts)
 
 
@@ -149,7 +173,7 @@ class TerminalView:
 
     @classmethod
     def create(cls, input_stream, output, status):
-        if ("NO_COLOR" in os.environ or not all(stream.isatty() for stream in (input_stream, output, status))
+        if (not all(stream.isatty() for stream in (input_stream, output, status))
                 or not supports_vt(output) or not supports_vt(status)):
             return None
         if os.name != "nt" and os.ttyname(output.fileno()) != os.ttyname(status.fileno()):
@@ -159,6 +183,7 @@ class TerminalView:
 
     def __init__(self, input_stream, output, status):
         self.input, self.output, self.status = input_stream, output, status
+        self.color = "NO_COLOR" not in os.environ
         term = os.environ.get("TERM", "")
         background = os.environ.get("COLORFGBG", "").rsplit(";", 1)[-1]
         light = background in ("7", "15")
@@ -170,15 +195,25 @@ class TerminalView:
         self.response_started = False
         self.line_open = False
         self.stage_text = ""
+        self.stage_cells = 0
         self.active_tools = {}
+        self.tool_notices = []
+        self.extra_tool_notices = {}
+
+    @property
+    def terminal_size(self):
+        try:
+            size = os.get_terminal_size(self.status.fileno())
+        except OSError:
+            return shutil.get_terminal_size()
+        if size.columns and size.lines:
+            return size
+        fallback = shutil.get_terminal_size()
+        return os.terminal_size((size.columns or fallback.columns, size.lines or fallback.lines))
 
     @property
     def width(self):
-        try:
-            size = os.get_terminal_size(self.status.fileno()).columns
-        except OSError:
-            size = 0
-        return max(12, min((size or shutil.get_terminal_size().columns) - 1, 88))
+        return max(12, min(self.terminal_size.columns - 1, 88))
 
     def ink(self, text):
         return styled(text, self.accent)
@@ -280,16 +315,27 @@ class TerminalView:
         self.write("\n  " + self.ink("──") + "  " + styled(label, "1") + "\n")
 
     def prompt(self, prefix="  你 ❯ ", *, readline_colors=False):
-        if readline_colors:
+        if readline_colors and self.color:
             prefix = f"\x01\x1b[1m\x02{prefix}\x01\x1b[0m\x02"
         return input(prefix)
 
     def clear_stage(self):
         if self.stage_text:
-            self.write("\r\x1b[2K")
+            size = self.terminal_size
+            erase = "\x1b[J" if self.stage_cells > size.columns else "\x1b[2K"
+            if self.line_open:
+                if size.lines > 1:
+                    self.write_stage_row(erase)
+            else:
+                self.write("\r" + erase)
             self.stage_text = ""
 
+    def write_stage_row(self, row):
+        # IND 在终端底部滚动一行，并保持正文所在列。
+        self.write("\x1bD\x1b7\r" + row + "\x1b8\x1b[A")
+
     def finish_answer(self):
+        self.clear_stage()
         if self.answer is not None:
             last = self.answer.feed("", end=True)
             if last or self.line_open:
@@ -298,17 +344,33 @@ class TerminalView:
             self.answer = None
         self.line_open = False
 
-    def stage(self, text):
+    def stage(self, text="", *, prefer_tools=True):
+        count = len(self.active_tools) if prefer_tools else 0
+        if count == 1:
+            name = next(iter(self.active_tools.values()))
+            text = f"执行工具  {name}".rstrip()
+        elif count:
+            text = f"{count} 个工具执行中"
         if self.stage_text == text:
             return
-        self.finish_answer()
         self.clear_stage()
-        self.write("  " + self.ink("┊") + " " + fit(text, self.width - 5))
+        if not text:
+            return
+        size = self.terminal_size
+        width = min(size.columns - 1, 88)
+        if width < 12 or (self.line_open and (self.answer.line_width >= width - 1 or size.lines < 2)):
+            return
+        label = fit(text, width - 5, measure=conservative_cell_width)
+        row = "  " + self.ink("┊") + " " + label
+        if self.line_open:
+            self.write_stage_row(row)
+        else:
+            self.write(row + "\r")
         self.stage_text = text
+        self.stage_cells = 5 + sum(map(conservative_cell_width, label))
 
     def notice(self, text, *, mark="·"):
         self.finish_answer()
-        self.clear_stage()
         lines = wrapped(display_text(text), self.width - 4)
         self.write("  " + self.ink(mark) + " " + next(lines) + "\n" +
                    "".join("    " + line + "\n" for line in lines))
@@ -317,50 +379,59 @@ class TerminalView:
         self.response_started = False
         self.stage("正在准备本轮")
 
-    def show_active_tools(self):
-        count = len(self.active_tools)
-        if count == 1:
-            name = next(iter(self.active_tools.values()))
-            self.stage(f"执行工具  {name}".rstrip())
-        elif count:
-            self.stage(f"{count} 个工具执行中")
+    def tool_notice(self, label, name, mark):
+        text = f"{label}  {name}".rstrip()
+        if self.answer is None and not self.response_started:
+            self.notice(text, mark=mark)
+        elif len(self.tool_notices) < _TOOL_NOTICE_LIMIT:
+            self.tool_notices.append((text, mark))
+        else:
+            key = (label, mark)
+            self.extra_tool_notices[key] = self.extra_tool_notices.get(key, 0) + 1
 
     def tool_call(self, ident, name):
+        name = tool_name(name)
         if isinstance(ident, str) and ident:
             self.active_tools[ident] = name
-            self.show_active_tools()
+            self.stage()
         else:
-            self.notice(f"工具调用  {name}".rstrip(), mark="◇")
+            self.tool_notice("工具调用", name, "◇")
 
     def tool_result(self, ident, name, failed):
         previous = self.active_tools.pop(ident, "") if isinstance(ident, str) else ""
         label, mark = ("工具失败", "!") if failed else ("工具完成", "✓")
-        self.notice(f"{label}  {name or previous}".rstrip(), mark=mark)
-        self.show_active_tools()
+        self.tool_notice(label, tool_name(name) or previous, mark)
+        self.stage("工具已返回，等待回复" if self.response_started else "")
 
     def reply(self, value, *, final=False):
-        self.clear_stage()
         if self.answer is None:
             self.answer = Answer(self.accent)
         text = self.answer.feed(value, end=final)
         if text:
+            self.clear_stage()
             if not self.response_started:
                 self.heading("Ox")
                 self.response_started = True
             self.output.write(text)
             self.output.flush()
             self.line_open = not text.endswith("\n")
+        if self.active_tools and not final:
+            self.stage()
 
     def final_reply(self, value):
         self.finish_answer()
-        self.clear_stage()
         self.heading("最终回复")
         self.response_started = True
         self.reply(value, final=True)
 
     def end(self):
-        self.clear_stage()
         self.finish_answer()
+        for text, mark in self.tool_notices:
+            self.notice(text, mark=mark)
+        self.tool_notices.clear()
+        for (label, mark), count in self.extra_tool_notices.items():
+            self.notice(f"另有 {count} 项{label}", mark=mark)
+        self.extra_tool_notices.clear()
         for name in self.active_tools.values():
             self.notice(f"工具结果待确认  {name}".rstrip(), mark="◇")
         self.active_tools.clear()
@@ -368,7 +439,6 @@ class TerminalView:
 
     def approval(self, title, detail):
         self.finish_answer()
-        self.clear_stage()
         self.heading("工具审批")
         for block in (title, detail):
             if block:
