@@ -392,8 +392,7 @@ abstract final class OxSkinProjection {
     final seed = baseDocument?.copy() ?? OxSkinDocument();
     final effectiveCanvas =
         config.canvasHex ?? OxThemes.of(baseVariant).colors.canvas.toARGB32();
-    final isDark =
-        OxContrastAudit.relativeLuminance(Color(effectiveCanvas)) < 0.32;
+    final isDark = canvasBrightness(Color(effectiveCanvas)) == Brightness.dark;
 
     final meta = OxSkinMerger.deepCopyMap(seed.meta);
     if (id != null && id.trim().isNotEmpty) {
@@ -690,13 +689,18 @@ abstract final class OxSkinProjection {
           ? const Color(0xFFF2F4F8)
           : const Color(0xFF1C1B18);
     }
+    final legacyPackage = document?.meta['sourceFormat'] == 'oxtheme';
     Color? canvasInk;
-    if (document?.meta['sourceFormat'] == 'oxtheme') {
+    if (legacyPackage ||
+        (hasCustomCanvas(effectiveCfg, baseVariant) &&
+            OxContrastAudit.contrastRatio(resolvedInkPrimary, resolvedCanvas) < 4.5)) {
       canvasInk = _readableInk(
         resolvedInkPrimary,
         base.colors.inkPrimary,
         resolvedCanvas,
       );
+    }
+    if (legacyPackage) {
       resolvedInkPrimary = _readableInk(
         resolvedInkPrimary,
         base.colors.inkPrimary,
@@ -971,7 +975,7 @@ abstract final class OxSkinProjection {
   }) {
     final originalBase = OxThemes.of(baseVariant);
     final canvas = Color(config.canvasHex ?? originalBase.colors.canvas.toARGB32());
-    final savedDark = OxContrastAudit.relativeLuminance(canvas) < 0.32;
+    final savedDark = canvasBrightness(canvas) == Brightness.dark;
     if (savedDark == dark) return config;
     final colors = OxThemes.of(baseVariant, dark: dark).colors;
     final originalAccent = OxThemes.of(baseVariant, dark: savedDark)
@@ -989,6 +993,11 @@ abstract final class OxSkinProjection {
       borderHex: colors.border.toARGB32(),
     );
   }
+
+  static Brightness canvasBrightness(Color canvas) =>
+      OxContrastAudit.relativeLuminance(canvas) < 0.32
+      ? Brightness.dark
+      : Brightness.light;
 
   static bool hasCustomCanvas(OxAppearanceConfig config, OxThemeVariant variant) {
     final canvas = config.canvasHex;

@@ -13,10 +13,12 @@ class ThemeEditorPanel extends StatelessWidget {
     super.key,
     required this.config,
     required this.onChanged,
+    this.customCanvasBrightness,
   });
 
   final OxAppearanceConfig config;
   final void Function(OxAppearanceConfig next) onChanged;
+  final Brightness? customCanvasBrightness;
 
   static String _hexLabel(int argb) => (argb >>> 24) == 255
       ? OxColorParser.toHexRgb(argb)
@@ -517,6 +519,15 @@ class ThemeEditorPanel extends StatelessWidget {
               );
             },
           ),
+          if (customCanvasBrightness case final brightness?) ...[
+            SizedBox(height: t.spacing.xs),
+            Text(
+              brightness == Brightness.dark
+                  ? '自定义页面底色用于深色外观'
+                  : '自定义页面底色用于浅色外观',
+              style: t.typography.bodyMuted,
+            ),
+          ],
           const SizedBox(height: 10),
           Divider(height: 1, color: t.colors.borderSubtle),
           const SizedBox(height: 8),

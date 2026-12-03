@@ -104,18 +104,6 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
 
   OxThemeTokens get tokens => resolveTokens();
 
-  bool? brightnessForSkin(
-    OxAppearanceConfig config, {
-    required OxThemeVariant variant,
-    Brightness? platformBrightness,
-  }) {
-    if (_brightnessMode == OxBrightnessMode.system &&
-        OxSkinProjection.hasCustomCanvas(config, variant)) {
-      return null;
-    }
-    return isDarkActive(platformBrightness: platformBrightness);
-  }
-
   OxAppearanceConfig? appearanceFor(Brightness brightness) {
     final config = _committedConfig;
     return config == null
@@ -149,9 +137,7 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
         baseVariant: value,
         document: _committedDocument,
         highContrast: highContrast,
-        dark: brightnessForSkin(
-          config, variant: value, platformBrightness: platformBrightness,
-        ),
+        dark: dark,
       );
     }
     return bodyLineHeight == null

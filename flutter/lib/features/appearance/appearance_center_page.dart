@@ -504,11 +504,14 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   @override
   Widget build(BuildContext context) {
     final activeTokens = OxThemeScope.maybeOf(context);
-    final dark = widget.themeController.brightnessForSkin(
-      _draftConfig,
-      variant: _draftVariant,
+    final dark = widget.themeController.isDarkActive(
       platformBrightness: MediaQuery.maybePlatformBrightnessOf(context),
     );
+    final canvasHex = _draftConfig.canvasHex;
+    final customCanvasBrightness = canvasHex != null &&
+            OxSkinProjection.hasCustomCanvas(_draftConfig, _draftVariant)
+        ? OxSkinProjection.canvasBrightness(Color(canvasHex))
+        : null;
     final previewTokens = _service.previewTokens(
       _draftConfig,
       baseVariant: _draftVariant,
@@ -524,6 +527,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
             _savedSnapshot.config,
             baseVariant: _savedSnapshot.baseVariant,
             draftDocument: _savedSnapshot.document,
+            dark: dark,
           );
       themeComparison = OxMotionScope(
         config: previewMotion.copyWith(
@@ -771,6 +775,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                           const SizedBox(height: 16),
                                           ThemeEditorPanel(
                                             config: _draftConfig,
+                                            customCanvasBrightness:
+                                                customCanvasBrightness,
                                             onChanged: _updateDraft,
                                           ),
                                           const SizedBox(height: 16),

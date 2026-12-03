@@ -108,6 +108,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(420, 1100);
     addTearDown(tester.view.reset);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     const variant = OxThemeVariant.paperInk;
     final controller = OxThemeController(variant);
     addTearDown(controller.dispose);

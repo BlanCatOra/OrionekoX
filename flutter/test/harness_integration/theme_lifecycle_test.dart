@@ -356,6 +356,8 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
 
       final wallpaperFile = File('${tempDir.path}/neutral_wallpaper.png')
         ..writeAsBytesSync(_syntheticPngBytes(), flush: true);
@@ -404,7 +406,7 @@ void main() {
 
       // 记录初始已保存渲染状态
       final initialSavedTokens = outerAppTokens!;
-      expect(initialSavedTokens.colors.accent, OxThemes.paperInk.colors.accent);
+      expect(initialSavedTokens.colors.accent, OxThemes.paperInkDark.colors.accent);
       expect(initialSavedTokens.radius.lg, 14.0);
       expect(initialSavedTokens.typography.body.fontSize, 15.0);
       expect(find.text('已保存'), findsOneWidget);
@@ -668,7 +670,14 @@ void main() {
       );
       expect(saveReimported.ok, isTrue);
 
-      final reimportedTokens = reimportCtrl.tokens;
+      expect(
+        reimportCtrl.committedConfig?.canvasHex,
+        restartedController.committedConfig?.canvasHex,
+      );
+      final reimportedTokens = reimportCtrl.resolveTokens(
+        platformBrightness: tester.platformDispatcher.platformBrightness,
+      );
+      expect(reimportedTokens.brightness, outerAppTokens!.brightness);
       expect(reimportedTokens.colors.accent, outerAppTokens!.colors.accent);
       expect(reimportedTokens.colors.canvas, outerAppTokens!.colors.canvas);
       expect(reimportedTokens.colors.surface, outerAppTokens!.colors.surface);
