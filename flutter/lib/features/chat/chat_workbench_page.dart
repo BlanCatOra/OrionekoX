@@ -3,7 +3,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform, Uint8List;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, listEquals, TargetPlatform, Uint8List;
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, ScrollDirection;
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -292,6 +293,16 @@ typedef _PickedAttachmentBatch = ({
   List<OxChatAttachment> attachments,
 });
 
+typedef _DraftItemsLayout = ({
+  OxChatSessionMeta owner,
+  int selection,
+  OxThemeTokens theme,
+  TextScaler textScaler,
+  double pixelRatio,
+  double width,
+  bool compact,
+});
+
 class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     with WidgetsBindingObserver {
   static const _latestTolerance = 0.5;
@@ -356,7 +367,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   int _scrollReturnEpoch = 0;
   String? _lastLiveSessionId;
   String _boundSessionId = '';
-  List<OxMusicInvitation> _draftInvitations = const [];
+  final _draftInvitationChanges = ValueNotifier<List<OxMusicInvitation>>(
+    const [],
+  );
+  List<OxMusicInvitation> get _draftInvitations => _draftInvitationChanges.value;
+  ({
+    _DraftItemsLayout layout,
+    List<OxChatAttachment> attachments,
+    List<OxMusicInvitation> invitations,
+    Widget child,
+  })? _draftItemsCache;
   String? _assistantInputSession;
   int _lastRevealEpoch = 0;
   int? _positionedSearchMatchEpoch;
@@ -1064,6 +1084,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _laidOutScrollOffset.dispose();
     _inputFocusNode.dispose();
     _inputCtrl.dispose();
+    _draftInvitationChanges.dispose();
     super.dispose();
   }
 
@@ -1130,22 +1151,28 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   void refreshSharedDraft(String session) {
     if (_boundSessionId != session || _runtime.activeSessionId != session) return;
     final draft = OxMusicInvitation.splitMessage(_runtime.currentDraft);
-    _draftInvitations = draft.invitations;
+    _draftInvitationChanges.value = draft.invitations;
     _inputCtrl.value = TextEditingValue(
       text: draft.text,
       selection: TextSelection.collapsed(offset: draft.text.length),
     );
   }
 
-  void _removeDraftInvitation(OxMusicInvitation invitation) {
-    if (_boundSessionId != _runtime.activeSessionId ||
+  void _removeDraftInvitation(
+    OxMusicInvitation invitation, {
+    required OxChatSessionMeta owner,
+    required int selection,
+  }) {
+    if (!mounted ||
+        !widget.chatVisible ||
+        _boundSessionId != owner.id ||
+        !identical(_runtime.activeSession, owner) ||
+        _runtime.sessionSelectionRevision != selection ||
         !_draftInvitations.contains(invitation)) {
       return;
     }
-    setState(() {
-      _draftInvitations = [..._draftInvitations]..remove(invitation);
-      _runtime.saveDraft(_draftText);
-    });
+    _draftInvitationChanges.value = [..._draftInvitations]..remove(invitation);
+    _runtime.saveDraft(_draftText);
   }
 
   Future<void> findInConversation({OxSearchOrigin? origin}) async {
@@ -4457,14 +4484,27 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     primary: false,
                     reverse: question == null,
                     child: question == null
-                        ? ValueListenableBuilder<TextEditingValue>(
-                            valueListenable: _inputCtrl,
-                            builder: (context, value, child) =>
-                                _buildFloatingComposerWrap(
-                                  t,
-                                  composerWidth,
-                                  maxLines: space.height < 160 ? 2 : 5,
-                                  compactAttachments: space.compactAttachments,
+                        ? ValueListenableBuilder<List<OxMusicInvitation>>(
+                            valueListenable: _draftInvitationChanges,
+                            builder: (context, invitations, _) =>
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: _inputCtrl,
+                                  child: _buildDraftItems(
+                                    t,
+                                    context,
+                                    composerWidth,
+                                    invitations,
+                                    compact: space.compactAttachments,
+                                  ),
+                                  builder: (context, value, draftItems) =>
+                                      _buildFloatingComposerWrap(
+                                        t,
+                                        composerWidth,
+                                        maxLines: space.height < 160 ? 2 : 5,
+                                        compactAttachments:
+                                            space.compactAttachments,
+                                        draftItems: draftItems,
+                                      ),
                                 ),
                           )
                         : _buildUserQuestionWrap(t, readingWidth, question),
@@ -4662,6 +4702,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     double readingWidth, {
     required int maxLines,
     required bool compactAttachments,
+    required Widget? draftItems,
   }) {
     final c = t.colors;
     final sp = t.spacing;
@@ -4672,10 +4713,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final preparingLocally = preparing || reply?.memoryRecallProgress != null;
     final assistantBlock = _assistantInputBlockReason;
     final attachmentIssues = _runtime.pendingApiAttachmentIssues;
-    final draftAttachments = _runtime.pendingAttachments;
-    final hasDraftItems =
-        draftAttachments.isNotEmpty || _draftInvitations.isNotEmpty;
-    final inlineWidth = math.min(280.0, readingWidth * 0.40);
     const hint = '输入消息…';
 
     final liveGlass = _usesComposerGlass(t);
@@ -4801,19 +4838,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               ),
             ),
           ),
-          if (compactAttachments && hasDraftItems) ...[
+          if (compactAttachments && draftItems != null) ...[
             SizedBox(width: sp.xs),
-            TextFieldTapRegion(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: inlineWidth),
-                child: _buildDraftItems(
-                  t,
-                  draftAttachments,
-                  inlineWidth,
-                  compact: true,
-                ),
-              ),
-            ),
+            draftItems,
           ],
           const SizedBox(width: 4),
           Builder(
@@ -4959,9 +4986,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final slashMatches = _matchingSlashCommands();
     final charCount = _countDraft(_inputCtrl.text);
     final quote = _pendingQuote;
-    final labelSize = t.typography.label.fontSize ?? 14;
-    final labelScale = MediaQuery.textScalerOf(context).scale(labelSize) / labelSize;
-    final chipWidth = math.min(readingWidth, 210 * labelScale);
     final owner = _runtime.activeSession;
 
     final composer = Column(
@@ -5075,8 +5099,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           ),
         for (final issue in attachmentIssues)
           _buildAttachmentDraftIssue(t, issue),
-        if (!compactAttachments && hasDraftItems)
-          _buildDraftItems(t, draftAttachments, chipWidth),
+        if (!compactAttachments && draftItems != null) draftItems,
         if (_attachmentPickOwner != null &&
             (_pickingThisSession || _attachmentTrayOpen))
           OxChatTurnStatus(
@@ -5754,30 +5777,92 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _inputFocusNode.requestFocus();
   }
 
-  Widget _buildDraftItems(
+  Widget? _buildDraftItems(
     OxThemeTokens t,
-    List<OxChatAttachment> attachments,
-    double chipWidth, {
-    bool compact = false,
-  }) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      spacing: t.spacing.sm,
-      children: [
-        for (final attachment in attachments)
-          _buildPendingAttachmentChip(t, attachment, chipWidth, compact: compact),
-        for (final invitation in _draftInvitations)
-          _buildDraftItemChip(
-            t,
-            title: OxMusicInvitation.title,
-            detail: compact ? '' : OxMusicInvitation.source,
-            maxWidth: chipWidth,
-            leading: compact ? null : _buildDraftItemIcon(t, Icons.headphones_rounded),
-            onRemove: () => _removeDraftInvitation(invitation),
-          ),
-      ],
-    ),
-  );
+    BuildContext context,
+    double readingWidth,
+    List<OxMusicInvitation> invitations, {
+    required bool compact,
+  }) {
+    final attachments = _runtime.pendingAttachments;
+    if (attachments.isEmpty && invitations.isEmpty) {
+      _draftItemsCache = null;
+      return null;
+    }
+
+    final textScaler = MediaQuery.textScalerOf(context);
+    final labelSize = t.typography.label.fontSize ?? 14;
+    final labelScale = textScaler.scale(labelSize) / labelSize;
+    final chipWidth = compact
+        ? math.min(280.0, readingWidth * 0.40)
+        : math.min(readingWidth, 210 * labelScale);
+    final layout = (
+      owner: _runtime.activeSession,
+      selection: _runtime.sessionSelectionRevision,
+      theme: t,
+      textScaler: textScaler,
+      pixelRatio: MediaQuery.devicePixelRatioOf(context),
+      width: chipWidth,
+      compact: compact,
+    );
+    final cached = _draftItemsCache;
+    if (cached != null &&
+        cached.layout == layout &&
+        listEquals(cached.attachments, attachments) &&
+        listEquals(cached.invitations, invitations)) {
+      return cached.child;
+    }
+
+    const key = ValueKey('chat_draft_items');
+    final strip = SingleChildScrollView(
+      key: compact ? null : key,
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        spacing: t.spacing.sm,
+        children: [
+          for (final attachment in attachments)
+            _buildPendingAttachmentChip(
+              t,
+              attachment,
+              chipWidth,
+              compact: compact,
+            ),
+          for (final invitation in invitations)
+            _buildDraftItemChip(
+              t,
+              title: OxMusicInvitation.title,
+              detail: compact ? '' : OxMusicInvitation.source,
+              maxWidth: chipWidth,
+              leading: compact
+                  ? null
+                  : _buildDraftItemIcon(t, Icons.headphones_rounded),
+              onRemove: () => _removeDraftInvitation(
+                invitation,
+                owner: layout.owner,
+                selection: layout.selection,
+              ),
+            ),
+        ],
+      ),
+    );
+    final child = compact
+        ? TextFieldTapRegion(
+            key: key,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: chipWidth),
+              child: strip,
+            ),
+          )
+        : strip;
+    // 输入高度变化也会重新布局工作台，复用同一附件行和滚动位置。
+    _draftItemsCache = (
+      layout: layout,
+      attachments: attachments,
+      invitations: invitations,
+      child: child,
+    );
+    return child;
+  }
 
   Widget _buildPendingAttachmentChip(
     OxThemeTokens t,
