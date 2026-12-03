@@ -35,10 +35,7 @@ class OxTerminalCanvas extends StatefulWidget {
     final context = FocusManager.instance.primaryFocus?.context;
     if (context == null || !context.mounted) return false;
     final canvas = context.findAncestorStateOfType<_OxTerminalCanvasState>();
-    return canvas != null &&
-        canvas._hardwareFocus.hasFocus &&
-        canvas._isBindingCurrent &&
-        canvas.widget.controller.activeSession?.alive == true;
+    return canvas?._ownsHardwareInput ?? false;
   }
 
   @override
@@ -154,6 +151,13 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
       widget.controller.activeSession?.id == _boundSessionId &&
       widget.controller.inputEpoch == _boundEpoch;
 
+  bool get _ownsHardwareInput =>
+      _hardwareFocus.hasFocus &&
+      _isBindingCurrent &&
+      widget.controller.activeSession?.alive == true &&
+      widget.navigationOverlayVisible?.value != true &&
+      ModalRoute.isCurrentOf(context) != false;
+
   void _handleSemanticsEnabledChanged() {
     setState(() {
       _describedFrame = null;
@@ -230,33 +234,44 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     LogicalKeyboardKey.arrowDown: OxPtyKeyCode.arrowDown,
     LogicalKeyboardKey.arrowLeft: OxPtyKeyCode.arrowLeft,
     LogicalKeyboardKey.arrowRight: OxPtyKeyCode.arrowRight,
+    LogicalKeyboardKey.f1: OxPtyKeyCode.functionBase + 1,
+    LogicalKeyboardKey.f2: OxPtyKeyCode.functionBase + 2,
+    LogicalKeyboardKey.f3: OxPtyKeyCode.functionBase + 3,
+    LogicalKeyboardKey.f4: OxPtyKeyCode.functionBase + 4,
+    LogicalKeyboardKey.f5: OxPtyKeyCode.functionBase + 5,
+    LogicalKeyboardKey.f6: OxPtyKeyCode.functionBase + 6,
+    LogicalKeyboardKey.f7: OxPtyKeyCode.functionBase + 7,
+    LogicalKeyboardKey.f8: OxPtyKeyCode.functionBase + 8,
+    LogicalKeyboardKey.f9: OxPtyKeyCode.functionBase + 9,
+    LogicalKeyboardKey.f10: OxPtyKeyCode.functionBase + 10,
+    LogicalKeyboardKey.f11: OxPtyKeyCode.functionBase + 11,
+    LogicalKeyboardKey.f12: OxPtyKeyCode.functionBase + 12,
   };
 
   KeyEventResult _handleHardwareKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) ||
+        !_ownsHardwareInput) {
       return KeyEventResult.ignored;
     }
+    final keyboard = HardwareKeyboard.instance;
     final key = event.logicalKey;
-    final isCtrl = HardwareKeyboard.instance.isControlPressed;
-    final isAlt = HardwareKeyboard.instance.isAltPressed;
-    final isShift = HardwareKeyboard.instance.isShiftPressed;
+    final isCtrl = keyboard.isControlPressed;
+    final isAlt = keyboard.isAltPressed;
+    final isShift = keyboard.isShiftPressed;
+    final isMeta = keyboard.isMetaPressed;
     var extraMod = 0;
     if (isCtrl) extraMod |= OxPtyKeyCode.modCtrl;
     if (isAlt) extraMod |= OxPtyKeyCode.modAlt;
     if (isShift) extraMod |= OxPtyKeyCode.modShift;
 
-    if (!_isBindingCurrent) return KeyEventResult.ignored;
-
     final pasteShortcut = !kIsWeb &&
         const {TargetPlatform.linux, TargetPlatform.windows}.contains(defaultTargetPlatform) &&
-        isShift && !isAlt && !HardwareKeyboard.instance.isMetaPressed &&
+        isShift && !isAlt && !isMeta &&
         (isCtrl ? key == LogicalKeyboardKey.keyV : key == LogicalKeyboardKey.insert);
     if (pasteShortcut) {
       final epoch = _focusEpoch;
       bool ownsClipboardRead() =>
-          mounted && epoch == _focusEpoch && _isBindingCurrent && _hardwareFocus.hasFocus &&
-          widget.navigationOverlayVisible?.value != true && ModalRoute.isCurrentOf(context) != false;
-      if (!ownsClipboardRead()) return KeyEventResult.ignored;
+          mounted && epoch == _focusEpoch && _ownsHardwareInput;
       if (event is KeyDownEvent) {
         widget.controller.pasteFromClipboard(isCurrent: ownsClipboardRead);
       }
@@ -265,6 +280,9 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
 
     final special = _specialKeys[key];
     if (special != null) {
+      if (isMeta && special >= OxPtyKeyCode.functionBase) {
+        return KeyEventResult.ignored;
+      }
       widget.controller.sendSpecialKey(
         special,
         extraModifiers: extraMod,
@@ -274,9 +292,8 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
       return KeyEventResult.handled;
     }
     if (isCtrl || isAlt) {
-      final label = key.keyLabel;
-      if (label.length == 1) {
-        final codePoint = label.toLowerCase().runes.first;
+      final codePoint = _modifiedCharacter(event, keyboard);
+      if (codePoint != null) {
         widget.controller.sendSpecialKey(
           codePoint,
           extraModifiers: extraMod,
@@ -289,12 +306,36 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     }
     final character = event.character;
     if (_hardwareFocus.hasPrimaryFocus &&
-        !isCtrl && !isAlt && !HardwareKeyboard.instance.isMetaPressed &&
+        !isCtrl && !isAlt && !isMeta &&
         character != null && character.isNotEmpty) {
       _handleImeCommit(character);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  int? _modifiedCharacter(KeyEvent event, HardwareKeyboard keyboard) {
+    final label = event.logicalKey.keyLabel;
+    if (keyboard.isControlPressed) {
+      // Ctrl+C and related chords retain their terminal control-byte meanings.
+      return label.length == 1 ? label.toLowerCase().runes.first : null;
+    }
+    final character = event.character;
+    if (character != null && character.isNotEmpty) {
+      final runes = character.runes;
+      if (runes.length != 1) return null;
+      final scalar = runes.single;
+      return scalar >= 0x20 && (scalar < 0x7f || scalar >= 0xa0) ? scalar : null;
+    }
+    if (label.length != 1) return null;
+    final lower = label.toLowerCase();
+    final upper = label.toUpperCase();
+    final shift = keyboard.isShiftPressed;
+    // A missing platform character cannot identify a layout's shifted symbol.
+    if (shift && lower == upper) return null;
+    final caps = keyboard.lockModesEnabled.contains(KeyboardLockMode.capsLock);
+    final fallback = shift != caps ? upper : lower;
+    return fallback.runes.length == 1 ? fallback.runes.single : null;
   }
 
   void _scrollPixels(double pixels) {

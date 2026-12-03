@@ -12,7 +12,7 @@ import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
-  testWidgets('终端焦点把 Escape 交给现有会话，菜单、对话框和主导航各自返回', (tester) async {
+  testWidgets('终端焦点把 Escape 交给现有会话，功能键与菜单和对话框各归其位', (tester) async {
     const originalId = 'pty_main_original_1';
     const otherId = 'pty_main_other_2';
     final directory = Directory.systemTemp.createTempSync(
@@ -121,16 +121,24 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry, same(terminalRoute));
+    expect(controller.activeSession, same(active));
     await escape();
+    Map<String, Object> forwarded(int key, [int modifiers = 0]) => {
+      'owner': 'main',
+      'sessionId': originalId,
+      'key': key,
+      'modifiers': modifiers,
+      'unicode': false,
+    };
     final expected = [
-      for (final key in [OxPtyKeyCode.arrowLeft, OxPtyKeyCode.escape])
-        {
-          'owner': 'main',
-          'sessionId': originalId,
-          'key': key,
-          'modifiers': 0,
-          'unicode': false,
-        },
+      forwarded(OxPtyKeyCode.arrowLeft),
+      forwarded(OxPtyKeyCode.arrowLeft, OxPtyKeyCode.modAlt),
+      forwarded(OxPtyKeyCode.escape),
     ];
     expect(input(), expected);
     expect(router.activeSubEntry, same(terminalRoute));
@@ -140,9 +148,49 @@ void main() {
       isTrue,
     );
 
+    const functions = [
+      LogicalKeyboardKey.f1,
+      LogicalKeyboardKey.f2,
+      LogicalKeyboardKey.f3,
+      LogicalKeyboardKey.f4,
+      LogicalKeyboardKey.f5,
+      LogicalKeyboardKey.f6,
+      LogicalKeyboardKey.f7,
+      LogicalKeyboardKey.f8,
+      LogicalKeyboardKey.f9,
+      LogicalKeyboardKey.f10,
+      LogicalKeyboardKey.f11,
+      LogicalKeyboardKey.f12,
+    ];
+    for (final key in functions) {
+      await tester.sendKeyEvent(key);
+    }
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.f5);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.f5);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.f5);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f12);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+    expected.addAll([
+      for (var n = 1; n <= 12; n++) forwarded(256 + n),
+      forwarded(261, OxPtyKeyCode.modShift),
+      forwarded(261, OxPtyKeyCode.modShift),
+      forwarded(268, OxPtyKeyCode.modCtrl | OxPtyKeyCode.modAlt),
+    ]);
+    expect(input(), expected);
+
     await tap(more);
     final rename = find.text('重命名终端');
     expect(rename.hitTestable(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+    await tester.pumpAndSettle();
+    expect(rename.hitTestable(), findsOneWidget);
+    expect(input(), expected);
     await escape();
     expect(rename, findsNothing);
     expect(input(), expected);
@@ -153,7 +201,9 @@ void main() {
     await tap(rename);
     expect(find.text('输入终端会话名称'), findsOneWidget);
     await tester.enterText(find.byType(EditableText), '未保存的名字');
+    await tester.sendKeyEvent(LogicalKeyboardKey.f12);
     await tester.pumpAndSettle();
+    expect(input(), expected);
     await escape();
     expect(find.text('输入终端会话名称'), findsNothing);
     expect(input(), expected);

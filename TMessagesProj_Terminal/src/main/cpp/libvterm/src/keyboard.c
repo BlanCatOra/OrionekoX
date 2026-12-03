@@ -12,11 +12,13 @@ void vterm_keyboard_unichar(VTerm *vt, uint32_t c, VTermModifier mod)
   if(c != ' ')
     mod &= ~VTERM_MOD_SHIFT;
 
-  if(mod == 0) {
-    // Normal text - ignore just shift
-    char str[6];
-    int seqlen = fill_utf8(c, str);
-    vterm_push_output_bytes(vt, str, seqlen);
+  if((mod & ~VTERM_MOD_ALT) == 0) {
+    char str[7];
+    int prefix = mod & VTERM_MOD_ALT ? 1 : 0;
+    if(prefix)
+      str[0] = ESC_S[0];
+    int seqlen = fill_utf8(c, str + prefix);
+    vterm_push_output_bytes(vt, str, prefix + seqlen);
     return;
   }
 
@@ -39,8 +41,7 @@ void vterm_keyboard_unichar(VTerm *vt, uint32_t c, VTermModifier mod)
       needs_CSIu = (c < 'a' || c > 'z');
   }
 
-  /* ALT we can just prefix with ESC; anything else requires CSI u */
-  if(needs_CSIu && (mod & ~VTERM_MOD_ALT)) {
+  if(needs_CSIu) {
     vterm_push_output_sprintf_ctrl(vt, C1_CSI, "%d;%du", c, mod+1);
     return;
   }

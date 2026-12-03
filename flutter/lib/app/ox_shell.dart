@@ -4432,8 +4432,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             _isDevicesPairSubView ||
             _isMoreMenuVisible ||
             !_isChatRoot && widget.router.canPop);
+    final backKey = key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.arrowLeft && keyboard.isAltPressed;
     if (desktopBack &&
-        key == LogicalKeyboardKey.escape &&
+        backKey &&
         !_isMoreMenuVisible &&
         _activeDestination == OxV4NavDestination.terminal &&
         OxTerminalCanvas.hasActiveInputFocus) {
@@ -4445,10 +4447,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             widget.router.activeSubEntry?.params['origin'] != 'toolLog')) {
       return KeyEventResult.ignored;
     }
-    if (key != LogicalKeyboardKey.escape &&
-        !(key == LogicalKeyboardKey.arrowLeft && keyboard.isAltPressed)) {
-      return KeyEventResult.ignored;
-    }
+    if (!backKey) return KeyEventResult.ignored;
     unawaited(Navigator.of(context).maybePop());
     return KeyEventResult.handled;
   }

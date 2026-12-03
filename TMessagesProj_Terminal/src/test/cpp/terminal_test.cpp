@@ -157,6 +157,15 @@ static void testCursorAfterColumnChanges() {
     }
 }
 
+static void testAltUtf8Input() {
+    Terminal terminal(4, 8, 20);
+    vterm_keyboard_unichar(terminal.vt, U'ö', VTERM_MOD_ALT);
+    vterm_keyboard_unichar(
+        terminal.vt, U'Ö', static_cast<VTermModifier>(VTERM_MOD_ALT | VTERM_MOD_SHIFT));
+    vterm_keyboard_unichar(terminal.vt, U'。', VTERM_MOD_ALT);
+    assert(terminal.output == u8"\x1bö\x1bÖ\x1b。");
+}
+
 int main(){
     testMixedUtf8ReadBoundaries();
     std::cout << "PASS mixed UTF-8 at every read boundary, independent decoders and reset\n";
@@ -170,6 +179,8 @@ int main(){
     std::cout << "PASS single-column wide glyphs and logical lines in the archive\n";
     testCursorAfterColumnChanges();
     std::cout << "PASS resize retains the logical end and deferred wrap for later output\n";
+    testAltUtf8Input();
+    std::cout << "PASS Alt prefixes a complete UTF-8 scalar\n";
     {Terminal t(6,20,20);std::string bytes="中文🐈";feed(t,bytes.substr(0,2));feed(t,bytes.substr(2));assert(t.cell(0,0).chars[0]==0x4e2d);assert(t.cell(0,2).chars[0]==0x6587);assert(t.cell(0,4).chars[0]==0x1f408);}std::cout<<"PASS split UTF-8 and wide glyphs\n";
     {Terminal t(6,20,20);feed(t,"hello\rbye\033[K");assert(t.cell(0,0).chars[0]=='b');assert(t.cell(0,3).chars[0]==0);}std::cout<<"PASS carriage return and erase\n";
     {Terminal t(6,20,20);feed(t,"\033[1;38;2;32;64;128mX");auto cell=t.cell(0,0);vterm_screen_convert_color_to_rgb(t.screen,&cell.fg);assert(cell.attrs.bold&&cell.fg.rgb.red==32&&cell.fg.rgb.green==64&&cell.fg.rgb.blue==128);}std::cout<<"PASS true color and bold\n";

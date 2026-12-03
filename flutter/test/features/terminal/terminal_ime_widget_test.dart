@@ -1028,6 +1028,64 @@ void main() {
     expect(input.isVisible, isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('终端 Alt 输入使用键盘布局已解析的字符', (tester) async {
+    final keys = <Map<String, Object?>>[];
+    final bridge = _CtrlCTestBridge(keys);
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(
+      OxThemeHost(
+        controller: theme,
+        child: MaterialApp(
+          home: TerminalSessionPage(controller: controller, v4ShellMode: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('终端屏幕'));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+    await tester.sendKeyEvent(LogicalKeyboardKey.semicolon, character: 'ö');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'A');
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1, character: '!');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.slash, character: '?');
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.slash, character: '?');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.slash);
+    await tester.sendKeyEvent(LogicalKeyboardKey.semicolon, character: 'Ö');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC, character: 'C');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    const alt = OxPtyKeyCode.modAlt;
+    const shiftedAlt = alt | OxPtyKeyCode.modShift;
+    final sessionId = controller.activeSession!.id;
+    expect(
+      keys.map((key) => [key['key'], key['modifiers'], key['unicode'], key['sessionId']]),
+      [
+        ['a'.runes.single, alt, true, sessionId],
+        ['ö'.runes.single, alt, true, sessionId],
+        for (final char in ['A', '!', '?', '?', 'Ö'])
+          [char.runes.single, shiftedAlt, true, sessionId],
+        [OxPtyKeyCode.arrowLeft, alt, false, sessionId],
+        ['c'.runes.single, OxPtyKeyCode.modCtrl | OxPtyKeyCode.modShift, true, sessionId],
+      ],
+    );
+    expect(bridge.writes, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('终端硬件编辑键保留方向、前删与修饰键', (tester) async {
     final keys = <Map<String, Object?>>[];
     final bridge = _CtrlCTestBridge(keys);

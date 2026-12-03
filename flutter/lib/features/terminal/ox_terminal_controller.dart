@@ -27,6 +27,7 @@ abstract final class OxPtyKeyCode {
   static const int end = 12;
   static const int pageUp = 13;
   static const int pageDown = 14;
+  static const int functionBase = 256;
 
   static const int modShift = 1;
   static const int modAlt = 2;
