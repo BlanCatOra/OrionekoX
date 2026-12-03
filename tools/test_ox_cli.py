@@ -898,6 +898,50 @@ file.write_text("编辑后的草稿")
         self.assertEqual(terminal.wait(), 0)
         self.assertNotIn("工具结果待确认", terminal.transcript.decode())
 
+    def test_pipe_ends_thinking_before_a_terminal_error(self):
+        self.executable("claude", """
+import json
+import sys
+
+args = sys.argv[1:]
+if args == ['--version']:
+    print('fixture 1.0.0')
+    sys.exit(0)
+native = args[args.index('--session-id') + 1]
+
+def send(**event):
+    print(json.dumps({**event, 'session_id': native}), flush=True)
+
+def delta(kind, text):
+    send(type='stream_event', event={'type': 'content_block_delta',
+         'index': 0 if kind == 'thinking' else 1,
+         'delta': {'type': kind + '_delta', kind: text}})
+
+send(type='system', subtype='init')
+prompt = args[-1]
+if prompt == 'continued error':
+    delta('text', '部分输出')
+if prompt != 'plain error':
+    for piece in ('分析', '配置'):
+        delta('thinking', piece)
+if prompt == 'success':
+    delta('text', '完成')
+    send(type='result', result='完成', is_error=False)
+else:
+    send(type='result', result='FIXTURE_HOST_ERROR', is_error=True)
+""")
+        for prompt, exit_code, stdout, diagnostics in (
+            ("plain error", 2, "", ["FIXTURE_HOST_ERROR"]),
+            ("thinking error", 2, "", ["[思考] 分析配置", "FIXTURE_HOST_ERROR"]),
+            ("continued error", 2, "部分输出", ["[思考] 分析配置", "FIXTURE_HOST_ERROR"]),
+            ("success", 0, "完成\n", ["[思考] 分析配置"]),
+        ):
+            with self.subTest(prompt=prompt):
+                cli = self.terminal(prompt, "--backend", "claude", "--model", "fixture-model")
+                output, status = cli.communicate(timeout=12)
+                self.assertEqual((cli.returncode, output.decode()), (exit_code, stdout))
+                self.assertEqual(status.decode().splitlines()[3:], diagnostics)
+
     def test_terminal_presentation_has_plain_fallback_and_cleans_up_after_interrupt(self):
         cli = self.terminal("Fallback pipe", "--backend", "claude", "--model", "fixture-model")
         output, status = cli.communicate(timeout=12)

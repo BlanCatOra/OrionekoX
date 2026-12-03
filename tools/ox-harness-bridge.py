@@ -8115,14 +8115,18 @@ class TerminalReply:
         self.length = 0
         self.thinking = False
 
+    def finish_thinking(self):
+        if self.thinking:
+            print(file=self.status, flush=True)
+            self.thinking = False
+
     def write(self, event, *, tool_id=None):
         kind, text = event.get("type"), event.get("text", "")
         view = self.presentation
         if not isinstance(text, str):
             raise ValueError("主机事件文本无效")
-        if view is None and self.thinking and kind not in ("thinking", "update"):
-            print(file=self.status, flush=True)
-            self.thinking = False
+        if kind not in ("thinking", "update"):
+            self.finish_thinking()
         if kind == "text":
             self.digest.update(text.encode())
             self.length += len(text)
@@ -8624,6 +8628,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             elif sync_id and not turn and retries >= 3:
                 raise ValueError("回复连接已中断")
             if retries == 0:
+                reply.finish_thinking()
                 terminal_notice(status, presentation, "连接中断，正在重新连接主机", mark="!")
             retries += 1
             delay = min(0.25 * retries, 2)
@@ -8631,6 +8636,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                 raise ValueError("回复连接已中断")
             time.sleep(delay)
     except KeyboardInterrupt:
+        reply.finish_thinking()
         accepted = turn or (sync_id if submitted else None)
         stop_route = f"{route}/{accepted}" if accepted else request_route if submitted else None
         if stop_route:
@@ -8652,6 +8658,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             elif not requested:
                 terminal_notice(status, presentation, "主机未确认停止，请检查原会话", mark="!")
         raise
+    finally:
+        reply.finish_thinking()
 
 
 def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt=None, presentation=None):
@@ -8716,7 +8724,8 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
                 if not interactive or read_prompt is None:
                     raise
                 if presentation is None:
-                    print(f"\n{terminal_text(str(exc))}", file=status, flush=True)
+                    separator = "\n" if status.isatty() else ""
+                    print(separator + terminal_text(str(exc)), file=status, flush=True)
                 else:
                     presentation.notice(str(exc), mark="!")
             finally:
