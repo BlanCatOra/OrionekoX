@@ -1,10 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
@@ -128,6 +130,134 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
+
+    testWidgets(
+      '大标题收起途中保留导航触区与标题重命名',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 940);
+        addTearDown(tester.view.reset);
+        final persistence = OxPersistenceService(filePath: stateFilePath);
+        final providers = OxAppProviders(persistence: persistence);
+        addTearDown(providers.dispose);
+        const sessionId = 'weather-thread';
+        const title = '山地气象';
+        persistence.saveSync({
+          'onboardingCompleted': true,
+          'activeChatSessionId': sessionId,
+          'chatSessions': [
+            OxChatSessionMeta(
+              id: sessionId,
+              title: title,
+              agentId: providers.currentAgentId,
+              updatedAt: '',
+            ).toJson(),
+          ],
+          'chatMessages': {
+            sessionId: List.generate(
+              20,
+              (index) => OxChatMessage(
+                id: 'weather-$index',
+                isUser: index.isEven,
+                text: '观测站 $index 的读数。\n第二段记录了站点海拔。',
+              ).toJson(),
+            ),
+          },
+        });
+        await tester.pumpWidget(
+          OxApp(persistence: persistence, providers: providers),
+        );
+        await tester.pumpAndSettle();
+
+        final viewport = find.descendant(
+          of: find.byType(ChatWorkbenchPage),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ListView && widget.controller != null,
+          ),
+        );
+        final position = tester.widget<ListView>(viewport).controller!.position;
+        expect(position.maxScrollExtent, greaterThan(180));
+        final navigation = find.bySemanticsLabel('打开 OrionekoX 导航面板');
+        final heading = find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.header == true &&
+              widget.properties.label == '会话标题：$title，点击重命名',
+        );
+        final drawer = find.byType(OxV4DrawerPanel);
+        final rename = find.text('重命名对话');
+
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        await tester.sendEventToBinding(
+          PointerScrollEvent(
+            kind: PointerDeviceKind.mouse,
+            position: tester.getCenter(viewport),
+            scrollDelta: const Offset(0, -180),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(position.extentAfter, greaterThan(100));
+        expect(
+          find.byKey(const ValueKey('chat_scroll_to_latest_fab')).hitTestable(),
+          findsOneWidget,
+        );
+
+        Future<void> showOffset(double offset) async {
+          position.jumpTo(offset);
+          await tester.pumpAndSettle();
+          expect(position.extentBefore, closeTo(offset, 0.1));
+        }
+
+        await showOffset(0);
+        final expanded = tester.getRect(heading);
+        final headingElement = tester.element(heading);
+        const middleOffset = 38.0;
+        await showOffset(middleOffset);
+        final moving = tester.getRect(heading);
+        expect(tester.element(heading), same(headingElement));
+        expect(moving.top, lessThan(expanded.top));
+        final overlap = moving.intersect(tester.getRect(navigation));
+        expect(overlap.isEmpty, isFalse);
+        final navigationPoint = overlap.center;
+
+        Future<void> openNavigationAt(Offset point) async {
+          expect(tester.getRect(navigation).contains(point), isTrue);
+          await tester.tapAt(point);
+          await tester.pumpAndSettle();
+          expect(drawer, findsOneWidget);
+          expect(rename, findsNothing);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(drawer, findsNothing);
+        }
+
+        await openNavigationAt(navigationPoint);
+        for (final offset in [0.0, 180.0]) {
+          await showOffset(offset);
+          await openNavigationAt(navigationPoint);
+        }
+
+        await showOffset(middleOffset);
+        final titleBounds = tester.getRect(heading);
+        final navigationBounds = tester.getRect(navigation);
+        final titlePoint = Offset(
+          titleBounds.center.dx,
+          (titleBounds.bottom + navigationBounds.bottom) / 2,
+        );
+        expect(titleBounds.contains(titlePoint), isTrue);
+        expect(navigationBounds.contains(titlePoint), isFalse);
+        await tester.tapAt(titlePoint);
+        await tester.pumpAndSettle();
+        expect(rename, findsOneWidget);
+        expect(drawer, findsNothing);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
 
     testWidgets('恢复长会话停在最新消息，键盘保留贴底状态和历史阅读位置', (tester) async {
       tester.view.devicePixelRatio = 1;

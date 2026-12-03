@@ -1901,13 +1901,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     required double compactWidth,
     required double inset,
   }) {
-    final topBar = OxToolbarSurface(scrolledUnder: false, child: navigation);
-    final glassBar = OxToolbarSurface(scrolledUnder: true, child: navigation);
+    final surfaceSize = SizedBox(
+      height: inset + ChatWorkbenchPage.navigationHeight,
+    );
+    final topBar = OxToolbarSurface(scrolledUnder: false, child: surfaceSize);
+    final glassBar = OxToolbarSurface(scrolledUnder: true, child: surfaceSize);
     final collapseExtent = (heading?.height ?? 0) + 18;
 
-    Widget layout(Widget bar, double offset) => Stack(
+    // 玻璃背景留在标题下方，顶栏控件保持最前层。
+    Widget layout(Widget surface, double offset) => Stack(
       children: [
-        Positioned(top: 0, left: 0, right: 0, child: bar),
+        Positioned(top: 0, left: 0, right: 0, child: surface),
         if (heading != null)
           _buildScrollingTitle(
             heading,
@@ -1916,6 +1920,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             inset: inset,
             offset: offset,
           ),
+        Positioned(top: 0, left: 0, right: 0, child: navigation),
       ],
     );
 
