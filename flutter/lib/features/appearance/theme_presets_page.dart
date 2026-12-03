@@ -134,6 +134,21 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
                 density: 110,
               ),
             );
+            Widget specimen(Widget content) => v == OxThemeVariant.obsidianGlass
+                ? _GlassPresetSpecimen(tokens: preview, child: content)
+                : Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: pc.surface,
+                      borderRadius: OxConcentricRadius.circular(
+                        preview.radius.lg,
+                        6,
+                      ),
+                      border: Border.all(color: pc.borderDefault, width: 0.85),
+                    ),
+                    child: content,
+                  );
 
             return Padding(
               padding: EdgeInsets.only(
@@ -234,21 +249,8 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
                           const SizedBox(height: 12),
                           // 微缩卡片标本
                           Expanded(
-                            child: Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: pc.surface,
-                                borderRadius: OxConcentricRadius.circular(
-                                  preview.radius.lg,
-                                  6,
-                                ),
-                                border: Border.all(
-                                  color: pc.borderDefault,
-                                  width: 0.85,
-                                ),
-                              ),
-                              child: Column(
+                            child: specimen(
+                              Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
@@ -386,6 +388,83 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
 
 String _inkContrast(OxThemeTokens t) =>
     '${OxContrastAudit.contrastRatio(t.colors.contentPrimary, t.colors.surface).toStringAsFixed(1)}:1';
+
+class _GlassPresetSpecimen extends StatelessWidget {
+  const _GlassPresetSpecimen({required this.tokens, required this.child});
+
+  final OxThemeTokens tokens;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = tokens.colors;
+    final dark = tokens.brightness == Brightness.dark;
+    final translucent = OxGlassScope.of(context) != OxBackdropMode.opaque;
+    final clip = OxConcentricRadius.circular(tokens.radius.lg, 6);
+    final plateRadius = OxConcentricRadius.circular(tokens.radius.lg, 8);
+    Color tint(double amount) => Color.lerp(c.canvas, c.brandPrimary, amount)!;
+
+    // 滤镜在标本内部合成，采样同一张标本的底色和后片。
+    return RepaintBoundary(
+      key: const ValueKey('glass-preset-specimen'),
+      child: ClipRRect(
+        borderRadius: clip,
+        clipBehavior: translucent
+            ? Clip.antiAliasWithSaveLayer
+            : Clip.antiAlias,
+        child: ColoredBox(
+          color: tint(0.09),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Align(
+                alignment: AlignmentDirectional.topEnd,
+                child: FractionallySizedBox(
+                  widthFactor: 0.56,
+                  heightFactor: 0.77,
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(top: 3, end: 4),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: plateRadius,
+                        border: Border.all(color: tint(0.72)),
+                        gradient: LinearGradient(
+                          begin: AlignmentDirectional.topEnd,
+                          end: AlignmentDirectional.bottomStart,
+                          colors: [tint(0.65), tint(0.35)],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(top: 12, end: 17),
+                child: OxGlassSurface(
+                  tier: OxGlassBlurTier.staticBlur,
+                  blurSigma: 2.8,
+                  borderRadius: plateRadius,
+                  tintColor: c.glassFallback.withValues(
+                    alpha: dark ? 0.72 : 0.64,
+                  ),
+                  fallbackColor: c.glassFallback.withAlpha(255),
+                  borderColor: c.glassBorder.withValues(
+                    alpha: dark ? 0.52 : 0.92,
+                  ),
+                  innerHighlightColor: c.glassHighlight.withValues(
+                    alpha: dark ? 0.48 : 0.95,
+                  ),
+                  padding: const EdgeInsets.all(12),
+                  child: child,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _PresetRow extends StatelessWidget {
   const _PresetRow({
