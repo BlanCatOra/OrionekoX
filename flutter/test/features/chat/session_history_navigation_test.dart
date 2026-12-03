@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -171,7 +172,17 @@ void main() {
     expect(find.bySemanticsLabel('返回会话历史'), findsOneWidget);
     final message = find.textContaining('南岸水尺读数完整', findRichText: true);
     expect(message, findsOneWidget);
-    expect(tester.getTopLeft(message).dy, inInclusiveRange(0, 720));
+    final paragraph = tester.renderObject<RenderParagraph>(message);
+    final offset = paragraph.text.toPlainText().indexOf('暗礁');
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: offset, extentOffset: offset + 2),
+    );
+    expect(boxes, isNotEmpty);
+    final composer = tester.getRect(find.byKey(const ValueKey('chat_composer')));
+    for (final box in boxes) {
+      expect(paragraph.localToGlobal(box.toRect().topLeft).dy, greaterThan(0));
+      expect(paragraph.localToGlobal(box.toRect().bottomRight).dy, lessThan(composer.top));
+    }
     runtime.saveDraft('南岸的草稿');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();

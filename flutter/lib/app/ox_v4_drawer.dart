@@ -18,6 +18,7 @@ import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/session_list_page.dart' show sessionHistoryAgentName;
 import 'package:orionekox/features/chat/widgets/chat_rename_dialog.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:ox_glass/ox_glass.dart'
@@ -381,6 +382,9 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         return providers == null || session.agentId == activeAgentId;
       }
       return pattern.hasMatch(session.title) ||
+          pattern.hasMatch(
+            sessionHistoryAgentName(widget.chatRuntime, providers, session.agentId),
+          ) ||
           widget.chatRuntime
               .messagesOf(session.id)
               .any((message) => pattern.hasMatch(message.visibleTextAt(now)));
@@ -626,14 +630,14 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             onTap: () async {
               Navigator.of(context).pop();
               final renamed = await showChatRenameDialog(context, session.title);
-              if (renamed != null && mounted) {
-                widget.chatRuntime.switchSession(session.id);
-                widget.chatRuntime.renameSession(session.id, renamed);
-                setState(() {});
-                if (context.mounted) {
-                  OxToast.show(context, '对话标题已更新', tone: OxToastTone.success);
-                }
+              if (renamed == null || !mounted || !context.mounted) return;
+              final runtime = widget.chatRuntime;
+              if (!runtime.sessions.contains(session)) {
+                OxToast.show(context, '对话已不存在，未修改标题。', tone: OxToastTone.error);
+                return;
               }
+              runtime.renameSession(session.id, renamed);
+              OxToast.show(context, '对话标题已更新', tone: OxToastTone.success);
             },
           ),
           if (widget.chatRuntime.sessions.length > 1)

@@ -31,17 +31,23 @@ typedef _SessionRow = ({
   bool isActive,
 });
 
+enum OxSessionGrouping { time, agent }
+
 class SessionListPage extends StatefulWidget {
   const SessionListPage({
     super.key,
     this.onOpenSession,
     this.onOpenSearchResult,
+    this.initialGrouping = OxSessionGrouping.time,
+    this.onGroupingChanged,
     this.runtime,
     this.providers,
   });
 
   final void Function(String sessionId)? onOpenSession;
   final ValueChanged<OxSessionHistoryTarget>? onOpenSearchResult;
+  final OxSessionGrouping initialGrouping;
+  final ValueChanged<OxSessionGrouping>? onGroupingChanged;
   final OxChatRuntimeController? runtime;
   final OxAppProviders? providers;
 
@@ -50,7 +56,7 @@ class SessionListPage extends StatefulWidget {
 }
 
 class _SessionListPageState extends State<SessionListPage> {
-  String _groupBy = '时间';
+  late OxSessionGrouping _groupBy = widget.initialGrouping;
   final _input = TextEditingController();
   String _shownQuery = '';
   Map<String, List<_HistoryLine>> _hits = {};
@@ -190,7 +196,7 @@ class _SessionListPageState extends State<SessionListPage> {
     for (final (order, session) in runtime.sessions.indexed) {
       final messages = runtime.messagesOf(session.id);
       final agent = widget.providers?.activeAgentById(session.agentId);
-      final name = _historyAgentName(
+      final name = sessionHistoryAgentName(
         runtime,
         widget.providers,
         session.agentId,
@@ -238,7 +244,7 @@ class _SessionListPageState extends State<SessionListPage> {
         }
       }
     }
-    if (_groupBy == '智能体') {
+    if (_groupBy == OxSessionGrouping.agent) {
       rows.sort((a, b) {
         final owner = a.agentName.compareTo(b.agentName);
         if (owner != 0) return owner;
@@ -309,7 +315,7 @@ class _SessionListPageState extends State<SessionListPage> {
           (
             id: session.id,
             title: session.title,
-            agent: _historyAgentName(runtime, widget.providers, session.agentId),
+            agent: sessionHistoryAgentName(runtime, widget.providers, session.agentId),
             outsideFilter: !visible.contains(session.id),
           ),
       ]);
@@ -441,15 +447,18 @@ class _SessionListPageState extends State<SessionListPage> {
           },
         ),
         SizedBox(height: sp.sm),
-        OxChoiceChipGroup<String>(
+        OxChoiceChipGroup<OxSessionGrouping>(
           scrollable: false,
           compact: true,
-          items: const <OxSegmentItem<String>>[
-            OxSegmentItem(value: '时间', label: '按时间'),
-            OxSegmentItem(value: '智能体', label: '按 Agent'),
+          items: const [
+            OxSegmentItem(value: OxSessionGrouping.time, label: '按时间'),
+            OxSegmentItem(value: OxSessionGrouping.agent, label: '按 Agent'),
           ],
           selectedValue: _groupBy,
-          onChanged: (g) => setState(() => _groupBy = g),
+          onChanged: (grouping) {
+            setState(() => _groupBy = grouping);
+            widget.onGroupingChanged?.call(grouping);
+          },
         ),
         SizedBox(height: sp.md),
         if (hiddenCount > 0) Padding(

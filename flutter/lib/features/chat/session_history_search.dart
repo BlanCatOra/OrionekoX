@@ -17,7 +17,7 @@ extension OxSessionHistoryLocation on OxSessionHistoryTarget {
     final pattern = OxSearchText.literal(query);
     if (messageId.isEmpty) {
       return pattern.hasMatch(session.title) ||
-          pattern.hasMatch(_historyAgentName(runtime, providers, agentId));
+          pattern.hasMatch(sessionHistoryAgentName(runtime, providers, agentId));
     }
     final row = runtime
         .messagesOf(sessionId)
@@ -30,7 +30,7 @@ extension OxSessionHistoryLocation on OxSessionHistoryTarget {
   }
 }
 
-String _historyAgentName(
+String sessionHistoryAgentName(
   OxChatRuntimeController runtime,
   OxAppProviders? providers,
   String id,

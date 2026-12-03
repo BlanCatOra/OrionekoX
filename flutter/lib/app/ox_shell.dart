@@ -153,6 +153,7 @@ class OxShell extends StatefulWidget {
 class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final OxLifecycleCoordinator _lifecycle;
   late final OxChatRuntimeController _chatRuntime;
+  OxSessionGrouping _historyGrouping = OxSessionGrouping.time;
   late final OxGroupChatController _groupChats;
   late final OxChatTaskNotifications _replyNotifications;
   OxIncomingShareInbox? _incomingShares;
@@ -4708,6 +4709,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         );
       case OxSubRouteId.chatSessions:
         return SessionListPage(
+          initialGrouping: _historyGrouping,
+          onGroupingChanged: (grouping) => _historyGrouping = grouping,
           runtime: _chatRuntime,
           providers: widget.providers,
           onOpenSearchResult: (hit) => _openChatResult(
