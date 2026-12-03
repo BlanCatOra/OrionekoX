@@ -58,6 +58,7 @@ class OxVoiceAudio(
 
     private class Job(val turn: Turn, val recording: Boolean, var result: MethodChannel.Result?) {
         @Volatile var live = true
+        var drainingCapture = false
         var releaseFocus: (() -> Unit)? = null
         var noisyReceiver: BroadcastReceiver? = null
         val waiting = mutableListOf<MethodChannel.Result>()
@@ -102,6 +103,7 @@ class OxVoiceAudio(
                 }
                 if (job != null && job.turn.ticket == ticket && (job.recording || cancel)) {
                     job.waiting += result
+                    if (!cancel && job.live) job.drainingCapture = true
                     job.live = false
                 } else result.success(null)
             }
@@ -346,7 +348,7 @@ class OxVoiceAudio(
                 received = true
                 val frame = block.copyOf(count)
                 main.post {
-                    if (active === job && job.live) {
+                    if (active === job && (job.live || job.drainingCapture)) {
                         job.result?.success(mapOf("aec" to echoOn, "rate" to 16000))
                         job.result = null
                         channel.invokeMethod("frame", mapOf("ticket" to job.turn.ticket, "pcm" to frame))
@@ -406,6 +408,7 @@ class OxVoiceAudio(
         turn = null
         active?.takeIf { it.turn === owner }?.let {
             it.live = false
+            it.drainingCapture = false
             unwatchPlaybackRoute(it)
         }
         try { owner.unwatchMode?.invoke() } catch (_: RuntimeException) { }

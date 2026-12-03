@@ -49,6 +49,7 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
   Map<String, String> _voiceCatalog = const {};
   OxVoiceHttp? _sampleRequest;
   OxVoiceSample? _sample;
+  bool _stoppingSample = false;
   final _manual = <TextEditingController>{};
   String? _error;
   bool _saving = false;
@@ -184,7 +185,7 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
         return;
       await playback.play(audio);
     } catch (error) {
-      if (!mounted || !identical(_sample, playback)) return;
+      if (!mounted || !identical(_sample, playback) || _stoppingSample) return;
       setState(
         () => _error = switch (error) {
           FormatException(:final message) => message,
@@ -195,13 +196,31 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
     } finally {
       transport.close();
       await playback.stop().onError((_, _) {});
-      if (mounted && identical(_sample, playback)) {
-        setState(() {
-          _sample = null;
-          _sampleRequest = null;
-        });
-      }
+      if (!_stoppingSample) _finishPreview(playback);
     }
+  }
+
+  Future<void> _stopPreview() async {
+    final playback = _sample;
+    if (playback == null || _stoppingSample) return;
+    setState(() => _stoppingSample = true);
+    _sampleRequest?.close();
+    try {
+      await playback.stop();
+      _finishPreview(playback, notice: '已停止试听。');
+    } catch (_) {
+      _finishPreview(playback, notice: '停止试听失败，请重试。');
+    }
+  }
+
+  void _finishPreview(OxVoiceSample playback, {String? notice}) {
+    if (!mounted || !identical(_sample, playback)) return;
+    setState(() {
+      _sample = null;
+      _sampleRequest = null;
+      _stoppingSample = false;
+      if (notice != null) _error = notice;
+    });
   }
 
   Future<void> _pullVoices(OxProviderConfig provider) async {
@@ -578,18 +597,25 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
                 ),
                 SizedBox(height: theme.spacing.sm),
               ],
-              OxButton(
-                label: '试听音色',
-                tone: OxButtonTone.secondary,
-                busy: _sampleRequest != null,
-                onPressed:
-                    !_busy &&
-                        selected.hasConfiguredEndpoint &&
-                        _tts.text.trim().isNotEmpty &&
-                        _voice.text.trim().isNotEmpty
-                    ? () => _preview(selected)
-                    : null,
-              ),
+              if (_sample != null)
+                OxButton(
+                  label: _stoppingSample ? '正在停止试听' : '停止试听',
+                  tone: OxButtonTone.secondary,
+                  busy: _stoppingSample,
+                  onPressed: _stoppingSample ? null : _stopPreview,
+                )
+              else
+                OxButton(
+                  label: '试听音色',
+                  tone: OxButtonTone.secondary,
+                  onPressed:
+                      !_busy &&
+                          selected.hasConfiguredEndpoint &&
+                          _tts.text.trim().isNotEmpty &&
+                          _voice.text.trim().isNotEmpty
+                      ? () => _preview(selected)
+                      : null,
+                ),
             ],
             if (_error case final message?)
               Semantics(

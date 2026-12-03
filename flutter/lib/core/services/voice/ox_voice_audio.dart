@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'ox_voice_pcm.dart';
@@ -26,25 +28,48 @@ abstract interface class OxVoiceAudio {
 
 /// 单次音色试听。沿用语音播放器，独立于已绑定的录音轮次。
 class OxVoiceSample {
-  final _ticket = 'voice-sample-${DateTime.now().microsecondsSinceEpoch}';
+  static int _serial = 0;
+
+  final _useAndroid = defaultTargetPlatform == TargetPlatform.android;
+  final _ticket =
+      'voice-sample-${DateTime.now().microsecondsSinceEpoch}-${++_serial}';
   OxDesktopVoiceAudio? _desktop;
+  Future<void>? _stopping;
 
   Future<void> play(OxPcmAudio audio) async {
-    if (Platform.isAndroid) {
-      await OxAndroidVoiceAudio._channel.invokeMethod<void>('preview', {
-        'ticket': _ticket,
-        'pcm': audio.samples,
-        'rate': audio.rate,
-        'channels': audio.channels,
-      });
+    if (_stopping != null) return;
+    if (_useAndroid) {
+      String? interruption;
+      OxAndroidVoiceAudio._watchSample(
+        _ticket,
+        (reason) => interruption ??= reason,
+      );
+      try {
+        await OxAndroidVoiceAudio._channel.invokeMethod<void>('preview', {
+          'ticket': _ticket,
+          'pcm': audio.samples,
+          'rate': audio.rate,
+          'channels': audio.channels,
+        });
+      } on PlatformException {
+        if (interruption == null) rethrow;
+      } finally {
+        OxAndroidVoiceAudio._unwatchSample(_ticket);
+      }
+      if (_stopping == null && interruption != null) {
+        throw FormatException('$interruption 请重新试听。');
+      }
     } else {
       final output = _desktop = OxDesktopVoiceAudio().._ticket = _ticket;
       await output.play(_ticket, audio, (_) {});
     }
   }
 
-  Future<void> stop() async {
-    if (Platform.isAndroid) {
+  Future<void> stop() => _stopping ??= _stop();
+
+  Future<void> _stop() async {
+    if (_useAndroid) {
+      OxAndroidVoiceAudio._unwatchSample(_ticket);
       await OxAndroidVoiceAudio._channel.invokeMethod<void>('cancel', {
         'ticket': _ticket,
       });
@@ -63,6 +88,7 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
     'orionekox/assistant-voice-audio',
   );
   static final _handlers = <MethodChannel, OxAndroidVoiceAudio>{};
+  static final _sampleListeners = <String, void Function(String)>{};
   final MethodChannel _audioChannel;
   @override
   String? inputDescription;
@@ -72,14 +98,38 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
   OxAndroidVoiceAudio({bool assistant = false})
     : _audioChannel = assistant ? _assistantChannel : _channel {
     _handlers[_audioChannel] = this;
-    _audioChannel.setMethodCallHandler((call) async {
+    _updateHandler(_audioChannel);
+  }
+
+  static void _watchSample(String ticket, void Function(String) lost) {
+    _sampleListeners[ticket] = lost;
+    _updateHandler(_channel);
+  }
+
+  static void _unwatchSample(String ticket) {
+    if (_sampleListeners.remove(ticket) != null) _updateHandler(_channel);
+  }
+
+  static void _updateHandler(MethodChannel channel) {
+    if (!_handlers.containsKey(channel) &&
+        (channel != _channel || _sampleListeners.isEmpty)) {
+      channel.setMethodCallHandler(null);
+      return;
+    }
+    channel.setMethodCallHandler((call) async {
       final args = call.arguments;
-      if (args is! Map || args['ticket'] != _ticket) return;
-      if (call.method == 'frame' && args['pcm'] is Uint8List) {
-        _frame?.call(args['pcm'] as Uint8List);
+      if (args is! Map || args['ticket'] is! String) return;
+      final ticket = args['ticket'] as String;
+      final receiver = _handlers[channel];
+      if (call.method == 'frame' &&
+          receiver?._ticket == ticket &&
+          args['pcm'] is Uint8List) {
+        receiver?._frame?.call(args['pcm'] as Uint8List);
       }
       if (call.method == 'lost') {
-        _lost?.call(args['reason'] as String? ?? '音频设备已断开。');
+        final reason = args['reason'] as String? ?? '音频设备已断开。';
+        if (channel == _channel) _sampleListeners[ticket]?.call(reason);
+        if (receiver?._ticket == ticket) receiver?._lost?.call(reason);
       }
     });
   }
@@ -143,7 +193,7 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
   void dispose() {
     if (identical(_handlers[_audioChannel], this)) {
       _handlers.remove(_audioChannel);
-      _audioChannel.setMethodCallHandler(null);
+      _updateHandler(_audioChannel);
     }
   }
 }

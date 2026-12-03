@@ -327,8 +327,9 @@ class OxVoiceConversation extends OxVoiceChainService {
       }
       if (chatBusy case final busy?) throw FormatException(busy);
       await audio.capture(t, (pcm) {
-        if (!_live(t) || _ending) return;
+        if (!_live(t) || !identical(_capture, capture)) return;
         capture.add(pcm);
+        if (_ending) return;
         if (!_opening && capture.finished) {
           unawaited(finish());
         } else if (capture.milliseconds - _lastMeter >= 80) {
@@ -360,13 +361,13 @@ class OxVoiceConversation extends OxVoiceChainService {
     try {
       await audio.endCapture(t);
       if (!_live(t)) return;
+      _capture = null;
       if (!capture.hasSpeech) throw const FormatException('没有检测到清晰的语音，请再说一次。');
       final microphone = capture.take();
       final transcript = local
           ? await _recognizeLocally(t, microphone)
           : await (_http = transport()).transcribe(settings!, microphone);
       if (!_live(t)) return;
-      _capture = null;
       heard = transcript;
       if (chatBusy case final busy?) throw FormatException(busy);
       transitionTo(OxVoicePhase.thinking);

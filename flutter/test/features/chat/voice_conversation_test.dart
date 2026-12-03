@@ -96,6 +96,7 @@ class _Audio implements OxVoiceAudio {
 
 class _Speech implements OxSpeechTransport {
   final words = <String>[];
+  final recordings = <OxPcmAudio>[];
   final requested = Completer<void>(), synthesizing = Completer<void>();
   Completer<String>? recognition;
   Completer<OxPcmAudio>? synthesis;
@@ -108,6 +109,7 @@ class _Speech implements OxSpeechTransport {
     OxPcmAudio microphone,
   ) async {
     expect(microphone.frames, greaterThanOrEqualTo(960));
+    recordings.add(microphone);
     requested.complete();
     return await recognition?.future ?? transcript;
   }
@@ -1262,6 +1264,108 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       room.dispose(callDisposed: true);
     }
+
+    testWidgets('停止确认前的同轮尾帧进入转写，主动停止和旧帧不会提交', (tester) async {
+      const channel = MethodChannel('orionekox/voice-audio');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final captures = <String>[], ends = <String>[], cancels = <String>[];
+      final acknowledgements = <String, Completer<void>>{};
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final ticket = (call.arguments as Map)['ticket'] as String;
+        switch (call.method) {
+          case 'capture':
+            captures.add(ticket);
+            return {'aec': false};
+          case 'endCapture':
+            ends.add(ticket);
+            await (acknowledgements[ticket] = Completer<void>()).future;
+          case 'cancel':
+            cancels.add(ticket);
+            await acknowledgements[ticket]?.future;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Future<void> frame(String ticket, Uint8List pcm) =>
+          messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(
+              MethodCall('frame', {'ticket': ticket, 'pcm': pcm}),
+            ),
+            (_) {},
+          );
+
+      await open(
+        tester,
+        continuous: false,
+        channelAudio: OxAndroidVoiceAudio(),
+      );
+      final initial = _samples(960), tail = _samples(160, amplitude: 1200);
+      Future<String> start() async {
+        await tester.tap(find.text('开始录音'));
+        await tester.pumpAndSettle();
+        expect(room.conversation.phase, OxVoicePhase.recording);
+        await frame(captures.last, initial);
+        await tester.pump();
+        return captures.last;
+      }
+
+      Future<void> finish(String ticket) async {
+        await tester.tap(find.text('结束录音并发送'));
+        await tester.pump();
+        expect(ends.last, ticket);
+        expect(room.conversation.phase, OxVoicePhase.recognizing);
+      }
+
+      final late = _Speech()..transcript = '尾帧延迟到达';
+      room.speech.add(late);
+      final first = await start();
+      await finish(first);
+      await frame(first, tail);
+      expect(late.recordings, isEmpty);
+      acknowledgements[first]!.complete();
+      await tester.pumpAndSettle();
+      expect(late.recordings.single.samples, [...initial, ...tail]);
+      expect(late.recordings.single.rate, 16000);
+      expect(late.recordings.single.channels, 1);
+      await frame(first, _samples(100, amplitude: 32000));
+
+      final canceled = await start();
+      await finish(canceled);
+      await tester.tap(find.text('停止语音'));
+      await tester.pump();
+      expect(cancels.last, canceled);
+      await frame(canceled, tail);
+      acknowledgements[canceled]!.complete();
+      await tester.pumpAndSettle();
+      expect(room.conversation.lastTurnEnd?.replyRevision, isNull);
+      expect(room.chat.messagesOf('voice-room').map((row) => row.text), [
+        '尾帧延迟到达',
+        'First sentence. Second sentence.',
+      ]);
+
+      final early = _Speech()..transcript = '尾帧提前到达';
+      room.speech.add(early);
+      final third = await start();
+      await frame(first, _samples(100, amplitude: 32000));
+      await frame(canceled, _samples(100, amplitude: 32000));
+      await frame(third, tail);
+      await finish(third);
+      acknowledgements[third]!.complete();
+      await tester.pumpAndSettle();
+      expect(early.recordings.single.samples, late.recordings.single.samples);
+      expect(captures.toSet(), hasLength(3));
+      expect(cancels, captures);
+      expect(room.chat.messagesOf('voice-room').map((row) => row.text), [
+        '尾帧延迟到达',
+        'First sentence. Second sentence.',
+        '尾帧提前到达',
+        'First sentence. Second sentence.',
+      ]);
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
 
     testWidgets('启用后等待所有语音片段和音频释放，每轮只续听一次', (tester) async {
       await open(tester, continuous: true);
