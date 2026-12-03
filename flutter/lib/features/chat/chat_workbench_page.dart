@@ -3523,8 +3523,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             : null;
         final waitingForApproval =
             current.approvalStatus == OxApprovalStatus.pending;
+        final reconnecting = wholeReply &&
+            _runtime.phase == OxStreamPhase.reconnecting &&
+            identical(_runtime.activeStreamingReply, current);
         return OxLiveMarkdownSnapshot(
           text: fence?.text ?? source,
+          statusLabel: reconnecting ? _reconnectStatusLabel : null,
           nextUpdateAt: nextUpdate,
           canSaveArtifact: wholeReply &&
               !waitingForApproval &&
@@ -4226,6 +4230,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
+  String get _reconnectStatusLabel => _runtime.isHarnessReconnecting
+      ? '正在重连远端…'
+      : '连接已中断';
+
   Widget? _buildComposerStatus(OxChatMessage? reply) {
     final visible = widget.chatVisible;
     if (_preparingThisSession) {
@@ -4283,7 +4291,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (_runtime.phase == OxStreamPhase.reconnecting) {
       final harness = _runtime.isHarnessReconnecting;
       return OxChatTurnStatus(
-        label: harness ? '正在重连远端…' : '连接已中断',
+        label: _reconnectStatusLabel,
         icon: harness ? Icons.sync_rounded : Icons.sync_problem_rounded,
         action: harness ? null : (label: '断线重连', onPressed: _runtime.reconnectStream),
         motionVisible: visible,
