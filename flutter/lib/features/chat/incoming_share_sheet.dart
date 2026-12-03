@@ -216,14 +216,17 @@ Future<OxShareDestination?> chooseOxDraftDestination(
 
 class _ShareDestinationPicker extends StatefulWidget {
   const _ShareDestinationPicker({
-    required this.runtime, required this.selected, required this.showImageSupport,
+    required this.runtime,
+    required this.selected,
+    required this.showImageSupport,
   });
   final OxChatRuntimeController runtime;
   final OxShareDestination? selected;
   final bool showImageSupport;
 
   @override
-  State<_ShareDestinationPicker> createState() => _ShareDestinationPickerState();
+  State<_ShareDestinationPicker> createState() =>
+      _ShareDestinationPickerState();
 }
 
 class _ShareDestinationPickerState extends State<_ShareDestinationPicker> {
@@ -254,68 +257,93 @@ class _ShareDestinationPickerState extends State<_ShareDestinationPicker> {
       listenable: Listenable.merge([runtime, runtime.appProviders]),
       builder: (context, _) {
         final agentNames = <String, String>{};
-        String agentName(String id) => agentNames.putIfAbsent(id, () => runtime.agentLabelOf(id));
+        String agentName(String id) =>
+            agentNames.putIfAbsent(id, () => runtime.agentLabelOf(id));
         final matches = [
           for (final session in runtime.shareDestinations)
-            if (pattern == null || pattern.hasMatch(session.title) ||
+            if (pattern == null ||
+                pattern.hasMatch(session.title) ||
                 pattern.hasMatch(agentName(session.agentId)))
               session,
         ];
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            OxTextField(
-              hint: '查找会话或 Agent',
-              semanticLabel: '查找会话或 Agent',
-              prefixIcon: Icons.search,
-              showClearButton: true,
-              onChanged: _search,
-            ),
-            SizedBox(height: t.spacing.xs),
-            Expanded(
-              child: matches.isEmpty
-                  ? Align(
-                      alignment: AlignmentDirectional.topStart,
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: t.spacing.sm),
-                        child: Text(
-                          pattern == null ? '没有可用的聊天会话。' : '没有匹配的会话',
-                          style: t.typography.bodyMuted,
-                        ),
-                      ),
-                    )
-                  : ListView.builder(
-                      key: pattern == null ? const PageStorageKey('share-sessions') : const ValueKey('share-matches'),
-                      controller: pattern == null ? null : _matchesScroll,
-                      padding: EdgeInsets.zero,
-                      itemCount: matches.length,
-                      itemBuilder: (context, index) {
-                        final session = matches[index];
-                        return OxListTile(
-                          key: ValueKey(session.id),
-                          title: session.title,
-                          subtitle: widget.showImageSupport
-                              ? _imageDestinationSubtitle(
-                                  runtime, session,
-                                  imageNote: switch (runtime.configuredShareImageSupport(session)) {
-                                    true => '支持图片',
-                                    false => '不支持图片',
-                                    null => null,
-                                  },
-                                )
-                              : agentName(session.agentId),
-                          selected: widget.selected?.session.id == session.id &&
-                              widget.selected?.agent == session.agentId,
-                          onTap: () {
-                            if (runtime.canReceiveShare(session)) {
-                              Navigator.of(context).pop((session: session, agent: session.agentId));
-                            }
-                          },
-                        );
-                      },
-                    ),
-            ),
-          ],
+        Widget search(bool compact) => OxTextField(
+          hint: compact ? '查找' : '查找会话或 Agent',
+          semanticLabel: '查找会话或 Agent',
+          prefixIcon: Icons.search,
+          showClearButton: true,
+          onChanged: _search,
+        );
+        final results = matches.isEmpty
+            ? Align(
+                alignment: AlignmentDirectional.topStart,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: t.spacing.sm),
+                  child: Text(
+                    pattern == null ? '没有可用的聊天会话。' : '没有匹配的会话',
+                    style: t.typography.bodyMuted,
+                  ),
+                ),
+              )
+            : ListView.builder(
+                key: pattern == null
+                    ? const PageStorageKey('share-sessions')
+                    : const ValueKey('share-matches'),
+                controller: pattern == null ? null : _matchesScroll,
+                padding: EdgeInsets.zero,
+                itemCount: matches.length,
+                itemBuilder: (context, index) {
+                  final session = matches[index];
+                  return OxListTile(
+                    key: ValueKey(session.id),
+                    title: session.title,
+                    subtitle: widget.showImageSupport
+                        ? _imageDestinationSubtitle(
+                            runtime,
+                            session,
+                            imageNote: switch (runtime
+                                .configuredShareImageSupport(session)) {
+                              true => '支持图片',
+                              false => '不支持图片',
+                              null => null,
+                            },
+                          )
+                        : agentName(session.agentId),
+                    selected:
+                        widget.selected?.session.id == session.id &&
+                        widget.selected?.agent == session.agentId,
+                    onTap: () {
+                      if (runtime.canReceiveShare(session)) {
+                        Navigator.of(context)
+                            .pop((session: session, agent: session.agentId));
+                      }
+                    },
+                  );
+                },
+              );
+        return LayoutBuilder(
+          builder: (context, space) {
+            final minStackHeight =
+                MediaQuery.textScalerOf(context).scale(48) + 96;
+            final sideBySide =
+                space.maxWidth >= 420 && space.maxHeight < minStackHeight;
+            return Flex(
+              direction: sideBySide ? Axis.horizontal : Axis.vertical,
+              crossAxisAlignment: sideBySide
+                  ? CrossAxisAlignment.start
+                  : CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  flex: sideBySide ? 4 : 0,
+                  child: SingleChildScrollView(primary: false, child: search(sideBySide)),
+                ),
+                SizedBox(
+                  width: sideBySide ? t.spacing.md : null,
+                  height: sideBySide ? null : t.spacing.xs,
+                ),
+                Expanded(flex: sideBySide ? 5 : 1, child: results),
+              ],
+            );
+          },
         );
       },
     );

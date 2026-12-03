@@ -88,7 +88,10 @@ void main() {
   });
 
   testWidgets('分享选择器可按名称或 Agent 查找，清除和重开后保留列表位置', (tester) async {
-    final runtime = OxChatRuntimeController(appProviders: providers, seedInitialDemo: false);
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
     addTearDown(runtime.dispose);
     for (var i = 0; i < 48; i++) {
       runtime.createSession('旅行笔记 $i', agentId: 'map', select: false);
@@ -96,23 +99,42 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 740);
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
-      child: OxIncomingShareSheet(
-        share: OxIncomingShare({'id': 'harbor-note', 'text': '码头见'}),
-        runtime: runtime,
-        editorDraft: runtime.savedDraftOf,
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OxIncomingShareSheet(
+              share: OxIncomingShare({'id': 'harbor-note', 'text': '码头见'}),
+              runtime: runtime,
+              editorDraft: runtime.savedDraftOf,
+            ),
+          ),
+        ),
       ),
-    ))));
-    Finder row(String name) => find.byWidgetPredicate((widget) => widget is OxListTile && widget.title == name);
+    );
+    Finder row(String name) => find.byWidgetPredicate(
+      (widget) => widget is OxListTile && widget.title == name,
+    );
     Future<void> open(String current) async {
       await tester.tap(row(current).last);
       await tester.pumpAndSettle();
       expect(find.text('选择目标会话'), findsOneWidget);
     }
-    final input = find.descendant(of: find.byType(OxTextField), matching: find.byType(EditableText));
-    ScrollPosition list() => tester.state<ScrollableState>(find.descendant(
-      of: find.byType(ListView).last, matching: find.byType(Scrollable),
-    ).first).position;
+
+    final input = find.descendant(
+      of: find.byType(OxTextField),
+      matching: find.byType(EditableText),
+    );
+    ScrollPosition list() => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(ListView).last,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
     await open('山野笔记');
     expect(input, findsOneWidget);
     expect(tester.testTextInput.isVisible, isFalse);
@@ -149,6 +171,57 @@ void main() {
     expect(runtime.savedDraftOf('desk'), '书桌旧稿');
     expect(runtime.hasAcceptedShare('harbor-note'), isFalse);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('横屏大字与键盘同屏时可点到筛选后的分享目标', (tester) async {
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(700, 360);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OxIncomingShareSheet(
+              share: OxIncomingShare({'id': 'harbor-entry', 'text': '到港'}),
+              runtime: runtime,
+              editorDraft: runtime.savedDraftOf,
+            ),
+          ),
+        ),
+      ),
+    );
+    Finder row(String title) => find.byWidgetPredicate(
+      (widget) => widget is OxListTile && widget.title == title,
+    );
+    await tester.ensureVisible(row('山野笔记'));
+    await tester.tap(row('山野笔记'));
+    await tester.pumpAndSettle();
+    final edit = find.descendant(
+      of: find.byType(OxTextField),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(edit, '书桌');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 188);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.widget<EditableText>(edit).focusNode.hasFocus, isTrue);
+    final desk = row('书桌笔记');
+    await tester.ensureVisible(desk);
+    await tester.pumpAndSettle();
+    expect(desk.hitTestable(), findsOneWidget);
+    await tester.tap(desk.hitTestable());
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpAndSettle();
+    expect(find.text('选择目标会话'), findsNothing);
+    expect(row('书桌笔记'), findsOneWidget);
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿');
   });
 
   test('旧会话归属、超长草稿及重复交付保护', () {
