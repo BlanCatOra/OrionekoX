@@ -18,6 +18,7 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   OxOpenFiles* inbox;
+  guint open_filter;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -31,12 +32,7 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 static void receive_drop(GtkWidget*, GdkDragContext*, gint, gint,
                          GtkSelectionData* data, guint, guint, gpointer user_data) {
   g_auto(GStrv) uris = gtk_selection_data_get_uris(data);
-  if (!uris) return;
-  g_autoptr(GPtrArray) files = g_ptr_array_new_with_free_func(g_object_unref);
-  for (gchar** uri = uris; *uri; ++uri)
-    g_ptr_array_add(files, g_file_new_for_uri(*uri));
-  ox_open_files_enqueue(MY_APPLICATION(user_data)->inbox,
-                        reinterpret_cast<GFile**>(files->pdata), files->len);
+  if (uris) ox_open_files_receive(MY_APPLICATION(user_data)->inbox, uris);
 }
 
 // Implements GApplication::activate.
@@ -108,7 +104,30 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
-// GApplication forwards local file arguments to the running GTK instance.
+// Keep file arguments intact until the running instance validates their source.
+static int my_application_command_line(GApplication* app, GApplicationCommandLine* command) {
+  g_auto(GStrv) args = g_application_command_line_get_arguments(command, nullptr);
+  if (args[0]) ox_open_files_receive(MY_APPLICATION(app)->inbox, args + 1, command);
+  g_application_activate(app);
+  return 0;
+}
+
+static gboolean my_application_register(GApplication* app, GDBusConnection* bus,
+                                        const gchar* path, GError** error) {
+  if (!G_APPLICATION_CLASS(my_application_parent_class)->dbus_register(app, bus, path, error))
+    return FALSE;
+  MY_APPLICATION(app)->open_filter = ox_open_files_guard_bus(bus, path);
+  return TRUE;
+}
+
+static void my_application_unregister(GApplication* app, GDBusConnection* bus,
+                                      const gchar* path) {
+  auto* self = MY_APPLICATION(app);
+  if (self->open_filter) g_dbus_connection_remove_filter(bus, self->open_filter);
+  self->open_filter = 0;
+  G_APPLICATION_CLASS(my_application_parent_class)->dbus_unregister(app, bus, path);
+}
+
 static void my_application_open(GApplication* application, GFile** files, gint count, const gchar*) {
   ox_open_files_enqueue(MY_APPLICATION(application)->inbox, files, count);
   g_application_activate(application);
@@ -144,6 +163,9 @@ static void my_application_dispose(GObject* object) {
 
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
+  G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
+  G_APPLICATION_CLASS(klass)->dbus_register = my_application_register;
+  G_APPLICATION_CLASS(klass)->dbus_unregister = my_application_unregister;
   G_APPLICATION_CLASS(klass)->open = my_application_open;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
@@ -162,5 +184,6 @@ MyApplication* my_application_new() {
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_HANDLES_OPEN, nullptr));
+                                     G_APPLICATION_HANDLES_OPEN | G_APPLICATION_HANDLES_COMMAND_LINE,
+                                     nullptr));
 }

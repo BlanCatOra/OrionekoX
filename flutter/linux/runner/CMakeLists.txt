@@ -59,3 +59,7 @@ target_compile_features(ox-linux-pty-test PRIVATE cxx_std_17)
 add_executable(ox-linux-file-filter-test EXCLUDE_FROM_ALL tests/file_filter_test.cc ox_document_writer.cc)
 target_link_libraries(ox-linux-file-filter-test PRIVATE flutter PkgConfig::GTK)
 target_compile_features(ox-linux-file-filter-test PRIVATE cxx_std_17)
+
+add_executable(ox-linux-open-files-test EXCLUDE_FROM_ALL tests/open_files_test.cc ox_chat_clipboard.cc)
+target_link_libraries(ox-linux-open-files-test PRIVATE flutter PkgConfig::GTK)
+target_compile_features(ox-linux-open-files-test PRIVATE cxx_std_17)

@@ -81,24 +81,113 @@ void ox_open_files_attach(OxOpenFiles *inbox, FlBinaryMessenger *messenger) {
                                             inbox, nullptr);
 }
 
+// GLocalFile may discard the authority even for a non-local file URI.
+static bool local_uri(const gchar *uri) {
+  g_autofree gchar *host = nullptr;
+  g_autofree gchar *path = g_filename_from_uri(uri, &host, nullptr);
+  return path && (!host || g_ascii_strcasecmp(host, "localhost") == 0);
+}
+
+static void enqueue(OxOpenFiles *inbox, FileBatch batch) {
+  if (batch.invalid)
+    batch.paths.clear();
+  for (const auto &queued : inbox->pending)
+    if (queued.invalid == batch.invalid && queued.paths == batch.paths)
+      return;
+  g_autofree gchar *id = g_uuid_string_random();
+  batch.id = id;
+  inbox->pending.emplace_back(std::move(batch));
+  if (inbox->channel)
+    fl_method_channel_invoke_method(inbox->channel, "available", nullptr,
+                                    nullptr, nullptr, nullptr);
+}
+
 void ox_open_files_enqueue(OxOpenFiles *inbox, GFile **files, gint count) {
   if (count <= 0)
     return;
-  g_autofree gchar *id = g_uuid_string_random();
-  FileBatch batch{id, {}, false};
+  FileBatch batch;
   for (gint i = 0; i < count; ++i) {
+    g_autofree gchar *uri = g_file_get_uri(files[i]);
     g_autofree gchar *path = g_file_get_path(files[i]);
-    if (!path || !g_utf8_validate(path, -1, nullptr)) {
+    if (!g_file_is_native(files[i]) || !uri || !local_uri(uri) || !path ||
+        !g_utf8_validate(path, -1, nullptr)) {
       batch.invalid = true;
       break;
     }
     batch.paths.emplace_back(path);
   }
-  for (const auto &queued : inbox->pending)
-    if (queued.invalid == batch.invalid && queued.paths == batch.paths)
+  enqueue(inbox, std::move(batch));
+}
+
+void ox_open_files_receive(OxOpenFiles *inbox, const gchar *const *sources,
+                           GApplicationCommandLine *command_line) {
+  g_autoptr(GPtrArray) files = g_ptr_array_new_with_free_func(g_object_unref);
+  for (; *sources; ++sources) {
+    const gchar *arg = *sources;
+    g_autofree gchar *scheme = g_uri_parse_scheme(arg);
+    const bool filename = command_line && !scheme;
+    const bool local =
+        filename ? (*arg && (g_path_is_absolute(arg) ||
+                             g_application_command_line_get_cwd(command_line)))
+                 : local_uri(arg);
+    if (!local) {
+      enqueue(inbox, {"", {}, true});
       return;
-  inbox->pending.emplace_back(std::move(batch));
-  if (inbox->channel)
-    fl_method_channel_invoke_method(inbox->channel, "available", nullptr,
-                                    nullptr, nullptr, nullptr);
+    }
+    // Resolve relative paths against the sender's directory, even in an
+    // existing window. A dropped URI is never a relative filename.
+    g_ptr_array_add(files, command_line
+                               ? g_application_command_line_create_file_for_arg(
+                                     command_line, arg)
+                               : g_file_new_for_uri(arg));
+  }
+  ox_open_files_enqueue(inbox, reinterpret_cast<GFile **>(files->pdata),
+                        files->len);
+}
+
+// GApplication::open gets GFiles after conversion. Reject remote sources
+// while the desktop's Open request still contains the original URI list.
+static GDBusMessage *check_open(GDBusConnection *connection,
+                                GDBusMessage *message, gboolean incoming,
+                                gpointer path) {
+  if (!incoming ||
+      g_dbus_message_get_message_type(message) !=
+          G_DBUS_MESSAGE_TYPE_METHOD_CALL ||
+      g_strcmp0(g_dbus_message_get_path(message),
+                static_cast<const gchar *>(path)) ||
+      g_strcmp0(g_dbus_message_get_member(message), "Open"))
+    return message;
+  const gchar *interface = g_dbus_message_get_interface(message);
+  if (g_strcmp0(interface, "org.freedesktop.Application") &&
+      g_strcmp0(interface, "org.gtk.Application"))
+    return message;
+  GVariant *body = g_dbus_message_get_body(message);
+  if (!body || !g_variant_n_children(body))
+    return message;
+  g_autoptr(GVariant) uris = g_variant_get_child_value(body, 0);
+  if (!g_variant_is_of_type(uris, G_VARIANT_TYPE_STRING_ARRAY))
+    return message;
+  GVariantIter iter;
+  g_variant_iter_init(&iter, uris);
+  const gchar *uri;
+  while (g_variant_iter_next(&iter, "&s", &uri)) {
+    if (local_uri(uri))
+      continue;
+    if (!(g_dbus_message_get_flags(message) &
+          G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED)) {
+      g_autoptr(GDBusMessage) reply = g_dbus_message_new_method_error_literal(
+          message, "org.freedesktop.DBus.Error.InvalidArgs",
+          "请选择本机文件。");
+      g_dbus_connection_send_message(
+          connection, reply, G_DBUS_SEND_MESSAGE_FLAGS_NONE, nullptr, nullptr);
+    }
+    g_object_unref(message);
+    return nullptr;
+  }
+  return message;
+}
+
+guint ox_open_files_guard_bus(GDBusConnection *connection, const gchar *path) {
+  return g_dbus_connection_add_filter(connection, check_open, g_strdup(path),
+                                      g_free);
 }
