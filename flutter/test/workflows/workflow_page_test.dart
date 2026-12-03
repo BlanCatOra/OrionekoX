@@ -97,10 +97,14 @@ void main() {
     await tap('仅开启此联系');
     expect(store.contactEnabled(rule.id), isTrue);
     expect(store.policy.enabled, isFalse);
+    expect(chat.setSessionApiModel(chat.activeSession,
+        providerId: 'catalog', model: 'reader-model'), isNull);
+    app.upsertAgent(app.activeAgentById('friend')!.copyWith(providerId: 'removed'));
     await tap('主动联系');
     await tap('联系时机');
     await tap('按情绪与互动');
     expect(find.text('空闲时也判断'), findsOneWidget);
+    expect(find.textContaining('无法调用 agent_contact'), findsNothing);
     await tap('保存设置');
     expect(store.contactMode(rule.id),OxContactMode.mood);
     expect(store.nextDue(),isNull);

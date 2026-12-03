@@ -57,12 +57,10 @@ extension _ContactSettings on AutomationRulesPage {
         !owner.allowsAppToolCalls ||
         !app.builtinToolsEnabled)
       return false;
-    final provider = app.resolveProviderForAgent(owner);
-    final model = app.resolveEffectiveModel(
-      agentId: agent,
-      modelOverride: target.modelOverride,
-    );
-    return provider != null &&
+    final provider = runtime.chat.apiProviderOf(target);
+    final model = runtime.chat.effectiveModelOf(target);
+    return provider != null && provider.isConfigured &&
+        !runtime.chat.sessionApiModelNeedsSelection(target) && model.isNotEmpty &&
         provider.toolChoice.trim().toLowerCase() != 'none' &&
         provider.capabilitiesForModel(model).supportsTools &&
         app.toolRegistry
@@ -547,17 +545,9 @@ extension _ContactSettings on AutomationRulesPage {
                             return;
                           }
                           if (enabled &&
-                              (app.agentUsesHarness(owner) ||
-                                  app
-                                          .resolveProviderForAgent(owner)
-                                          ?.isConfigured !=
-                                      true ||
-                                  app
-                                      .resolveEffectiveModel(
-                                        agentId: agent,
-                                        modelOverride: selected.modelOverride,
-                                      )
-                                      .isEmpty)) {
+                              (chat.apiProviderOf(selected)?.isConfigured != true ||
+                                  chat.sessionApiModelNeedsSelection(selected) ||
+                                  chat.effectiveModelOf(selected).isEmpty)) {
                             update(() => error = '请先为这个会话选择可用的 API 模型。');
                             return;
                           }

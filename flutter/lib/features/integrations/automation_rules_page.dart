@@ -192,12 +192,10 @@ class AutomationRulesPage extends StatelessWidget {
         !agent.allowsAppToolCalls) {
       return false;
     }
-    final provider = providers.resolveProviderForAgent(agent);
-    final model = providers.resolveEffectiveModel(
-      agentId: agent.id,
-      modelOverride: session.modelOverride,
-    );
+    final provider = runtime.chat.apiProviderOf(session);
+    final model = runtime.chat.effectiveModelOf(session);
     return provider != null &&
+        !runtime.chat.sessionApiModelNeedsSelection(session) &&
         provider.isConfigured &&
         model.isNotEmpty &&
         provider.toolChoice.trim().toLowerCase() != 'none' &&
