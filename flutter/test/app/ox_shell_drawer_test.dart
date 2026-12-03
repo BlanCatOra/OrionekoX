@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:flutter/semantics.dart';
@@ -8,6 +9,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/app/ox_v4_drawer.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
@@ -43,6 +45,76 @@ void main() {
     OxV4NavDestination.terminal,
     OxV4NavDestination.apps,
   ];
+
+  testWidgets('桌面冷开字标提供文字入口，键盘和悬停点击回到原位', (tester) async {
+    final root = Directory.systemTemp.createTempSync('ox-navigation-wordmark-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final persistence = OxPersistenceService(filePath: '${root.path}/state.json');
+    persistence.saveSync({'onboardingCompleted': true});
+    final router = OxRouter();
+    addTearDown(router.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(640, 480);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(OxApp(router: router, persistence: persistence));
+    await tester.pumpAndSettle();
+
+    final titleInk = find.ancestor(of: title, matching: find.byType(InkWell));
+    final info = find.text('打开导航');
+    final focus = tester.widget<InkWell>(titleInk).focusNode!;
+    for (final viewport in [const Size(640, 480), const Size(1440, 900)]) {
+      tester.view.physicalSize = viewport;
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isFalse);
+      expect(info, findsNothing);
+      expect(title.hitTestable(), findsOneWidget);
+      final style = tester.widget<Text>(title).style!;
+      expect(style.decoration, TextDecoration.underline);
+      expect(style.decorationColor!.a, lessThan(style.color!.a));
+      expect(style.fontWeight, FontWeight.w700);
+      expect(tester.getSize(titleInk).height, greaterThanOrEqualTo(44));
+      expect(openNavigation.evaluate().single.getSemanticsData()
+          .hasAction(SemanticsAction.tap), isTrue);
+    }
+
+    tester.view.physicalSize = const Size(640, 480);
+    await tester.pumpAndSettle();
+    final origin = tester.getRect(titleInk);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(focus.hasPrimaryFocus, isTrue);
+    expect(tester.widget<Text>(title).style!.decoration, TextDecoration.underline);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(drawer, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    expect(focus.hasPrimaryFocus, isTrue);
+    expect(tester.getRect(titleInk), origin);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(title));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(info, findsOneWidget);
+    expect(tester.getRect(titleInk), origin);
+    await mouse.down(tester.getCenter(title));
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(drawer, findsOneWidget);
+    await mouse.removePointer();
+    await tester.tapAt(const Offset(600, 160));
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    expect(info, findsNothing);
+    expect(focus.hasPrimaryFocus, isTrue);
+    expect(tester.getRect(titleInk), origin);
+    expect(router.tab, OxMainTab.chat);
+    expect(router.activeSubEntry, isNull);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('桌面标题支持键盘进入主导航，关闭后归还焦点', (tester) async {
     final router = await _mountShell(tester, const Size(1120, 720));

@@ -2881,6 +2881,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ),
       );
     } else {
+      final desktopNavigation = _desktopSearchShortcut != null;
       leftControl = Semantics(
         container: true,
         button: true,
@@ -2910,6 +2911,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.35,
                         color: fgColor,
+                        decoration: desktopNavigation
+                            ? TextDecoration.underline
+                            : null,
+                        decorationColor: desktopNavigation
+                            ? fgColor.withValues(alpha: 0.68)
+                            : null,
+                        decorationThickness: desktopNavigation ? 0.8 : null,
                       ),
                     ),
                   ),
