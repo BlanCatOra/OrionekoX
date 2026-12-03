@@ -340,6 +340,62 @@ def multiline_prompt(view, line_number):
     return f":send/:cancel\n{line_number} › "
 
 
+def multiline_eof_action(view, ask, notice):
+    notice("草稿未发送。")
+    notice("回车 继续编辑")
+    notice(":keep 保留草稿")
+    notice(":cancel 放弃草稿")
+    prompt = "  草稿 ❯ " if view is not None else "草稿 › "
+    while True:
+        try:
+            choice, literal = ask(prompt)
+        except EOFError:
+            return ":keep"
+        choice = choice.rstrip(" \t")
+        if not literal and choice in ("", ":keep", ":cancel"):
+            return choice
+        notice("回车继续，或输入 :keep、:cancel。")
+
+
+def read_multiline(view, ask, notice, rows, max_text):
+    if view is not None:
+        view.heading("多行草稿")
+    line_number = 1 + sum(part.count("\n") + 1 for part in rows)
+    if rows:
+        notice(f"已恢复 {line_number - 1} 行草稿。")
+    notice(":send 发送 · :cancel 放弃")
+    size = sum(len(part) + 1 for part in rows)
+    try:
+        while True:
+            try:
+                part, literal = ask(multiline_prompt(view, line_number))
+            except EOFError:
+                if not rows:
+                    raise
+                choice = multiline_eof_action(view, ask, notice)
+                if not choice:
+                    continue
+                if choice == ":keep":
+                    notice("草稿已保留。输入 :multi 继续。")
+                    notice("当前 Ox 退出会清除草稿。")
+                else:
+                    rows.clear()
+                    notice("已放弃草稿。")
+                return ""
+            if not literal and part in (":send", ":cancel"):
+                text = "\n".join(rows) if part == ":send" else ""
+                rows.clear()
+                return text
+            size += len(part) + 1
+            if size > max_text:
+                raise ValueError("消息超过长度上限。")
+            rows.append(part)
+            line_number += part.count("\n") + 1
+    except KeyboardInterrupt:
+        rows.clear()
+        raise
+
+
 def local_command(line):
     if "\n" in line or "\r" in line:
         return ""
@@ -372,6 +428,7 @@ def show_input_help(bridge, view, readline, input_adapter):
 
 def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context):
     readline, gnu_readline, bracketed_paste = editor
+    multiline_rows = []
 
     def remember(entry):
         if readline is None or bridge.terminal_text(entry) != entry:
@@ -451,20 +508,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                     show_input_history(history, line[len(":history"):], view, bridge)
                     continue
                 if command == ":multi":
-                    if view is not None:
-                        view.heading("多行草稿")
-                    notice(":send 发送 · :cancel 放弃")
-                    rows = []
-                    size = 0
-                    while True:
-                        part, literal = ask(multiline_prompt(view, len(rows) + 1))
-                        if not literal and part in (":send", ":cancel"):
-                            break
-                        rows.append(part)
-                        size += len(part) + 1
-                        if size > bridge.MAX_TEXT:
-                            raise ValueError("消息超过长度上限。")
-                    line = "\n".join(rows) if part == ":send" else ""
+                    line = read_multiline(view, ask, notice, multiline_rows, bridge.MAX_TEXT)
                 elif command == ":edit":
                     index = line[5:].strip()
                     if index == "discard":
