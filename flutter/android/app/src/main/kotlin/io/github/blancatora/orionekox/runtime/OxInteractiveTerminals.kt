@@ -41,12 +41,13 @@ internal object OxInteractiveTerminals {
     private fun owner(call: MethodCall) = if (call.argument<String>("owner") == "ubuntu") "ubuntu" else "main"
 
     private fun historyPayload(entry: ManagedPty, at: Long, status: Int?): Map<String, Any>? {
-        val transcript = entry.pty.historyText()
-        if (transcript.isBlank()) return null
+        val archive = entry.pty.historyArchive()
+        if (archive.output.isBlank()) return null
         return mapOf(
             "sessionId" to entry.sessionId,
             "name" to entry.name,
-            "output" to transcript,
+            "output" to archive.output,
+            "outputTruncated" to archive.truncated,
             "exitCode" to (status ?: -1),
             "atMs" to at,
         )

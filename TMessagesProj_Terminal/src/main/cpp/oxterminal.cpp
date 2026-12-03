@@ -180,6 +180,15 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_terminalnative_Term
     if (!terminal) return nullptr;
     return bytes(env, terminal->historyText(std::clamp(maxBytes, 0, 24000)));
 }
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_telegram_ox_terminalnative_TerminalPty_historyArchiveNative(
+    JNIEnv* env, jclass, jlong handle, jint maxBytes) {
+    auto terminal = checkedTerminal(env, handle, "historyArchiveNative");
+    if (!terminal) return nullptr;
+    bool truncated = false;
+    auto text = terminal->historyText(std::clamp(maxBytes, 0, 24000), &truncated);
+    text.insert(text.begin(), truncated ? '\x01' : '\0');
+    return bytes(env, text);
+}
 
 #include <dirent.h>
 #include <set>

@@ -150,6 +150,25 @@ public final class TerminalPty implements Closeable {
             return screen == 0 ? "" : new String(historyNative(screen, 24000), StandardCharsets.UTF_8);
         }
     }
+    public static final class HistoryArchive {
+        public final String output;
+        public final boolean truncated;
+
+        private HistoryArchive(String output, boolean truncated) {
+            this.output = output;
+            this.truncated = truncated;
+        }
+    }
+    public HistoryArchive historyArchive() {
+        synchronized (screenLock) {
+            if (screen == 0) return new HistoryArchive("", false);
+            // The first byte is the truncation flag, followed by the UTF-8 output.
+            byte[] archive = historyArchiveNative(screen, 24000);
+            return new HistoryArchive(
+                new String(archive, 1, archive.length - 1, StandardCharsets.UTF_8),
+                archive[0] != 0);
+        }
+    }
     public void resize(int rows,int columns) {
         rows=boundRows(rows);columns=boundColumns(columns);
         synchronized(fdLock){
@@ -199,4 +218,5 @@ public final class TerminalPty implements Closeable {
     private static native int[] frameNative(long handle,int scroll);
     private static native byte[] textNative(long handle);
     private static native byte[] historyNative(long handle, int maxBytes);
+    private static native byte[] historyArchiveNative(long handle, int maxBytes);
 }

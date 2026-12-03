@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -84,15 +85,19 @@ class OxPtySessionEntry {
     if (live == null || live.alternate) return null;
     final text = live.extractPlainText().trimRight();
     if (text.trim().isEmpty) return null;
-    var start = text.length > 24000 ? text.length - 24000 : 0;
-    final first = text.codeUnitAt(start);
-    if (first >= 0xdc00 && first <= 0xdfff) start++;
+    final bytes = utf8.encode(text);
+    var start = (bytes.length - OxTerminalHistoryEntry.outputByteLimit)
+        .clamp(0, bytes.length);
+    while (start < bytes.length && (bytes[start] & 0xc0) == 0x80) {
+      start++;
+    }
     return OxTerminalHistoryEntry(
       id: 'session_$id',
       command: '',
       sessionId: id,
       screenTitle: name,
-      output: text.substring(start),
+      output: start == 0 ? text : const Utf8Decoder().convert(bytes, start),
+      outputTruncated: start > 0,
       exitCode: exitCode ?? -1,
       at: DateTime.now().toUtc().toIso8601String(),
     );

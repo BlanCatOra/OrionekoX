@@ -12,7 +12,10 @@ class OxTerminalHistoryEntry {
     required this.at,
     this.sessionId = '',
     this.screenTitle,
+    this.outputTruncated,
   });
+
+  static const int outputByteLimit = 24000;
 
   /// 稳定标识。
   final String id;
@@ -22,6 +25,9 @@ class OxTerminalHistoryEntry {
 
   /// 捕获到的输出。
   final String output;
+
+  /// 仅记录实际裁剪结果。旧记录和未提供该状态的来源为 null。
+  final bool? outputTruncated;
 
   /// 退出码；未完成时为 -1。
   final int exitCode;
@@ -48,6 +54,7 @@ class OxTerminalHistoryEntry {
         if (isScreen) 'title': screenTitle,
         if (!isScreen) 'command': command,
         'output': output,
+        if (outputTruncated != null) 'outputTruncated': outputTruncated,
         if (exitCode != -1 || !isScreen) 'exitCode': exitCode,
         'at': at,
         'sessionId': sessionId,
@@ -59,6 +66,9 @@ class OxTerminalHistoryEntry {
       command: json['command']?.toString() ?? '',
       screenTitle: json['kind'] == 'screen' ? json['title']?.toString() ?? '终端' : null,
       output: json['output']?.toString() ?? '',
+      outputTruncated: json['outputTruncated'] is bool
+          ? json['outputTruncated'] as bool
+          : null,
       exitCode: (json['exitCode'] as num?)?.toInt() ?? -1,
       at: json['at']?.toString() ?? '',
       sessionId: json['sessionId']?.toString() ?? '',
@@ -180,7 +190,9 @@ class OxTerminalHistoryStore {
     }
     return prior.screenTitle != entry.screenTitle ||
         prior.output != entry.output ||
-        prior.exitCode != entry.exitCode;
+        prior.exitCode != entry.exitCode ||
+        (entry.outputTruncated != null &&
+            prior.outputTruncated != entry.outputTruncated);
   }
 
   void remember(OxTerminalHistoryEntry entry) {

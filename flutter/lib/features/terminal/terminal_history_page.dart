@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -199,11 +200,33 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
         title != fullTitle || fullTitle.length > 90 || fullTitle.contains('\n');
     final titleLabel = entry.isScreen ? '会话标题' : '命令';
     final t = OxThemeScope.of(context);
+    final truncated = entry.outputTruncated == true;
     String? excerpt;
+    Widget outputReader(BuildContext sheet, StateSetter update) => Container(
+      padding: EdgeInsets.all(t.spacing.sm),
+      decoration: BoxDecoration(
+        color: t.colors.surfaceMuted.withValues(alpha: 0.72),
+        borderRadius: t.radius.controlBorderRadius,
+      ),
+      child: entry.output.isEmpty
+          ? Text('（无输出）', style: t.typography.mono)
+          : OxExcerptReader(
+              text: entry.output,
+              style: t.typography.mono,
+              searchLabel: '查找终端输出',
+              initialQuery: hit?.excerpt != null ? query : '',
+              onSelection: (text) {
+                final selected = text != null && text.isNotEmpty ? text : null;
+                if (sheet.mounted && excerpt != selected) {
+                  update(() => excerpt = selected);
+                }
+              },
+            ),
+    );
     final share = await OxSheet.show<String>(
       context,
       title: entry.isScreen && !entry.isSession ? '终端画面' : '输出回放',
-      bodyHandlesScroll: true,
+      bodyHandlesScroll: !truncated,
       child: StatefulBuilder(
         builder: (sheet, update) => Column(
           mainAxisSize: MainAxisSize.min,
@@ -248,32 +271,21 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
                   ),
               ],
             ),
-            SizedBox(height: t.spacing.sm),
-            Flexible(
-              child: Container(
-                padding: EdgeInsets.all(t.spacing.sm),
-                decoration: BoxDecoration(
-                  color: t.colors.surfaceMuted.withValues(alpha: 0.72),
-                  borderRadius: t.radius.controlBorderRadius,
-                ),
-                child: entry.output.isEmpty
-                    ? Text('（无输出）', style: t.typography.mono)
-                    : OxExcerptReader(
-                        text: entry.output,
-                        style: t.typography.mono,
-                        searchLabel: '查找终端输出',
-                        initialQuery: hit?.excerpt != null ? query : '',
-                        onSelection: (text) {
-                          final selected = text != null && text.isNotEmpty
-                              ? text
-                              : null;
-                          if (sheet.mounted && excerpt != selected) {
-                            update(() => excerpt = selected);
-                          }
-                        },
-                      ),
+            if (truncated) ...[
+              SizedBox(height: t.spacing.xs),
+              Text(
+                '输出已截断，保留末尾 ${utf8.encode(entry.output).length} 字节。',
+                style: t.typography.bodyMuted,
               ),
-            ),
+            ],
+            SizedBox(height: t.spacing.sm),
+            if (truncated)
+              SizedBox(
+                height: (MediaQuery.sizeOf(sheet).height * 0.42).clamp(224.0, 380.0),
+                child: outputReader(sheet, update),
+              )
+            else
+              Flexible(child: outputReader(sheet, update)),
             SizedBox(height: t.spacing.md),
             if ((entry.isScreen || excerpt != null) &&
                 widget.onShareScreen != null) ...[
@@ -290,7 +302,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               label: excerpt != null
                   ? '复制选区'
                   : entry.isSession
-                  ? '复制输出'
+                  ? (truncated ? '复制保留的输出' : '复制输出')
                   : entry.isScreen
                   ? '复制画面'
                   : '复制命令',

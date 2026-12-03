@@ -419,6 +419,9 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
       screenTitle: value['name']?.toString() ?? '终端',
       command: '',
       output: text,
+      outputTruncated: value['outputTruncated'] is bool
+          ? value['outputTruncated'] as bool
+          : null,
       exitCode: value['exitCode'] as int? ?? -1,
       at: DateTime.fromMillisecondsSinceEpoch(value['atMs'] as int, isUtc: true)
           .toIso8601String(),

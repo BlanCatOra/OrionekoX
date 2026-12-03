@@ -78,13 +78,15 @@ FlValue *metadata(OxPtySession &session) {
 }
 
 FlValue *history(OxPtySession &session, int64_t at) {
-  const auto output = session.screen.historyText(24000);
+  bool truncated = false;
+  const auto output = session.screen.historyText(24000, &truncated);
   if (output.empty())
     return fl_value_new_null();
   auto *row = fl_value_new_map();
   put_string(row, "sessionId", session.id);
   put_string(row, "name", session.name);
   put_string(row, "output", output);
+  put_bool(row, "outputTruncated", truncated);
   put_int(row, "exitCode", session.alive() ? -1 : session.exit_code);
   fl_value_set_string_take(row, "atMs", fl_value_new_int(at));
   return row;

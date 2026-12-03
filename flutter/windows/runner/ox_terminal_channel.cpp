@@ -25,7 +25,8 @@ bool Flag(const Value *args, const char *name) {
 }
 
 Value History(PtySession &session) {
-  auto output = session.screen.historyText(24000);
+  bool truncated = false;
+  auto output = session.screen.historyText(24000, &truncated);
   if (output.empty())
     return Value();
   const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -34,6 +35,7 @@ Value History(PtySession &session) {
       {Value("sessionId"), Value(session.id)},
       {Value("name"), Value(session.name)},
       {Value("output"), Value(std::move(output))},
+      {Value("outputTruncated"), Value(truncated)},
       {Value("exitCode"), Value(session.alive() ? -1 : session.exit_code)},
       {Value("atMs"), Value(static_cast<int64_t>(now.count()))},
   });

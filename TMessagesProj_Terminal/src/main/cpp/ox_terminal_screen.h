@@ -241,7 +241,7 @@ struct Terminal {
       out.pop_back();
     return out;
   }
-  std::string historyText(size_t maxBytes) {
+  std::string historyText(size_t maxBytes, bool *truncated = nullptr) {
     int rows, cols;
     vterm_get_size(vt, &rows, &cols);
     const int scrolled = static_cast<int>(history.size());
@@ -252,7 +252,10 @@ struct Terminal {
     };
     std::vector<Line> lines;
     size_t size = 0;
-    for (int r = end - 1; r >= 0 && size < maxBytes; r--) {
+    bool omitted = false;
+    for (int r = end - 1; r >= 0; r--) {
+      if (!truncated && size >= maxBytes)
+        break;
       const auto width = r < scrolled ? static_cast<int>(history[r].cells.size()) : cols;
       const int next = r + 1;
       const bool joinNext = !lines.empty() && (next < scrolled
@@ -261,6 +264,10 @@ struct Terminal {
       auto line = lineText(r, width, true, joinNext);
       if (line.empty() && (lines.empty() || joinNext))
         continue;
+      if (size >= maxBytes) {
+        omitted = true;
+        break;
+      }
       size += line.size() + (!lines.empty() && !joinNext ? 1 : 0);
       lines.push_back({std::move(line), joinNext});
     }
@@ -271,6 +278,8 @@ struct Terminal {
       if (!it->joinNext && it + 1 != lines.rend())
         out += '\n';
     }
+    if (truncated)
+      *truncated = omitted || out.size() > maxBytes;
     if (out.size() > maxBytes) {
       size_t start = out.size() - maxBytes;
       while (start < out.size() && (static_cast<unsigned char>(out[start]) & 0xc0) == 0x80)
