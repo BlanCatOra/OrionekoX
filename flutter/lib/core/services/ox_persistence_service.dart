@@ -1152,6 +1152,55 @@ class OxPersistenceService {
     discardInterruptedWriteSync();
   }
 
+  /// 回收本轮导入新建的图片，保护其他提交已经引用或替换的原件。
+  void discardUnreferencedBackupImages(
+    Map<String, FileStat> created,
+    Iterable<String> activePaths,
+  ) {
+    if (created.isEmpty || stateUnavailable) return;
+    try {
+      _withStateCommitLock(() {
+        final candidates = created.keys.toSet()..removeAll(activePaths);
+        void retainReferenced(Object? value) {
+          if (candidates.isEmpty) return;
+          switch (value) {
+            case String path:
+              candidates.remove(path.startsWith('image:') ? path.substring(6) : path);
+            case List items:
+              items.forEach(retainReferenced);
+            case Map entries:
+              entries.values.forEach(retainReferenced);
+          }
+        }
+
+        retainReferenced(_readRawDiskMapSync(strict: true));
+        for (final path in candidates) {
+          final file = File(path);
+          try {
+            if (FileSystemEntity.typeSync(file.parent.path, followLinks: false) !=
+                    FileSystemEntityType.directory ||
+                FileSystemEntity.typeSync(path, followLinks: false) !=
+                    FileSystemEntityType.file) {
+              continue;
+            }
+            final current = file.statSync();
+            final original = created[path]!;
+            if (current.size == original.size && current.modified == original.modified &&
+                current.changed == original.changed) {
+              file.deleteSync();
+            }
+          } on FileSystemException {
+            // 继续回收同一轮的其他图片。
+          }
+        }
+      });
+    } on FileSystemException {
+      // 无法读取引用时保留原件和导入错误。
+    } on FormatException {
+      // 损坏的主状态由恢复入口处理。
+    }
+  }
+
   void discardInterruptedWriteSync() {
     _inspectStateOnDisk();
     if (stateUnavailable || _interruptedWriteFiles().isEmpty) return;

@@ -109,13 +109,18 @@ class OxBackupWallpaperPlan {
     if (content != null) await OxWallpaperPhoto.validate(content);
   }
 
-  Future<void> write(String? statePath, Map<String, dynamic> merged) async {
+  Future<void> write(
+    String? statePath,
+    Map<String, dynamic> merged, {
+    required void Function(File) onCreated,
+  }) async {
     final content = bytes;
     if (content == null) return;
     if (statePath == null) throw const FileSystemException('无法打开本机壁纸目录');
     merged['customWallpaperPath'] = await OxWallpaperPhoto.persist(
       statePath,
       content,
+      onCreated: onCreated,
     );
   }
 }

@@ -9,7 +9,7 @@ import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, FileSystemEntity, FileSystemEntityType, FileSystemException, Platform;
+import 'dart:io' show Directory, File, FileStat, FileSystemEntity, FileSystemEntityType, FileSystemException, Platform;
 import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -5046,11 +5046,13 @@ class OxAppProviders extends ChangeNotifier {
         return result.state;
       }
       var saved = false;
+      final newImportImages = <String, FileStat>{};
+      void trackImportImage(File file) => newImportImages[file.path] = file.statSync();
       OxLegacySkinPresetStage? appearanceStage;
       try {
         if (plan.avatars.count > 0) await plan.avatars.write(merged);
-        await plan.wallpaper.write(persistence?.filePath, merged);
-        await plan.companions.write(persistence?.filePath, merged);
+        await plan.wallpaper.write(persistence?.filePath, merged, onCreated: trackImportImage);
+        await plan.companions.write(persistence?.filePath, merged, onCreated: trackImportImage);
         await plan.chatAssets.write(persistence?.filePath, merged);
         await plan.workspaceOriginals?.write(persistence?.filePath);
         appearanceStage = await plan.appearance?.stage(
@@ -5166,6 +5168,11 @@ class OxAppProviders extends ChangeNotifier {
         );
       } finally {
         if (!saved) {
+          persistence?.discardUnreferencedBackupImages(newImportImages, [
+            _customWallpaperPath,
+            for (final card in homeAppsStore.apps)
+              if (card.content.startsWith('image:')) card.content.substring(6),
+          ]);
           try {
             await plan.avatars.rollback();
           } finally {

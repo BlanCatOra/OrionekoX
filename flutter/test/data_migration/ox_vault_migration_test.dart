@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/backup/ox_backup_chat_assets.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
@@ -271,6 +273,100 @@ void main() {
     expect(providers.providers.singleWhere((p) => p.id == 'backup-provider').apiKey, 'synthetic-restored');
     expect(file.readAsStringSync(), isNot(contains('synthetic-restored')));
   });
+
+  for (final (description, preexisting, useDuringImport) in [
+    ('回收新建素材并允许原样重试', false, false),
+    ('保留已存在的同摘要图片', true, false),
+    ('保留导入等待时由新设置采用的图片', false, true),
+  ]) {
+    test('备份提交失败后$description', () async {
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAIElEQVR4nGN0KW9kwAaYsIoSIXFwQhd2CfuCMmrZgQkAPbQETBr7MykAAAAASUVORK5CYII=';
+      final bytes = base64Decode(png);
+      final imageDigest = sha256.convert(bytes).toString();
+      final attachment = utf8.encode('附录');
+      final attachmentDigest = sha256.convert(attachment).toString();
+      final vault = _BackupRetryVault();
+      final persistence = OxPersistenceService(filePath: statePath, vaultClient: vault);
+      final app = OxAppProviders(persistence: persistence);
+      addTearDown(app.dispose);
+      app.updateFontScale(1.08);
+      final wallpaper = File('$statePath.wallpapers/$imageDigest.img');
+      final companion = File('$statePath.companions/$imageDigest.img');
+      final attachments = Directory('$statePath.chat-attachments');
+      if (preexisting) {
+        wallpaper.parent.createSync(recursive: true);
+        wallpaper.writeAsBytesSync(bytes);
+      }
+      final raw = jsonEncode({
+        'format': 'orionekox.backup', 'version': 1, 'scope': 'all',
+        'data': {
+          'providers': [
+            {
+              'id': 'restore-fixture', 'name': '服务商',
+              'endpoint': 'https://backup-fixture.example.invalid/v1',
+              'models': ['fixture'], 'selectedModel': 'fixture',
+              'apiKey': vault.encodeForCurrentDevice('synthetic-import-key'),
+            },
+          ],
+          'wallpaperImage': {'sha256': imageDigest, 'data': png},
+          'homeAppsStore': {
+            'apps': [
+              {'id': 'desk', 'type': 'desktopPet', 'title': '松树',
+                'content': 'companion-asset:$imageDigest'},
+            ],
+          },
+          'companionImages': {imageDigest: png},
+          'chatSessions': [
+            {'id': 'conversation', 'agentId': 'ox', 'title': '附件'},
+          ],
+          'chatMessages': {
+            'conversation': [
+              {'id': 'message', 'isUser': true, 'text': '请看附录',
+                'attachments': [
+                  {'backupFile': attachmentDigest, 'sha256': attachmentDigest, 'bytes': attachment.length},
+                ],
+              },
+            ],
+          },
+          OxBackupChatAssets.key: {attachmentDigest: base64Encode(attachment)},
+        },
+      });
+      final preview = await app.backupService.preflightDocument(raw);
+      expect(preview.ok, isTrue, reason: preview.message);
+      final blocked = Completer<void>();
+      final started = Completer<void>();
+      vault
+        ..locked = true
+        ..unwrapGate = blocked
+        ..unwrapStarted = started;
+      final failed = expectLater(app.importBackupJson(raw), throwsA(isA<OxVaultException>()));
+      late final List<int> before;
+      try {
+        await started.future.timeout(const Duration(seconds: 8));
+        expect(wallpaper.readAsBytesSync(), bytes);
+        expect(companion.readAsBytesSync(), bytes);
+        expect(attachments.listSync(), isNotEmpty);
+        if (useDuringImport) app.updateCustomWallpaperPath(wallpaper.path);
+        before = File(statePath).readAsBytesSync();
+      } finally {
+        blocked.complete();
+      }
+      await failed;
+      expect(File(statePath).readAsBytesSync(), before);
+      expect(companion.existsSync(), isFalse);
+      expect(attachments.listSync(), isEmpty);
+      expect(wallpaper.existsSync(), preexisting || useDuringImport);
+      if (wallpaper.existsSync()) expect(wallpaper.readAsBytesSync(), bytes);
+
+      vault.locked = false;
+      await app.importBackupJson(raw);
+      expect(persistence.loadSync()['customWallpaperPath'], wallpaper.path);
+      expect(app.homeAppsStore.apps.singleWhere((app) => app.id == 'desk').content,
+          'image:${companion.path}');
+      expect(companion.readAsBytesSync(), bytes);
+      expect(attachments.listSync(), isNotEmpty);
+    });
+  }
 
   group('Platform vault channel and non-Android status reporting', () {
     const channel = MethodChannel(OxVaultClient.channelName);
@@ -1309,9 +1405,14 @@ class _StartupVault extends SyntheticKeyedVault {
 class _BackupRetryVault extends SyntheticKeyedVault {
   static const lockedMessage = '系统钥匙环已锁定，请解锁后重试。';
   bool locked = false;
+  Completer<void>? unwrapGate;
+  Completer<void>? unwrapStarted;
 
   @override
   Future<Map<String, OxUnwrapItem>> unwrapBatch(Map<String, String> entries) async {
+    unwrapStarted?.complete();
+    unwrapStarted = null;
+    if (unwrapGate case final gate?) await gate.future;
     if (locked) throw const OxVaultException(lockedMessage, code: 'KEYRING_LOCKED');
     return super.unwrapBatch(entries);
   }

@@ -87,7 +87,9 @@ class OxBackupCompanions {
     return OxBackupCompanions(images, missing);
   }
 
-  Future<void> write(String? statePath, Map data) async {
+  Future<void> write(String? statePath, Map data, {
+    required void Function(File) onCreated,
+  }) async {
     if (images.isEmpty) return;
     if (statePath == null) throw const FileSystemException('无法打开陪伴资料目录。');
     final paths = <String, String>{};
@@ -97,7 +99,9 @@ class OxBackupCompanions {
       final id = content.substring(_prefix.length);
       final bytes = images[id];
       if (bytes == null) throw const FormatException('陪伴图片缺少内容。');
-      final path = paths[id] ??= await OxWallpaperPhoto.persist(statePath, bytes, companion: true);
+      final path = paths[id] ??= await OxWallpaperPhoto.persist(
+        statePath, bytes, companion: true, onCreated: onCreated,
+      );
       card['content'] = 'image:$path';
     }
   }

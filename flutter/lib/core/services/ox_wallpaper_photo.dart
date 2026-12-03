@@ -193,13 +193,19 @@ class OxWallpaperPhoto {
   }
 
   /// 备份恢复与设置页共用相同的原始字节、摘要和目标目录。
-  static Future<String> persist(String statePath, Uint8List bytes, {bool companion = false}) async {
+  static Future<String> persist(
+    String statePath,
+    Uint8List bytes, {
+    bool companion = false,
+    void Function(File)? onCreated,
+  }) async {
     if (bytes.length > maxBytes) {
       throw const FormatException('壁纸图片不能超过 16 MiB。');
     }
     final copy = Uint8List.fromList(bytes);
     await validate(copy);
-    return (await _write(statePath, copy, () => true, null, companion))!;
+    return (await _write(statePath, copy, () => true,
+      companion: companion, onCreated: onCreated))!;
   }
 
   /// 检查草稿仍属于当前页面，再将图片和对应的设置一起提交。
@@ -218,18 +224,19 @@ class OxWallpaperPhoto {
       statePath ?? OxPersistenceService.resolveDefaultStatePath(),
       bytes,
       current,
-      publish,
-      companion,
+      publish: publish,
+      companion: companion,
     );
   }
 
   static Future<String?> _write(
     String statePath,
     Uint8List bytes,
-    bool Function() current, [
+    bool Function() current, {
     bool Function(String)? publish,
     bool companion = false,
-  ]) async {
+    void Function(File)? onCreated,
+  }) async {
     if (statePath.isEmpty) throw const FileSystemException('壁纸目录不可用。');
     if (!current()) return null;
     final hash = await Isolate.run(() => sha256.convert(bytes).toString());
@@ -259,11 +266,16 @@ class OxWallpaperPhoto {
       final staged = File('${temp.path}${Platform.pathSeparator}image');
       await staged.writeAsBytes(bytes, flush: true);
       if (!current()) return null;
-      final created = !output.existsSync();
+      final created = FileSystemEntity.typeSync(output.path, followLinks: false) ==
+          FileSystemEntityType.notFound;
+      if (onCreated != null && !created) {
+        throw const FileSystemException('无法核对已有图片，请检查图片文件后重试。');
+      }
       staged.renameSync(output.path);
       var accepted = false;
       try {
         accepted = publish?.call(output.path) ?? true;
+        if (accepted && created) onCreated?.call(output);
         return accepted ? output.path : null;
       } finally {
         if (!accepted && created) output.deleteSync();
