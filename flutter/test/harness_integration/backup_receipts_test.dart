@@ -1,8 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/backup/ox_backup_history.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/backup/backup_page.dart';
 
 void main() {
   test('导出记录仅保留本机最近五次成功保存的文件及真实大小', () async {
@@ -37,5 +43,55 @@ void main() {
     history.clear();
     expect(OxBackupHistory(source).recent(), isEmpty);
     expect(file.readAsStringSync(), archive.json);
+  });
+
+  testWidgets('从最近导出重建损坏记录库并保留原库与备份文件', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('ox-backup-receipts-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final statePath = '${dir.path}/state.json';
+    final history = OxBackupHistory(statePath);
+    final receipts = File('$statePath.backups.sqlite3');
+    history.record(name: '旧备份.oxbak', scope: '全部数据', bytes: 70);
+    const damaged = 'damaged receipt database';
+    receipts.writeAsStringSync(damaged);
+    final backup = File('${dir.path}/原始备份.oxbak')
+      ..writeAsStringSync('{"format":"orionekox.backup","version":1,"scope":"all","data":{}}');
+    final before = backup.readAsBytesSync();
+    final providers = OxAppProviders(persistence: OxPersistenceService(filePath: statePath));
+    addTearDown(providers.dispose);
+    await tester.pumpWidget(MaterialApp(home: OxThemeHost(
+      controller: providers.themeController,
+      child: BackupPage(providers: providers),
+    )));
+    await tester.pumpAndSettle();
+    final retry = find.widgetWithText(OxButton, '重新读取');
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(find.text('导出记录库已损坏'), findsOneWidget);
+
+    final rebuild = find.widgetWithText(OxButton, '重建记录库');
+    await tester.tap(rebuild.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消').hitTestable());
+    await tester.pumpAndSettle();
+    expect(receipts.readAsStringSync(), damaged);
+    await tester.tap(rebuild.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(rebuild.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('没有历史备份记录'), findsOneWidget);
+    expect(history.recent(), isEmpty);
+
+    final archive = dir.listSync().whereType<Directory>().singleWhere(
+      (entry) => entry.uri.pathSegments.any((part) => part.startsWith('state.json.backups.sqlite3.recovery-')),
+    );
+    final preserved = File('${archive.path}/${receipts.uri.pathSegments.last}');
+    expect(preserved.readAsStringSync(), damaged);
+    expect(backup.readAsBytesSync(), before);
+    history.record(name: '新导出.oxbak', scope: '全部数据', bytes: 256);
+    expect(OxBackupHistory(statePath).recent().single.name, '新导出.oxbak');
+    expect(history.rebuildDamagedIndex(), isFalse);
+    expect(OxBackupHistory(statePath).recent().single.bytes, 256);
   });
 }

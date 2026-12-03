@@ -65,6 +65,7 @@ class _BackupPageState extends State<BackupPage> {
   String _lastScopeLabel = '';
   List<OxBackupReceipt> _receipts = const [];
   bool _historyUnavailable = false;
+  bool _historyDamaged = false;
 
   OxBackupHistory? get _history {
     final path = widget.providers?.persistence?.filePath;
@@ -93,9 +94,11 @@ class _BackupPageState extends State<BackupPage> {
     try {
       _receipts = _history?.recent() ?? const [];
       _historyUnavailable = false;
-    } catch (_) {
+      _historyDamaged = false;
+    } catch (error) {
       _receipts = const [];
       _historyUnavailable = true;
+      _historyDamaged = OxBackupHistory.isDamaged(error);
     }
   }
 
@@ -113,6 +116,27 @@ class _BackupPageState extends State<BackupPage> {
       setState(_readHistory);
     } catch (_) {
       OxToast.show(context, '无法清除记录，请重试');
+    }
+  }
+
+  Future<void> _rebuildHistory() async {
+    final provider = widget.providers;
+    final history = _history;
+    if (history == null) return;
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '重建导出记录库？',
+      message: '原记录库会归档到资料目录。已导出的备份文件保存在原位置。',
+      confirmLabel: '重建记录库',
+    );
+    if (!mounted || !confirmed || widget.providers != provider) return;
+    try {
+      final rebuilt = history.rebuildDamagedIndex();
+      setState(_readHistory);
+      if (rebuilt) OxToast.show(context, '导出记录库已重建');
+    } catch (_) {
+      setState(_readHistory);
+      OxToast.show(context, '无法重建导出记录，请检查资料目录后重试');
     }
   }
 
@@ -1089,9 +1113,34 @@ class _BackupPageState extends State<BackupPage> {
     } else if (_receipts.isEmpty) {
       children.add(OxListTile(
         leading: Icon(Icons.history_rounded, size: 19, color: iconColor),
-        title: _historyUnavailable ? '暂时无法读取导出记录' : '没有历史备份记录',
+        title: _historyDamaged
+            ? '导出记录库已损坏'
+            : _historyUnavailable ? '暂时无法读取导出记录' : '没有历史备份记录',
         showDivider: false,
       ));
+      if (_historyUnavailable) {
+        children.add(Padding(
+          padding: EdgeInsetsDirectional.only(start: t.spacing.md, end: t.spacing.md, bottom: t.spacing.md),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(
+              spacing: t.spacing.sm,
+              runSpacing: t.spacing.sm,
+              children: [
+                OxButton(
+                  label: '重新读取', size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary, onPressed: () => setState(_readHistory),
+                ),
+                if (_historyDamaged)
+                  OxButton(
+                    label: '重建记录库', size: OxButtonSize.compact,
+                    onPressed: _rebuildHistory,
+                  ),
+              ],
+            ),
+          ),
+        ));
+      }
     } else {
       final dates = MaterialLocalizations.of(context);
       for (final receipt in _receipts) {
