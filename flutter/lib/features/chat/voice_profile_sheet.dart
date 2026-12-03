@@ -42,6 +42,7 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
   final _drafts =
       <String, ({OxAgentVoiceProfile profile, Set<TextEditingController> manual})>{};
   late bool _localTranscription;
+  late int _pauseMs, _waitSeconds;
   bool _providerPicked = false;
   OxLocalSpeechStatus? _localStatus;
   bool _changingModel = false;
@@ -72,6 +73,8 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
     _protocol = profile.speechProtocol;
     _providerPicked = widget.agent.voiceProfile != null;
     _localTranscription = profile.localTranscription;
+    _pauseMs = profile.pauseMs;
+    _waitSeconds = profile.waitSeconds;
     _stt = TextEditingController(text: profile.sttModel);
     _tts = TextEditingController(text: profile.ttsModel);
     _voice = TextEditingController(text: profile.voice);
@@ -433,6 +436,8 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
       ttsModel: _tts.text.trim(),
       voice: _voice.text.trim(),
       localTranscription: _localTranscription,
+      pauseMs: _pauseMs,
+      waitSeconds: _waitSeconds,
       speechProtocol: _protocol,
     );
     if (!profile.isComplete) {
@@ -650,6 +655,27 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
                       : null,
                 ),
             ],
+            SizedBox(height: theme.spacing.md),
+            OxSelectField(
+              label: '停顿后发送',
+              options: {
+                for (final ms in OxAgentVoiceProfile.pauseChoices)
+                  '$ms': ms == 0
+                      ? '手动发送'
+                      : '${ms < 1000 ? ms / 1000 : ms ~/ 1000} 秒',
+              },
+              value: '$_pauseMs',
+              onChanged: _busy ? null : (v) => setState(() => _pauseMs = int.parse(v)),
+            ),
+            SizedBox(height: theme.spacing.sm),
+            OxSelectField(
+              label: '等待开口',
+              options: {
+                for (final s in OxAgentVoiceProfile.waitChoices) '$s': '$s 秒',
+              },
+              value: '$_waitSeconds',
+              onChanged: _busy ? null : (v) => setState(() => _waitSeconds = int.parse(v)),
+            ),
             if (_error case final message?)
               Semantics(
                 liveRegion: true,

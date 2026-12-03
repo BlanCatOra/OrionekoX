@@ -517,7 +517,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                           else ...[
                             if (recording)
                               OxButton(
-                                label: '结束录音并发送',
+                                label: call.awaitingSend ? '发送录音' : '结束录音并发送',
                                 icon: Icons.arrow_upward_rounded,
                                 onPressed: call.finish,
                               )
@@ -529,7 +529,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                               ),
                             if (!call.opening) SizedBox(height: space.xs),
                             OxButton(
-                              label: '停止语音',
+                              label: call.awaitingSend ? '丢弃录音' : '停止语音',
                               tone: OxButtonTone.secondary,
                               onPressed: _stop,
                             ),

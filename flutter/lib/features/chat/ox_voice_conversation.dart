@@ -105,6 +105,9 @@ class OxVoiceConversation extends OxVoiceChainService {
   OxVoiceTurnEnd? _lastTurnEnd;
   OxVoiceTurnEnd? get lastTurnEnd => _lastTurnEnd;
   OxVoiceCapture? _capture;
+  Timer? _waitTimer;
+  bool _waitingHint = false, _awaitingSend = false;
+  bool get awaitingSend => _awaitingSend;
   OxSpeechTransport? _http;
   OxSpeechSettings? _settings;
   OxAgentVoiceProfile? _voiceProfile;
@@ -145,8 +148,17 @@ class OxVoiceConversation extends OxVoiceChainService {
       _approvalWait != null && phase == OxVoicePhase.thinking && ownsSession;
 
   @override
-  String get statusLabel =>
-      waitingForToolConfirmation ? '等待工具确认' : super.statusLabel;
+  String get statusLabel {
+    if (waitingForToolConfirmation) return '等待工具确认';
+    final capture = _capture;
+    if (phase == OxVoicePhase.recording && capture != null) {
+      if (awaitingSend) return '已录满 60 秒';
+      if (_waitingHint && !capture.hasSpeech) {
+        return capture.hasSound ? '声音较轻，可手动发送' : '还没听到声音，请靠近麦克风';
+      }
+    }
+    return super.statusLabel;
+  }
 
   OxVoiceToolApproval? get toolApproval {
     final reply = _reply;
@@ -309,7 +321,13 @@ class OxVoiceConversation extends OxVoiceChainService {
     recoverToIdle();
     _turnRevision++;
     final t = 'voice-${DateTime.now().microsecondsSinceEpoch}-${++_serial}';
-    final capture = OxVoiceCapture();
+    final waitSeconds = profile?.waitSeconds ?? 60;
+    final capture = OxVoiceCapture(
+      pauseMs: profile?.pauseMs ?? 1000,
+      waitSeconds: waitSeconds,
+    );
+    _waitingHint = false;
+    _awaitingSend = false;
     _capture = capture;
     _ticket = t;
     _settings = settings;
@@ -340,10 +358,17 @@ class OxVoiceConversation extends OxVoiceChainService {
       if (chatBusy case final busy?) throw FormatException(busy);
       await audio.capture(t, (pcm) {
         if (!_live(t) || !identical(_capture, capture)) return;
+        final oldHint = _waitingHint;
+        final hadSound = capture.hasSound, hadSpeech = capture.hasSpeech;
         capture.add(pcm);
-        if (_ending) return;
+        if (_ending || _awaitingSend) return;
+        if (capture.milliseconds >= 5000) _waitingHint = true;
+        if (!_opening && _waitingHint && !hadSpeech &&
+            (!oldHint || hadSound != capture.hasSound || capture.hasSpeech)) {
+          _update();
+        }
         if (!_opening && capture.finished) {
-          unawaited(finish());
+          unawaited(_finish(manual: false));
         } else if (capture.milliseconds - _lastMeter >= 80) {
           _lastMeter = capture.milliseconds;
           meter.value = (_lastMeter, capture.recentLevels);
@@ -352,13 +377,33 @@ class OxVoiceConversation extends OxVoiceChainService {
       if (!_live(t)) return;
       _opening = false;
       transitionTo(OxVoicePhase.recording);
-      if (capture.finished) unawaited(finish());
+      if (!_live(t)) return;
+      if (capture.finished) {
+        unawaited(_finish(manual: false));
+      } else {
+        // 设备可能打开成功却从未交付采样。
+        _waitTimer = Timer(const Duration(seconds: 5), () {
+          if (!_live(t) || _ending || capture.hasSpeech) return;
+          if (!_waitingHint) {
+            _waitingHint = true;
+            _update();
+          }
+          if (!_live(t) || _ending || capture.hasSound) return;
+          _waitTimer = Timer(Duration(seconds: waitSeconds - 5), () {
+            if (_live(t) && !_ending && !capture.hasSound) {
+              unawaited(_fail(t, const FormatException('没有检测到声音，请检查麦克风。')));
+            }
+          });
+        });
+      }
     } catch (error) {
       if (_live(t)) await _fail(t, error);
     }
   }
 
-  Future<void> finish() async {
+  Future<void> finish() => _finish(manual: true);
+
+  Future<void> _finish({required bool manual}) async {
     final t = _ticket, capture = _capture, settings = _settings;
     final local = _voiceProfile?.localTranscription == true;
     if (t == null ||
@@ -369,12 +414,25 @@ class OxVoiceConversation extends OxVoiceChainService {
       return;
     }
     _ending = true;
-    transitionTo(OxVoicePhase.recognizing);
+    _waitTimer?.cancel();
+    final hold = !manual && capture.hasSound &&
+        (capture.manual || !capture.hasSpeech);
+    if (!hold) transitionTo(OxVoicePhase.recognizing);
     try {
-      await audio.endCapture(t);
+      if (!_awaitingSend) await audio.endCapture(t);
       if (!_live(t)) return;
+      if (hold) {
+        _ending = false;
+        _awaitingSend = true;
+        meter.value = (capture.milliseconds, capture.recentLevels);
+        _update();
+        return;
+      }
+      _awaitingSend = false;
       _capture = null;
-      if (!capture.hasSpeech) throw const FormatException('没有检测到清晰的语音，请再说一次。');
+      if (!(manual ? capture.hasSound : capture.hasSpeech)) {
+        throw const FormatException('没有检测到清晰的语音，请再说一次。');
+      }
       final microphone = capture.take();
       final transcript = local
           ? await _recognizeLocally(t, microphone)
@@ -506,6 +564,9 @@ class OxVoiceConversation extends OxVoiceChainService {
 
   Future<void> _release(String t, {bool cancelReply = true}) {
     if (_ticket != t) return _closing?.done ?? Future.value();
+    _waitTimer?.cancel();
+    _waitTimer = null;
+    _awaitingSend = false;
     _ticket = null;
     _capture = null;
     _settings = null;

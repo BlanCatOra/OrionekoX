@@ -26,11 +26,11 @@ import 'package:orionekox/features/chat/ox_voice_conversation.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/main.dart';
 
-Uint8List _samples(int count, {int amplitude = 5000}) {
+Uint8List _samples(int count, {int amplitude = 5000, int offset = 0}) {
   final bytes = Uint8List(count * 2);
   final data = ByteData.sublistView(bytes);
   for (var i = 0; i < count; i++) {
-    data.setInt16(i * 2, i.isEven ? amplitude : -amplitude, Endian.little);
+    data.setInt16(i * 2, offset + (i.isEven ? amplitude : -amplitude), Endian.little);
   }
   return bytes;
 }
@@ -459,6 +459,39 @@ void main() {
     expect(room.chat.messages, isEmpty);
   });
 
+  test('手动提交 40 毫秒轻声到本机识别，固定偏置不提交', () async {
+    final room = _Room(
+      'http://${InternetAddress.loopbackIPv4.address}/v1',
+      streamService: _ReplyStream(),
+      profile: const OxAgentVoiceProfile(
+        providerId: 'voice-source',
+        localTranscription: true,
+      ),
+    );
+    addTearDown(room.dispose);
+    final clips = <Uint8List>[];
+    _mockLocalSpeech((call) async {
+      if (call.method == 'status') return {'supported': true, 'installed': true};
+      if (call.method != 'recognize') return null;
+      clips.add((call.arguments as Map)['pcm'] as Uint8List);
+      return '嗯';
+    });
+    room.speech.add(_Speech());
+    await room.conversation.start(room.settings);
+    room.audio.frames.last(_samples(1600, amplitude: 0, offset: 500));
+    await room.conversation.finish();
+    expect(clips, isEmpty);
+    expect(room.chat.messages, isEmpty);
+
+    final soft = _samples(640, amplitude: 32);
+    await room.conversation.start(room.settings);
+    room.audio.frames.last(Uint8List.sublistView(soft, 0, 201));
+    room.audio.frames.last(Uint8List.sublistView(soft, 201));
+    await room.conversation.finish();
+    expect(clips.single, soft);
+    expect(room.chat.messages.first.text, '嗯');
+  });
+
   test('音频中断取消原本机转写，下一轮保留已配置的朗读', () async {
     final room = _Room(
       'http://127.0.0.1:8020/v1',
@@ -776,6 +809,59 @@ void main() {
     },
   );
 
+  test('旧档案和未知录音选项回到默认值，手动模式与等待时长可恢复', () {
+    const legacy = OxAgentVoiceProfile(providerId: 'voice-source');
+    const manual = OxAgentVoiceProfile(providerId: 'voice-source', pauseMs: 0, waitSeconds: 10);
+    expect(OxAgentVoiceProfile.restore(legacy.toJson()), legacy);
+    expect(OxAgentVoiceProfile.restore({
+      ...legacy.toJson(), 'pauseMs': -1, 'waitSeconds': 'invalid',
+    }), legacy);
+    expect(OxAgentVoiceProfile.restore(manual.toJson()), manual);
+    expect(manual, isNot(legacy));
+  });
+
+  test('长停顿和手动模式保留同一批采样中续说的内容', () {
+    final recording = Uint8List.fromList([
+      ..._samples(1600), ...Uint8List(32000), ..._samples(1600),
+    ]);
+    for (final pause in [2000, 0]) {
+      final capture = OxVoiceCapture(pauseMs: pause)..add(recording);
+      expect(capture.finished, isFalse);
+      expect(capture.milliseconds, 1200);
+      expect(capture.take().samples, recording);
+    }
+    final quick = OxVoiceCapture(pauseMs: 600)..add(recording);
+    expect(quick.finished, isTrue);
+    expect(quick.milliseconds, 700);
+  });
+
+  test('开口等待只限制无声录音，轻声长句保留手动发送机会', () {
+    final quiet = OxVoiceCapture(waitSeconds: 10)..add(Uint8List(360000));
+    expect(quiet.finished, isTrue);
+    expect(quiet.milliseconds, 10000);
+    final soft = OxVoiceCapture(waitSeconds: 10)
+      ..add(_samples(640, amplitude: 64))
+      ..add(Uint8List(360000));
+    expect(soft.finished, isFalse);
+    expect(soft.hasSound, isTrue);
+    expect(soft.hasSpeech, isFalse);
+  });
+
+  test('自动收音只测交流分量，保持连续 60 毫秒和 1 秒静音阈值', () {
+    final capture = OxVoiceCapture();
+    capture.add(_samples(1600, amplitude: 0, offset: 500));
+    expect(capture.level, 0);
+    expect(capture.hasSpeech, isFalse);
+    capture.add(_samples(1600, amplitude: 393, offset: 500));
+    expect(capture.hasSpeech, isFalse);
+    capture.add(_samples(640, amplitude: 394, offset: 500));
+    expect(capture.hasSpeech, isFalse);
+    capture.add(_samples(320, amplitude: 394, offset: 500));
+    expect(capture.hasSpeech, isTrue);
+    capture.add(_samples(16000, amplitude: 0, offset: 500));
+    expect(capture.finished, isTrue);
+  });
+
   test('VAD uses audio frames across arbitrary callbacks, caps silence and preserves odd PCM boundaries', () {
     final data = Uint8List.fromList([
       ..._samples(960),
@@ -910,6 +996,48 @@ void main() {
       expect(speech.words, ['Hello, listener.', '次の文。']);
       expect(room.audio.plays, [same(speech.clip), same(speech.clip)]);
       expect(speech.closed, isTrue);
+    });
+
+    test('固定偏置和短脉冲不转写，手动发送轻声保留原音', () async {
+      final speech = _Speech();
+      room.speech.add(speech);
+      for (final quiet in [
+        _samples(1600, amplitude: 0, offset: 500),
+        _samples(1600, amplitude: 1, offset: -1200),
+        _samples(320),
+      ]) {
+        await room.conversation.start(room.settings);
+        room.audio.frames.last(quiet);
+        await room.conversation.finish();
+        expect(room.conversation.notice, contains('没有检测到'));
+        expect(speech.recordings, isEmpty);
+        expect(requests, isEmpty);
+      }
+      final soft = Uint8List.fromList([
+        ..._samples(1600, amplitude: 100, offset: 500),
+        ..._samples(16000, amplitude: 0, offset: 500),
+      ]);
+      await room.conversation.start(room.settings);
+      room.audio.frames.last(soft);
+      expect(room.conversation.phase, OxVoicePhase.recording);
+      await room.conversation.finish();
+      expect(speech.recordings.single.samples, soft);
+      expect(requests, hasLength(1));
+    });
+
+    test('录满时保留轻声，只有手动确认才转写', () async {
+      final speech = _Speech();
+      room.speech.add(speech);
+      await room.conversation.start(room.settings);
+      room.audio.frames.last(_samples(1600, amplitude: 32));
+      room.audio.frames.last(Uint8List(OxVoiceCapture.maxFrames * 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(room.conversation.awaitingSend, isTrue);
+      expect(speech.recordings, isEmpty);
+      expect(requests, isEmpty);
+      await room.conversation.finish();
+      expect(speech.recordings.single.frames, OxVoiceCapture.maxFrames);
+      expect(requests, hasLength(1));
     });
 
     test('denied input never enters recording; silence and retry keep chat untouched', () async {
@@ -1091,6 +1219,62 @@ void main() {
     expect(first, [0, .25]);
     expect(capture.recentLevels, hasLength(OxVoiceCapture.meterBars));
     expect(capture.recentLevels, everyElement(.125));
+  });
+
+  testWidgets('选择手动发送和开口等待，静音提示后可重录或丢弃原音', (tester) async {
+    final room = _Room('http://${InternetAddress.loopbackIPv4.address}/v1');
+    await tester.pumpWidget(OxThemeScope(
+      tokens: OxThemes.paperInk,
+      child: MaterialApp(home: VoiceCallPage(
+        chat: room.chat, providers: room.providers, conversation: room.conversation,
+      )),
+    ));
+    Future<void> tap(String text) async {
+      final target = find.text(text).last;
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    await tap('语音档案');
+    await tap('1 秒');
+    await tap('手动发送');
+    await tap('60 秒');
+    await tap('10 秒');
+    await tap('保存语音档案');
+    final saved = room.providers.activeAgentById('voice-agent')!.voiceProfile!;
+    expect([saved.pauseMs, saved.waitSeconds], [0, 10]);
+    await tap('开始录音');
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('还没听到声音，请靠近麦克风'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tap('重新说话');
+    final button = tester.widget(find.text('结束录音并发送'));
+    for (var n = 0; n < 10; n++) {
+      room.audio.frames.last(Uint8List(2560));
+      await tester.pump();
+    }
+    expect(tester.widget(find.text('结束录音并发送')), same(button));
+    room.audio.frames.last(Uint8List(160000));
+    await tester.pump();
+    expect(find.text('还没听到声音，请靠近麦克风'), findsOneWidget);
+    room.audio.frames.last(_samples(1600, amplitude: 32));
+    await tester.pump();
+    expect(find.text('声音较轻，可手动发送'), findsOneWidget);
+    room.audio.frames.last(_samples(1600));
+    room.audio.frames.last(Uint8List(64000));
+    await tester.pump();
+    expect(room.conversation.phase, OxVoicePhase.recording);
+    expect(find.text('声音较轻，可手动发送'), findsNothing);
+    room.audio.frames.last(Uint8List(OxVoiceCapture.maxFrames * 2));
+    await tester.pumpAndSettle();
+    expect(find.text('发送录音'), findsOneWidget);
+    await tap('丢弃录音');
+    expect(room.conversation.active, isFalse);
+    expect(room.chat.messages, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    room.dispose(callDisposed: true);
   });
 
   for (final reduced in [false, true]) {

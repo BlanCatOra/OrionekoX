@@ -84,16 +84,28 @@ class OxPcmAudio {
 
 /// 分别按已录制的声音和连续静音时长判断一句是否结束。
 class OxVoiceCapture {
+  OxVoiceCapture({int pauseMs = 1000, int waitSeconds = 60})
+      : _pauseFrames = pauseMs * rate ~/ 1000,
+        _waitFrames = waitSeconds * rate;
+
   static const rate = 16000;
   static const maxFrames = rate * 60;
   static const _window = rate ~/ 50;
+  final int _pauseFrames, _waitFrames;
   final _samples = BytesBuilder(copy: true);
   int _frames = 0, _quiet = 0, _loud = 0;
   int _windowFrames = 0;
-  double _energy = 0;
+  int _sum = 0, _energy = 0;
+  int _audibleWindows = 0;
+  bool _hasSound = false;
+  bool get hasSound => _hasSound;
   int? _dangling;
   bool hasSpeech = false;
-  bool get finished => _frames >= maxFrames || (hasSpeech && _quiet >= rate);
+  bool get manual => _pauseFrames == 0;
+  bool get finished =>
+      _frames >= maxFrames ||
+      (!hasSound && _frames >= _waitFrames) ||
+      (!manual && hasSpeech && _quiet >= _pauseFrames);
   int get milliseconds => _frames * 1000 ~/ rate;
   double level = 0;
   static const meterBars = 23;
@@ -121,12 +133,18 @@ class OxVoiceCapture {
     final sample = ByteData.sublistView(chunk);
     var consumed = 0;
     while (consumed < chunk.length && !finished) {
-      final x = sample.getInt16(consumed, Endian.little) / 32768;
+      final x = sample.getInt16(consumed, Endian.little);
       consumed += 2;
       _frames++;
+      _sum += x;
       _energy += x * x;
       if (++_windowFrames != _window) continue;
-      level = math.sqrt(_energy / _window);
+      // 扣除窗口均值，只计算波动的能量。原始 PCM 不作修改。
+      final rms = math.sqrt(_window * _energy - _sum * _sum) / _window;
+      level = rms / 32768;
+      // 手动提交允许 40 ms 的轻声，排除孤立脉冲和几个量化级的抖动。
+      _audibleWindows = rms >= 16 ? _audibleWindows + 1 : 0;
+      if (_audibleWindows >= 2) _hasSound = true;
       _peak = math.max(_peak, level);
       if (++_meterWindows == 4) {
         if (_levels.length == meterBars) _levels.removeAt(0);
@@ -135,6 +153,7 @@ class OxVoiceCapture {
         _meterWindows = 0;
       }
       _windowFrames = 0;
+      _sum = 0;
       _energy = 0;
       if (level >= .012) {
         _loud += _window;

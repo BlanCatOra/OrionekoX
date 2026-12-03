@@ -76,11 +76,15 @@ class OxAgentVoiceProfile {
     this.voice = defaultVoice,
     this.localTranscription = false,
     this.speechProtocol = OxSpeechProtocol.automatic,
+    this.pauseMs = 1000,
+    this.waitSeconds = 60,
   });
 
   static const defaultSttModel = 'whisper-1';
   static const defaultTtsModel = 'gpt-4o-mini-tts';
   static const defaultVoice = 'alloy';
+  static const pauseChoices = [600, 1000, 2000, 4000, 0];
+  static const waitChoices = [10, 20, 40, 60];
 
   final String providerId;
   final String sttModel;
@@ -88,6 +92,8 @@ class OxAgentVoiceProfile {
   final String voice;
   final bool localTranscription;
   final OxSpeechProtocol speechProtocol;
+  final int pauseMs; // 0 表示由用户结束录音并发送。
+  final int waitSeconds;
 
   bool get isComplete =>
       localTranscription || (hasSynthesis && sttModel.trim().isNotEmpty);
@@ -101,6 +107,8 @@ class OxAgentVoiceProfile {
     'ttsModel': ttsModel,
     'voice': voice,
     if (localTranscription) 'localTranscription': true,
+    if (pauseMs != 1000) 'pauseMs': pauseMs,
+    if (waitSeconds != 60) 'waitSeconds': waitSeconds,
     if (speechProtocol != OxSpeechProtocol.automatic)
       'speechProtocol': speechProtocol.name,
   };
@@ -124,6 +132,8 @@ class OxAgentVoiceProfile {
       ttsModel: field('ttsModel', defaultTtsModel),
       voice: field('voice', defaultVoice),
       localTranscription: local,
+      pauseMs: pauseChoices.where((ms) => ms == value['pauseMs']).firstOrNull ?? 1000,
+      waitSeconds: waitChoices.where((s) => s == value['waitSeconds']).firstOrNull ?? 60,
       speechProtocol: OxSpeechProtocol.values
               .where((protocol) => protocol.name == value['speechProtocol'])
               .firstOrNull ??
@@ -139,11 +149,13 @@ class OxAgentVoiceProfile {
       ttsModel == other.ttsModel &&
       voice == other.voice &&
       localTranscription == other.localTranscription &&
+      pauseMs == other.pauseMs &&
+      waitSeconds == other.waitSeconds &&
       speechProtocol == other.speechProtocol;
 
   @override
   int get hashCode =>
-      Object.hash(providerId, sttModel, ttsModel, voice, localTranscription, speechProtocol);
+      Object.hash(providerId, sttModel, ttsModel, voice, localTranscription, speechProtocol, pauseMs, waitSeconds);
 }
 
 /// 单个模型的能力配置（与具体模型 ID 绑定，而非粗粒度绑在 Provider 上）。
