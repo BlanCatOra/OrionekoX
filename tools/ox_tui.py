@@ -11,6 +11,7 @@ import unicodedata
 
 COMMANDS = (
     (":help", "查看命令和快捷键"),
+    (":context", "查看当前会话"),
     (":multi", "逐行写入草稿"),
     (":history", "输入历史，可接页码或关键词"),
     (":edit [编号]", "打开编辑器，或编辑指定历史草稿"),
@@ -222,6 +223,18 @@ def wrapped(text, width):
                 start, size = i, 0
             size += span
         yield line[start:]
+
+
+def context_lines(fields, width):
+    label_width = max(columns(label) for label, _ in fields)
+    for label, value in fields:
+        value = display_text(value).replace("\n", " ").expandtabs(4)
+        prefix = label + " " * (label_width - columns(label) + 2)
+        if columns(prefix + value) <= width:
+            yield prefix + value
+        else:
+            yield label
+            yield from (" " + line for line in wrapped(value, width - 1))
 
 
 def supports_vt(stream):

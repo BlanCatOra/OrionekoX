@@ -8668,7 +8668,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
         reply.finish_thinking()
 
 
-def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt=None, presentation=None):
+def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt=None, presentation=None,
+                       on_session_created=None):
     uri = validated_endpoint(args.chat, token)
     sid = args.resume
     if sid is not None and not SESSION_ID_RE.fullmatch(sid):
@@ -8714,6 +8715,8 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
                     sid = session.get("session_id") if isinstance(session, dict) else None
                     if not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
                         raise ValueError("主机未返回可接续的会话")
+                    if on_session_created is not None:
+                        on_session_created(sid)
                     terminal_notice(status, presentation, f"会话 {sid}")
                 after = terminal_sync_head(uri, token, sid, prompt) if args.sync else None
                 files = upload_terminal_attachments(uri, token, sid, staged) if staged else []

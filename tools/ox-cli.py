@@ -330,14 +330,14 @@ def multiline_prompt(view, line_number):
 
 
 def local_command(line):
-    if line in (":exit", ":help", ":history", ":multi", ":edit"):
+    if line in (":exit", ":help", ":context", ":history", ":multi", ":edit"):
         return line
     if line.startswith(":history "):
         return ":history"
     return ":edit" if line.startswith(":edit ") else ""
 
 
-def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal):
+def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context):
     readline, gnu_readline, bracketed_paste = editor
 
     def remember(entry):
@@ -401,10 +401,17 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal)
                 command = "" if literal else local_command(line)
                 if command == ":exit":
                     return None
+                if command == ":context":
+                    try:
+                        report_context()
+                    except (OSError, ValueError, http.client.HTTPException) as exc:
+                        notice(f"无法读取当前会话。{exc}")
+                    continue
                 if command == ":help":
                     if view is None:
-                        print(":multi 多行输入 · :edit [编号] 编辑草稿 · :history [页码] [关键词] 历史 · :exit 退出",
-                              file=sys.stderr)
+                        print(":context 查看当前会话",
+                              ":multi 多行输入 · :edit [编号] 编辑草稿 · :history [页码] [关键词] 历史 · :exit 退出",
+                              sep="\n", file=sys.stderr)
                     else:
                         view.help(readline is not None)
                     if input_adapter is not None and input_adapter.supports_paste():
@@ -768,14 +775,14 @@ def select_project_route(bridge, routes, cwd, view):
         bridge.terminal_notice(sys.stderr, view, "请输入本页编号或选择提示中的操作。", mark="!")
 
 
-def show_chat_context(bridge, view, uri, token, args, cwd, route):
+def show_chat_context(bridge, view, uri, token, args, cwd, route, sid, *, requested=False):
     backend, model, profile = args.harness, args.model, args.profile
     turns = None
     approvals = args.approve_tools
-    if args.resume:
-        receipt = bridge.terminal_json(uri, token, "GET", f"/v1/sessions/{args.resume}")
+    if sid:
+        receipt = bridge.terminal_json(uri, token, "GET", f"/v1/sessions/{sid}")
         session = receipt.get("session")
-        if not isinstance(session, dict) or session.get("session_id") != args.resume:
+        if not isinstance(session, dict) or session.get("session_id") != sid:
             raise ValueError("Host 未返回所选会话。请核对项目与会话 ID。")
         backend, model, profile = (session.get(key) for key in ("harness", "model", "provider_profile"))
         recorded_cwd = session.get("cwd")
@@ -787,8 +794,23 @@ def show_chat_context(bridge, view, uri, token, args, cwd, route):
         if isinstance(settings, dict):
             approvals = settings.get("interactive_permissions") is True
     backend_label = bridge.CAPABILITIES.get(backend, {}).get("label", backend) if isinstance(backend, str) else None
+    if requested:
+        fields = (("工作区", cwd), ("后端", backend_label or "未指定"), ("模型", model or "CLI 默认模型"),
+                  ("Provider", profile or "official"), ("会话 ID", sid or "尚未创建"))
+        module = bridge.desktop_module("ox_tui")
+        columns = shutil.get_terminal_size().columns
+        with suppress(OSError):
+            columns = os.get_terminal_size(sys.stderr.fileno()).columns or columns
+        width = view.width if view is not None else max(12, min(columns - 1, 88))
+        if module is not None:
+            lines = module.context_lines(fields, width)
+        else:
+            lines = (label + "  " + bridge.terminal_text(str(value)).replace("\n", " ")
+                     for label, value in fields)
+        print("当前会话", *lines, sep="\n", file=sys.stderr, flush=True)
+        return
     view.context(cwd, backend=backend_label or "未指定", model=model or "CLI 默认模型",
-                 profile=profile or "official", route=route, sid=args.resume, turns=turns,
+                 profile=profile or "official", route=route, sid=sid, turns=turns,
                  attachments=len(args.attach), approvals=approvals)
 
 
@@ -1014,17 +1036,27 @@ def main(argv=None):
             args.chat = uri.geturl()
             args.workdir = None  # use the work directory owned by this project Host
             args.share = args.sync = args.live_sync = True
+            active_sid = args.resume
+            context = partial(show_chat_context, bridge, view, uri, token, args, cwd, route_name)
+
+            def remember_session(sid):
+                nonlocal active_sid
+                active_sid = sid
+
+            def report_context():
+                context(active_sid, requested=True)
+
             if view is not None:
-                show_chat_context(bridge, view, uri, token, args, cwd, route_name)
+                context(active_sid)
             with ExitStack() as cleanup:
                 read = None
                 if interactive:
                     history = History(state)
                     cleanup.callback(history.discard_draft)
                     editor_terminal = partial(module.editor_terminal, sys.stdin, sys.stderr) if module else nullcontext
-                    read = prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal)
+                    read = prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context)
                 bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
-                                          read_prompt=read, presentation=view)
+                                          read_prompt=read, presentation=view, on_session_created=remember_session)
     except KeyboardInterrupt:
         if view is not None:
             view.end()
