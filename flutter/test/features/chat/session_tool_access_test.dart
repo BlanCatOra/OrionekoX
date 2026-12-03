@@ -58,12 +58,21 @@ void main() {
     expect(providers.sessionToolMode(a.id), OxToolPermissionMode.readOnly);
     expect(providers.sessionToolMode(b.id), isNull);
     expect(providers.toolPermissionMode, OxToolPermissionMode.workspaceFull);
+    providers.updatePermExecCmd(false);
     await tap('完全');
+    expect(find.text('终端命令已关闭'), findsOneWidget);
+    await tap('全局权限');
+    expect(find.text('工具权限等级'), findsOneWidget);
+    providers.updatePermExecCmd(true);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('终端命令已关闭'), findsNothing);
     expect(providers.automaticToolsFor(a.agentId, sessionId: a.id), isTrue);
     expect(providers.automaticToolsFor(a.agentId, sessionId: b.id), isFalse);
     await tap('跟随全局 · 工作区内完全');
     expect(providers.sessionToolMode(a.id), isNull);
     await tap('自定义');
+    expect(find.text("应用到此会话").hitTestable(), findsOneWidget);
     await tap('应用到此会话');
     expect(
       providers.sessionToolProfile(a.id)!.allowedPermissions,
@@ -215,5 +224,37 @@ void main() {
     resume.complete();
     expect((await result).ok, isFalse);
     expect(changed, isFalse);
+  });
+
+  test('手动关闭的全局开关跨等级和重开保持，重新开启后恢复', () async {
+    final dir = await Directory.systemTemp.createTemp('tool-switches-');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = OxPersistenceService(filePath: '${dir.path}/state.json');
+    final p = OxAppProviders(persistence: store)..ensureBuiltinTools();
+    final id = p.currentAgentId;
+    p.updatePermNetAccess(false);
+    p.updatePermExecCmd(false);
+    p.updatePermFsWrite(false);
+    p.setToolPermissionMode(OxToolPermissionMode.full);
+    p.setSessionToolMode('s', id, OxToolPermissionMode.full);
+    expect(p.toolBlocksFor('s'), ['外部网络', '工作区写入', '终端命令']);
+    p.dispose();
+    final app = OxAppProviders(persistence: store)
+      ..restoreFromDisk()
+      ..ensureBuiltinTools();
+    addTearDown(app.dispose);
+    expect(app.toolBlocksFor('s'), hasLength(3));
+    final agent = app.activeAgentById(id)!;
+    Set<String> allowed() =>
+        app.toolsForAgent(agent, sessionId: 's').map((s) => s.name).toSet();
+    expect(allowed(), isNot(contains('shell_exec')));
+    expect(allowed(), isNot(contains('workspace_write')));
+    app.updatePermExecCmd(true);
+    expect(allowed(), contains('shell_exec'));
+    expect(allowed(), isNot(contains('workspace_write')));
+    app.updatePermNetAccess(true);
+    app.updatePermFsWrite(true);
+    expect(app.toolBlocksFor('s'), isEmpty);
+    expect(allowed(), contains('workspace_write'));
   });
 }

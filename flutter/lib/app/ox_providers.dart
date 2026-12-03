@@ -3011,7 +3011,26 @@ class OxAppProviders extends ChangeNotifier {
   bool automaticToolsFor(String agentId, {String? sessionId}) =>
       _automaticGrants(agentId, sessionId) != null;
 
+  final _manualToolBlocks = <String>{};
+
+  List<String> toolBlocksFor(String sessionId) {
+    final mode = sessionToolMode(sessionId) ?? toolPermissionMode;
+    if (mode == OxToolPermissionMode.readOnly) return const [];
+    final selected = sessionToolProfile(sessionId)?.allowedPermissions;
+    bool relevant(String key) => selected == null || selected.contains(key);
+    return [
+      if (!permNetAccess && relevant('net_access')) '外部网络',
+      if (_manualToolBlocks.contains('fs_write') &&
+          (relevant('fs_write_workspace') || relevant('fs_write_all'))) '工作区写入',
+      if (_manualToolBlocks.contains('exec_cmd') && relevant('exec_cmd')) '终端命令',
+    ];
+  }
+
   bool _canUseTool(OxToolSpec tool, String? sessionId) {
+    if (_manualToolBlocks.contains('fs_write') &&
+        (tool.name == 'workspace_write' || tool.name == 'workspace_publish')) return false;
+    if (_manualToolBlocks.contains('exec_cmd') && tool.name == 'shell_exec') return false;
+
     final access = _sessionToolAccess[sessionId];
     final mode = access?.mode ?? _toolPermissionMode;
     if (!permNetAccess && (OxProviderWebTool.names.contains(tool.name) ||
@@ -3178,6 +3197,9 @@ class OxAppProviders extends ChangeNotifier {
           _permExecCmd = profile.allowedPermissions.contains('exec_cmd');
         }
     }
+    if (_manualToolBlocks.contains('fs_write')) _permFsWrite = false;
+    if (_manualToolBlocks.contains('exec_cmd')) _permExecCmd = false;
+    if (_manualToolBlocks.contains('net_access')) _permNetAccess = false;
     persistNow();
     notifyListeners();
   }
@@ -5115,6 +5137,21 @@ class OxAppProviders extends ChangeNotifier {
         }
       }
     }
+    _manualToolBlocks.clear();
+    if (data['manualToolBlocks'] case final List items) {
+      _manualToolBlocks.addAll(items.whereType<String>());
+    } else {
+      if ((_toolPermissionMode == OxToolPermissionMode.full ||
+          _toolPermissionMode == OxToolPermissionMode.workspaceFull) &&
+          data['permNetAccess'] == false) _manualToolBlocks.add('net_access');
+      if (_toolPermissionMode == OxToolPermissionMode.full) {
+        if (data['permFsWrite'] == false) _manualToolBlocks.add('fs_write');
+        if (data['permExecCmd'] == false) _manualToolBlocks.add('exec_cmd');
+      }
+    }
+    if (_manualToolBlocks.contains('fs_write')) _permFsWrite = false;
+    if (_manualToolBlocks.contains('exec_cmd')) _permExecCmd = false;
+    if (_manualToolBlocks.contains('net_access')) _permNetAccess = false;
     _sessionToolAccess.clear();
     if (data['sessionToolAccess'] case final Map stored) {
       for (final row in stored.entries) {
@@ -5295,6 +5332,7 @@ class OxAppProviders extends ChangeNotifier {
       'sunLongitude': themeController.sunLongitude,
       'sunLocationLabel': themeController.sunLocationLabel,
       'toolPermissionMode': _toolPermissionMode.name,
+      'manualToolBlocks': _manualToolBlocks.toList(),
       'sessionToolAccess': {
         for (final row in _sessionToolAccess.entries)
           row.key: row.value.toJson(activeOwner: effectiveAgents.any(
@@ -6766,21 +6804,27 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void updatePermFsWrite(bool enabled) {
-    if (_permFsWrite == enabled) return;
+    final changed = enabled
+        ? _manualToolBlocks.remove('fs_write') : _manualToolBlocks.add('fs_write');
+    if (!changed && _permFsWrite == enabled) return;
     _permFsWrite = enabled;
     persistNow();
     notifyListeners();
   }
 
   void updatePermNetAccess(bool enabled) {
-    if (_permNetAccess == enabled) return;
+    final changed = enabled
+        ? _manualToolBlocks.remove('net_access') : _manualToolBlocks.add('net_access');
+    if (!changed && _permNetAccess == enabled) return;
     _permNetAccess = enabled;
     persistNow();
     notifyListeners();
   }
 
   void updatePermExecCmd(bool enabled) {
-    if (_permExecCmd == enabled) return;
+    final changed = enabled
+        ? _manualToolBlocks.remove('exec_cmd') : _manualToolBlocks.add('exec_cmd');
+    if (!changed && _permExecCmd == enabled) return;
     _permExecCmd = enabled;
     persistNow();
     notifyListeners();

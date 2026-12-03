@@ -1,3 +1,4 @@
+import 'package:orionekox/features/data_security/permissions_page.dart';
 import 'package:flutter/services.dart' show TextEditingValue, TextRange;
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:material_ui/material_ui.dart';
@@ -48,54 +49,41 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
   String _agentId = 'ox';
   String? _sessionId;
 
-  static const List<({String id, String group, String label, String desc})>
+  static const List<({String id, String group, String label})>
       _permissionCatalog = <({
         String id,
         String group,
         String label,
-        String desc,
       })>[
     (
       id: 'fs_read',
       group: '文件与工作区',
       label: '读取工作区文件',
-      desc: '允许查看工作区目录与文本内容',
     ),
     (
       id: 'fs_write_workspace',
       group: '文件与工作区',
       label: '写入工作区文件',
-      desc: '允许在当前工作区创建或修改文件',
-    ),
-    (
-      id: 'fs_write_all',
-      group: '文件与工作区',
-      label: '全盘文件写入',
-      desc: '允许修改工作区之外的授权路径',
     ),
     (
       id: 'memory_write',
       group: '记忆与应用',
-      label: '读写长期记忆（L0–L3）',
-      desc: '允许 Agent 写入或更新长期记忆与偏好',
+      label: '更新长期记忆',
     ),
     (
       id: 'apps_control',
       group: '记忆与应用',
-      label: '操控桌面应用',
-      desc: '允许读写日历、待办、倒数日与便笺',
+      label: '管理桌面卡片',
     ),
     (
       id: 'net_access',
       group: '网络与终端',
       label: '联网请求',
-      desc: '允许发起外部网络检索与接口请求',
     ),
     (
       id: 'exec_cmd',
       group: '网络与终端',
       label: '执行本地终端命令',
-      desc: '允许在本地终端运行 Shell 命令',
     ),
   ];
 
@@ -232,12 +220,16 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     OxAppProviders pv, {
     OxCustomPermissionProfile? editing,
   }) async {
-    final selected = <String>{
-      ...(editing?.allowedPermissions ?? const <String>['fs_read', 'memory_write']),
+    Set<String> choices(List<String> keys) => {
+      for (final key in keys)
+        if (key == 'fs_write_all') 'fs_write_workspace'
+        else if (_permissionCatalog.any((item) => item.id == key)) key,
     };
+    final selected = choices(editing?.allowedPermissions ?? const ['fs_read', 'memory_write']);
     await OxSheet.show<void>(
       context,
       title: '此会话的自定义权限',
+      bodyHandlesScroll: true,
       child: OxModalControllers(
         create: () => <TextEditingController>[
           TextEditingController(text: editing?.name ?? '自定义权限'),
@@ -248,11 +240,11 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
           final sp = t.spacing;
           return StatefulBuilder(
             builder: (innerCtx, setLocal) {
-              final groups = <String, List<({String id, String group, String label, String desc})>>{};
+              final groups = <String, List<({String id, String group, String label})>>{};
               for (final item in _permissionCatalog) {
                 groups.putIfAbsent(item.group, () => []).add(item);
               }
-              return Column(
+              final options = Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -265,9 +257,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                           size: OxButtonSize.compact,
                           onPressed: () => setLocal(() {
                             nameCtrl.text = saved.name;
-                            selected..clear()..addAll(saved.allowedPermissions.where(
-                              (key) => _permissionCatalog.any((item) => item.id == key),
-                            ));
+                            selected..clear()..addAll(choices(saved.allowedPermissions));
                           }),
                         ),
                     ]),
@@ -295,7 +285,6 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                           for (var i = 0; i < entry.value.length; i++)
                             OxListTile(
                               title: entry.value[i].label,
-                              subtitle: entry.value[i].desc,
                               showDivider: i < entry.value.length - 1,
                               trailing: OxSwitch(
                                 value: selected.contains(entry.value[i].id),
@@ -316,6 +305,12 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                     ),
                     SizedBox(height: sp.sm),
                   ],
+                ],
+              );
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: SingleChildScrollView(child: options)),
                   SizedBox(height: sp.sm),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
@@ -451,8 +446,18 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                 onTap: () => _openCustomPermissionSheet(pv, editing: custom),
                 trailing: const Icon(Icons.edit_outlined),
               ),
-            if (!pv.permNetAccess && mode != OxToolPermissionMode.readOnly)
-              Text('全局网络访问已关闭', style: t.typography.bodyMuted),
+            if (pv.toolBlocksFor(session.id) case final blocked when blocked.isNotEmpty)
+              OxListTile(
+                title: '全局权限',
+                subtitle: '${blocked.join('、')}已关闭',
+                subtitleMaxLines: null,
+                showChevron: true,
+                horizontalPadding: 0,
+                showDivider: false,
+                onTap: () => Navigator.of(context).push(
+                  OxPageRoute<void>(builder: (_) => PermissionsPage(providers: pv)),
+                ),
+              ),
           ],
         ),
       );
