@@ -14,6 +14,23 @@ OxReplyRules rules([Map<String, Object> patch = const {}]) =>
     );
 
 void main() {
+  test('只调整本条自然间隔，不改固定速度、原文与设置范围',(){
+    final base=rules({'min_delay_ms':100,'max_delay_ms':1200});
+    const text='那本书真的很有意思。读完后来你怎么想？';
+    int gap(OxReplyRules rule) {
+      final plan=rule.schedule(text,0,random:Random(42));
+      expect(plan.map((p)=>p.text).join(),text);
+      expect(plan.first.availableAt,0);
+      expect(plan.last.availableAt,inInclusiveRange(100,1200));
+      return plan.last.availableAt;
+    }
+    expect(gap(base.withPace('brisk')),lessThan(gap(base)));
+    expect(gap(base.withPace('gentle')),greaterThan(gap(base)));
+    final typing=rules({'timing':'typing'});
+    expect(typing.withPace('brisk'),same(typing));
+    expect(base.withPace('unknown'),same(base));
+  });
+
   test('流式只展示完整句，生成耗时计入停顿，结束时不重新计时', () {
     final r = rules();
     const head = '这一整句超过十五个字也不会在词语中间断开。';

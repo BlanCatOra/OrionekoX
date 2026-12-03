@@ -112,6 +112,15 @@ void main() {
     expect(find.textContaining('期待 · 出游'), findsOneWidget);
     await tap('跳过本轮联系');
     expect(store.nextDue(),isNull);
+    await tap('主动联系');
+    await tap('近期意愿与互动');
+    await tap('清除近期记录');
+    await tap('保留');
+    expect(store.contactHistory(rule.id),hasLength(1));
+    await tap('清除近期记录');
+    await tap('清除并跳过');
+    expect(store.contactHistory(rule.id),isEmpty);
+    expect(store.nextDue(),isNull);
 
   });
 

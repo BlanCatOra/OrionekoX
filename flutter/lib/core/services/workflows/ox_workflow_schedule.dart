@@ -70,7 +70,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     final previous = policy;
     final updated = value.toJson();
     if (!value.allowChat || previous.enabled && !value.enabled) {
-      _db.execute("DELETE FROM workflow_schedule_meta WHERE key LIKE 'contact-grant:%'");
+      _db.execute("DELETE FROM workflow_schedule_meta WHERE key LIKE 'contact-grant:%' OR key LIKE 'contact-history:%' OR key LIKE 'contact-plan:%'");
       _db.execute("UPDATE workflow_rule SET enabled=0, next_ms=NULL, revision=revision+1 WHERE enabled=1 AND trigger='idle' AND EXISTS (SELECT 1 FROM workflow_schedule_meta WHERE key='contact-mode:'||workflow_rule.id AND value<>'0')");
     }
     _db.execute(

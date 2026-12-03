@@ -40,21 +40,59 @@ extension OxWorkflowIntention on OxWorkflowRuntime {
       at: request.at,
       feeling: request.feeling,
       topic: request.topic,
+      intent: request.intent,
     );
     _intentChanged(rule.id);
     return jsonEncode(plan);
   }
 
-  void skipContact(OxWorkflowRule rule, String version) {
-    store.changeContact(rule.agent, rule.session!, version, 'skip');
+  void skipContact(OxWorkflowRule rule, String version, {bool forget = false}) {
+    store.changeContact(
+      rule.agent,
+      rule.session!,
+      version,
+      'skip',
+      forget: forget,
+      user: true,
+    );
+    if (forget) chat.forgetPendingContactFeedback(rule.agent, rule.session!);
     _intentChanged(rule.id);
   }
 
-  bool _contactFeedback(String agent, String session) {
+  bool Function()? _contactFeedback(
+    String agent,
+    String session,
+    List<String> interactions,
+  ) {
     final rule = store.ownedContact(agent, session);
-    if (rule == null) return false;
-    if (store.contactFeedback(agent, session)) _intentChanged(rule.id);
-    return true;
+    if (rule == null) return null;
+    final before = store.contactVersion(rule);
+    store.contactFeedback(agent, session, interactions: interactions);
+    if (store.contactVersion(rule) != before) _intentChanged(rule.id);
+    final action = store.contactPlan(rule.id)['action'];
+    final afterContact = store.contactCount(rule.id) > 0;
+    final imminent =
+        rule.nextMs != null &&
+        rule.nextMs! - DateTime.now().millisecondsSinceEpoch < 60000;
+    if (interactions.isEmpty ||
+        action == 'skip' ||
+        imminent ||
+        (!afterContact && (action != 'plan' || rule.nextMs == null))) {
+      return null;
+    }
+    final version = store.contactVersion(rule);
+    // A gesture in a live conversation is distinct from a later appointment.
+    return () {
+      if (_closed ||
+          automation._composing == session ||
+          store.policy.quiet(DateTime.now().hour))
+        return false;
+      final current = store.ownedContact(agent, session);
+      return current != null &&
+          current.id == rule.id &&
+          current.nextMs == rule.nextMs &&
+          store.contactVersion(current) == version;
+    };
   }
 
   void _intentChanged(String rule) {
@@ -71,18 +109,31 @@ extension OxWorkflowIntention on OxWorkflowRuntime {
     final sent = await chat.considerContact(
       _task(run),
       run.message!,
-      store.contactPlan(run.rule),
+      store.viewContact(store.rule(run.rule)!),
       permitted: () =>
           !_closed &&
           _current?.id == run.id &&
           automation._composing != run.session &&
           store.maySendIntention(run, version),
       bindCancel: (cancel) => _cancelIntention = cancel,
-      record: (feeling, topic, send) =>
-          store.recordIntention(run, version, feeling, topic, send),
+      record: (feeling, topic, send, pace, repeated) => store.recordIntention(
+        run,
+        version,
+        feeling,
+        topic,
+        send,
+        pace: pace,
+        repeated: repeated,
+      ),
     );
     if (!sent && !_closed && _current?.id == run.id) {
-      _stop(run.id, OxWorkflowStatus.skipped, '本次没有想发送的消息。');
+      _stop(
+        run.id,
+        OxWorkflowStatus.skipped,
+        store.contactPlan(run.rule)['repeated'] == true
+            ? '与近期回复重复，已跳过。'
+            : '本次没有想发送的消息。',
+      );
     }
   }
 }

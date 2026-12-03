@@ -70,6 +70,25 @@ extension _ContactSettings on AutomationRulesPage {
             .any((tool) => tool.name == 'agent_contact');
   }
 
+  String _contactTime(int? millis) {
+    if (millis == null) return '时间未记录';
+    final date = DateTime.fromMillisecondsSinceEpoch(millis);
+    final now = DateTime.now();
+    final day = DateTime.utc(
+      date.year,
+      date.month,
+      date.day,
+    ).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
+    final label = switch (day) {
+      -1 => '昨天',
+      0 => '今天',
+      1 => '明天',
+      _ => '${date.month}月${date.day}日',
+    };
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '$label ${two(date.hour)}:${two(date.minute)}';
+  }
+
   String _contactNext(OxWorkflowRule rule) {
     if (!rule.enabled) return '已暂停';
     if (!runtime.store.contactEnabled(rule.id)) {
@@ -83,7 +102,9 @@ extension _ContactSettings on AutomationRulesPage {
     if (active != null) return active.status.label;
     final count = runtime.store.contactCount(rule.id);
     if (rule.nextMs == null) {
-      final decision = runtime.store.contactPlan(rule.id)['action'];
+      final plan = runtime.store.contactPlan(rule.id);
+      if (plan['repeated'] == true) return '与近期回复重复，已跳过';
+      final decision = plan['action'];
       if (decision == 'skip') return '本轮已跳过';
       if (decision == 'decline') return '这次没有想发送的消息';
       if (count == 0 &&
@@ -101,7 +122,7 @@ extension _ContactSettings on AutomationRulesPage {
         date.day + (date.hour >= p.quietEnd ? 1 : 0),
         p.quietEnd,
       );
-      return '免打扰后 · ${_reminderTime(later.millisecondsSinceEpoch)}';
+      return '免打扰后 · ${_contactTime(later.millisecondsSinceEpoch)}';
     }
     final chat = runtime.chat;
     if (rule.session == chat.activeSessionId &&
@@ -113,11 +134,96 @@ extension _ContactSettings on AutomationRulesPage {
     final label = runtime.store.contactMode(rule.id) == OxContactMode.interval
         ? '预计'
         : '判断是否联系';
-    return '$label · ${_reminderTime(rule.nextMs)}';
+    return '$label ${_contactTime(rule.nextMs)}';
+  }
+
+  String _intentionText(Map<String, dynamic> item) => [
+    if (item['feeling'] is String && item['feeling'] != '') item['feeling'],
+    if (item['topic'] is String && item['topic'] != '') item['topic'],
+    if (item['interactions'] case final List gestures) ...gestures,
+  ].join(' · ');
+
+  Future<bool> _recentContact(
+    BuildContext context,
+    OxWorkflowRule rule,
+    String version,
+  ) async {
+    final items = runtime.store.contactHistory(rule.id);
+    String title(Map<String, dynamic> item) {
+      if (item['repeated'] == true) return '跳过重复回复';
+      if (item['intent'] == 'ready') return '想续聊';
+      if (item['intent'] == 'later') return '再等等';
+      return switch (item['action']) {
+        'feedback' => '你的互动',
+        'plan' => '已择时',
+        'send' => switch (item['pace']) {
+          'brisk' => '想聊 · 轻快',
+          'gentle' => '想聊 · 舒缓',
+          _ => '想聊',
+        },
+        _ => '暂不联系',
+      };
+    }
+
+    final cleared = await OxSheet.show<bool>(
+      context,
+      title: '近期意愿与互动',
+      child: Builder(
+        builder: (ctx) {
+          final t = OxThemeScope.of(ctx);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '可参考本会话近 7 天最多 8 条记录。暂停或改换会话会清除。',
+                style: t.typography.bodyMuted,
+              ),
+              SizedBox(height: t.spacing.sm),
+              for (final item in items)
+                OxListTile(
+                  horizontalPadding: 0,
+                  title: title(item),
+                  subtitle:
+                      '${_intentionText(item)}\n${_contactTime(item['ms'] as int)}',
+                  subtitleMaxLines: null,
+                  showDivider: true,
+                ),
+              SizedBox(height: t.spacing.sm),
+              OxListTile(
+                horizontalPadding: 0,
+                title: '清除近期记录',
+                leading: const Icon(Icons.delete_outline_rounded),
+                showDivider: false,
+                showChevron: true,
+                onTap: () async {
+                  final ok = await OxDialog.confirm(
+                    ctx,
+                    title: '清除近期记录？',
+                    message: '将清除主动联系的意愿与互动记录，并跳过本轮。聊天和运行历史保留。',
+                    confirmLabel: '清除并跳过',
+                    cancelLabel: '保留',
+                    destructive: true,
+                  );
+                  if (!ok || !ctx.mounted) return;
+                  try {
+                    runtime.skipContact(rule, version, forget: true);
+                    Navigator.pop(ctx, true);
+                  } on StateError catch (e) {
+                    OxToast.show(ctx, e.message, tone: OxToastTone.error);
+                  }
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    return cleared == true;
   }
 
   String _cadence(int limit, int? minutes, OxWorkflowPolicy policy) {
-    const reset = '给这个 Agent 发消息后重新计时。';
+    const reset = '聊天后重新计时。';
     if (limit == 1 || minutes == null || minutes < 1 || minutes > 43200) {
       return reset;
     }
@@ -194,9 +300,9 @@ extension _ContactSettings on AutomationRulesPage {
             }
 
             final mood = mode != OxContactMode.interval;
-            final plan = original == null
-                ? const {}
-                : runtime.store.contactPlan(original.id);
+            final latest = active && original.session == session
+                ? runtime.store.contactHistory(original.id).firstOrNull
+                : null;
             final quiet = p.quietStart == p.quietEnd
                 ? '全天可联系'
                 : '${p.quietStart}:00–${p.quietEnd}:00 免打扰';
@@ -264,7 +370,7 @@ extension _ContactSettings on AutomationRulesPage {
                 ),
                 if (mood) ...[
                   Text(
-                    '允许 Agent 按自己的感受安排、改期或暂停联系。表情与拍一拍会在等待后一起回应，也可以不发。',
+                    '允许 Agent 按感受安排、改期或暂停联系。表情和拍一拍可即时回应。',
                     style: t.typography.bodyMuted,
                   ),
                   if (!_canPlanContact(agent, session))
@@ -273,8 +379,9 @@ extension _ContactSettings on AutomationRulesPage {
                       style: t.typography.bodyMuted,
                     ),
                   OxListTile(
+                    horizontalPadding: 0,
                     title: '空闲时也判断',
-                    subtitle: '没有新互动时，等待期满也调用一次模型',
+                    subtitle: '等待期满调用一次模型，可不发',
                     trailing: OxSwitch(
                       value: mode == OxContactMode.both,
                       semanticLabel: '空闲时也判断',
@@ -285,27 +392,32 @@ extension _ContactSettings on AutomationRulesPage {
                     ),
                     showDivider: false,
                   ),
-                  if (active &&
-                      original.session == session &&
-                      (plan['feeling']?.isNotEmpty == true ||
-                          plan['action'] == 'feedback'))
+                  if (active && latest != null)
                     OxListTile(
-                      title: plan['action'] == 'feedback' ? '最近互动' : '联系意愿',
-                      subtitle: [
-                        if (plan['feeling'] is String && plan['feeling'] != '')
-                          plan['feeling'],
-                        if (plan['topic'] is String && plan['topic'] != '')
-                          plan['topic'],
-                        if (plan['action'] == 'feedback') '将结合表情和拍一拍决定是否联系',
-                      ].join(' · '),
-                      subtitleMaxLines: null,
+                      horizontalPadding: 0,
+                      title: '近期意愿与互动',
+                      subtitle: _intentionText(latest),
+                      subtitleMaxLines: 2,
                       showDivider: false,
+                      showChevron: true,
+                      onTap: () async {
+                        final cleared = await _recentContact(
+                          ctx,
+                          original,
+                          version!,
+                        );
+                        if (cleared && ctx.mounted) {
+                          skip = true;
+                          Navigator.pop(ctx, true);
+                        }
+                      },
                     ),
                   if (active &&
                       original.nextMs != null &&
                       original.session == session &&
                       runtime.store.ownedContact(agent, session) != null)
                     OxListTile(
+                      horizontalPadding: 0,
                       title: '跳过本轮联系',
                       showDivider: false,
                       showChevron: true,
@@ -327,7 +439,7 @@ extension _ContactSettings on AutomationRulesPage {
                     Expanded(
                       flex: 3,
                       child: OxTextField(
-                        label: mood ? '至少等待' : '聊天后等待',
+                        label: '聊天后等待',
                         controller: fields[1],
                         keyboardType: TextInputType.number,
                         onChanged: (_) => update(() => error = null),
@@ -367,6 +479,7 @@ extension _ContactSettings on AutomationRulesPage {
                 OxTextField(label: '话题和语气', controller: fields[0], maxLines: 3),
                 SizedBox(height: sp.sm),
                 OxListTile(
+                  horizontalPadding: 0,
                   title: '自动运行设置',
                   subtitle: !p.allowChat
                       ? '自动写入会话已关闭'
@@ -378,6 +491,7 @@ extension _ContactSettings on AutomationRulesPage {
                 ),
                 if (last != null)
                   OxListTile(
+                    horizontalPadding: 0,
                     title: '上次联系',
                     subtitle: last.status == OxWorkflowStatus.succeeded
                         ? '消息已保存到会话'

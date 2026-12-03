@@ -325,10 +325,10 @@ class OxWorkflowStore {
 
       for (final target in detached) {
         final args = [target.agent, target.session];
-        _db.execute(
-          "DELETE FROM workflow_schedule_meta WHERE key IN (SELECT 'contact-plan:'||id FROM workflow_rule WHERE agent=? AND session=?)",
-          args,
-        );
+        for (final rule in _db.select(
+          "SELECT id FROM workflow_rule WHERE trigger='idle' AND agent=? AND session=?", args)) {
+          _forgetIntent(rule['id'] as String);
+        }
         _withdrawOnce(
           'agent=? AND session=?',
           args,
@@ -355,6 +355,10 @@ class OxWorkflowStore {
         );
       }
       for (final agent in unavailableAgents) {
+        for (final rule in _db.select(
+          "SELECT id FROM workflow_rule WHERE trigger='idle' AND agent=?", [agent])) {
+          _forgetIntent(rule['id'] as String);
+        }
         _withdrawOnce('agent=?', [agent], now, '所属 Agent 不可用，一次性提醒已取消。');
         _db.execute(
           '''UPDATE workflow_rule SET enabled=0,next_ms=NULL,revision=revision+1
@@ -500,6 +504,10 @@ class OxWorkflowStore {
       }
     }
     if (trigger == OxWorkflowTrigger.idle) {
+      if(!enabled || mode == OxContactMode.interval ||
+          original?.agent != agent || original?.session != session) {
+        _forgetIntent(id);
+      }
       final updated = rule(id)!;
       _setContactNumber('contact-mode:$id', mode.index);
       if (mode != OxContactMode.interval && enabled) {

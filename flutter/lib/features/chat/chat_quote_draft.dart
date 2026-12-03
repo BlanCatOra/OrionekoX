@@ -544,7 +544,7 @@ extension OxChatMessageReactions on OxChatRuntimeController {
       return '表情未保存，请重试。';
     }
     if (recorded) {
-      if (remove) {
+      if (remove && _appProviders?.agentContact?.available(session.agentId, session.id) != true) {
         _cancelChatFeedbackProbe();
       } else {
         _scheduleChatFeedback(session);

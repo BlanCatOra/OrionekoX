@@ -7,6 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
@@ -232,6 +233,103 @@ void main() {
     store.humanTurn('desk');
     expect(store.contactCount(rule.id),0);
     expect(store.nextDue(),isNotNull);
+  });
+
+  test('意愿决定时机，聊天保留角色状态，手动跳过后旧回调不得再建计划',()async{
+    final rule=willingness(OxContactMode.mood);
+    await runtime.automation.attach(foreground:true);
+    answer=(req,n){
+      if(n>2) return response(req,{'content':'祝你今天顺利。'});
+      final last=(requests.last['messages'] as List).last;
+      final args=n==1 ? {'action':'view'} : {
+        'action':'feel','version':jsonDecode(last['content'] as String)['version'],
+        'intent':'later','feeling':'好奇','topic':'那幅画',
+      };
+      return response(req,{'tool_calls':[{'index':0,'id':'call$n','type':'function',
+        'function':{'name':'agent_contact','arguments':jsonEncode(args)}}]},finish:'tool_calls');
+    };
+    await chat.sendMessageWithActiveConfig('今天要把这张画画好。');
+    await waitFor(()=>requests.length==3);
+    final id=rule.id;
+    expect(store.contactPlan(id)['intent'],'later');
+    final later=store.nextDue()!;
+    final fresh=store.contactVersion(rule);
+    store.changeContact('desk',owner,fresh,'feel',intent:'ready',feeling:'期待',topic:'画');
+    expect(later-store.nextDue()!,greaterThan(50000));
+    store.humanTurn('desk');
+    expect(store.nextDue(),isNull);
+    expect(store.contactHistory(id).map((e)=>e['feeling']),['期待','好奇']);
+    for(var i=0;i<10;i++){
+      store.changeContact('desk',owner,store.contactVersion(rule),'feel',
+          intent:'none',feeling:'现在安静一点 $i');
+    }
+    expect(store.contactHistory(id),hasLength(8));
+    expect(store.contactHistory(id,time:DateTime.now().add(const Duration(days:8))),isEmpty);
+    final version=store.contactVersion(rule);
+    runtime.skipContact(rule,version,forget:true);
+    expect(store.contactHistory(id),isEmpty);
+    for(final token in [version,store.contactVersion(rule)]){
+      expect(()=>store.changeContact('desk',owner,token,'feel',
+          intent:'ready',feeling:'期待',topic:'画'),throwsStateError);
+    }
+  });
+
+  test('撤回表情会移除互动，并保留原空闲时间和已选时间',()async{
+    final rule=willingness(OxContactMode.both);
+    final id=rule.id;
+    answer=(req,_)=>response(req,{'content':'好。'});
+    await chat.sendMessageWithActiveConfig('明天去看展。');
+    final reply=chat.messages.last;
+    final timer=store.nextDue();
+    expect(chat.toggleMessageReaction(reply,'💡'),isNull);
+    expect(store.contactHistory(id).first['interactions'],['💡']);
+    expect(chat.toggleMessageReaction(reply,'💡'),isNull);
+    expect(store.contactHistory(id),isEmpty);
+    expect(store.nextDue(),timer);
+    store.changeContact('desk',owner,store.contactVersion(rule),'feel',
+        intent:'ready',feeling:'期待',topic:'那个展');
+    final scheduled=store.nextDue();
+    chat.toggleMessageReaction(reply,'💡');
+    chat.toggleMessageReaction(reply,'💡');
+    expect(store.nextDue(),scheduled);
+    expect(store.contactHistory(id).single['topic'],'那个展');
+    store.savePolicy(const OxWorkflowPolicy(allowChat:false));
+    expect(store.contactHistory(id),isEmpty);
+  });
+
+  test('下一轮参考过去的意愿，复述上一条时不通知也不计数',()async{
+    final rule=willingness(OxContactMode.both);
+    answer=(req,n)=>response(req,{'content':n==1?'想知道结局。':jsonEncode({
+      'send':true,'feeling':'好奇','topic':'绘本','message':'想知道结局！',
+    })});
+    await chat.sendMessageWithActiveConfig('看完一本新绘本。');
+    store.changeContact('desk',owner,store.contactVersion(rule),'feel',
+        intent:'none',feeling:'有点惆怅');
+    store.humanTurn('desk',time:DateTime.now().subtract(const Duration(minutes:2)));
+    await runtime.automation.attach(foreground:true);
+    await waitFor(()=>store.history(rule.id).firstOrNull?.status.active==false);
+    expect(store.history(rule.id).single.status,OxWorkflowStatus.skipped);
+    expect(jsonEncode(requests.last['messages']),contains('有点惆怅'));
+    expect(store.contactHistory(rule.id).first['repeated'],isTrue);
+    expect(chat.messages.last.text,'想知道结局。');
+    expect(store.contactCount(rule.id),0);
+    expect(store.pendingContactNotices(),isEmpty);
+  });
+
+  test('模型可选择本条消息的自然间隔，切句计划和正文有真实回执',()async{
+    final rule=willingness(OxContactMode.both);
+    app.updateReplyMode(OxReplyMode.auto);
+    const answerText='还记得昨天读到一半的那本书吗？后来遇见谁了？';
+    answer=(req,_)=>response(req,{'content':jsonEncode({
+      'send':true,'feeling':'好奇','topic':'书','message':answerText,'pace':'brisk',
+    })});
+    store.humanTurn('desk',time:DateTime.now().subtract(const Duration(minutes:2)));
+    await runtime.automation.attach(foreground:true);
+    await waitFor(()=>store.history(rule.id).firstOrNull?.status.active==false);
+    expect(store.history(rule.id).single.status,OxWorkflowStatus.succeeded);
+    expect(store.contactHistory(rule.id).first['pace'],'brisk');
+    expect(chat.messages.last.text,answerText);
+    expect(chat.messages.last.replySegments,hasLength(2));
   });
 
   test('真实表情和拍一拍合并为一次判断，收到自主消息才计数', () async {

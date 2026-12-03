@@ -189,7 +189,17 @@ extension OxChatFeedback on OxChatRuntimeController {
     if (destination == null) return;
     final (:provider, :model) = destination;
     _cancelChatFeedbackProbe();
-    if (providers.agentContact?.feedback(agent.id, session.id) == true) return;
+    bool Function()? gestureAllowed;
+    final contact = providers.agentContact;
+    if (contact != null && contact.available(agent.id, session.id)) {
+      final gestures = [
+        for (final e in _captureChatFeedback(session).events)
+          if (e.kind == 'pat') e.value == 'agent' ? '拍了拍 Agent' : '拍了拍自己'
+          else if (e.value.isNotEmpty) e.value,
+      ];
+      gestureAllowed = contact.feedback(agent.id,session.id,gestures);
+      if (gestureAllowed == null) return;
+    }
     final revision = sessionSelectionRevision;
     _chatFeedbackTimer = Timer(const Duration(milliseconds: 750), () {
       _chatFeedbackTimer = null;
@@ -201,6 +211,7 @@ extension OxChatFeedback on OxChatRuntimeController {
           agent,
           provider,
           model,
+          gestureAllowed,
         ),
       );
     });
@@ -250,8 +261,10 @@ extension OxChatFeedback on OxChatRuntimeController {
     OxAgentSummary agent,
     OxProviderConfig provider,
     String model,
+    bool Function()? gestureAllowed,
   ) async {
     bool ownsConversation() {
+      if (gestureAllowed?.call() == false) return false;
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       final destination = _resolveConfiguredApiChatModel(providers, agent, session);
       return !_disposed &&
@@ -336,6 +349,8 @@ extension OxChatFeedback on OxChatRuntimeController {
       if (answer.isEmpty) return;
       final rows = _sessionMessages[session.id];
       if (rows == null) return;
+      final rules = answer == skip
+          ? null : providers.waifuStore.resolve(agent.id, providers.replyMode);
       final previous = session._pendingChatFeedback.toList();
       session._pendingChatFeedback.removeWhere(captured.events.contains);
       final reply = answer == skip
@@ -347,11 +362,18 @@ extension OxChatFeedback on OxChatRuntimeController {
               rawMarkdown: answer,
               model: model,
               inputSource: OxChatInputSource.interaction,
+              replyRules: rules?.mode == 'off' ? null : rules,
             );
-      if (reply != null) rows.add(reply);
+      if (reply != null) {
+        _completeReplyBody(reply);
+        rows.add(reply);
+      }
       if (!_persistSafely()) {
         session._pendingChatFeedback = previous;
-        if (reply != null) rows.remove(reply);
+        if (reply != null) {
+          rows.remove(reply);
+          _uncommittedReplies.remove(reply);
+        }
       } else if (reply != null) {
         _notifySafely();
       }
@@ -364,6 +386,13 @@ extension OxChatFeedback on OxChatRuntimeController {
 }
 
 extension OxChatContactDecision on OxChatRuntimeController {
+  void forgetPendingContactFeedback(String agent, String sessionId) {
+    final target = sessions.where((s) => s.id == sessionId && s.agentId == agent).firstOrNull;
+    if (target == null) return;
+    if (activeSessionId == sessionId) _cancelChatFeedbackProbe();
+    _finishChatFeedback(target, target._pendingChatFeedback.toList());
+  }
+
   /// One tools-free request produces both the intention and the optional reply.
   Future<bool> considerContact(
     OxChatTaskRef task,
@@ -371,7 +400,7 @@ extension OxChatContactDecision on OxChatRuntimeController {
     Map<String, dynamic> plan, {
     required bool Function() permitted,
     required void Function(void Function()) bindCancel,
-    required void Function(String, String, bool) record,
+    required void Function(String, String, bool, String, bool) record,
   }) async {
     final session = sessions.firstWhere(
       (s) => s.id == task.session && s.agentId == task.agent,
@@ -391,7 +420,7 @@ extension OxChatContactDecision on OxChatRuntimeController {
     final captured = _captureChatFeedback(session);
     if (plan['action'] == 'feedback' &&
         !captured.events.any((e) => e.value.isNotEmpty)) {
-      record('', '', false);
+      record('', '', false, '', false);
       _finishChatFeedback(session, captured.events);
       return false;
     }
@@ -419,9 +448,11 @@ extension OxChatContactDecision on OxChatRuntimeController {
       agent,
       sourceAvailable: memorySourceAvailable,
     );
-    final seed = plan['action'] == 'plan'
-        ? '你之前的感受和话题：${jsonEncode(plan)}。'
-        : '';
+    final seed = jsonEncode({
+      if (plan['action']=='plan') 'planned': {'feeling':plan['feeling'], 'topic':plan['topic']},
+      'recent':plan['recent'],
+      'unanswered':plan['sent'],
+    });
     final request = protocol.buildRequestBody(
       model: model,
       maxTokens: 1024,
@@ -432,10 +463,12 @@ extension OxChatContactDecision on OxChatRuntimeController {
         {
           'role': 'user',
           'content': _withChatFeedback(
-            '现在是 ${DateTime.now()}。这次由你决定是否主动联系。$seed'
-            '请结合近期聊天和互动，判断自己当下的感受，有具体想说的话再开口。不假设用户的情绪或处境。'
+            '现在是 ${DateTime.now()}。近期意愿和互动按新到旧排列，ms 是时间戳。$seed'
+            '考虑上次的感受现在有没有变化。接上一个具体细节，有新话可说再联系。'
+            '避免泛泛问候、催回复、复述旧话或推断用户的情绪和处境。没有依据或新话题可以不发。'
             '联系偏好：$prompt\n'
             '只输出 JSON 对象。想联系时输出 {"send":true,"feeling":"自己的感受","topic":"话题","message":"想说的话"}。'
+            '可按当前语气给这次的 pace 填 brisk（轻快）或 gentle（舒缓）。'
             '暂不联系时输出 {"send":false,"feeling":"自己的感受"}。感受用一句话概括。',
             captured.json,
           ),
@@ -500,13 +533,27 @@ extension OxChatContactDecision on OxChatRuntimeController {
 
     final feeling = field('feeling', 80);
     if (parsed['send'] == false) {
-      record(feeling, '', false);
+      record(feeling, '', false, '', false);
       _finishChatFeedback(session, captured.events);
       return false;
     }
     final topic = field('topic', 320);
     final answer = field('message', 2048);
-    final rules = providers.waifuStore.resolve(agent.id, providers.replyMode);
+    String normalize(String text) => text.toLowerCase().replaceAll(
+      RegExp(r'[\s,，。.!！?？…～~]+'), '',);
+    final body = normalize(answer);
+    final repeated = body.isEmpty || messagesOf(session.id).reversed
+        .where((m) => !m.isUser && m.deliveryState == 'sent' && m.isModelHistory)
+        .take(8).any((m) => normalize(m.text) == body);
+    if (repeated) {
+      record(feeling, topic, false, '', true);
+      _finishChatFeedback(session, captured.events);
+      return false;
+    }
+    final requested = parsed['pace'];
+    final base = providers.waifuStore.resolve(agent.id, providers.replyMode);
+    final rules = base.withPace(requested is String ? requested : '');
+    final pace = identical(rules, base) ? '' : requested as String;
     final input = OxChatMessage(
       id: task.turn,
       isUser: true,
@@ -527,7 +574,7 @@ extension OxChatContactDecision on OxChatRuntimeController {
     final rows = _sessionMessages.putIfAbsent(session.id, () => []);
     if (rows.any((r) => r.id == task.turn || r.id == task.message))
       throw StateError('这次联系已有会话记录。');
-    record(feeling, topic, true);
+    record(feeling, topic, true, pace, false);
     _completeReplyBody(reply);
     final before = session.updatedAt;
     final feedback = session._pendingChatFeedback.toList();

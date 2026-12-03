@@ -51,8 +51,9 @@ class OxReplyRules {
     this.minMs,
     this.maxMs,
     this.limit,
-    this._delivery,
-  );
+    this._delivery, [
+    this._pace = 1.0,
+  ]);
 
   static const legacy = OxReplyRules._(
     'inherit',
@@ -93,6 +94,16 @@ timing 选择 typing 按本段字数计时，或 calibrated 根据语气和句�
   final bool preserve;
   final bool typing;
   final String? _delivery;
+  final double _pace;
+
+  /// Only the current answer uses this pace. Fixed typing speed and the
+  /// configured boundaries remain authoritative.
+  OxReplyRules withPace(String pace) {
+    if (typing || mode == 'off' || (pace != 'brisk' && pace != 'gentle')) return this;
+    return OxReplyRules._(mode, preserve, typing, charMs, minMs, maxMs,
+        limit, _delivery, pace == 'brisk' ? 0.65 : 1.5);
+  }
+
   bool get live => _delivery == 'stream';
   final int charMs, minMs, maxMs, limit;
 
@@ -424,7 +435,7 @@ timing 选择 typing 按本段字数计时，或 calibrated 根据语气和句�
   }
 
   int _gap(String previous, String next, Random rng) {
-    final sample = _calibratedGap(previous.runes.length, next, rng);
+    final sample = _calibratedGap(previous.runes.length, next, rng) * _pace;
     // Map the long tail into the configured range without bunching
     // ordinary pauses at the maximum.
     final brief = next.trim().runes.length <= 4 && !_strong.hasMatch(next);

@@ -30,6 +30,45 @@ extension OxContactIntention on OxWorkflowStore {
         : jsonDecode(rows.single['value'] as String) as Map<String, dynamic>;
   }
 
+  List<Map<String, dynamic>> contactHistory(String id, {DateTime? time}) {
+    final row = _db.select(
+      'SELECT value FROM workflow_schedule_meta WHERE key=?',
+      ['contact-history:$id'],
+    ).firstOrNull;
+    if (row == null) return [];
+    final now = (time ?? DateTime.now()).millisecondsSinceEpoch;
+    final oldest = now - const Duration(days: 7).inMilliseconds;
+    return (jsonDecode(row['value'] as String) as List)
+        .cast<Map<String, dynamic>>()
+        .where(
+          (item) => (item['ms'] as int) >= oldest && (item['ms'] as int) <= now,
+        )
+        .take(8)
+        .toList();
+  }
+
+  void _rememberIntent(
+    String id,
+    Map<String, dynamic> event, {
+    bool replaceFeedback = false,
+  }) {
+    final history = contactHistory(id);
+    if (replaceFeedback && history.firstOrNull?['action'] == 'feedback')
+      history.removeAt(0);
+    if (event.isNotEmpty) history.insert(0, {'ms': _now, ...event});
+    _db.execute(
+      'INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES(?,?)',
+      ['contact-history:$id', jsonEncode(history.take(8).toList())],
+    );
+  }
+
+  void _forgetIntent(String id) {
+    _db.execute('DELETE FROM workflow_schedule_meta WHERE key IN (?,?)', [
+      'contact-history:$id',
+      'contact-plan:$id',
+    ]);
+  }
+
   void _putPlan(String id, Map<String, dynamic> plan) {
     _db.execute(
       'INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES(?,?)',
@@ -83,6 +122,7 @@ extension OxContactIntention on OxWorkflowStore {
       'sent': contactCount(r.id),
       'limit': min(contactLimit(r.id), p.unansweredLimit),
       ...contactPlan(r.id),
+      'recent': contactHistory(r.id),
     };
   }
 
@@ -98,15 +138,35 @@ extension OxContactIntention on OxWorkflowStore {
     int? at,
     String feeling = '',
     String topic = '',
+    String intent = '',
+    bool forget = false,
+    bool user = false,
   }) => _write(() {
     final r = ownedContact(agent, session);
     if (r == null || contactVersion(r) != version)
       throw StateError('计划或授权已变更，请重新查看。');
-    if (!const {'plan', 'skip', 'cancel'}.contains(action))
+    if (!const {'plan', 'feel', 'skip', 'cancel'}.contains(action))
       throw const FormatException('不支持的操作。');
     final id = r.id;
     final now = _now;
+    if (!user && contactPlan(id)['paused_until_chat'] == true) {
+      throw StateError('本轮已跳过，下次聊天后才能重新安排。');
+    }
     int? next;
+    if (action == 'feel') {
+      if (!const {'none', 'later', 'ready'}.contains(intent) ||
+          feeling.isEmpty ||
+          (intent != 'none' && topic.isEmpty))
+        throw const FormatException('请给出当前感受与意愿。');
+      if (intent != 'none') {
+        if (!_mayContact(r)) throw StateError('已达到未回复上限。');
+        final earliest = max(
+          now + 60000,
+          _contactNumber('contact-min:$id') ?? now,
+        );
+        next = earliest + (intent == 'later' ? min(r.minutes, 360) * 60000 : 0);
+      }
+    }
     if (action == 'plan') {
       if (!_mayContact(r)) throw StateError('已达到未回复上限。');
       if (at == null ||
@@ -128,31 +188,65 @@ extension OxContactIntention on OxWorkflowStore {
       );
     }
     _setContactTime(id, next);
-    _putPlan(id, {
-      'action': action,
-      if (action == 'plan') ...{'feeling': feeling, 'topic': topic},
-    });
+    if (forget || action == 'cancel') _forgetIntent(id);
+    final plan = {
+      'action': action == 'feel'
+          ? (intent == 'none' ? 'decline' : 'plan')
+          : action,
+      if (action == 'feel') 'intent': intent,
+      if (user && action == 'skip') 'paused_until_chat': true,
+      if (action == 'plan' || action == 'feel') ...{
+        'feeling': feeling,
+        'topic': topic,
+      },
+    };
+    _putPlan(id, plan);
+    if (feeling.isNotEmpty) _rememberIntent(id, plan);
     return viewContact(rule(id)!);
   });
 
   /// One check combines all pending reactions. A reaction never resets a cap
   /// or overrides a deliberate skip or a later appointment.
-  bool contactFeedback(String agent, String session) => _write(() {
+  bool contactFeedback(
+    String agent,
+    String session, {
+    List<String> interactions = const [],
+  }) => _write(() {
     final r = ownedContact(agent, session);
     if (r == null) return false;
     final current = contactPlan(r.id);
-    if (!_mayContact(r) || current['action'] == 'skip') return true;
-    _putPlan(r.id, {
-      'action': 'feedback',
-      if (current['action'] == 'plan') ...current,
-    });
-    _setContactTime(
-      r.id,
-      max(
-        max(_now + r.minutes * 60000, r.nextMs ?? 0),
-        _contactNumber('contact-min:${r.id}') ?? 0,
-      ),
+    if (current['action'] == 'skip') return true;
+    final id = r.id;
+    final checking = current['action'] == 'feedback';
+    final afterContact = contactCount(id) > 0;
+    final scheduled = current['action'] == 'plan' || afterContact;
+    _rememberIntent(
+      id,
+      interactions.isEmpty
+          ? {}
+          : {
+              'action': 'feedback',
+              'interactions': interactions.take(12).toList(),
+            },
+      replaceFeedback: checking || scheduled,
     );
+    if (scheduled) {
+      // Keep the chosen appointment, even if the latest gesture was undone.
+      _putPlan(id, current);
+      if (r.nextMs == null && openRuns().any((run) => run.rule == id))
+        _setContactTime(id, _now);
+    } else if (interactions.isEmpty) {
+      if (!checking) return true;
+      _putPlan(id, {});
+      _setContactTime(id, current['previous_ms'] as int?);
+    } else {
+      final previous = checking ? current['previous_ms'] as int? : r.nextMs;
+      _putPlan(id, {'action': 'feedback', 'previous_ms': previous});
+      final cooldown = contactCount(id) == 0
+          ? 0
+          : _contactNumber('contact-min:$id') ?? 0;
+      _setContactTime(id, max(_now + 3000, cooldown));
+    }
     _db.execute(
       "UPDATE workflow_run SET status='skipped',ended_ms=?,detail='会话互动已更新。' WHERE rule=? AND status='queued'",
       [_now, r.id],
@@ -174,13 +268,19 @@ extension OxContactIntention on OxWorkflowStore {
     String version,
     String feeling,
     String topic,
-    bool send,
-  ) => _write(() {
+    bool send, {
+    String pace = '',
+    bool repeated = false,
+  }) => _write(() {
     if (!maySendIntention(request, version)) throw StateError('主动联系已变更。');
-    _putPlan(request.rule, {
+    final plan = {
       'action': send ? 'send' : 'decline',
       'feeling': feeling,
       'topic': topic,
-    });
+      if (pace.isNotEmpty) 'pace': pace,
+      if (repeated) 'repeated': true,
+    };
+    _putPlan(request.rule, plan);
+    if (feeling.isNotEmpty) _rememberIntent(request.rule, plan);
   });
 }
