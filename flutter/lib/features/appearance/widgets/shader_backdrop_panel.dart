@@ -1,12 +1,15 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_glass/ox_glass.dart' show OxGlassScope;
+import 'package:ox_motion/ox_motion.dart' show OxDotGrid;
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_display_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
 
-class ShaderBackdropPanel extends StatefulWidget {
+class ShaderBackdropPanel extends StatelessWidget {
   const ShaderBackdropPanel({
     super.key,
     required this.config,
@@ -21,42 +24,35 @@ class ShaderBackdropPanel extends StatefulWidget {
   final ValueChanged<int>? onRefreshRateChanged;
 
   @override
-  State<ShaderBackdropPanel> createState() => _ShaderBackdropPanelState();
-}
-
-class _ShaderBackdropPanelState extends State<ShaderBackdropPanel>
-    with WidgetsBindingObserver {
-  late final _rates = OxDisplayService.supportedRefreshRates();
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void didChangeMetrics() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final config = widget.config;
-    final onChanged = widget.onChanged;
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
     final isPowerSave = config.glassTier != OxGlassPerformanceTier.highLive;
     final glassAlpha = (1.0 - config.glassStrength * 0.42).clamp(0.42, 1.0);
-    final previewBlur = isPowerSave
+    final opaque =
+        !OxGlassScope.allowsBlur(context) || MediaQuery.highContrastOf(context);
+    final previewBlur = opaque || isPowerSave
         ? 0.0
         : (config.glassStrength * 14.0).clamp(0.0, 16.0);
+
+    final face = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: opaque
+            ? c.surface.withAlpha(255)
+            : c.surface.withValues(alpha: glassAlpha),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.borderStrong.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        '通透度 ${(config.glassStrength * 100).round()}%',
+        style: t.typography.label.copyWith(
+          color: c.contentPrimary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
 
     return OxCard(
       child: Column(
@@ -72,46 +68,24 @@ class _ShaderBackdropPanelState extends State<ShaderBackdropPanel>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: <Color>[
-                          c.brandPrimary.withValues(alpha: 0.38),
-                          c.canvas,
-                          c.statusInfo.withValues(alpha: 0.30),
-                        ],
-                      ),
+                  ColoredBox(
+                    color: c.surfaceMuted,
+                    child: OxDotGrid(
+                      color: c.contentSecondary.withValues(alpha: 0.55),
                     ),
                   ),
                   Center(
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(
-                          sigmaX: previewBlur,
-                          sigmaY: previewBlur,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.surface.withValues(alpha: glassAlpha),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: c.borderStrong.withValues(alpha: 0.45),
-                            ),
-                          ),
-                          child: Text(
-                            '通透度 ${(config.glassStrength * 100).round()}%',
-                            style: t.typography.label.copyWith(
-                              color: c.contentPrimary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
+                      child: previewBlur > 0
+                          ? BackdropFilter(
+                              filter: ui.ImageFilter.blur(
+                                sigmaX: previewBlur,
+                                sigmaY: previewBlur,
+                              ),
+                              child: face,
+                            )
+                          : face,
                     ),
                   ),
                 ],
@@ -147,37 +121,137 @@ class _ShaderBackdropPanelState extends State<ShaderBackdropPanel>
               ),
             ),
           ),
-          if (widget.onRefreshRateChanged case final change?) ...[
+          if (onRefreshRateChanged case final change?) ...[
             SizedBox(height: sp.md),
-            Row(
-              children: [
-                Expanded(child: Text('屏幕刷新率', style: t.typography.label)),
-                if (View.of(context).display.refreshRate case final hz when hz > 0)
-                  Text('当前 ${hz.round()} Hz', style: t.typography.label.copyWith(color: c.contentSecondary)),
-              ],
-            ),
-            FutureBuilder<List<int>>(
-              future: _rates,
-              builder: (context, snapshot) {
-                final rates = snapshot.data ?? const <int>[];
-                if (rates.length <= 1) return const SizedBox.shrink();
-                return Padding(
-                  padding: EdgeInsets.only(top: sp.xs),
-                  child: OxSegmentedControl<int>(
-                    items: [
-                      const OxSegmentItem(value: 0, label: '自动'),
-                      for (final rate in rates) OxSegmentItem(value: rate, label: '$rate Hz'),
-                    ],
-                    selectedValue: rates.contains(widget.preferredRefreshRate)
-                        ? widget.preferredRefreshRate : 0,
-                    onChanged: change,
-                  ),
-                );
-              },
-            ),
+            _DisplayRatePicker(preferred: preferredRefreshRate, change: change),
           ],
         ],
       ),
+    );
+  }
+}
+
+class _DisplayRatePicker extends StatefulWidget {
+  const _DisplayRatePicker({required this.preferred, required this.change});
+  final int preferred;
+  final ValueChanged<int> change;
+
+  @override
+  State<_DisplayRatePicker> createState() => _DisplayRatePickerState();
+}
+
+class _DisplayRatePickerState extends State<_DisplayRatePicker>
+    with WidgetsBindingObserver {
+  Future<List<int>>? _rates;
+  ui.FlutterView? _view;
+  int _reported = 0;
+
+  bool get _canChoose =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (_canChoose) _rates = OxDisplayService.supportedRefreshRates();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _view = View.of(context);
+    _reported = _view!.display.refreshRate.round();
+  }
+
+  @override
+  void didChangeMetrics() {
+    final rate = _view?.display.refreshRate.round() ?? 0;
+    if (mounted && rate != _reported) setState(() => _reported = rate);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: t.spacing.md,
+          runSpacing: t.spacing.xs,
+          children: [
+            Text('屏幕刷新率', style: t.typography.label),
+            if (_reported > 0)
+              Text(
+                '当前 $_reported Hz',
+                style: t.typography.label.copyWith(
+                  color: t.colors.contentSecondary,
+                ),
+              ),
+          ],
+        ),
+        if (_canChoose)
+          FutureBuilder<List<int>>(
+            future: _rates,
+            builder: (context, snapshot) {
+              final rates = snapshot.data ?? const <int>[];
+              final Widget control;
+              if (snapshot.connectionState != ConnectionState.done) {
+                control = Text('正在读取档位…', style: t.typography.bodyMuted);
+              } else if (rates.isEmpty) {
+                final completed = _rates;
+                control = Wrap(
+                  spacing: t.spacing.sm,
+                  runSpacing: t.spacing.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('未能读取刷新率档位', style: t.typography.bodyMuted),
+                    OxButton(
+                      label: '重试',
+                      size: OxButtonSize.compact,
+                      tone: OxButtonTone.secondary,
+                      onPressed: () {
+                        if (!identical(completed, _rates)) return;
+                        final next = OxDisplayService.supportedRefreshRates();
+                        setState(() {
+                          _rates = next;
+                        });
+                      },
+                    ),
+                  ],
+                );
+              } else if (rates.length == 1) {
+                control = Text(
+                  '仅支持 ${rates.single} Hz',
+                  style: t.typography.bodyMuted,
+                );
+              } else {
+                control = OxSegmentedControl<int>(
+                  items: [
+                    const OxSegmentItem(value: 0, label: '自动'),
+                    for (final rate in rates)
+                      OxSegmentItem(value: rate, label: '$rate Hz'),
+                  ],
+                  selectedValue: rates.contains(widget.preferred)
+                      ? widget.preferred
+                      : 0,
+                  onChanged: widget.change,
+                );
+              }
+              return Padding(
+                padding: EdgeInsets.only(top: t.spacing.xs),
+                child: control,
+              );
+            },
+          ),
+        if (!_canChoose && _reported <= 0)
+          Text('由系统管理', style: t.typography.bodyMuted),
+      ],
     );
   }
 }
