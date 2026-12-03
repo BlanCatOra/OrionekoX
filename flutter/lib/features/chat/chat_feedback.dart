@@ -463,8 +463,8 @@ extension OxChatContactDecision on OxChatRuntimeController {
         {
           'role': 'user',
           'content': _withChatFeedback(
-            '现在是 ${DateTime.now()}。近期意愿和互动按新到旧排列，ms 是时间戳。$seed'
-            '考虑上次的感受现在有没有变化。接上一个具体细节，有新话可说再联系。'
+            '现在是 ${DateTime.now()}。近期互动按新到旧排列，minutes_ago 是距现在的分钟数。$seed'
+            '根据经过的时间和后续互动，重新判断自己的感受。接上一个具体细节，有新话可说再联系。'
             '避免泛泛问候、催回复、复述旧话或推断用户的情绪和处境。没有依据或新话题可以不发。'
             '联系偏好：$prompt\n'
             '只输出 JSON 对象。想联系时输出 {"send":true,"feeling":"自己的感受","topic":"话题","message":"想说的话"}。'
@@ -520,7 +520,13 @@ extension OxChatContactDecision on OxChatRuntimeController {
     const bad = FormatException('模型未返回有效的联系意愿。');
     Object? parsed;
     try {
-      parsed = jsonDecode(replyText.toString().trim());
+      final content = replyText.toString().trim();
+      final fence = RegExp(
+        r'^```(?:json)?[ \t]*\r?\n(.+)\r?\n```$',
+        caseSensitive: false,
+        dotAll: true,
+      ).firstMatch(content);
+      parsed = jsonDecode(fence?.group(1) ?? content);
     } on FormatException {
       throw bad;
     }

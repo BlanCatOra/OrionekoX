@@ -310,6 +310,9 @@ void main() {
     await waitFor(()=>store.history(rule.id).firstOrNull?.status.active==false);
     expect(store.history(rule.id).single.status,OxWorkflowStatus.skipped);
     expect(jsonEncode(requests.last['messages']),contains('有点惆怅'));
+    final recent = store.viewContact(store.rule(rule.id)!)['recent'] as List;
+    expect(recent.first['minutes_ago'], 0);
+    expect(store.contactHistory(rule.id).first.containsKey('minutes_ago'), isFalse);
     expect(store.contactHistory(rule.id).first['repeated'],isTrue);
     expect(chat.messages.last.text,'想知道结局。');
     expect(store.contactCount(rule.id),0);
@@ -320,9 +323,10 @@ void main() {
     final rule=willingness(OxContactMode.both);
     app.updateReplyMode(OxReplyMode.auto);
     const answerText='还记得昨天读到一半的那本书吗？后来遇见谁了？';
-    answer=(req,_)=>response(req,{'content':jsonEncode({
-      'send':true,'feeling':'好奇','topic':'书','message':answerText,'pace':'brisk',
-    })});
+    final decision = jsonEncode({
+      'send': true, 'feeling': '好奇', 'topic': '书', 'message': answerText, 'pace': 'brisk',
+    });
+    answer = (req, _) => response(req, {'content': '```json\n$decision\n```'});
     store.humanTurn('desk',time:DateTime.now().subtract(const Duration(minutes:2)));
     await runtime.automation.attach(foreground:true);
     await waitFor(()=>store.history(rule.id).firstOrNull?.status.active==false);

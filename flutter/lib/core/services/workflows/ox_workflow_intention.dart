@@ -107,6 +107,7 @@ extension OxContactIntention on OxWorkflowStore {
             isUtc: true,
           ).toIso8601String();
     final p = policy;
+    final at = DateTime.now();
     final next = r.nextMs;
     final date = next == null
         ? null
@@ -122,7 +123,13 @@ extension OxContactIntention on OxWorkflowStore {
       'sent': contactCount(r.id),
       'limit': min(contactLimit(r.id), p.unansweredLimit),
       ...contactPlan(r.id),
-      'recent': contactHistory(r.id),
+      'recent': [
+        for (final state in contactHistory(r.id, time: at))
+          {
+            ...state,
+            'minutes_ago': (at.millisecondsSinceEpoch - (state['ms'] as int)) ~/ 60000,
+          },
+      ],
     };
   }
 
