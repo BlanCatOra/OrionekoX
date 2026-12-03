@@ -1,21 +1,57 @@
 import 'dart:io';
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_segmented_control.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/main.dart';
 
 final _chat = find.byType(ChatWorkbenchPage);
 final _composer = find.byKey(const ValueKey('chat_composer'));
 final _configureModel = _quickAction('配置模型');
 final _pairDevice = _quickAction('设备配对');
+final _connectionChooser = find.text('选择连接方式');
 
 Finder _quickAction(String label) =>
     find.descendant(of: _chat, matching: find.widgetWithText(OxButton, label));
+
+Finder _connectionOption(String title) =>
+    find.widgetWithText(OxListTile, title);
+
+Future<void> _showConnectionChooser(WidgetTester tester) async {
+  await tester.tap(_configureModel);
+  await tester.pumpAndSettle();
+  expect(_connectionChooser.hitTestable(), findsOneWidget);
+}
+
+Future<void> _chooseWithKeyboard(WidgetTester tester, String title) async {
+  final option = _connectionOption(title);
+  final label = find.descendant(of: option, matching: find.text(title));
+  expect(option.hitTestable(), findsOneWidget);
+  expect(tester.getSize(option).height, greaterThanOrEqualTo(44));
+  expect(
+    tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+    isFalse,
+  );
+  final focus = Focus.of(tester.element(label), createDependency: false);
+  for (var i = 0; i < 5 && !focus.hasPrimaryFocus; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+  expect(focus.hasPrimaryFocus, isTrue);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pumpAndSettle();
+}
 
 Future<OxRouter> _mountEmptyChat(
   WidgetTester tester,
@@ -69,7 +105,9 @@ void main() {
     }
     expect(tester.getRect(_composer).width, lessThanOrEqualTo(920));
 
-    await tester.tap(_configureModel);
+    await _showConnectionChooser(tester);
+    expect(router.activeSubEntry, isNull);
+    await tester.tap(_connectionOption('Provider'));
     await tester.pumpAndSettle();
     expect(router.activeSubEntry?.subRoute, OxSubRouteId.providers);
     expect(router.pop(), isTrue);
@@ -82,13 +120,85 @@ void main() {
     expect(router.pop(), isTrue);
     await tester.pumpAndSettle();
     expect(chat.activeSessionId, session);
+
+    final providers = tester.widget<ChatWorkbenchPage>(_chat).providers;
+    providers.upsertProvider(
+      const OxProviderConfig(
+        id: 'project-provider',
+        name: '项目接口',
+        endpoint: 'http://127.0.0.1:18763/v1',
+        models: ['project-model'],
+        selectedModel: 'project-model',
+        authType: 'none',
+      ),
+    );
+    providers.setActiveProvider('project-provider');
+    await tester.pumpAndSettle();
+    expect(chat.activeEffectiveModel, 'project-model');
+    expect(_configureModel, findsNothing);
+    expect(_pairDevice.hitTestable(), findsOneWidget);
+    expect(_connectionChooser, findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('小窗大字下可键盘选择 Provider 或当前助手的本机 CLI', (tester) async {
+    final router = await _mountEmptyChat(
+      tester,
+      const Size(480, 480),
+      textScale: 1.8,
+    );
+    final page = tester.widget<ChatWorkbenchPage>(_chat);
+    final chat = page.runtime!;
+    const agent = OxAgentSummary(id: 'engineering', name: '工程助手');
+    page.providers.upsertAgent(agent);
+    final session = chat.createSession('工程对话', agentId: agent.id);
+    await tester.pumpAndSettle();
+    expect(chat.messages, isEmpty);
+
+    await _showConnectionChooser(tester);
+    expect(router.activeSubEntry, isNull);
+    await _chooseWithKeyboard(tester, 'Provider');
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.providers);
+    expect(_connectionChooser, findsNothing);
+    expect(router.pop(), isTrue);
+    await tester.pumpAndSettle();
+    expect(chat.activeSessionId, session.id);
+
+    await _showConnectionChooser(tester);
+    await _chooseWithKeyboard(tester, '本机 CLI');
+    final harness = find.byType(HarnessConnectionPage);
+    expect(tester.widget<HarnessConnectionPage>(harness).agentId, agent.id);
+    expect(find.text('Harness 连接').hitTestable(), findsOneWidget);
+    final source = find.byWidgetPredicate(
+      (widget) =>
+          widget is OxSegmentedControl<String> &&
+          widget.items.any((item) => item.value == oxDesktopHarnessEndpoint),
+    );
+    expect(
+      tester.widget<OxSegmentedControl<String>>(source).selectedValue,
+      oxDesktopHarnessEndpoint,
+    );
+    expect(router.activeSubEntry, isNull);
+    expect(_connectionChooser, findsNothing);
+
+    await tester.tap(find.byType(OxTopBarBackAction));
+    await tester.pumpAndSettle();
+    expect(harness, findsNothing);
+    expect(_connectionChooser, findsNothing);
+    expect(_configureModel.hitTestable(), findsOneWidget);
+    expect(chat.activeSessionId, session.id);
+    expect(
+      OxAppProviders.sameHarnessSettings(page.providers.currentAgent, agent),
+      isTrue,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('手机大字号与键盘下的快捷操作换行并避开输入框', (tester) async {
     const viewport = Size(320, 760);
-    await _mountEmptyChat(tester, viewport, textScale: 1.8);
+    final router = await _mountEmptyChat(tester, viewport, textScale: 1.8);
     final edit = find.descendant(
       of: _composer,
       matching: find.byType(EditableText),
@@ -129,6 +239,17 @@ void main() {
     expect(_pairDevice.hitTestable(), findsOneWidget);
     _expectComposerAxis(tester, tester.getRect(_pairDevice));
     expect(focus.hasPrimaryFocus, isTrue);
+
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_configureModel);
+    await tester.tap(_configureModel);
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.providers);
+    expect(_connectionChooser, findsNothing);
+    expect(router.pop(), isTrue);
+    await tester.pumpAndSettle();
+    expect(_configureModel.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

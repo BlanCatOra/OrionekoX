@@ -70,10 +70,13 @@ import 'package:orionekox/core/services/ox_mcp_elicitation.dart';
 import 'package:orionekox/core/services/tools/ox_credential_request_tool.dart';
 import 'package:orionekox/features/integrations/mcp_connection_sheet.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_chat/ox_chat.dart';
 import 'package:ox_glass/ox_glass.dart'
     show OxPaperNoiseOverlay, OxRefractiveBackdrop, OxGlassScope;
+
+enum _ChatConnectionSetup { provider, localHarness }
 
 class ChatWorkbenchPage extends StatefulWidget {
   const ChatWorkbenchPage({
@@ -2223,6 +2226,62 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
+  Future<void> _openEmptyChatModelSetup(VoidCallback openProviders) async {
+    final providers = widget.providers;
+    if (providers.desktopHarnessHost == null) {
+      openProviders();
+      return;
+    }
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    final sessionId = _runtime.activeSessionId;
+    final agentId = _runtime.activeSession.agentId;
+    final choice = await OxSheet.show<_ChatConnectionSetup>(
+      context,
+      title: '选择连接方式',
+      child: Builder(
+        builder: (sheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OxListTile(
+              title: 'Provider',
+              subtitle: '通过模型 API 连接',
+              leading: const Icon(Icons.vpn_key_outlined),
+              showChevron: true,
+              onTap: () => Navigator.pop(sheet, _ChatConnectionSetup.provider),
+            ),
+            OxListTile(
+              title: '本机 CLI',
+              subtitle: '配置当前 Agent 的 Harness 连接',
+              leading: const Icon(Icons.terminal_rounded),
+              showChevron: true,
+              showDivider: false,
+              onTap: () =>
+                  Navigator.pop(sheet, _ChatConnectionSetup.localHarness),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted ||
+        choice == null ||
+        _runtime.activeSessionId != sessionId ||
+        _runtime.activeSession.agentId != agentId) {
+      return;
+    }
+    if (choice == _ChatConnectionSetup.provider) {
+      openProviders();
+    } else {
+      await oxPushPage<bool>(
+        context,
+        HarnessConnectionPage(
+          providers: providers,
+          agentId: agentId,
+          preferLocal: true,
+        ),
+      );
+    }
+  }
+
   Widget _buildEmptyQuickActions(OxThemeTokens t) {
     final openProviders = !_runtime.activeAgentUsesHarness &&
             !widget.providers.hasConfiguredProvider &&
@@ -2262,7 +2321,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   label: '配置模型',
                   icon: Icons.vpn_key_outlined,
                   expanded: true,
-                  onPressed: openProviders,
+                  onPressed: () => _openEmptyChatModelSetup(openProviders),
                 ),
               ),
             if (openDevices != null)
