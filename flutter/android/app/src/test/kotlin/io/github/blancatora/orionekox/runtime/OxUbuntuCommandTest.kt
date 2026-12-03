@@ -28,4 +28,35 @@ class OxUbuntuCommandTest {
         OxUbuntuCommand.refresh(home, null)
         assertFalse(File(home, ".ox-ubuntu.sh").exists())
     }
+
+    @Test fun upgradesBaseHomeOnceAndRespectsLaterRemoval() {
+        val rootfs = temp.newFolder()
+        val home = File(rootfs, "root").also { it.mkdir() }
+        val rc = File(rootfs, "etc/bash.bashrc")
+        rc.parentFile!!.mkdir()
+        val hint = "[ -e ~/.hushlogin ] || echo \$(groups)"
+        rc.writeText(hint)
+        val quiet = File(home, ".hushlogin")
+        OxUbuntuCommand.prepareBash(rootfs)
+        assertTrue(quiet.isFile)
+        assertTrue(quiet.delete())
+        OxUbuntuCommand.prepareBash(rootfs)
+        assertFalse(quiet.exists())
+        assertTrue(rc.readText() == hint)
+    }
+
+    @Test fun leavesCustomScriptsAndExistingLoginPreferenceAlone() {
+        val rootfs = temp.newFolder()
+        val home = File(rootfs, "root").also { it.mkdir() }
+        val rc = File(rootfs, "etc/bash.bashrc")
+        rc.parentFile!!.mkdir()
+        rc.writeText("echo welcome")
+        val quiet = File(home, ".hushlogin")
+        OxUbuntuCommand.prepareBash(rootfs)
+        assertFalse(quiet.exists())
+        rc.writeText("[ -e ~/.hushlogin ] || echo \$(groups)")
+        quiet.writeText("saved")
+        OxUbuntuCommand.prepareBash(rootfs)
+        assertTrue(quiet.readText() == "saved")
+    }
 }

@@ -348,11 +348,6 @@ class OxContainerRuntime internal constructor(
                     OxUbuntuArchive.install(tar, rootfsDir()) { dir ->
                         if (released.get() || !installing.get()) throw IllegalStateException("已取消")
                         fixInterpreterLinks(dir)
-                        // Base's sudo hint queries Android group IDs on interactive startup.
-                        val home = File(dir, "root")
-                        if (home.isDirectory && home.canonicalFile.parentFile == dir.canonicalFile) {
-                            File(home, ".hushlogin").createNewFile()
-                        }
                         if (!OxUbuntuArchive.hasShell(dir)) {
                             throw IllegalStateException("解包后未找到可执行的 shell")
                         }
@@ -793,6 +788,7 @@ class OxContainerRuntime internal constructor(
             return harnessProcessBuilder(listOf("/bin/sh", "-c", "$descriptor\n$runner"))
         }
         val shell = if (File(rootfsDir(), "usr/bin/bash").exists()) "/bin/bash" else "/bin/sh"
+        if (shell == "/bin/bash") OxUbuntuCommand.prepareBash(rootfsDir())
         return harnessProcessBuilder(listOf(shell, "-i"))
     }
 

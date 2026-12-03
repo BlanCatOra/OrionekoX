@@ -13,6 +13,32 @@ internal object OxUbuntuCommand {
 
     private fun quote(word: String) = "'" + word.replace("'", "'\\''") + "'"
 
+    /** Ubuntu Base asks groups about Android IDs in its interactive sudo hint. */
+    @Synchronized
+    fun prepareBash(rootfs: File) {
+        val done = File(rootfs, ".ox-bash-initialized")
+        if (done.exists()) return
+        val home = File(rootfs, "root")
+        val rc = File(rootfs, "etc/bash.bashrc")
+        try {
+            val base = rootfs.parentFile?.canonicalFile ?: return
+            val root = File(base, rootfs.name)
+            if (rootfs.canonicalFile != root || !home.isDirectory ||
+                home.canonicalFile != File(root, "root") || !rc.isFile ||
+                rc.canonicalFile != File(root, "etc/bash.bashrc") || rc.length() > 65536
+            ) return
+            val config = rc.readText()
+            if (!config.contains(".hushlogin") || !config.contains("\$(groups)")) return
+            if (!File(home, ".sudo_as_admin_successful").exists()) {
+                File(home, ".hushlogin").createNewFile()
+            }
+            // Respect a later choice to remove the quiet-login flag.
+            done.createNewFile()
+        } catch (_: IOException) {
+            // Read-only or customized guest homes can still open the shell.
+        }
+    }
+
     fun function(home: File): String {
         val file = quote(File(home, launcher).absolutePath)
         return """
