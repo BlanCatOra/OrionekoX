@@ -576,50 +576,92 @@ def select_model(bridge, uri, token, name, cwd, view=None, *, readline=None, inp
                  allow_back=False):
     if name not in bridge.MODEL_CATALOGS:
         return ""
-    if view is not None:
-        view.heading("选择模型")
-    try:
-        models = bridge.terminal_models(uri, token, name, str(cwd))[:20]
-    except (OSError, ValueError, http.client.HTTPException):
-        models = []
-    for index, model in enumerate(models, 1):
+    width = view.width if view is not None else shutil.get_terminal_size().columns
+    page_size = 4 if width < 40 else 6
+    page = 0
+
+    def notice(text, *, mark="·"):
+        bridge.terminal_notice(sys.stderr, view, text, mark=mark)
+
+    def load_catalog():
+        if view is not None:
+            view.heading("选择模型")
+        try:
+            return bridge.terminal_models(uri, token, name, str(cwd))
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            reason = bridge.terminal_text(str(exc)).replace("\n", " ")
+            notice("读取模型目录失败。" + reason, mark="!")
+            return None
+
+    def show_page():
+        total = len(models or ())
+        pages = max(1, (total + page_size - 1) // page_size)
+        if models is not None:
+            summary = [f"共 {total} 个模型"]
+            if pages > 1:
+                summary.append(f"第 {page + 1}/{pages} 页")
+            if view is None:
+                print(" · ".join(summary), file=sys.stderr)
+            else:
+                view.meta(summary, indent="  ")
+        start = page * page_size
+        for index, model in enumerate((models or ())[start:start + page_size], start + 1):
+            if view is None:
+                print(f"  {index}. {model}", file=sys.stderr)
+            else:
+                view.option(f"{index}.", model)
+        hints = ["输入编号或模型 ID。" if models else "输入模型 ID。", "回车使用 CLI 默认模型。"]
+        if page + 1 < pages:
+            hints.append(":next 下一页")
+        if page:
+            hints.append(":prev 上一页")
+        if models is None:
+            hints.append(":retry 重试")
+        if allow_back:
+            hints.append(":back 返回后端。")
+        hints.append(":exit 退出。" if os.name == "nt" else "Ctrl+D 退出。")
         if view is None:
-            print(f"  {index}. {model}", file=sys.stderr)
+            print(*hints, sep="\n", file=sys.stderr)
         else:
-            view.option(f"{index}.", model)
-    hint = "回车使用 CLI 默认模型。"
-    if allow_back:
-        hint += " :back 返回后端。"
-    hint += " :exit 退出。" if os.name == "nt" else " Ctrl+D 退出。"
-    instruction = ("输入编号或模型 ID。" if models else "输入模型 ID。") + hint
-    if view is None:
-        print(instruction, file=sys.stderr)
-    else:
-        view.notice(instruction)
+            view.meta(hints, indent="  ")
+        return pages
+
+    models = load_catalog()
+    pages = show_page()
     while True:
         prompt = "模型 › " if view is None else "  模型 ❯ "
         try:
-            response = read_choice(readline, input_adapter, view, prompt, models).strip()
+            response = read_choice(readline, input_adapter, view, prompt, models or ()).strip()
         except EOFError:
             return None
         if response == ":exit":
             return None
-        if response == ":back":
+        if response == ":retry" and models is None:
+            models = load_catalog()
+            pages = show_page()
+            continue
+        if pages > 1 and response in (":next", ":prev"):
+            target = page + (1 if response == ":next" else -1)
+            if 0 <= target < pages:
+                page = target
+                if view is not None:
+                    view.heading("选择模型")
+                show_page()
+                continue
+            error = "已到模型目录末页。" if response == ":next" else "已在模型目录首页。"
+        elif response == ":back":
             if allow_back:
                 return _BACK_TO_BACKENDS
             error = "后端已由当前命令指定。"
         elif response and not response.isprintable():
             error = "请输入一行模型 ID。"
         elif models and response.isascii() and response.isdecimal():
-            if len(response) <= 2 and 1 <= (index := int(response)) <= len(models):
+            if len(response) <= max(2, len(str(len(models)))) and 1 <= (index := int(response)) <= len(models):
                 return models[index - 1]
             error = "请输入列表中的编号。"
         else:
             return response
-        if view is None:
-            print(error, file=sys.stderr)
-        else:
-            view.notice(error, mark="!")
+        notice(error, mark="!")
 
 
 def backend_command(bridge, args):

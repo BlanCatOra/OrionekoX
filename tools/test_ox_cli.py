@@ -1243,10 +1243,73 @@ print(pane, terminal, mode if initial != "mismatch" else "0", sep="\\t")
             terminal.expect("请输入列表中的编号")
             terminal.expect("模型 ❯ ")
         terminal.send("2\r")
-        terminal.expect("Claude Code  /  fixture/review")
+        terminal.expect("Claude Code / fixture/review")
         terminal.expect("你 ❯ ")
         terminal.send(":exit\r")
         self.assertEqual(terminal.wait(), 0)
+
+    def test_model_catalog_failure_can_retry_in_the_same_prompt(self):
+        backend = self.bin / "claude"
+        source = backend.read_text().replace(
+            'if "--no-session-persistence" in args:\n',
+            'if "--no-session-persistence" in args:\n'
+            '    if pathlib.Path("fail-model-query").is_file():\n'
+            '        sys.exit(17)\n',
+        )
+        backend.write_text(source)
+        failure = self.work / "fail-model-query"
+        failure.touch()
+        self.controller()
+        terminal = self.terminal_pty("--backend", "claude", cols=28, env={"NO_COLOR": "1"})
+        terminal.expect("读取模型目录失败")
+        terminal.expect("回车使用 CLI 默认模型")
+        terminal.expect(":retry 重试")
+        terminal.expect("模型 ❯ ")
+        self.assertFalse((self.state / "sessions.json").exists())
+        failure.unlink()
+        terminal.send(":retry\r")
+        terminal.expect("fixture/review")
+        terminal.expect("模型 ❯ ")
+        terminal.send("02\r")
+        terminal.expect("fixture/review")
+        terminal.expect("你 ❯ ")
+        terminal.send("Use the recovered catalog\r")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        session, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual(session["model"], "fixture/review")
+
+    def test_model_catalog_browses_past_twenty_with_stable_numbers(self):
+        backend = self.bin / "claude"
+        source = backend.read_text().replace(
+            'models = [{"value": model} for model in ("fixture/fast", "fixture/review")]',
+            'models = [{"value": f"fixture/model-{i:02d}"} for i in range(1, 25)]',
+        )
+        backend.write_text(source)
+        self.controller()
+        terminal = self.terminal_pty("--backend", "claude", cols=28, env={"NO_COLOR": "1"})
+        terminal.expect("共 24 个模型")
+        terminal.expect("第 1/6 页")
+        terminal.expect("4. +fixture/model-04")
+        terminal.expect(":next 下一页")
+        terminal.expect("模型 ❯ ")
+        for page, index in enumerate(range(5, 22, 4), 2):
+            terminal.send(":next\r")
+            terminal.expect(f"第 {page}/6 页")
+            terminal.expect(rf"{index}\. +fixture/model-{index:02d}")
+            terminal.expect("模型 ❯ ")
+        terminal.send("21\r")
+        terminal.expect("fixture/model-21")
+        terminal.expect("你 ❯ ")
+        terminal.send("Use the twenty-first model\r")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        session, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual(session["model"], "fixture/model-21")
 
     def test_terminal_selectors_complete_catalog_ids_and_restore_chat_completion(self):
         try:
