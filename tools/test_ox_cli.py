@@ -773,6 +773,73 @@ file.write_text("编辑后的草稿")
                 sessions = json.loads((self.state / "sessions.json").read_text())["sessions"]
                 self.assertEqual(sessions[-1]["turn_count"], 2)
 
+    @unittest.skipUnless(shutil.which("tmux"), "uses tmux to inspect the visible viewport")
+    def test_five_line_terminal_keeps_multiline_controls_in_view(self):
+        sock = self.root / "tmux.sock"
+        target = "draft:0.0"
+        env = {**self.env, "TERM": "xterm-256color", "NO_COLOR": "1", "LC_ALL": "C.UTF-8"}
+        def tmux(*args, check=True):
+            return subprocess.run(["tmux", "-u", "-S", str(sock), "-f", os.devnull, *args],
+                                  input="", capture_output=True, text=True, env=env, check=check,
+                                  cwd=self.work, timeout=4).stdout
+
+        def visible(*words):
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline:
+                pane = tmux("capture-pane", "-p", "-t", target)
+                if all(word in pane for word in words):
+                    return pane
+                time.sleep(.05)
+            self.fail(f"missing {words!r} in visible pane {pane!r}")
+
+        def resize(width):
+            tmux("resize-window", "-t", "draft", "-x", str(width), "-y", "5")
+            tty = tmux("display-message", "-p", "-t", target, "#{pane_tty}").strip()
+            fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY)
+            try:
+                deadline = time.monotonic() + 3
+                while os.get_terminal_size(fd) != (width, 5) and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertEqual(os.get_terminal_size(fd), (width, 5))
+            finally:
+                os.close(fd)
+
+        def type_line(text):
+            tmux("send-keys", "-t", target, "-l", text)
+            tmux("send-keys", "-t", target, "Enter")
+
+        command = shlex.join([*CLI, "chat", "--backend", "claude", "--model", "fixture-model"])
+        self.addCleanup(lambda: tmux("kill-server", check=False))
+        tmux("new-session", "-d", "-s", "draft", "-x", "82", "-y", "5", command)
+        tmux("set-option", "status", "off")
+        visible("你 ❯")
+        type_line(":multi")
+        visible("草稿 1", ":send", ":cancel")
+        lines = [f"第{i}行" for i in range(1, 7)]
+        for n, text in enumerate(lines, 2):
+            type_line(text)
+            visible(f"草稿 {n}", ":send", ":cancel")
+        resize(32)
+        tmux("send-keys", "-t", target, "-l", "tail")
+        tmux("send-keys", "-t", target, "Home")
+        tmux("send-keys", "-t", target, "-l", "中文")
+        tmux("send-keys", "-t", target, "Enter")
+        visible("草稿 8", ":send/:cancel")
+        type_line(":send")
+        visible("你 ❯")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history").fetchall(), [("\n".join([*lines, "中文tail"]),)])
+        resize(22)
+        type_line(":multi")
+        visible(":send/:cancel", "1 ›")
+        type_line("未发送")
+        visible(":send/:cancel", "2 ›")
+        type_line(":cancel")
+        visible("你 ❯")
+        type_line(":exit")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 1)
+
     def test_complete_history_number_and_retry_editor_confirmation(self):
         editor = self.executable("record-edit", """
 from pathlib import Path

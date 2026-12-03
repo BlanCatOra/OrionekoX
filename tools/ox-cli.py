@@ -311,6 +311,24 @@ def show_input_history(history, args, view, bridge):
     say("使用 :edit 编号 打开历史草稿。")
 
 
+def multiline_prompt(view, line_number):
+    if view is None:
+        try:
+            size = os.get_terminal_size(sys.stderr.fileno())
+        except (OSError, ValueError):
+            return "   … "
+    else:
+        size = view.terminal_size
+    if size.lines > 7:
+        return "   … "
+    if size.columns >= 56:
+        return f"  草稿 {line_number} · :send 发送 · :cancel 放弃 › "
+    if size.columns >= 30:
+        return f"草稿 {line_number} :send/:cancel › "
+    # 短窗另起一行给正文留出整行宽度。
+    return f":send/:cancel\n{line_number} › "
+
+
 def local_command(line):
     if line in (":exit", ":help", ":history", ":multi", ":edit"):
         return line
@@ -405,7 +423,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal)
                     rows = []
                     size = 0
                     while True:
-                        part, literal = ask("   … ")
+                        part, literal = ask(multiline_prompt(view, len(rows) + 1))
                         if not literal and part in (":send", ":cancel"):
                             break
                         rows.append(part)
