@@ -1608,7 +1608,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       );
 
   void _selectAgent(String agentId) {
-    final matching = _chatRuntime.sessions.where((s) => s.agentId == agentId);
+    final matching = _chatRuntime.recentSessions.where((s) => s.agentId == agentId);
     if (matching.isNotEmpty) {
       _selectChatSession(matching.first.id);
     } else {

@@ -6820,6 +6820,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               final t = OxThemeScope.of(ctx);
               final c = t.colors;
               final agents = widget.providers.agents;
+              final recent = _runtime.recentSessions;
               final session = _runtime.activeSession;
               final activeAgent =
                   widget.providers.resolveAgent(session.agentId);
@@ -6950,7 +6951,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ],
                   ),
                   const SizedBox(height: 16),
-                  Text('全部会话', style: t.typography.label),
+                  Text('近期对话', style: t.typography.label),
                   const SizedBox(height: 6),
                   Container(
                     clipBehavior: Clip.antiAlias,
@@ -6961,14 +6962,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ),
                     child: Column(
                       children: [
-                        for (final (i, session) in _runtime.recentSessions.indexed) ...[
+                        for (final (i, session) in recent.indexed) ...[
                           OxListTile(
                             title: session.title,
                             subtitle:
-                                [widget.providers.resolveAgent(session.agentId).name, _runtime.sessionTimeLabel(session)].where((s) => s.isNotEmpty).join(' · '),
+                                [if (session.isPinned) '已置顶', widget.providers.resolveAgent(session.agentId).name, _runtime.sessionTimeLabel(session)].where((s) => s.isNotEmpty).join(' · '),
                             selected: session.id ==
                                 _runtime.activeSessionId,
-                            showDivider: i < _runtime.sessions.length - 1,
+                            showDivider: i < recent.length - 1,
                             trailing: session.id ==
                                     _runtime.activeSessionId
                                 ? const OxBadge(

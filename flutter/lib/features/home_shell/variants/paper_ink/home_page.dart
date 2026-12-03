@@ -80,7 +80,7 @@ class _PaperInkHomePageState extends State<PaperInkHomePage> {
     final runtime = widget.runtime;
     if (runtime == null) return _demoSessions;
     final now = DateTime.now().millisecondsSinceEpoch;
-    return runtime.sessions.map((s) {
+    return runtime.recentSessions.map((s) {
       final messages = runtime.messagesOf(s.id);
       final last = messages.lastOrNull;
       final visible = last?.visibleTextAt(now) ?? '';
@@ -90,7 +90,8 @@ class _PaperInkHomePageState extends State<PaperInkHomePage> {
         snippet: last == null
             ? '还没有消息'
             : (visible.isEmpty ? '（无正文）' : _firstLineOf(visible)),
-        time: s.updatedAt.isEmpty ? '未知时间' : s.updatedAt,
+        time: [if (s.isPinned) '已置顶', runtime.sessionTimeLabel(s)]
+            .where((label) => label.isNotEmpty).join(' · '),
         tag: messages.isEmpty ? '空会话' : '进行中',
       );
     }).toList();

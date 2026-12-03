@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -153,6 +154,118 @@ void main() {
       TargetPlatform.linux,
     }),
   );
+
+  testWidgets(
+    '抽屉整理、归档检索与历史页批量还原共用同一份草稿',
+    (tester) async {
+      var runtime = await mount(tester);
+      Finder item(String id) =>
+          find.descendant(of: drawer, matching: find.byKey(ValueKey(id)));
+      Future<void> action(String id, String label) async {
+        await tester.ensureVisible(item(id));
+        await tester.longPress(item(id));
+        await tester.pumpAndSettle();
+        await tap(tester, row(label));
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      }
+
+      await tap(tester, find.text('OrionekoX').first);
+      await action('a2', '置顶');
+      expect(
+        tester.getTopLeft(item('a2')).dy,
+        lessThan(tester.getTopLeft(item('a1')).dy),
+      );
+      await action('a2', '归档');
+      expect(item('a2'), findsNothing);
+      await tap(tester, row('已归档 · 1'));
+      expect(item('a2'), findsOneWidget);
+      await action('a2', '恢复');
+      expect(runtime.recentSessions.first.id, 'a2');
+      await action('a1', '归档');
+      expect(runtime.activeSessionId, 'a2');
+      expect(runtime.currentDraft, '草稿 a2');
+      await tester.enterText(field(drawer), '正文 a1');
+      await tester.pumpAndSettle();
+      await tap(tester, item('a1'));
+      expect(runtime.activeSession.isArchived, isTrue);
+      expect(runtime.currentDraft, '草稿 a1');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      runtime = await mount(tester);
+      expect(runtime.activeSessionId, 'a2');
+      expect(runtime.currentDraft, '草稿 a2');
+      await history(tester);
+      expect(titles(tester), ['a2', 'b1', 'b2']);
+      await tap(tester, find.text('多选'));
+      await tap(tester, row('b1'));
+      await tap(tester, row('b2'));
+      await tap(tester, find.widgetWithText(OxButton, '归档'));
+      expect(titles(tester), ['a2']);
+      await tap(tester, find.text('已归档 · 3', findRichText: true));
+      await tester.enterText(field(page), '正文 a1');
+      await tester.pumpAndSettle();
+      await tap(tester, row('a1'));
+      expect(runtime.highlightedMessageId, 'ma1');
+      await tap(tester, find.bySemanticsLabel('返回会话历史'));
+      expect(runtime.activeSessionId, 'a2');
+      await tester.enterText(field(page), '');
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('多选'));
+      for (final id in ['b1', 'b2', 'a1']) {
+        await tester.ensureVisible(row(id));
+        await tap(tester, row(id));
+      }
+      await tap(tester, find.widgetWithText(OxButton, '恢复'));
+      expect(runtime.librarySessions.where((s) => s.isArchived), isEmpty);
+      expect(runtime.recentSessions.first.id, 'a2');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets('宽屏右键置顶并归档，历史多选可以取消置顶', (tester) async {
+    final runtime = await mount(tester);
+    tester.view.physicalSize = const Size(960, 660);
+    await tester.pumpAndSettle();
+    await tap(tester, find.bySemanticsLabel('打开 OrionekoX 导航面板').hitTestable());
+    final item = find.descendant(
+      of: drawer,
+      matching: find.byKey(const ValueKey('a2')),
+    );
+    Future<void> secondary(String label) async {
+      await tester.ensureVisible(item);
+      await tester.tap(
+        item,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, row(label));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    }
+
+    await secondary('置顶');
+    expect(runtime.recentSessions.first.id, 'a2');
+    await secondary('归档');
+    expect(item, findsNothing);
+    await tap(tester, row('已归档 · 1'));
+    await secondary('恢复');
+    await tap(tester, item);
+    expect(runtime.currentDraft, '草稿 a2');
+    await history(tester);
+    await tap(tester, find.text('多选'));
+    await tap(tester, row('a2'));
+    await tap(tester, find.widgetWithText(OxButton, '取消置顶'));
+    expect(runtime.activeSession.isPinned, isFalse);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   for (final removed in [false, true]) {
     testWidgets(removed ? '侧栏改名时目标消失，提示失败且不改其他对话' : '侧栏改名只更新指定对话，保留当前草稿', (

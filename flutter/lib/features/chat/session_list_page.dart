@@ -14,6 +14,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'transcript_import_sheet.dart';
 import 'widgets/chat_rename_dialog.dart';
 import 'widgets/session_deletion_review.dart';
+import 'widgets/session_organization.dart';
 
 part 'session_history_search.dart';
 
@@ -28,6 +29,7 @@ typedef _SessionRow = ({
   String time,
   int count,
   String preview,
+  String status,
   bool isActive,
 });
 
@@ -66,6 +68,7 @@ class _SessionListPageState extends State<SessionListPage> {
   bool _pending = false;
   String get _query => _input.text.trim();
   bool _batchMode = false;
+  bool _archived = false;
   bool _confirmingDelete = false;
   bool _importing = false;
   final Set<String> _selected = <String>{};
@@ -193,7 +196,8 @@ class _SessionListPageState extends State<SessionListPage> {
     final pattern = query.isEmpty ? null : OxSearchText.literal(query);
     final now = DateTime.now().millisecondsSinceEpoch;
     final rows = <_SessionRow>[];
-    for (final (order, session) in runtime.recentSessions.indexed) {
+    for (final (order, session) in runtime.librarySessions.indexed) {
+      if (_archived ? !session.isArchived : pattern == null && session.isArchived) continue;
       final messages = runtime.messagesOf(session.id);
       final agent = widget.providers?.activeAgentById(session.agentId);
       final name = sessionHistoryAgentName(
@@ -220,6 +224,7 @@ class _SessionListPageState extends State<SessionListPage> {
           time: runtime.sessionTimeLabel(session),
           count: messages.length,
           preview: preview,
+          status: sessionOrganizationLabel(session),
           isActive: session.id == runtime.activeSessionId,
         ));
       }
@@ -391,15 +396,28 @@ class _SessionListPageState extends State<SessionListPage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final runtime = widget.runtime;
+    final archivedCount = runtime?.sessions.where((s) => s.isArchived).length ?? 0;
+    final selected = runtime?.sessions.where((s) => _selected.contains(s.id)).toList() ?? <OxChatSessionMeta>[];
     final filtered = _sessions();
     final pendingBody = _query.isNotEmpty && _shownQuery != _query;
     final visible = _batchMode ? filtered.map((row) => row.id).toSet() : const <String>{};
-    final hiddenCount = _batchMode && _query.isNotEmpty
+    final hiddenCount = _batchMode
         ? _selected.where((id) => !visible.contains(id)).length
         : 0;
 
     return OxPageScaffold(
       title: '会话历史',
+      bottom: !_batchMode || selected.isEmpty || runtime == null
+          ? null
+          : SessionOrganizationBar(
+              runtime: runtime, sessions: selected, visible: visible,
+              onChanged: () => setState(() {
+                _batchMode = false;
+                _selected.clear();
+                if (!runtime.sessions.any((s) => s.isArchived)) _archived = false;
+              }),
+            ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -438,7 +456,8 @@ class _SessionListPageState extends State<SessionListPage> {
       children: [
         OxTextField(
           controller: _input,
-          hint: '搜索会话、Agent 或正文',
+          hint: _archived ? '搜索已归档对话' :
+              archivedCount > 0 ? '搜索对话与正文，含归档' : '搜索会话、Agent 或正文',
           prefixIcon: Icons.search_rounded,
           showClearButton: true,
           onChanged: (_) {
@@ -447,6 +466,20 @@ class _SessionListPageState extends State<SessionListPage> {
           },
         ),
         SizedBox(height: sp.sm),
+        if (_archived || archivedCount > 0) ...[
+          OxSegmentedControl<bool>(
+            items: [
+              OxSegmentItem(value: false, label: _query.isEmpty ? '近期对话' : '全部结果'),
+              OxSegmentItem(value: true, label: '已归档 · $archivedCount'),
+            ],
+            selectedValue: _archived,
+            onChanged: (v) => setState(() {
+              _archived = v;
+              _selected.clear();
+            }),
+          ),
+          SizedBox(height: sp.sm),
+        ],
         OxChoiceChipGroup<OxSessionGrouping>(
           scrollable: false,
           compact: true,
@@ -482,7 +515,8 @@ class _SessionListPageState extends State<SessionListPage> {
               padding: const EdgeInsets.symmetric(vertical: 20),
               child: Center(
                 child: Text(
-                  _query.isEmpty ? '暂无会话记录' : '没有匹配的会话或消息',
+                  _query.isNotEmpty ? '没有匹配的会话或消息' :
+                      _archived ? '暂无已归档对话' : '暂无会话记录',
                   style: t.typography.bodyMuted,
                 ),
               ),
@@ -537,7 +571,7 @@ class _SessionListPageState extends State<SessionListPage> {
       matchQuery: _query,
       selected: _batchMode && _selected.contains(row.id),
       subtitle: [
-        details.join(' · '),
+        [if (row.status.isNotEmpty) row.status, ...details].join(' · '),
         if (row.preview.isNotEmpty) row.preview,
       ].join('\n'),
       showDivider: divider,

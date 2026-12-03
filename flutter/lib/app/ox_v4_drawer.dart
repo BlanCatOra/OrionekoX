@@ -20,6 +20,7 @@ import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/session_list_page.dart' show sessionHistoryAgentName;
 import 'package:orionekox/features/chat/widgets/chat_rename_dialog.dart';
+import 'package:orionekox/features/chat/widgets/session_organization.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:ox_glass/ox_glass.dart'
     show OxFrostedSheetSurface, OxGlassScope;
@@ -108,6 +109,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _sessionsScroll = ScrollController();
   String _query = '';
+  String? _archiveOwner;
 
   @override
   void dispose() {
@@ -347,7 +349,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 child: OxIcon(OxIconGlyph.search, size: 19, color: c.inkMuted),
               )
             : null,
-        hintText: '搜索会话',
+        hintText: widget.chatRuntime.sessions.any((s) => s.isArchived)
+            ? '搜索会话，含归档' : '搜索会话',
         hintStyle: t.typography.bodyMuted,
         suffixIcon: _query.isEmpty
             ? null
@@ -377,9 +380,14 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final now = DateTime.now().millisecondsSinceEpoch;
     final activeAgentId =
         providers?.currentAgentId ?? widget.chatRuntime.activeSession.agentId;
-    final chats = widget.chatRuntime.recentSessions.where((session) {
+    final library = widget.chatRuntime.librarySessions;
+    final archived = library.where((s) =>
+        s.isArchived && (providers == null || s.agentId == activeAgentId)).length;
+    final inArchive = pattern == null && archived > 0 && _archiveOwner == activeAgentId;
+    final chats = library.where((session) {
       if (pattern == null) {
-        return providers == null || session.agentId == activeAgentId;
+        return session.isArchived == inArchive &&
+            (providers == null || session.agentId == activeAgentId);
       }
       return pattern.hasMatch(session.title) ||
           pattern.hasMatch(
@@ -402,7 +410,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final terminalFirst =
         widget.activeDestination == OxV4NavDestination.terminal;
     final gap = SliverToBoxAdapter(child: SizedBox(height: t.spacing.md));
-    final chatSection = _buildChatGroup(t, chats);
+    final chatSection = _buildChatGroup(t, chats, inArchive,
+        pattern == null ? archived : 0, activeAgentId);
     final terminalSection = _buildTerminalGroup(
       t,
       terminals,
@@ -567,12 +576,25 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     );
   }
 
-  Widget _buildChatGroup(OxThemeTokens t, List<OxChatSessionMeta> sessions) {
+  Widget _buildChatGroup(OxThemeTokens t, List<OxChatSessionMeta> sessions,
+      bool inArchive, int archived, String owner) {
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
-          child: _groupHeader(t, '近期对话', '${sessions.length}'),
+          child: _groupHeader(t,
+            inArchive ? '已归档' : _query.trim().isEmpty ? '近期对话' : '搜索结果',
+            '${sessions.length}'),
         ),
+        if (archived > 0)
+          SliverToBoxAdapter(
+            child: OxListTile(
+              title: inArchive ? '返回近期对话' : '已归档 · $archived',
+              leading: Icon(inArchive ? Icons.arrow_back_rounded : Icons.archive_outlined, size: 18),
+              horizontalPadding: 8,
+              showDivider: false,
+              onTap: () => setState(() => _archiveOwner = inArchive ? null : owner),
+            ),
+          ),
         if (sessions.isEmpty)
           SliverToBoxAdapter(
             child: _emptyRow(t, _query.trim().isEmpty ? '暂无对话' : '无匹配对话'),
@@ -584,7 +606,10 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             return _DrawerSessionItem(
               key: ValueKey(session.id),
               title: session.title,
-              meta: widget.chatRuntime.sessionTimeLabel(session),
+              meta: [
+                sessionOrganizationLabel(session),
+                widget.chatRuntime.sessionTimeLabel(session),
+              ].where((v) => v.isNotEmpty).join(' · '),
               selected:
                   widget.activeDestination == OxV4NavDestination.chat &&
                   session.id == widget.chatRuntime.activeSessionId,
@@ -617,6 +642,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         children: [
           OxListTile(
             title: '切换到此对话',
+            leading: const Icon(Icons.chat_bubble_outline_rounded),
             showDivider: true,
             showChevron: true,
             onTap: () {
@@ -624,8 +650,28 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               widget.onSelectChatSession(session.id);
             },
           ),
+          for (final action in organizationActions([session]))
+            OxListTile(
+              title: action.label,
+              leading: Icon(switch (action) {
+                OxSessionAction.pin => Icons.push_pin_outlined,
+                OxSessionAction.unpin => Icons.push_pin_rounded,
+                OxSessionAction.archive => Icons.archive_outlined,
+                OxSessionAction.restore => Icons.unarchive_outlined,
+              }),
+              subtitle: action == OxSessionAction.archive ? '有新消息时回到近期对话' : null,
+              onTap: () {
+                Navigator.of(context).pop();
+                if (organizeChatSessions(context, widget.chatRuntime, [session], action) &&
+                    action == OxSessionAction.restore &&
+                    !widget.chatRuntime.sessions.any((s) => s.agentId == session.agentId && s.isArchived)) {
+                  setState(() => _archiveOwner = null);
+                }
+              },
+            ),
           OxListTile(
             title: '重命名此对话',
+            leading: const Icon(Icons.drive_file_rename_outline_rounded),
             showDivider: widget.chatRuntime.sessions.length > 1,
             onTap: () async {
               Navigator.of(context).pop();
@@ -643,6 +689,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           if (widget.chatRuntime.sessions.length > 1)
             OxListTile(
               title: '删除此对话',
+              leading: const Icon(Icons.delete_outline_rounded),
               destructive: true,
               showDivider: false,
               onTap: () async {
@@ -825,6 +872,7 @@ class _DrawerSessionItem extends StatelessWidget {
                 borderRadius: radius,
                 onTap: onTap,
                 onLongPress: onLongPress,
+                onSecondaryTap: onLongPress,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     minHeight: t.components.rowMinHeight,

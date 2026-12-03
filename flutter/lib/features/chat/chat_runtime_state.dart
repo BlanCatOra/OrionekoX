@@ -108,6 +108,7 @@ part 'chat_project_route_persistence.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_quote_draft.dart';
+part 'chat_session_library.dart';
 part 'chat_feedback.dart';
 part 'chat_plan_handoff.dart';
 part 'chat_user_question.dart';
@@ -890,6 +891,10 @@ class OxChatSessionMeta {
   String desktopPetId;
   final String transcriptDigest;
   final ({String digest, int rowCount})? transcriptRevision;
+  int _pinTime = 0;
+  ({String tail, int count})? _archive;
+  bool get isArchived => _archive != null;
+  bool get isPinned => !isArchived && _pinTime > 0;
   String _conversationSearchQuery = '';
   _ReplyFork? _fork;
   _DesktopProjectChatBinding? _projectBinding;
@@ -928,6 +933,8 @@ class OxChatSessionMeta {
     if (transcriptDigest.isNotEmpty) 'transcriptDigest': transcriptDigest,
     if (transcriptRevision case final revision?)
       'transcriptRevision': [revision.digest, revision.rowCount],
+    if (_pinTime > 0) 'pinTime': _pinTime,
+    if (_archive case final mark?) 'archiveMark': [mark.tail, mark.count],
     if (_pendingChatFeedback.isNotEmpty)
       'pendingChatFeedback': _pendingChatFeedback.map((event) => event.toJson()).toList(),
     if (_fork != null) 'replyFork': _fork!.toJson(),
@@ -967,6 +974,10 @@ class OxChatSessionMeta {
           ? json['memoryBinding'] as String
           : '',
     ).._fork = _ReplyFork.read(json['replyFork']);
+    if (json['pinTime'] case final int time when time > 0) meta._pinTime = time;
+    if (json['archiveMark'] case [String tail, int count] when count >= 0) {
+      meta._archive = (tail: tail, count: count);
+    }
     if (json['pendingChatFeedback'] case final List<dynamic> events) {
       meta._pendingChatFeedback = events.take(12).map(_ChatFeedback.fromJson)
           .whereType<_ChatFeedback>().toList();
@@ -2403,11 +2414,17 @@ class OxChatRuntimeController extends ChangeNotifier {
   String sessionTimeLabel(OxChatSessionMeta session) =>
       oxChatTime(_sessionTime(session), fallback: session.updatedAt);
 
-  List<OxChatSessionMeta> get recentSessions {
+  List<OxChatSessionMeta> get recentSessions =>
+      librarySessions.where((s) => !s.isArchived).toList();
+
+  List<OxChatSessionMeta> get librarySessions {
     final ordered = [
       for (final (index, session) in sessions.indexed)
         (index: index, session: session, at: _sessionTime(session)),
     ]..sort((a, b) {
+      final pin = (b.session.isPinned ? b.session._pinTime : 0)
+          .compareTo(a.session.isPinned ? a.session._pinTime : 0);
+      if (pin != 0) return pin;
       final time = b.at.compareTo(a.at);
       return time != 0 ? time : a.index.compareTo(b.index);
     });
@@ -2521,6 +2538,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
+    _refreshArchivedSessions();
     final savedActive = [data['sessionId'], data['activeChatSessionId']]
         .whereType<String>()
         .where((id) => sessions.any((session) => session.id == id))
@@ -2530,9 +2548,13 @@ class OxChatRuntimeController extends ChangeNotifier {
         _appProviders == null ||
         _appProviders.activeAgentById(session.agentId) != null).firstOrNull;
     activeSessionId = savedActive ?? fallback?.id ?? '';
+    final leaveArchive = activeSessionId.isNotEmpty && activeSession.isArchived;
+    if (leaveArchive) {
+      activeSessionId = _libraryLanding(activeSession.agentId).id;
+    }
     if (sessions.isNotEmpty &&
         activeSessionId.isNotEmpty &&
-        (restored.rewriteRoutes ||
+        (leaveArchive || restored.rewriteRoutes ||
             (data['chatHarnessReplay'] != null && _harnessReplay == null) ||
             (_harnessReplay == null &&
                 deferred is Map &&
@@ -2625,6 +2647,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _persistNow() {
+    _refreshArchivedSessions();
     if (_groupDispatch case final dispatch?) {
       final task = dispatch.task;
       final reply = messagesOf(task.session).where(
@@ -4022,7 +4045,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     _harnessContexts.removeWhere((key, _) => key.startsWith('$id\u0000'));
     _harnessContextSerial.removeWhere((key, _) => key.startsWith('$id\u0000'));
     if (activeSessionId == id) {
-      activeSessionId = sessions.first.id;
+      activeSessionId = sessions.where((s) => !s.isArchived).firstOrNull?.id ??
+          _libraryLanding(sessions.first.agentId).id;
       _syncSelectionToAppProviders();
     }
     _discardInvalidQuotes();

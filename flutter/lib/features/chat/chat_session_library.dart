@@ -1,0 +1,115 @@
+part of 'chat_runtime_state.dart';
+
+enum OxSessionAction {
+  pin('置顶'),
+  unpin('取消置顶'),
+  archive('归档'),
+  restore('恢复');
+
+  const OxSessionAction(this.label);
+  final String label;
+}
+
+extension OxSessionLibrary on OxChatRuntimeController {
+  /// Archiving retains the session, its bindings, drafts and pin. A new
+  /// trailing message restores it. Loading older history or renaming does not.
+  void _refreshArchivedSessions() {
+    for (final session in sessions) {
+      final mark = session._archive;
+      if (mark == null) continue;
+      final rows = _sessionMessages[session.id];
+      if (rows == null) continue;
+      final tail = rows.lastOrNull?.id ?? '';
+      if (tail != mark.tail &&
+          (rows.length > mark.count || rows.any((r) => r.id == mark.tail))) {
+        session._archive = null;
+      } else if (rows.length != mark.count || tail != mark.tail) {
+        session._archive = (tail: tail, count: rows.length);
+      }
+    }
+  }
+
+  OxChatSessionMeta _libraryLanding(String agentId) {
+    final recent = recentSessions
+        .where((s) => s.agentId == agentId)
+        .firstOrNull;
+    if (recent != null) return recent;
+    final next = OxChatSessionMeta(
+      id: _allocateSessionId(),
+      title: _deduplicateSessionTitle('新对话'),
+      agentId: agentId,
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    sessions.insert(0, next);
+    _sessionMessages[next.id] = _newChatMessages(next.id, agentId);
+    return next;
+  }
+
+  /// A batch is committed as one local edit. Ignore stale UI snapshots.
+  void organizeSessions(
+    Iterable<OxChatSessionMeta> entries,
+    OxSessionAction action,
+  ) {
+    final targets = entries.toSet();
+    if (targets.isEmpty ||
+        _disposed ||
+        _groupDispatch != null ||
+        !sessions.toSet().containsAll(targets)) {
+      throw StateError('对话已变更，请重新选择。');
+    }
+    if (action == OxSessionAction.archive &&
+        targets.any(
+          (s) =>
+              streamingSessionId == s.id ||
+              s._parkedTerminalReplay != null ||
+              hasPendingApproval(s.id),
+        )) {
+      throw StateError('请等正在进行的对话结束后再归档。');
+    }
+    final active = activeSession;
+    final before = {for (final s in targets) s: (s._pinTime, s._archive)};
+    final pinTime = DateTime.now().microsecondsSinceEpoch;
+    for (final s in targets) {
+      switch (action) {
+        case OxSessionAction.pin:
+          if (!s.isArchived && !s.isPinned) s._pinTime = pinTime;
+        case OxSessionAction.unpin:
+          if (!s.isArchived) s._pinTime = 0;
+        case OxSessionAction.archive:
+          final rows = messagesOf(s.id);
+          s._archive ??= (tail: rows.lastOrNull?.id ?? '', count: rows.length);
+        case OxSessionAction.restore:
+          s._archive = null;
+      }
+    }
+    final move =
+        action == OxSessionAction.archive &&
+        active.isArchived &&
+        targets.contains(active);
+    final count = sessions.length;
+    if (move) activeSessionId = _libraryLanding(active.agentId).id;
+    if (!_persistSafely()) {
+      if (move) {
+        if (sessions.length > count) {
+          sessions.remove(activeSession);
+          _sessionMessages.remove(activeSessionId);
+        }
+        activeSessionId = active.id;
+      }
+      before.forEach((session, saved) {
+        session._pinTime = saved.$1;
+        session._archive = saved.$2;
+      });
+      throw StateError('会话整理未保存，请重试。');
+    }
+    if (move) {
+      highlightedMessageId = null;
+      _messageRevealQuery = null;
+      multiSelect = false;
+      selectedIds.clear();
+      _syncSelectionToAppProviders();
+      _checkPendingMcpConnection();
+    }
+    _notifySafely();
+  }
+}
