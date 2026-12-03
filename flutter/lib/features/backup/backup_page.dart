@@ -13,6 +13,7 @@ import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_history.dart';
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart' show formatBytes;
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
@@ -50,6 +51,7 @@ class _BackupPageState extends State<BackupPage> {
   bool _importDone = false;
   String? _importSummary;
   String? _importWarning;
+  String? _importError;
   bool _importingOperit = false;
   String? _operitStatus;
 
@@ -498,12 +500,14 @@ class _BackupPageState extends State<BackupPage> {
       setState(() {
         _preflighting = false;
         _preflight = null;
+        _importError = null;
       });
       return;
     }
     setState(() {
       _preflighting = true;
       _preflight = null;
+      _importError = null;
     });
     final result = await providers.backupService.preflightDocument(
       input,
@@ -631,6 +635,13 @@ class _BackupPageState extends State<BackupPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      if (e is OxVaultException) {
+        setState(() {
+          _importing = false;
+          _importError = e.message;
+        });
+        return;
+      }
       if (e is FormatException &&
           (e is OxWaifuBackupChanged ||
            e is OxWorkspaceBackupChanged ||
@@ -880,6 +891,7 @@ class _BackupPageState extends State<BackupPage> {
                                         _previewRevision++;
                                         _preflighting = false;
                                         _preflight = null;
+                                        _importError = null;
                                         _importDone = false;
                                       }),
                               ),
@@ -967,6 +979,10 @@ class _BackupPageState extends State<BackupPage> {
                             ),
                         ],
                         SizedBox(height: sp.md),
+                        if (_importError case final error?) ...[
+                          Text(error, style: t.typography.body.copyWith(color: t.colors.danger)),
+                          SizedBox(height: sp.sm),
+                        ],
                         if (_importing)
                           const OxLoadingState(
                             title: '正在导入归档',
@@ -990,7 +1006,7 @@ class _BackupPageState extends State<BackupPage> {
                           ],
                         ] else
                           OxButton(
-                            label: '按预检方案导入',
+                            label: _importError == null ? '按预检方案导入' : '重试导入',
                             expanded: true,
                             onPressed: _importingOperit || _preflighting ||
                                 (app != null && _preflight?.ok != true)

@@ -217,6 +217,61 @@ void main() {
     });
   }
 
+  testWidgets('备份导入在系统钥匙环解锁后可用原文重试', (tester) async {
+    final vault = _BackupRetryVault();
+    final file = File(statePath)..writeAsStringSync('{"fontScale":1.1}');
+    final persistence = OxPersistenceService(filePath: statePath, vaultClient: vault);
+    final providers = OxAppProviders(persistence: persistence);
+    addTearDown(providers.dispose);
+    final raw = jsonEncode({
+      'format': 'orionekox.backup',
+      'version': 1,
+      'scope': 'all',
+      'data': {
+        'providers': [
+          {
+            'id': 'backup-provider',
+            'name': '备份里的服务商',
+            'endpoint': 'https://backup-fixture.example.invalid/v1',
+            'models': ['fixture'],
+            'selectedModel': 'fixture',
+            'apiKey': vault.encodeForCurrentDevice('synthetic-restored'),
+          },
+        ],
+      },
+    });
+    await pumpThemed(tester, providers, BackupPage(providers: providers));
+    final input = find.byType(TextField).first;
+    await tester.ensureVisible(input);
+    await tester.enterText(input, raw);
+    await tester.pumpAndSettle();
+
+    Future<void> importBy(String label) async {
+      final button = find.widgetWithText(OxButton, label);
+      expect(tester.widget<OxButton>(button).onPressed, isNotNull);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('开始导入'));
+      await tester.pumpAndSettle();
+    }
+
+    final before = file.readAsStringSync();
+    vault.locked = true;
+    await importBy('按预检方案导入');
+    expect(find.text(_BackupRetryVault.lockedMessage), findsOneWidget);
+    expect(file.readAsStringSync(), before);
+    expect(tester.widget<TextField>(input).controller?.text, raw);
+
+    vault.locked = false;
+    await importBy('重试导入');
+    expect(find.text(_BackupRetryVault.lockedMessage), findsNothing);
+    expect(find.textContaining('导入完成：'), findsOneWidget);
+    expect(tester.widget<TextField>(input).controller?.text, raw);
+    expect(providers.providers.singleWhere((p) => p.id == 'backup-provider').apiKey, 'synthetic-restored');
+    expect(file.readAsStringSync(), isNot(contains('synthetic-restored')));
+  });
+
   group('Platform vault channel and non-Android status reporting', () {
     const channel = MethodChannel(OxVaultClient.channelName);
 
@@ -1248,5 +1303,16 @@ class _StartupVault extends SyntheticKeyedVault {
   Future<Map<String, String>> wrapBatch(Map<String, String> entries) async {
     if (wrapError case final error?) throw error;
     return super.wrapBatch(entries);
+  }
+}
+
+class _BackupRetryVault extends SyntheticKeyedVault {
+  static const lockedMessage = '系统钥匙环已锁定，请解锁后重试。';
+  bool locked = false;
+
+  @override
+  Future<Map<String, OxUnwrapItem>> unwrapBatch(Map<String, String> entries) async {
+    if (locked) throw const OxVaultException(lockedMessage, code: 'KEYRING_LOCKED');
+    return super.unwrapBatch(entries);
   }
 }
