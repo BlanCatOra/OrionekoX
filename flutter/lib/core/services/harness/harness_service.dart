@@ -165,6 +165,9 @@ class OxHarnessService {
     }
     final entry = await _findNativeSession(config, cwd: cwd, native: native, call: call);
     final preview = await previewNativeSession(config, entry, cwd: cwd, agentId: agentId, call: call);
+    if (preview.browseOnly) {
+      throw OxHarnessException('历史超过 512 条，无法同步。可继续聊天或浏览 CLI 会话。');
+    }
     return (preview: preview, record: record);
   }
 
@@ -193,6 +196,7 @@ class OxHarnessService {
 
   Future<OxHarnessTerminalSettings> adoptNativeSession(OxHarnessConnectionConfig config,
       OxNativeSessionPreview preview, {required String agentId, required OxHarnessCall call}) async {
+    if (preview.browseOnly) throw OxHarnessException('历史超过 512 条，仅供阅读。');
     if (!preview.canAdopt || oxReadOnlyNativeClis.contains(config.harness)) throw OxHarnessException('这条 CLI 会话可阅读或导入聊天副本。');
     if (!preview.belongsTo(agentId, config)) throw OxHarnessException('连接已改变，请重新预览。');
     final data = await _transport.nativeSessionRequest(config, 'adopt',

@@ -35,6 +35,7 @@ class OxNativeSessionPreview {
   });
   final OxNativeSessionEntry entry;
   final bool canAdopt, canCopy;
+  bool get browseOnly => receipt.isEmpty;
   final String cwd, model, title, receipt, binding, agentId;
   final List<OxNativeMessage> messages;
   bool belongsTo(String agent, OxHarnessConnectionConfig config) =>
@@ -73,7 +74,7 @@ OxNativeSessionPage oxParseNativePage(Map data, String backend) {
             title.runes.length <= 300 &&
             updated.length <= 100 &&
             oxNativeHandle(selection)) {
-      entries.add(OxNativeSessionEntry(id, title, updated, selection));
+      entries.add(OxNativeSessionEntry(id, title.trim(), updated, selection));
     } else {
       throw const FormatException();
     }
@@ -92,6 +93,7 @@ OxNativeSessionPreview oxParseNativePreview(
       receipt = data['receipt'],
       title = data['title'],
       model = data['model'];
+  final browseOnly = data['browse_only'] == true;
   if (data['backend'] != config.harness ||
       data['cwd'] != cwd ||
       data['native_session'] != entry.id ||
@@ -99,39 +101,47 @@ OxNativeSessionPreview oxParseNativePreview(
       title.runes.length > 300 ||
       model is! String ||
       model.runes.length > 200 ||
-      receipt is! String ||
-      receipt.length != 64 ||
-      !RegExp(r'^[a-f0-9]+$').hasMatch(receipt) ||
       rows is! List ||
       rows.isEmpty ||
-      rows.length > 512) {
+      rows.length > (browseOnly ? 4096 : 512)) {
+    throw const FormatException();
+  }
+  if (browseOnly) {
+    if (rows.length <= 512 || receipt != null || data['adopt'] != false) {
+      throw const FormatException();
+    }
+  } else if (receipt is! String ||
+      receipt.length != 64 ||
+      !RegExp(r'^[a-f0-9]+$').hasMatch(receipt)) {
     throw const FormatException();
   }
   final messages = <OxNativeMessage>[];
   var bytes = 0;
   for (final row in rows) {
     if (row case {'role': final String role, 'text': final String text}
-        when (role == 'user' || role == 'assistant') &&
-            text.trim().isNotEmpty) {
+        when role == 'user' || role == 'assistant') {
       bytes += utf8.encode(text).length;
       if (bytes > 1024 * 1024) throw const FormatException();
+      // Older Hosts can include whitespace-only messages in a signed preview.
+      if (text.trim().isEmpty) continue;
       messages.add((isUser: role == 'user', text: text));
     } else {
       throw const FormatException();
     }
   }
+  if (messages.isEmpty) throw const FormatException();
   final hasReadOnlyFallback = const {'claude', 'pi'}.contains(config.harness);
   final canAdopt = hasReadOnlyFallback
       ? data['adopt'] == true
       : !oxReadOnlyNativeClis.contains(config.harness) && data['adopt'] != false;
   return OxNativeSessionPreview(
     entry: entry,
-    canAdopt: canAdopt,
-    canCopy: !canAdopt || hasReadOnlyFallback,
+    canAdopt: !browseOnly && canAdopt,
+    canCopy: !browseOnly && (!canAdopt || hasReadOnlyFallback),
     cwd: cwd,
-    title: title,
+    title: title.trim(),
     model: model,
-    receipt: receipt,
+    receipt: browseOnly ? '' : receipt as String,
     messages: List.unmodifiable(messages),
     binding: config.memoryBinding,
     agentId: agentId,

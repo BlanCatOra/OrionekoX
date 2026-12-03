@@ -204,7 +204,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
           call: call,
         );
         requireSource(call);
-        if (document(fresh).digest != chosen.digest) {
+        if (!fresh.canCopy || document(fresh).digest != chosen.digest) {
           throw OxHarnessException(
             config.usesContainer
                 ? 'Ubuntu 终端中的会话已更新，请重新预览。'

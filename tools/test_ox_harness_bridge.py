@@ -5870,6 +5870,52 @@ print('  - sample-fast')"""
         self.assertEqual(bridge.native_catalog_title("a" * 299 + "\u200d" + "b"), "a" * 299)
         self.assertEqual(bridge.native_catalog_title("\u200dA \u200d B\u200c"), "A B")
 
+    def test_native_codex_blank_name_and_messages_preserve_visible_receipt(self):
+        cwd, data = self.codex_native_fixture(interpreter=True)
+        path = cwd / "codex-thread.json"
+        args = {"backend": "codex"}
+        original = self.native_request(cwd, "list", **args)["sessions"][0]
+        args["selection"] = original["selection"]
+        before = self.native_request(cwd, "preview", **args)
+        item = data["pages"][""]["data"][0]
+        item["name"] = " \t\n\x07"
+        data["thread"]["turns"][0]["items"].insert(1, {"type": "agentMessage", "text": " \t\n\ufeff"})
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "list", backend="codex")["sessions"][0]["title"], "Map?")
+        self.assertEqual(self.native_request(cwd, "preview", **args), before)
+        item["preview"] = " \n"
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "list", backend="codex")["sessions"][0]["title"], "")
+        self.assertEqual(self.native_request(cwd, "adopt", receipt=before["receipt"], status=409,
+                                             **args)["code"], "native_preview_changed")
+
+    def test_native_opencode_long_preview_is_complete_and_read_only(self):
+        cwd, _, _ = self.opencode_native_fixture()
+        path = cwd / "native-catalog.json"
+        data = json.loads(path.read_text())
+        args = {"backend": "opencode", "selection": self.native_request(cwd, "list", backend="opencode")["sessions"][0]["selection"]}
+        count = self.bridge.registry.count()
+        events = [{"update": {"sessionUpdate": "agent_message_chunk" if i % 2 else "user_message_chunk",
+                               "messageId": str(i), "content": {"type": "text", "text": str(i)}}}
+                  for i in range(4097)]
+        for length in (512, 513, 4096):
+            data["events"] = events[:length]
+            path.write_text(json.dumps(data))
+            preview = self.native_request(cwd, "preview", **args)
+            self.assertEqual([row["text"] for row in preview["messages"]], list(map(str, range(length))))
+            if length == 512:
+                receipt = preview["receipt"]
+            else:
+                self.assertTrue(preview["browse_only"])
+                self.assertFalse(preview["adopt"])
+                self.assertNotIn("receipt", preview)
+        self.assertEqual(self.native_request(cwd, "adopt", receipt=receipt, status=422,
+                                             **args)["code"], "native_history_limit")
+        data["events"] = events
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "preview", status=422, **args)["code"], "native_history_limit")
+        self.assertEqual(self.bridge.registry.count(), count)
+
     def test_native_codex_requires_scoped_schema_before_listing_threads(self):
         cwd, _ = self.codex_native_fixture(account_filter=False)
         caps = self.native_request(cwd, "capabilities", backend="codex")

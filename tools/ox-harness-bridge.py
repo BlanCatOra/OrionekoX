@@ -4173,6 +4173,10 @@ def opencode_record_in_workspace(info, cwd):
             location.get("workspaceID") is None and info.get("parentID") is None and info["time"].get("archived") is None)
 
 
+NATIVE_ADOPT_LIMIT = 512
+NATIVE_BROWSE_LIMIT = 4096
+
+
 def native_catalog_title(title):
     if not isinstance(title, str):
         return ""
@@ -4564,7 +4568,7 @@ def pi_file_preview(cwd, row, path, original, *, binding=False):
             role, text = value
             if text and text.strip():
                 total += len(text.encode())
-                if len(messages) >= 512 or total > 1024 * 1024:
+                if len(messages) >= NATIVE_BROWSE_LIMIT or total > 1024 * 1024:
                     raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
                 messages.append({"role": role, "text": text})
     messages.reverse()
@@ -4572,7 +4576,7 @@ def pi_file_preview(cwd, row, path, original, *, binding=False):
     row = {**row, "title": title or native_catalog_title(first)}
     settings = [str(path), native_file_stamp(info), header, hashlib.sha256(raw).hexdigest()] if binding else None
     preview = native_preview("pi", cwd, row, model or "", messages, settings=settings)
-    if binding:
+    if binding and not preview.get("browse_only"):
         preview["adopt"] = version < 3 or raw.endswith(b"\n")
     return preview
 
@@ -4878,7 +4882,7 @@ def claude_file_preview(cwd, project, read_messages, native, path, stamp, *, tit
                     return title or native_catalog_title(text)
                 continue
             total += len(text.encode())
-            if len(messages) >= 512 or total > 1024 * 1024:
+            if len(messages) >= NATIVE_BROWSE_LIMIT or total > 1024 * 1024:
                 raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
             messages.append({"role": item.type, "text": text})
     if title_only:
@@ -4944,7 +4948,7 @@ def grok_export_sections(saved, native, mismatch):
             chunks.append((role, []))
         chunks[-1][1].append(text)
         total += len(text.encode("utf-8"))
-        if total > 1024 * 1024 or len(chunks) > 512:
+        if total > 1024 * 1024 or len(chunks) > NATIVE_BROWSE_LIMIT:
             raise RpcFrameLimit("Grok conversation exceeds the preview limit")
     messages = [{"role": role, "text": "".join(parts)} for role, parts in chunks if role != "tools"]
     sections = []
@@ -5029,12 +5033,13 @@ def native_list_page(connection, backend, cwd, cursor):
                 or (backend == "grok" and not grok_build_in_workspace(item, cwd))):
             foreign.add(native)
             continue
-        title = (item.get("name") or item.get("preview")) if backend == "codex" else item.get("title")
+        title = (native_catalog_title(item.get("name")) or native_catalog_title(item.get("preview"))
+                 if backend == "codex" else native_catalog_title(item.get("title")))
         updated = item.get("updatedAt")
         if backend == "codex":
             updated = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(updated))
                        if type(updated) is int and 0 <= updated <= 253402300799 else "")
-        rows[native] = {"native_session": native, "title": native_catalog_title(title),
+        rows[native] = {"native_session": native, "title": title,
                         "updated_at": updated if isinstance(updated, str) and re.fullmatch(
                             r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)", updated) else ""}
     for native in foreign:
@@ -5174,7 +5179,7 @@ def codex_history(connection, cwd, row, *, adopting):
             if not isinstance(text, str) or not text:
                 continue
             total += len(text.encode("utf-8"))
-            if total > 1024 * 1024 or len(messages) >= 512:
+            if total > 1024 * 1024 or len(messages) >= NATIVE_BROWSE_LIMIT:
                 raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
             messages.append({"role": role, "text": text})
     model = qualified_native_model_id(thread.get("model"))
@@ -5237,7 +5242,7 @@ def native_history(connection, backend, cwd, row):
             if message_id:
                 ids[key] = parts
         total += len(text.encode("utf-8"))
-        if total > 1024 * 1024 or len(chunks) > 512:
+        if total > 1024 * 1024 or len(chunks) > NATIVE_BROWSE_LIMIT:
             raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
         parts.append(text)
         last_key = key
@@ -5253,12 +5258,17 @@ def native_history(connection, backend, cwd, row):
 
 
 def native_preview(backend, cwd, row, model, messages, *, settings=None):
-    if not any(message["text"].strip() for message in messages):
+    # Filter complete messages after assembling chunks. Spaces between chunks
+    # of the same message are part of the original text.
+    messages = [message for message in messages if re.search(r"[^\s\ufeff]", message["text"])]
+    if not messages:
         raise SessionOperationError(422, "native_history_empty", "the CLI returned no visible conversation text")
     public = {"backend": backend, "cwd": cwd, "native_session": row["native_session"], "title": row["title"],
               "model": model, "messages": messages}
     if len(json.dumps(public, ensure_ascii=False).encode()) > 2 * 1024 * 1024 - 256:
         raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
+    if len(messages) > NATIVE_ADOPT_LIMIT:
+        return {**public, "browse_only": True, "adopt": False}
     signed = public if settings is None else [public, settings]
     public["receipt"] = hashlib.sha256(json.dumps(signed, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     return public
@@ -7337,7 +7347,7 @@ class Bridge:
                         source = str(path)
                         if existing is not None and existing.native_source != source:
                             raise SessionOperationError(409, "native_selection_changed", "the Claude transcript location changed")
-                        preview = {**connection.preview(row), "adopt": True}
+                        preview = {"adopt": True, **connection.preview(row)}
                     elif backend == "pi":
                         path, info = connection.files[native]
                         source = str(path)
@@ -7349,6 +7359,8 @@ class Bridge:
                         preview = native_history(connection, backend, cwd, row)
                     if action == "preview":
                         return {"ok": True, **preview}
+                    if preview.get("browse_only"):
+                        raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the adoption limit")
                     if preview.get("adopt") is False:
                         raise SessionOperationError(409, "native_read_only", "this workspace history is read-only")
                     if preview["receipt"] != receipt:

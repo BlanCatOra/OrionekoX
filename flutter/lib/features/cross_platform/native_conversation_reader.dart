@@ -195,9 +195,27 @@ class _NativeReaderState extends State<OxNativeConversationReader> {
               SizedBox(height: t.spacing.sm),
               if (count == 0) Text('没有匹配的消息', style: t.typography.bodyMuted),
               if (lastPage > 0)
-                Text(
-                  '${start + 1}–$end / $count 条${_pattern == null ? '消息' : '匹配'}',
-                  style: t.typography.bodyMuted,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${start + 1}–$end / $count 条${_pattern == null ? '消息' : '匹配'}',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ),
+                    if (lastPage > 1) ...[
+                      IconButton(
+                        tooltip: '第一页消息',
+                        icon: const Icon(Icons.first_page),
+                        onPressed: _page > 0 ? () => _movePage(0) : null,
+                      ),
+                      IconButton(
+                        tooltip: '最后一页消息',
+                        icon: const Icon(Icons.last_page),
+                        onPressed: _page < lastPage ? () => _movePage(lastPage) : null,
+                      ),
+                    ],
+                  ],
                 ),
               for (var slot = start; slot < end; slot++)
                 _buildResult(_matches?[slot] ?? slot),

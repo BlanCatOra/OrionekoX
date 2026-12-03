@@ -40,6 +40,7 @@ void main() {
   late List<String> paths;
   late List<String> nativeDirectories;
   var previewChanged = false;
+  var browseOnly = false;
   var previewTitle = '夜间书目';
   var previewRevision = stamp;
   late List<Map<String, String>> nativeRows;
@@ -82,6 +83,7 @@ void main() {
     nativeDirectories = [];
     turns = [];
     previewChanged = false;
+    browseOnly = false;
     previewTitle = '夜间书目';
     previewRevision = stamp;
     secondPage = false;
@@ -152,7 +154,8 @@ void main() {
           'native_session': native,
           'title': previewTitle,
           'model': 'cli-native-model',
-          'receipt': previewRevision,
+          if (browseOnly) ...{'browse_only': true, 'adopt': false}
+          else 'receipt': previewRevision,
           'messages': nativeRows,
           if (session['harness'] == 'claude' &&
               session['transport'] == 'print-session')
@@ -665,6 +668,55 @@ void main() {
     await awaitLabel(tester, '夜间书目');
     await tap(tester, '夜间书目');
     await awaitLabel(tester, '浏览完整对话');
+  }
+
+  for (final width in [360.0, 1160.0]) {
+    testWidgets('长历史可翻到末页、选读和检索，保留原草稿 · $width', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final owner = chat.activeSessionId;
+      browseOnly = true;
+      nativeRows = List.generate(513, (i) => {
+        'role': i.isEven ? 'user' : 'assistant',
+        'text': '原文 ${i + 1}',
+      });
+      await mountReadOnly(tester);
+      await showReadOnlyPreview(tester);
+      expect(find.textContaining('513 条消息'), findsOneWidget);
+      expect(find.textContaining('仅供阅读'), findsOneWidget);
+      expect(find.text('接入并打开'), findsNothing);
+      expect(find.text('导入聊天副本'), findsNothing);
+      await tap(tester, '浏览完整对话');
+      await tester.pumpAndSettle();
+      expect(find.text('1–12 / 513 条消息'), findsOneWidget);
+      await tap(tester, '下一页消息');
+      await tester.pumpAndSettle();
+      expect(find.text('13–24 / 513 条消息'), findsOneWidget);
+      final last = find.byTooltip('最后一页消息');
+      await tester.ensureVisible(last);
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      expect(find.text('502–513 / 513 条消息'), findsOneWidget);
+      await tap(tester, '用户 · 513');
+      expect(find.textContaining('原文 513', findRichText: true), findsWidgets);
+      await tap(tester, '返回消息列表');
+      final search = find.byType(TextField).last;
+      await tester.ensureVisible(search);
+      await tester.enterText(search, '原文 275');
+      await tester.pumpAndSettle();
+      expect(find.text('用户 · 275'), findsOneWidget);
+      await tap(tester, '返回会话预览');
+      await tap(tester, '返回会话列表');
+      expect(chat.activeSessionId, owner);
+      expect(chat.currentDraft, '留在原对话里的草稿');
+      expect(chat.sessions, hasLength(1));
+      expect(paths.where((p) => p.endsWith('/adopt')), isEmpty);
+      expect(turns, isEmpty);
+    }, variant: TargetPlatformVariant.only(
+      width < 600 ? TargetPlatform.android : TargetPlatform.linux,
+    ));
   }
 
   testWidgets('从设备浏览 Pi 的已保存分支，读取原文后返回原草稿', (tester) async {
@@ -1292,6 +1344,45 @@ void main() {
       expect(turns, isEmpty);
     });
   }
+
+  test('已接入的历史超过同步上限仍可阅读和继续聊天', () async {
+    final owner = await adoptAndOpen();
+    chat.saveDraft('已接入的草稿');
+    nativeRows.addAll(List.generate(509, (i) => {
+      'role': i.isEven ? 'user' : 'assistant', 'text': '第 $i 条',
+    }));
+    await expectLater(browse(), throwsA(isA<OxHarnessException>()));
+    browseOnly = true;
+    final preview = await browse();
+    expect(preview.messages, hasLength(513));
+    expect(preview.canAdopt || preview.canCopy, isFalse);
+    await expectLater(
+      chat.acceptNativeConversation('desk', preview, call: OxHarnessCall()),
+      throwsA(isA<OxHarnessException>()),
+    );
+    await expectLater(sync(), throwsA(isA<OxHarnessException>().having(
+      (error) => error.message, '提示', contains('可继续聊天'),
+    )));
+    expect(chat.messagesOf(owner), hasLength(4));
+    expect(chat.currentDraft, '已接入的草稿');
+    expect(await chat.sendMessageWithActiveConfig('继续'), isTrue);
+    await waitForTurn(owner);
+    expect(chat.messagesOf(owner).last.text, '电脑继续回复');
+    expect(turns.single['text'], '继续');
+  });
+
+  test('旧主机的空白片段不影响原文、接入回执和草稿', () async {
+    nativeRows.insert(1, {'role': 'assistant', 'text': ' \t\n\uFEFF'});
+    nativeRows.last['text'] = ' 原生答复\n';
+    final preview = await browse();
+    expect(preview.receipt, stamp);
+    expect(preview.messages, hasLength(4));
+    final owner = await chat.acceptNativeConversation('desk', preview, call: OxHarnessCall());
+    expect(chat.messagesOf(owner).last.text, ' 原生答复\n');
+    expect(chat.currentDraft, '留在原对话里的草稿');
+    nativeRows[1]['role'] = 'tool';
+    await expectLater(browse(), throwsA(isA<OxHarnessException>()));
+  });
 
   test('旧版接入的会话使用绑定目录，主机默认目录改变后仍可同步', () async {
     providers.upsertAgent(

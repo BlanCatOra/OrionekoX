@@ -309,7 +309,7 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
                 child: Text(
                   p == null
                       ? '${widget.cliName} 会话'
-                      : (p.title.isEmpty ? '会话预览' : p.title),
+                      : (p.title.isEmpty ? p.entry.id : p.title),
                   style: t.typography.sectionTitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -374,7 +374,8 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
           ] else ...[
             SizedBox(height: t.spacing.sm),
             Text(
-              '${p.messages.length} 条消息${p.model.isEmpty ? '' : ' · ${p.model}'}',
+              '${p.messages.length} 条消息${p.model.isEmpty ? '' : ' · ${p.model}'}'
+              '${p.browseOnly ? ' · 超过 512 条，仅供阅读' : ''}',
               style: t.typography.bodyMuted,
             ),
             for (final index in [
