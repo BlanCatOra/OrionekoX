@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_attachment_image.dart';
 import 'package:orionekox/core/widgets/ox_cached_image.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -270,7 +271,8 @@ class OxImageGenerationCard extends StatelessWidget {
                 attachment != null &&
                 path.isNotEmpty
             ? _OxSavedGeneratedImage(
-                key: ValueKey((message.id, attachment.id, path)),
+                key: ValueKey((message.id, attachment.id, path,
+                    attachment.sha256, attachment.bytes)),
                 attachment: attachment,
                 path: path,
                 ratio: ratio,
@@ -310,6 +312,7 @@ enum _ImageGenerationStatus {
   stopped('已停止生成', Icons.stop_circle_outlined),
   failed('图片生成失败', Icons.broken_image_outlined, error: true),
   missing('找不到图片文件', Icons.broken_image_outlined, error: true),
+  changed('原图已更改', Icons.broken_image_outlined, error: true),
   unreadable('无法打开图片', Icons.broken_image_outlined, error: true);
 
   const _ImageGenerationStatus(
@@ -347,8 +350,19 @@ class _OxSavedGeneratedImage extends StatefulWidget {
 
 class _OxSavedGeneratedImageState extends State<_OxSavedGeneratedImage> {
   late final _file = File(widget.path);
-  late final _original = oxLocalImageProvider(_file.path);
-  late final _thumbnail = ResizeImage.resizeIfNeeded(768, null, _original);
+  ImageProvider<Object> _source(bool full) {
+    final attachment = widget.attachment;
+    if (attachment.sha256.isNotEmpty) {
+      return OxAttachmentImage(
+        _file.path, attachment.sha256, attachment.bytes, full: full,
+      );
+    }
+    final source = oxLocalImageProvider(_file.path);
+    return full ? source : ResizeImage.resizeIfNeeded(768, null, source);
+  }
+
+  late final _original = _source(true);
+  late final _thumbnail = _source(false);
   late Future<bool> _exists = _file.exists();
   int _readAttempt = 0;
 
@@ -430,9 +444,12 @@ class _OxSavedGeneratedImageState extends State<_OxSavedGeneratedImage> {
               ? _placeholder(_ImageGenerationStatus.reading)
               : _reveal(context, child, frame, cached),
           errorBuilder: (context, error, stack) => _placeholder(
-            error is PathNotFoundException
-                ? _ImageGenerationStatus.missing
-                : _ImageGenerationStatus.unreadable,
+            switch (error) {
+              OxImageReadError.changed => _ImageGenerationStatus.changed,
+              OxImageReadError.missing || PathNotFoundException() =>
+                _ImageGenerationStatus.missing,
+              _ => _ImageGenerationStatus.unreadable,
+            },
           ),
         );
       },

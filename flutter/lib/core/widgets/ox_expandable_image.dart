@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_attachment_image.dart';
 import 'package:orionekox/core/widgets/ox_cached_image.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_image_tint.dart';
@@ -18,6 +19,8 @@ class OxExpandableImage extends StatelessWidget {
     super.key,
     required this.title,
     this.imagePath,
+    this.expectedSha256 = '',
+    this.expectedBytes = -1,
     this.imageProvider,
     this.fullscreenImageProvider,
     this.subtitle,
@@ -30,6 +33,8 @@ class OxExpandableImage extends StatelessWidget {
 
   final String title;
   final String? imagePath;
+  final String expectedSha256;
+  final int expectedBytes;
 
   /// 调用方提供的预览图，可指定解码尺寸。
   final ImageProvider<Object>? imageProvider;
@@ -50,7 +55,18 @@ class OxExpandableImage extends StatelessWidget {
       imagePath!.trim().isNotEmpty &&
       File(imagePath!.trim()).existsSync();
 
+  OxAttachmentImage? _attachment({bool full = false}) =>
+      expectedSha256.isEmpty
+          ? null
+          : OxAttachmentImage(
+              imagePath ?? '',
+              expectedSha256,
+              expectedBytes,
+              full: full,
+            );
+
   ImageProvider<Object>? get _previewSource =>
+      _attachment() ??
       imageProvider ??
       (_hasRealFile ? oxLocalImageProvider(imagePath!.trim()) : null);
 
@@ -242,15 +258,32 @@ class OxExpandableImage extends StatelessWidget {
                     placeholder: const OxImageSkeleton(),
                     child: child,
                   ),
-            errorBuilder: (_, _, _) => _buildFallbackCanvas(t, fullscreen),
+            errorBuilder: (_, error, _) => source is! OxAttachmentImage
+                ? _buildFallbackCanvas(t, fullscreen)
+                : _attachmentError(t, error, fullscreen),
           );
-    final detail = fullscreen ? fullscreenImageProvider : null;
+    final detail = fullscreen
+        ? _attachment(full: true) ?? fullscreenImageProvider
+        : null;
     if (detail == null) return preview;
     return Image(
       image: detail,
       fit: BoxFit.contain,
       frameBuilder: (_, child, frame, _) => frame == null ? preview : child,
-      errorBuilder: (_, _, _) => preview,
+      errorBuilder: (_, error, _) => detail is! OxAttachmentImage
+          ? preview
+          : _attachmentError(t, error, true),
+    );
+  }
+
+  Widget _attachmentError(OxThemeTokens t, Object error, bool fullscreen) {
+    final label = error is OxImageReadError ? error.label : '无法读取原图';
+    return Center(
+      child: Text(
+        label,
+        textAlign: TextAlign.center,
+        style: fullscreen ? t.typography.body : t.typography.topBarSubtitle,
+      ),
     );
   }
 

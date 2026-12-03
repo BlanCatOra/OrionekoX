@@ -117,7 +117,10 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
     _preview ??= OxAttachmentText.inspect(
       path: attachment.path,
       expectedBytes: attachment.bytes,
-      expectedSha: attachment.sha256,
+      // Image previews verify the same buffer that is passed to the decoder.
+      expectedSha: attachment.kind == OxAttachmentKind.image
+          ? ''
+          : attachment.sha256,
       textCandidate:
           attachment.kind == OxAttachmentKind.file &&
           (attachment.mime.toLowerCase().startsWith('text/') ||
@@ -173,6 +176,8 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
                 child: OxExpandableImage(
                   title: attachment.name,
                   imagePath: attachment.path,
+                  expectedSha256: attachment.sha256,
+                  expectedBytes: attachment.bytes,
                   width: 180,
                   height: 128,
                 ),

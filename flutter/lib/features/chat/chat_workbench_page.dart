@@ -4642,6 +4642,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             title: att.name,
             subtitle: att.sizeLabel,
             imagePath: att.path,
+            expectedSha256: att.sha256,
+            expectedBytes: att.bytes,
             width: 120,
             height: 82,
           );
