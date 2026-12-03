@@ -8632,6 +8632,93 @@ def select_terminal_backend(uri, token, input_stream, status, *, presentation=No
         notice("请输入列表中的编号或名称", mark="!")
 
 
+@contextmanager
+def approval_keyboard(stream, status):
+    """开始接收这个审批的按键；恢复调用方使用的终端模式。"""
+    fd = stream.fileno()
+    if not os.isatty(fd) or not status.isatty():
+        raise OSError("审批需要交互终端")
+    if os.name == "nt":
+        import msvcrt
+
+        if fd != sys.stdin.fileno():
+            raise OSError("审批需要控制台输入")
+
+        def key():
+            char = msvcrt.getwch()
+            if char in ("\x00", "\xe0"):
+                msvcrt.getwch()
+                return "\x00"
+            return char
+
+        while msvcrt.kbhit():
+            key()
+        yield key
+    else:
+        import termios
+        import tty
+
+        try:
+            previous = termios.tcgetattr(fd)
+            termios.tcdrain(status.fileno())
+            try:
+                tty.setcbreak(fd, termios.TCSAFLUSH)
+                yield lambda: os.read(fd, 1).decode("latin1")
+            finally:
+                termios.tcsetattr(fd, termios.TCSANOW, previous)
+        except termios.error as exc:
+            raise OSError("无法读取审批键盘") from exc
+
+
+def read_terminal_approval(stream, status, prompt, *, bracketed):
+    """在选项显示后读取独立的确认行，不使用聊天历史和补全。"""
+    start, end = "\x1b[200~", "\x1b[201~"
+    value = escape = tail = ""
+    pasted = invalid = False
+    try:
+        with approval_keyboard(stream, status) as key:
+            print(("\x1b[?2004h" if bracketed else "") + prompt, end="", file=status, flush=True)
+            try:
+                while True:
+                    char = key()
+                    if not char:
+                        return False
+                    if pasted:
+                        tail = (tail + char)[-len(end):]
+                        if tail == end:
+                            pasted = False
+                            tail = ""
+                        continue
+                    if char == "\x03":
+                        raise KeyboardInterrupt
+                    if char == "\x04":
+                        return False
+                    if char in ("\r", "\n"):
+                        return not invalid and value == "y"
+                    if char == "\x1b":
+                        invalid = True
+                        escape = char
+                    elif escape:
+                        escape += char
+                        if escape == start:
+                            pasted, escape = True, ""
+                        elif not start.startswith(escape):
+                            escape = ""
+                    elif not invalid and char in ("\x08", "\x7f") and value:
+                        value = ""
+                        print("\b \b", end="", file=status, flush=True)
+                    elif not invalid and not value and char.lower() in ("y", "n"):
+                        value = char.lower()
+                        print(value, end="", file=status, flush=True)
+                    else:
+                        invalid = True
+            finally:
+                print("\x1b[?2004l" if bracketed else "", file=status, flush=True)
+    except (OSError, ValueError):
+        print("无法读取交互键盘，已拒绝本次调用", file=status, flush=True)
+        return False
+
+
 def terminal_approval(uri, token, sid, event, input_stream, status, *, presentation=None):
     approval = event.get("approval_id")
     if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{32}", approval):
@@ -8639,10 +8726,13 @@ def terminal_approval(uri, token, sid, event, input_stream, status, *, presentat
     allow = False
     if input_stream.isatty():
         if presentation is None:
+            print("工具审批", file=status)
             print(terminal_text(str(event.get("title", ""))), file=status)
             print(terminal_text(str(event.get("detail", ""))), file=status)
-            print("允许本次工具调用？[y/N] ", end="", file=status, flush=True)
-            allow = input_stream.readline().strip().lower() == "y"
+            print("[y] 允许本次\n[n / 回车] 默认拒绝\n[Ctrl+C] 停止本轮", file=status, flush=True)
+            tui = desktop_module("ox_tui")
+            bracketed = status.isatty() and tui is not None and tui.supports_vt(status)
+            allow = read_terminal_approval(input_stream, status, "选择 › ", bracketed=bracketed)
         else:
             allow = presentation.approval(str(event.get("title", "")), str(event.get("detail", "")))
     else:

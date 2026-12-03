@@ -11,7 +11,7 @@ import signal
 import subprocess
 import unicodedata
 
-from ox_harness_bridge import DisplayText
+from ox_harness_bridge import DisplayText, read_terminal_approval
 
 
 COMMANDS = (
@@ -873,17 +873,13 @@ class TerminalView:
         for block in (title, detail):
             if block:
                 self.write("".join("  " + line + "\n" for line in wrapped(display_text(block), self.width - 2)))
-        options = (("[y]", "允许本次"), ("[n] [Enter]", "默认拒绝"))
-        inline = "  " + "    ".join(styled(key, "1") + " " + action for key, action in options) + "  ❯ "
-        if columns(display_text(inline)) <= self.width:
+        options = (("[y]", "允许本次"), ("[n] [Enter]", "默认拒绝"), ("[Ctrl+C]", "停止本轮"))
+        inline = "  " + "    ".join(styled(key, "1") + " " + action for key, action in options)
+        prompt = "  ❯ "
+        if columns(display_text(inline + prompt)) <= self.width:
             self.write(inline)
-            prompt = ""
         else:
             for key, action in options:
                 self.option(key, action)
             prompt = "  选择 ❯ "
-        try:
-            return self.prompt(prompt).strip().lower() == "y"
-        except EOFError:
-            self.write("\n")
-            return False
+        return read_terminal_approval(self.input, self.status, prompt, bracketed=True)
