@@ -25,6 +25,9 @@ class OxRemoteWatchReading extends StatefulWidget {
     required this.onExit,
     this.exitLabel = '退出观看',
     this.position,
+    this.originSequence,
+    this.onReturnToOrigin,
+    this.returningToOrigin = false,
   });
 
   final OxRemoteWatchReader reader;
@@ -32,6 +35,9 @@ class OxRemoteWatchReading extends StatefulWidget {
   final VoidCallback onExit;
   final String exitLabel;
   final OxRemoteWatchReadingPosition? position;
+  final int? originSequence;
+  final VoidCallback? onReturnToOrigin;
+  final bool returningToOrigin;
 
   @override
   State<OxRemoteWatchReading> createState() => _OxRemoteWatchReadingState();
@@ -94,6 +100,8 @@ class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
+            if (widget.originSequence case final sequence?)
+              Text('原对话 · 第 $sequence 轮', style: t.typography.bodyMuted),
             if (latest != null)
               Text(
                 latest,
@@ -166,6 +174,13 @@ class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
                     label: '继续连接',
                     size: OxButtonSize.compact,
                     onPressed: reader.start,
+                  ),
+                if (reader.completed && widget.onReturnToOrigin != null)
+                  OxButton(
+                    label: '返回原对话',
+                    size: OxButtonSize.compact,
+                    busy: widget.returningToOrigin,
+                    onPressed: widget.returningToOrigin ? null : widget.onReturnToOrigin,
                   ),
                 OxButton(
                   label: widget.exitLabel,

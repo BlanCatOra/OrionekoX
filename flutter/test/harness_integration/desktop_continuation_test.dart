@@ -18,7 +18,11 @@ class _Binding extends AutomatedTestWidgetsFlutterBinding {
 void main() {
   _Binding();
   const bridge = 'oxs_0000000000000017';
+  const otherBridge = 'oxs_0000000000000018';
   const native = 'session-terminal';
+  const otherNative = 'another-session-terminal';
+  const terminalTurn = 'bbe42ce5900a42edbba2b616ee550001';
+  const otherTurn = 'bbe42ce5900a42edbba2b616ee550002';
   late Directory dir;
   late HttpServer host;
   late OxAppProviders providers;
@@ -27,6 +31,9 @@ void main() {
   late String endpoint;
   late int floor;
   late bool available;
+  late bool separateSessions;
+  late int createdSessions;
+  late Set<String> liveReplies;
   Completer<void>? pauseRead;
   Completer<void>? reached;
 
@@ -75,6 +82,9 @@ void main() {
     endpoint = 'http://127.0.0.1:${host.port}/gateway';
     floor = 0;
     available = true;
+    separateSessions = false;
+    createdSessions = 0;
+    liveReplies = {};
     prompts = [];
     pauseRead = null;
     reached = null;
@@ -93,9 +103,16 @@ void main() {
       final res = request.response;
       final path = request.uri.path;
       final body = await utf8.decoder.bind(request).join();
+      const collection = '/gateway/v1/sessions';
+      final other = path == collection
+          ? separateSessions && createdSessions++ > 0
+          : path.startsWith('$collection/$otherBridge');
+      final sessionId = other ? otherBridge : bridge;
+      final nativeId = other ? otherNative : native;
+      final turnId = other ? otherTurn : terminalTurn;
       final session = {
-        'session_id': bridge,
-        'native_session': native,
+        'session_id': sessionId,
+        'native_session': nativeId,
         'harness': 'pi',
         'cwd': '.',
         'model': '',
@@ -103,10 +120,10 @@ void main() {
         'turn_count': prompts.length,
       };
       res.headers.contentType = ContentType.json;
-      if (path == '/gateway/v1/sessions') {
+      if (path == collection) {
         res.statusCode = 201;
         res.write(jsonEncode({'ok': true, 'session': session}));
-      } else if (path == '/gateway/v1/sessions/$bridge') {
+      } else if (path == '$collection/$sessionId') {
         res.write(jsonEncode({'ok': true, 'session': session}));
       } else if (path.endsWith('/turns') && request.method == 'POST') {
         prompts.add(jsonDecode(body)['text'] as String);
@@ -118,8 +135,8 @@ void main() {
         res.writeln(
           jsonEncode({
             'type': 'done',
-            'session_id': bridge,
-            'native_session': native,
+            'session_id': sessionId,
+            'native_session': nativeId,
             'text': 'Phone reply',
           }),
         );
@@ -129,24 +146,28 @@ void main() {
         final seq = floor + 1;
         final after = int.parse(request.uri.queryParameters['after']!);
         final at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final running = liveReplies.contains(sessionId);
+        final answer = other ? 'Another desktop answer' : 'Desktop answer';
         res.write(
           jsonEncode({
             'ok': true,
-            'session_id': bridge,
+            'session_id': sessionId,
             'harness': 'pi',
             'retained_after': floor,
-            'next_after': seq,
+            'next_after': running ? after : seq,
             'has_more': false,
+            'supports_live_view': true,
             'continuations': [
               if (after < seq)
                 {
                   'seq': seq,
-                  'turn_id': 'bbe42ce5900a42edbba2b616ee550001',
-                  'status': 'completed',
+                  'turn_id': turnId,
+                  'status': running ? 'running' : 'completed',
                   'created_at': at,
-                  'finished_at': at,
+                  'finished_at': running ? null : at,
                   'user_text': 'Desktop question',
-                  'assistant_text': 'Desktop answer',
+                  'assistant_text': running ? '' : answer,
+                  if (running) 'live_view': other ? 'HGFEDCBA5432' : 'ABCDEFGH2345',
                 },
             ],
           }),
@@ -239,5 +260,73 @@ void main() {
       () => chat.setDesktopSync(target, enable: handoff),
       throwsA(isA<OxHarnessException>()),
     );
+  });
+
+  test('已配对观看轮次按原会话和轮次核对，晚回时保持已切换的对话', () async {
+    separateSessions = true;
+    liveReplies.addAll([bridge, otherBridge]);
+    providers.upsertAgent(OxAgentSummary(
+      id: 'reader',
+      name: 'Reader',
+      harness: 'pi',
+      harnessEndpoint: endpoint,
+      harnessToken: 'oxdt_${''.padRight(43, 'A')}',
+    ));
+    await send('Original conversation');
+    final targetA = chat.desktopTarget!;
+    final watchA = (await chat.readDesktopContinuation(targetA)).liveWatch!;
+    chat.createSession('Another conversation', agentId: 'reader');
+    await send('Another conversation');
+    final targetB = chat.desktopTarget!;
+    final watchB = (await chat.readDesktopContinuation(targetB)).liveWatch!;
+    expect(
+      (watchA.bridge, watchA.turnId, watchA.seq, watchA.paired),
+      (bridge, terminalTurn, 1, true),
+    );
+    expect(
+      (watchB.bridge, watchB.turnId, watchB.seq, watchB.paired),
+      (otherBridge, otherTurn, 1, true),
+    );
+
+    liveReplies.clear();
+    expect(await chat.confirmWatchedDesktopTurn(watchB, call: OxHarnessCall()), isNull);
+    expect(chat.highlightedMessageId, isNull);
+    expect(chat.messages.where((row) => row.text == 'Another desktop answer'), isEmpty);
+    final completedB = await chat.readDesktopContinuation(targetB);
+    expect(await chat.importDesktopContinuation(completedB), 1);
+    final replyB = chat.messages.singleWhere((row) => row.text == 'Another desktop answer');
+    expect(await chat.confirmWatchedDesktopTurn(watchB, call: OxHarnessCall()), replyB.id);
+    await expectLater(
+      chat.confirmWatchedDesktopTurn(watchA, call: OxHarnessCall()),
+      throwsA(isA<OxHarnessException>()),
+    );
+
+    chat.switchSession(targetA.owner);
+    final mismatchedTurn = (
+      target: targetA,
+      bridge: bridge,
+      turnId: watchB.turnId,
+      seq: watchA.seq,
+      code: watchA.code,
+      paired: watchA.paired,
+    );
+    await expectLater(
+      chat.confirmWatchedDesktopTurn(mismatchedTurn, call: OxHarnessCall()),
+      throwsA(isA<OxHarnessException>()),
+    );
+    expect(await chat.confirmWatchedDesktopTurn(watchA, call: OxHarnessCall()), isNull);
+    reached = Completer<void>();
+    pauseRead = Completer<void>();
+    final pending = expectLater(
+      chat.confirmWatchedDesktopTurn(watchA, call: OxHarnessCall()),
+      throwsA(isA<OxHarnessException>()),
+    );
+    await reached!.future;
+    chat.switchSession(targetB.owner);
+    pauseRead!.complete();
+    await pending;
+    expect(chat.desktopTarget, targetB);
+    expect(chat.highlightedMessageId, isNull);
+    expect(chat.messages.where((row) => row.text == 'Desktop answer'), isEmpty);
   });
 }

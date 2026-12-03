@@ -124,6 +124,21 @@ void main() {
     await tester.pumpAndSettle();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('已配对设备手输观看码仍为只读且不显示原对话入口', (tester) async {
+    final service = _WatchService();
+    final agent = _watchAgent.copyWith(harnessToken: 'oxdt_${''.padRight(43, 'A')}');
+    final providers = await _openWatch(tester, service, agent: agent);
+    expect(providers.resolveHarnessConfig(agent).pairedDeviceToken, isNotNull);
+    final attempt = service.attempts.single;
+    attempt.onConnected();
+    attempt.onEvent(const OxWatchEvent(1, OxWatchEventKind.done, text: '只读回复'));
+    attempt.end.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('只读回复'), findsOneWidget);
+    expect(find.text('退出观看'), findsOneWidget);
+    expect(find.text('返回原对话'), findsNothing);
+  });
+
   testWidgets('停在末尾时跟随输出，上翻后可以自行回到最新', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 600);
@@ -345,11 +360,12 @@ const _watchAgent = OxAgentSummary(
 
 Future<OxAppProviders> _openWatch(
   WidgetTester tester,
-  _WatchService service,
-) async {
+  _WatchService service, {
+  OxAgentSummary agent = _watchAgent,
+}) async {
   final providers = OxAppProviders(harnessService: service);
   addTearDown(providers.dispose);
-  providers.upsertAgent(_watchAgent);
+  providers.upsertAgent(agent);
   await tester.pumpWidget(
     OxThemeScope(
       tokens: OxThemes.paperInk,
@@ -370,7 +386,7 @@ Future<OxAppProviders> _openWatch(
   );
   await tester.tap(find.text('打开观看'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(_watchAgent.name));
+  await tester.tap(find.text(agent.name));
   await tester.enterText(find.byType(EditableText), 'ABCDEFGH2345');
   await tester.pumpAndSettle();
   await tester.tap(find.text('开始观看'));

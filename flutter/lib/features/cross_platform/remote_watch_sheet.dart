@@ -160,23 +160,22 @@ class OxRemoteWatchSheet extends StatefulWidget {
 
   const OxRemoteWatchSheet._linked(this.providers, this._link);
 
-  final ({OxChatRuntimeController chat, OxDesktopTarget target, String code})? _link;
+  final ({OxChatRuntimeController chat, OxDesktopWatchTurn watch})? _link;
 
-  static Future<void> showDesktopTurn(
+  static Future<({String? message})?> showDesktopTurn(
     BuildContext context,
     OxChatRuntimeController chat,
-    OxDesktopTarget target,
-    String code,
+    OxDesktopWatchTurn watch,
   ) async {
     final providers = chat.appProviders;
-    if (providers == null || chat.desktopTarget != target) return;
-    await OxSheet.show<void>(
+    if (providers == null || chat.desktopTarget != watch.target) return null;
+    return OxSheet.show<({String? message})>(
       context,
       title: '电脑实时回复',
       bodyHandlesScroll: true,
       child: OxRemoteWatchSheet._linked(
         providers,
-        (chat: chat, target: target, code: code),
+        (chat: chat, watch: watch),
       ),
     );
   }
@@ -199,6 +198,7 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
   String? _binding;
   String _notice = '';
   OxRemoteWatchReader? _reader;
+  OxHarnessCall? _originCall;
   List<OxAgentSummary> get _agents =>
       remoteHarnessAgents(widget.providers, includeDesktop: true);
 
@@ -209,10 +209,11 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
     final link = widget._link;
     if (link != null) {
       link.chat.addListener(_checkSelection);
-      if (link.chat.desktopTarget == link.target) {
-        _agent = link.target.agent;
-        _binding = link.target.binding;
-        _code.text = link.code;
+      final target = link.watch.target;
+      if (link.chat.desktopTarget == target) {
+        _agent = target.agent;
+        _binding = target.binding;
+        _code.text = link.watch.code;
         _start();
       }
     }
@@ -221,7 +222,7 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
   void _checkSelection() {
     if (!mounted) return;
     final link = widget._link;
-    if (link != null && link.chat.desktopTarget != link.target) {
+    if (link != null && link.chat.desktopTarget != link.watch.target) {
       _discard();
       _agent = null;
       _notice = '本轮所属的对话已切换。';
@@ -242,8 +243,37 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
   }
 
   void _discard() {
+    _originCall?.cancel();
+    _originCall = null;
     _reader?.dispose();
     _reader = null;
+  }
+
+  Future<void> _returnToOriginal() async {
+    final link = widget._link;
+    final reader = _reader;
+    if (link == null || !link.watch.paired || reader?.completed != true || _originCall != null) {
+      return;
+    }
+    final call = _originCall = OxHarnessCall();
+    setState(() {});
+    try {
+      final message = await link.chat.confirmWatchedDesktopTurn(link.watch, call: call);
+      if (!mounted || call.isCancelled || link.chat.desktopTarget != link.watch.target ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      Navigator.pop(context, (message: message));
+    } on OxHarnessException catch (error) {
+      if (mounted && !call.isCancelled) OxToast.show(context, error.message);
+    } on Exception {
+      if (mounted && !call.isCancelled) OxToast.show(context, '无法核对原对话，请检查连接后重试。');
+    } finally {
+      if (identical(_originCall, call)) {
+        _originCall = null;
+        if (mounted) setState(() {});
+      }
+    }
   }
 
   void _start() {
@@ -290,6 +320,8 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
     final t = OxThemeScope.of(context);
     final reader = _reader;
     final agents = _agents;
+    final source = widget._link?.watch;
+    final originSeq = source != null && source.paired ? source.seq : null;
     return PopScope(
       onPopInvokedWithResult: (popped, _) {
         if (popped) _reader?.close();
@@ -347,6 +379,9 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
               reader: reader,
               owner:
                   agents.where((a) => a.id == _agent).firstOrNull?.name ?? '',
+              originSequence: originSeq,
+              returningToOrigin: _originCall != null,
+              onReturnToOrigin: originSeq == null ? null : _returnToOriginal,
               onExit: () {
                 reader.close();
                 Navigator.pop(context);

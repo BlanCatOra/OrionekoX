@@ -117,6 +117,17 @@ class _DesktopSheetState extends State<_DesktopSheet> {
     }
   }
 
+  Future<void> _watch(OxDesktopWatchTurn watch) async {
+    final result = await OxRemoteWatchSheet.showDesktopTurn(context, widget.chat, watch);
+    if (!mounted || widget.chat.desktopTarget != watch.target) return;
+    if (result == null) {
+      await _load();
+      return;
+    }
+    Navigator.pop(context);
+    if (result.message case final message?) widget.chat.revealMessage(message);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -169,16 +180,11 @@ class _DesktopSheetState extends State<_DesktopSheet> {
               ),
               SizedBox(height: t.spacing.md),
               if (page.supportsSync) ...[
-                if (page.turns.lastOrNull?.liveView case final code?)
+                if (handoff.liveWatch case final watch?)
                   OxButton(
                     label: '观看电脑回复',
                     icon: Icons.live_tv_outlined,
-                    onPressed: () async {
-                      await OxRemoteWatchSheet.showDesktopTurn(
-                        context, widget.chat, widget.target, code,
-                      );
-                      if (mounted) await _load();
-                    },
+                    onPressed: () => _watch(watch),
                   )
                 else if (running) Text('电脑正在回复', style: t.typography.body),
                 if (omitted > 0)
@@ -297,10 +303,10 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   OxHarnessCall? _call;
   OxDesktopTarget? _target;
   AppLifecycleState? _lifecycle;
-  ({OxDesktopTarget target, bool gap, String? liveView})? _notice;
+  ({OxDesktopTarget target, bool gap, OxDesktopWatchTurn? watch})? _notice;
   ({OxRemoteWatchReader reader, _LocalReplyReading reading})? _localReply;
 
-  void _setNotice(({OxDesktopTarget target, bool gap, String? liveView})? next) {
+  void _setNotice(({OxDesktopTarget target, bool gap, OxDesktopWatchTurn? watch})? next) {
     if (mounted && next != _notice) setState(() => _notice = next);
   }
 
@@ -363,7 +369,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
       }
       if (handoff.page.hasGap) {
         _clearLocalReply();
-        _setNotice((target: target, gap: true, liveView: null));
+        _setNotice((target: target, gap: true, watch: null));
         pollAgain = false;
         return;
       }
@@ -389,7 +395,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
           _clearLocalReply();
         }
       }
-      _setNotice(running ? (target: target, gap: false, liveView: handoff.page.turns.last.liveView) : null);
+      _setNotice(running ? (target: target, gap: false, watch: handoff.liveWatch) : null);
     } catch (_) {
       if (mounted && !call.isCancelled && _target == target && _localReply == null) {
         _setNotice(null);
@@ -420,6 +426,14 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
     final reader = _localReply?.reader;
     _localReply = null;
     reader?.dispose();
+  }
+
+  Future<void> _watch(OxDesktopWatchTurn watch) async {
+    final result = await OxRemoteWatchSheet.showDesktopTurn(context, widget.chat, watch);
+    final message = result?.message;
+    if (mounted && message != null && widget.chat.desktopTarget == watch.target) {
+      widget.chat.revealMessage(message);
+    }
   }
 
   @override
@@ -464,15 +478,13 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
                 size: OxButtonSize.compact,
                 onPressed: () => widget.review(notice.target),
               )
-            : notice.liveView != null
+            : notice.watch != null
             ? OxButton(
                 label: '观看电脑回复',
                 icon: Icons.live_tv_outlined,
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
-                onPressed: () => OxRemoteWatchSheet.showDesktopTurn(
-                  context, widget.chat, notice.target, notice.liveView!,
-                ),
+                onPressed: () => _watch(notice.watch!),
               )
             : Semantics(
                 liveRegion: true,

@@ -9,6 +9,15 @@ typedef OxDesktopTarget = ({
   String harness,
 });
 
+typedef OxDesktopWatchTurn = ({
+  OxDesktopTarget target,
+  String bridge,
+  String turnId,
+  int seq,
+  String code,
+  bool paired,
+});
+
 String _desktopKey(OxDesktopTarget target) => OxHarnessDigest.sha256Hex(
   jsonEncode([target.owner, target.agent, target.binding, target.native]),
 );
@@ -32,11 +41,26 @@ String _desktopHistoryBridge(OxChatMessage row, String owner, String binding) {
 }
 
 class OxDesktopHandoff {
-  const OxDesktopHandoff._(this.target, this.page);
+  const OxDesktopHandoff._(this.target, this.page, {required this.paired});
   final OxDesktopTarget target;
   final OxHarnessContinuationPage page;
+  final bool paired;
 
   String get command => terminalCommand();
+
+  OxDesktopWatchTurn? get liveWatch {
+    final turn = page.turns.lastOrNull;
+    final code = turn?.liveView;
+    if (turn == null || code == null) return null;
+    return (
+      target: target,
+      bridge: page.bridge,
+      turnId: turn.turnId,
+      seq: turn.seq,
+      code: code,
+      paired: paired,
+    );
+  }
 
   String terminalCommand({bool live = false}) {
     if (target.endpoint == oxDesktopHarnessEndpoint) return '';
@@ -221,8 +245,9 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     OxDesktopTarget target, {
     OxHarnessCall? call,
   }) async {
+    final config = _desktopConfig(target, allowLocal: true);
     final page = await _harnessService.readContinuations(
-      _desktopConfig(target, allowLocal: true),
+      config,
       target.owner,
       expectedNative: target.native,
       call: call,
@@ -233,7 +258,39 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
         page.nativeSession != target.native) {
       throw OxHarnessException('主机会话标识已变更。');
     }
-    return OxDesktopHandoff._(target, page);
+    return OxDesktopHandoff._(
+      target,
+      page,
+      paired: config.pairedDeviceToken != null,
+    );
+  }
+
+  Future<String?> confirmWatchedDesktopTurn(
+    OxDesktopWatchTurn watch, {
+    required OxHarnessCall call,
+  }) async {
+    final target = watch.target;
+    if (!watch.paired) throw const OxHarnessException('请从已配对设备的原对话打开本轮观看。');
+    final refreshed = await readDesktopContinuation(target, call: call);
+    final page = refreshed.page;
+    if (!refreshed.paired || page.bridge != watch.bridge) {
+      throw const OxHarnessException('原对话的设备配对或主机会话已变更。');
+    }
+    final prefix = _desktopTurnPrefix(
+      '${_desktopKey(target)}/${watch.bridge}',
+      watch.turnId,
+    );
+    final imported = messagesOf(target.owner).where((row) {
+      final bridge = _desktopHistoryBridge(row, target.owner, target.binding);
+      return row.id == '${prefix}_assistant' && row.nativeSession == target.native && bridge == watch.bridge;
+    }).firstOrNull;
+    if (imported != null) return imported.id;
+    final matched = page.turns.any((turn) =>
+        turn.turnId == watch.turnId && turn.seq == watch.seq && turn.status == 'completed');
+    if (!matched) {
+      throw const OxHarnessException('原对话暂时无法核对这轮回复。');
+    }
+    return null;
   }
 
   Future<void> readLocalHandoffReply(
