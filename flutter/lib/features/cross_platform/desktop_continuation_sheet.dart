@@ -11,6 +11,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'failed_continuation_activity.dart';
 import 'remote_watch_reader.dart';
 import 'remote_watch_reading.dart';
 import 'remote_watch_sheet.dart';
@@ -37,6 +38,7 @@ class _DesktopSheet extends StatefulWidget {
 class _DesktopSheetState extends State<_DesktopSheet> {
   OxHarnessCall? _call;
   OxDesktopHandoff? _handoff;
+  int? _historyAfter;
   String _notice = '';
   bool _busy = true;
   bool _liveCommand = false;
@@ -53,11 +55,12 @@ class _DesktopSheetState extends State<_DesktopSheet> {
     super.dispose();
   }
 
-  Future<void> _load({String notice = ''}) async {
+  Future<void> _load({String notice = '', int? historyAfter}) async {
     _call?.cancel();
     final call = _call = OxHarnessCall();
     setState(() {
       _handoff = null;
+      _historyAfter = historyAfter;
       _busy = true;
       _notice = notice;
     });
@@ -65,6 +68,7 @@ class _DesktopSheetState extends State<_DesktopSheet> {
       final result = await widget.chat.readDesktopContinuation(
         widget.target,
         call: call,
+        historyAfter: historyAfter,
       );
       if (mounted && !call.isCancelled) setState(() => _handoff = result);
     } catch (error) {
@@ -128,6 +132,28 @@ class _DesktopSheetState extends State<_DesktopSheet> {
     if (result.message case final message?) widget.chat.revealMessage(message);
   }
 
+  Widget _failureHistory(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final page = _handoff?.page;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_busy) Text('正在读取失败轮次', style: t.typography.bodyMuted),
+        if (_notice.isNotEmpty) Text(_notice, style: t.typography.body),
+        if (page != null) ...[
+          if (page.turns.any((turn) => turn.status == 'failed' && turn.activity.isNotEmpty))
+            OxFailedContinuationActivity(turns: page.turns)
+          else
+            Text('本页暂无可核对的失败工具结果。', style: t.typography.bodyMuted),
+          if (page.hasMore && page.nextAfter > page.after)
+            OxButton(label: '下一页', onPressed: () => _load(historyAfter: page.nextAfter)),
+        ],
+        OxButton(label: '返回接续', tone: OxButtonTone.secondary, onPressed: _load),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -137,6 +163,7 @@ class _DesktopSheetState extends State<_DesktopSheet> {
         if (widget.chat.desktopTarget != widget.target) {
           return Text('当前对话已切换', style: t.typography.body);
         }
+        if (_historyAfter != null) return _failureHistory(context);
         final handoff = _handoff;
         final page = handoff?.page;
         final enabled = widget.chat.desktopSyncEnabled(widget.target);
@@ -189,6 +216,13 @@ class _DesktopSheetState extends State<_DesktopSheet> {
                 else if (running) Text('电脑正在回复', style: t.typography.body),
                 if (omitted > 0)
                   Text('$omitted 轮未取得完整回复', style: t.typography.bodyMuted),
+                OxFailedContinuationActivity(turns: page.turns),
+                if (handoff.paired && (page.after > 0 || page.hasMore))
+                  OxButton(
+                    label: '查看保留的失败轮次',
+                    tone: OxButtonTone.secondary,
+                    onPressed: _busy ? null : () => _load(historyAfter: 0),
+                  ),
                 if (page.hasGap) ...[
                   Text(
                     '第 ${page.after + 1} 至 ${page.retainedAfter} 轮已过期。本页有 $count 轮完整对话。',

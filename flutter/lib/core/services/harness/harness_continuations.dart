@@ -102,13 +102,22 @@ class OxHarnessContinuationActivity {
       status.name: status,
   };
 
-  static List<OxHarnessContinuationActivity> read(Object? raw) {
+  static List<OxHarnessContinuationActivity> read(
+    Object? raw, {
+    bool confirmedToolsOnly = false,
+  }) {
     if (raw is! List) return const [];
     final activity = <OxHarnessContinuationActivity>[];
     for (final row in raw.take(32)) {
       if (row is! Map) continue;
       final status = _statuses[row['status']];
       if (status == null) continue;
+      if (confirmedToolsOnly &&
+          (row['kind'] != 'tool' ||
+              (status != OxHarnessContinuationActivityStatus.completed &&
+                  status != OxHarnessContinuationActivityStatus.failed))) {
+        continue;
+      }
       final name = row['name'];
       switch (row['kind']) {
         case 'tool'
@@ -371,10 +380,12 @@ class OxHarnessContinuationPage {
           item['attachment'],
           localBridge: nativeSession.isEmpty ? null : bridge,
         ),
-        status == 'completed' &&
+        (status == 'completed' || status == 'failed') &&
                 nativeSession.isNotEmpty &&
                 (user.isNotEmpty || assistant.isNotEmpty)
-            ? OxHarnessContinuationActivity.read(item['activity'])
+            ? OxHarnessContinuationActivity.read(
+                item['activity'], confirmedToolsOnly: status == 'failed',
+              )
             : const [],
       );
       turns.add(turn);

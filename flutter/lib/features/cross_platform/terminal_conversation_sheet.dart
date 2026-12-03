@@ -6,6 +6,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart' show OxCollapsible;
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'failed_continuation_activity.dart';
 import 'remote_harness_agents.dart';
 import 'native_conversation_browser.dart';
 
@@ -497,6 +498,7 @@ class _TerminalSettingsState extends State<_TerminalSettings> {
           ],
         if (skipped > 0)
           Text('本页另有 $skipped 轮未取得完整回复。', style: t.typography.bodyMuted),
+        OxFailedContinuationActivity(turns: page.turns),
         if (page.hasMore) Text('主机还有后续记录。', style: t.typography.bodyMuted),
         SizedBox(height: t.spacing.sm),
         Text('对话在前台时自动接收后续记录，可在「在电脑上继续」关闭。', style: t.typography.bodyMuted),

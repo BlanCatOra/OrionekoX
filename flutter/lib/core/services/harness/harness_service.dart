@@ -533,11 +533,33 @@ class OxHarnessService {
     String owner, {
     required String expectedNative,
     OxHarnessCall? call,
+  }) => _readContinuations(config, owner, expectedNative: expectedNative, call: call);
+
+  Future<OxHarnessContinuationPage> readContinuationHistory(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required String expectedNative,
+    required int after,
+    OxHarnessCall? call,
+  }) => _readContinuations(
+    config, owner, expectedNative: expectedNative, call: call, historyAfter: after,
+  );
+
+  Future<OxHarnessContinuationPage> _readContinuations(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required String expectedNative,
+    OxHarnessCall? call,
+    int? historyAfter,
   }) async {
     try {
       call?.throwIfCancelled();
       final record = await _sessions.read(owner, config);
-      final bridge = record.bridge, after = record.continuationAfter;
+      final bridge = record.bridge, initialCursor = record.continuationAfter;
+      final after = historyAfter ?? initialCursor;
+      if (historyAfter != null && (config.pairedDeviceToken == null || after < 0)) {
+        throw OxHarnessException('请从已配对的原对话读取保留记录。');
+      }
       if (owner.isEmpty ||
           !config.isConfigured ||
           expectedNative.trim().isEmpty ||
@@ -565,7 +587,7 @@ class OxHarnessService {
       call?.throwIfCancelled();
       if (current.bridge != bridge ||
           current.nativeSession != expectedNative ||
-          current.continuationAfter != after) {
+          (historyAfter == null && current.continuationAfter != initialCursor)) {
         throw OxHarnessException('电脑接续记录已更新，请重新读取。');
       }
       return page;

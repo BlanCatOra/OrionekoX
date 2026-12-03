@@ -438,7 +438,7 @@ void main() {
     expect(page('running', 12).nextAfter, 0);
   });
 
-  test('终端历史只读取完成轮次中有界的工具名与审批状态', () {
+  test('成功轮次的历史仍读取有界的工具名与审批状态', () {
     const rows = [
       {
         'kind': 'tool',
@@ -481,6 +481,35 @@ void main() {
       OxHarnessContinuationActivity.read(List.filled(60, rows.first)),
       hasLength(32),
     );
+  });
+
+  test('失败回执只解码已确认工具并保留整体失败状态', () {
+    const activities = [
+      {'kind': 'tool', 'name': 'FixtureRead', 'status': 'completed', 'result': 'private'},
+      {'kind': 'tool', 'name': 'FixtureCheck', 'status': 'failed', 'arguments': 'private'},
+      {'kind': 'tool', 'name': 'FixturePending', 'status': 'unconfirmed'},
+      {'kind': 'approval', 'status': 'denied'},
+    ];
+    final wire = receipt([
+      {...turn(1, status: 'failed'), 'activity': activities},
+      turn(2, status: 'failed'),
+      {...turn(3, status: 'stopped'), 'activity': activities},
+      {...turn(4, status: 'failed', user: ''), 'activity': activities},
+    ]);
+    OxHarnessContinuationPage decode(String source) => OxHarnessContinuationPage.fromJson(
+      wire, owner: owner, binding: 'linked', bridge: bridge,
+      nativeSession: source, harness: 'opencode', after: 0,
+    );
+
+    final page = decode(native);
+    expect(page.turns.first.status, 'failed');
+    expect(page.turns.first.assistantText, isEmpty);
+    expect(page.turns.first.activity.map((entry) => entry.toJson()), [
+      {'kind': 'tool', 'name': 'FixtureRead', 'status': 'completed'},
+      {'kind': 'tool', 'name': 'FixtureCheck', 'status': 'failed'},
+    ]);
+    expect(page.turns.skip(1).map((turn) => turn.activity), everyElement(isEmpty));
+    expect(decode('').turns.first.activity, isEmpty);
   });
 
   test('接续附件解码保留正文，只有原会话可携带匹配的本机文件', () {

@@ -3,10 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/cross_platform/desktop_continuation_sheet.dart';
 
 import '../data_migration/synthetic_keyed_vault.dart';
 
@@ -34,6 +39,8 @@ void main() {
   late bool separateSessions;
   late int createdSessions;
   late Set<String> liveReplies;
+  late bool archivedFailure;
+  late List<int> continuationCursors;
   Completer<void>? pauseRead;
   Completer<void>? reached;
 
@@ -85,6 +92,8 @@ void main() {
     separateSessions = false;
     createdSessions = 0;
     liveReplies = {};
+    archivedFailure = false;
+    continuationCursors = [];
     prompts = [];
     pauseRead = null;
     reached = null;
@@ -145,6 +154,7 @@ void main() {
         await pauseRead?.future;
         final seq = floor + 1;
         final after = int.parse(request.uri.queryParameters['after']!);
+        continuationCursors.add(after);
         final at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
         final running = liveReplies.contains(sessionId);
         final answer = other ? 'Another desktop answer' : 'Desktop answer';
@@ -162,12 +172,17 @@ void main() {
                 {
                   'seq': seq,
                   'turn_id': turnId,
-                  'status': running ? 'running' : 'completed',
+                  'status': running ? 'running' : archivedFailure ? 'failed' : 'completed',
                   'created_at': at,
                   'finished_at': running ? null : at,
                   'user_text': 'Desktop question',
-                  'assistant_text': running ? '' : answer,
+                  'assistant_text': running || archivedFailure ? '' : answer,
                   if (running) 'live_view': other ? 'HGFEDCBA5432' : 'ABCDEFGH2345',
+                  if (archivedFailure)
+                    'activity': [
+                      {'kind': 'tool', 'name': 'FixtureRead', 'status': 'completed'},
+                      {'kind': 'tool', 'name': 'FixtureCheck', 'status': 'failed'},
+                    ],
                 },
             ],
           }),
@@ -328,5 +343,58 @@ void main() {
     expect(chat.desktopTarget, targetB);
     expect(chat.highlightedMessageId, isNull);
     expect(chat.messages.where((row) => row.text == 'Desktop answer'), isEmpty);
+  });
+
+  testWidgets('已接续的失败回执可从原对话重新读取，接续游标保持原值', (tester) async {
+    archivedFailure = true;
+    providers.upsertAgent(OxAgentSummary(
+      id: 'reader',
+      name: 'Reader',
+      harness: 'pi',
+      harnessEndpoint: endpoint,
+      harnessToken: 'oxdt_${''.padRight(43, 'A')}',
+    ));
+    await tester.runAsync(() async {
+      await send('Phone question');
+      final target = chat.desktopTarget!;
+      final first = await chat.readDesktopContinuation(target);
+      expect(first.page.turns.single.status, 'failed');
+      expect(await chat.importDesktopContinuation(first), 0);
+      expect((await chat.readDesktopContinuation(target)).page.after, 1);
+    });
+    final origin = chat.desktopTarget!;
+    await tester.pumpWidget(OxThemeScope(
+      tokens: OxThemes.paperInk,
+      child: MaterialApp(home: Scaffold(body: Builder(
+        builder: (context) => OxButton(
+          label: '打开接续',
+          onPressed: () => showDesktopContinuation(context, chat, origin),
+        ),
+      ))),
+    ));
+
+    Future<void> tapAndWait(String button, String visible) async {
+      final item = find.widgetWithText(OxButton, button);
+      await tester.ensureVisible(item);
+      await tester.runAsync(() => tester.tap(item));
+      final label = find.text(visible);
+      for (var i = 0; i < 50 && label.evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(label, findsOneWidget);
+      await tester.pumpAndSettle();
+    }
+
+    await tapAndWait('打开接续', '查看保留的失败轮次');
+    expect(continuationCursors.last, 1);
+    await tapAndWait('查看保留的失败轮次', '第 1 轮失败');
+    expect(find.text('FixtureRead · 已完成'), findsOneWidget);
+    expect(find.text('FixtureCheck · 失败'), findsOneWidget);
+    expect(continuationCursors.last, 0);
+    expect(find.text('确认已结束的轮次'), findsNothing);
+    await tapAndWait('返回接续', '已同步至最新');
+    expect(continuationCursors.last, 1);
+    expect(chat.messages.map((row) => row.text), ['Phone question', 'Phone reply']);
   });
 }

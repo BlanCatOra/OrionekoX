@@ -35,6 +35,8 @@ void main() {
   Completer<void>? waitForPage, pageReached;
   bool available = true;
   bool includeActivity = false;
+  bool failedTurn = false;
+  bool includeFailedActivity = false;
   int completeTurns = 3;
 
   setUp(() async {
@@ -44,6 +46,8 @@ void main() {
     opened = [];
     available = true;
     includeActivity = false;
+    failedTurn = false;
+    includeFailedActivity = false;
     completeTurns = 3;
     waitForPage = null;
     pageReached = null;
@@ -128,10 +132,12 @@ void main() {
                 {
                   'seq': index + 1,
                   'turn_id': '${index + 1}' * 32,
-                  'status': index < completeTurns ? 'completed' : 'stopped',
+                  'status': index < completeTurns
+                      ? 'completed'
+                      : failedTurn && index == 3 ? 'failed' : 'stopped',
                   'created_at': 1700000000 + 2 * index,
                   'finished_at': 1700000001 + 2 * index,
-                  'user_text': exchanges[index].$1,
+                  'user_text': failedTurn && index == 3 ? '失败轮问题' : exchanges[index].$1,
                   'assistant_text': index < completeTurns
                       ? (includeActivity && index == 1
                             ? ''
@@ -150,6 +156,12 @@ void main() {
                   if (includeActivity && index == 1)
                     'activity': [
                       {'kind': 'tool', 'name': 'read', 'status': 'unconfirmed'},
+                    ],
+                  if (includeFailedActivity && index == 3)
+                    'activity': [
+                      {'kind': 'tool', 'name': 'FixtureRead', 'status': 'completed', 'result': '私有工具内容'},
+                      {'kind': 'tool', 'name': 'FixtureCheck', 'status': 'failed'},
+                      {'kind': 'tool', 'name': 'PendingStep', 'status': 'unconfirmed'},
                     ],
                 },
             ],
@@ -561,6 +573,34 @@ void main() {
     expect(find.text('回复　书名是《城市地图》。'), findsOneWidget);
     expect(opened, isEmpty);
     expect(chat.currentDraft, '本机未发送的书目。');
+  });
+
+  testWidgets('配对预览失败回执可核对工具结果，接入后只保留完整问答', (tester) async {
+    failedTurn = true;
+    final device = reader.copyWith(harnessToken: 'oxdt_${''.padRight(43, 'A')}');
+    providers.upsertAgent(device);
+    expect(providers.resolveHarnessConfig(device).pairedDeviceToken, isNotNull);
+    await show(tester);
+    await input(tester);
+    await networkAction(tester, '预览会话');
+    expect(find.textContaining('未取得完整回复'), findsOneWidget);
+    expect(find.text('第 4 轮失败'), findsNothing);
+
+    includeFailedActivity = true;
+    await tap(tester, '修改输入');
+    await networkAction(tester, '预览会话');
+    expect(find.text('可接收 3 轮'), findsOneWidget);
+    expect(find.text('第 4 轮失败'), findsOneWidget);
+    expect(find.text('FixtureRead · 已完成'), findsOneWidget);
+    expect(find.text('FixtureCheck · 失败'), findsOneWidget);
+    expect(find.textContaining('PendingStep'), findsNothing);
+    expect(find.textContaining('私有工具内容'), findsNothing);
+
+    await networkAction(tester, '接入并打开');
+    final messages = chat.messagesOf(opened.single);
+    expect(messages, hasLength(6));
+    expect(messages.map((message) => message.text), isNot(contains('失败轮问题')));
+    expect(messages.expand((message) => message.terminalActivity), isEmpty);
   });
 
   testWidgets('连接变更取消在途预览，迟到的旧结果不会给另一连接提供接入', (tester) async {

@@ -244,14 +244,16 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
   Future<OxDesktopHandoff> readDesktopContinuation(
     OxDesktopTarget target, {
     OxHarnessCall? call,
+    int? historyAfter,
   }) async {
     final config = _desktopConfig(target, allowLocal: true);
-    final page = await _harnessService.readContinuations(
-      config,
-      target.owner,
-      expectedNative: target.native,
-      call: call,
-    );
+    final page = historyAfter == null
+        ? await _harnessService.readContinuations(
+            config, target.owner, expectedNative: target.native, call: call,
+          )
+        : await _harnessService.readContinuationHistory(
+            config, target.owner, expectedNative: target.native, call: call, after: historyAfter,
+          );
     call?.throwIfCancelled();
     _desktopConfig(target, allowLocal: true);
     if (!RegExp(r'^oxs_[0-9a-f]{16}$').hasMatch(page.bridge) ||
