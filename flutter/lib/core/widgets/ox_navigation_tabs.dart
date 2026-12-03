@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/painting.dart' show PaintingBinding;
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -27,9 +28,22 @@ class OxNavigationTabs<T> extends StatefulWidget {
 class _OxNavigationTabsState<T> extends State<OxNavigationTabs<T>> {
   final _scroll = ScrollController();
   ({double start, double width, double viewport})? _selectedBounds;
+  final _labelWidths = <String, double>{};
+  (TextStyle, TextScaler, TextDirection, Locale?)? _fontSettings;
+
+  @override
+  void initState() {
+    super.initState();
+    PaintingBinding.instance.systemFonts.addListener(_fontsChanged);
+  }
+
+  void _fontsChanged() {
+    setState(_labelWidths.clear);
+  }
 
   @override
   void dispose() {
+    PaintingBinding.instance.systemFonts.removeListener(_fontsChanged);
     _scroll.dispose();
     super.dispose();
   }
@@ -73,6 +87,7 @@ class _OxNavigationTabsState<T> extends State<OxNavigationTabs<T>> {
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) {
       _selectedBounds = null;
+      _labelWidths.clear();
       return const SizedBox.shrink();
     }
     final t = OxThemeScope.of(context);
@@ -80,6 +95,28 @@ class _OxNavigationTabsState<T> extends State<OxNavigationTabs<T>> {
     final direction = Directionality.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     final style = t.typography.label.copyWith(fontWeight: FontWeight.w600);
+    final locale = Localizations.maybeLocaleOf(context);
+    final settings = (style, scaler, direction, locale);
+    if (_fontSettings != settings) {
+      _fontSettings = settings;
+      _labelWidths.clear();
+    }
+    final labels = {for (final item in widget.items) item.label};
+    _labelWidths.removeWhere((label, _) => !labels.contains(label));
+    for (final label in labels) {
+      _labelWidths.putIfAbsent(label, () {
+        final painter = TextPainter(
+          text: TextSpan(text: label, style: style),
+          textScaler: scaler,
+          textDirection: direction,
+          locale: locale,
+          maxLines: 1,
+        )..layout();
+        final width = painter.width.ceilToDouble();
+        painter.dispose();
+        return width;
+      });
+    }
     final padding = t.spacing.sm;
     final height = math.max(
       44.0,
@@ -91,22 +128,15 @@ class _OxNavigationTabsState<T> extends State<OxNavigationTabs<T>> {
         var total = 0.0;
         double? selectedStart, selectedWidth;
         for (final item in widget.items) {
-          final painter = TextPainter(
-            text: TextSpan(text: item.label, style: style),
-            textScaler: scaler,
-            textDirection: direction,
-            maxLines: 1,
-          )..layout();
           final width = math.min(
             constraints.maxWidth,
             math.max(
               44.0,
-              painter.width.ceilToDouble() +
+              _labelWidths[item.label]! +
                   padding * 2 +
                   (item.icon == null ? 0 : 20),
             ),
           );
-          painter.dispose();
           if (item.value == widget.selectedValue) {
             selectedStart = total;
             selectedWidth = width;
