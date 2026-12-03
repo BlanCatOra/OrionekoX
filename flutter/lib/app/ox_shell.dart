@@ -245,6 +245,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatRuntime.addListener(_checkMemoryVisit);
     widget.providers.addListener(_checkMemoryVisit);
     FocusManager.instance.addEarlyKeyEventHandler(_handleNavigationKey);
+    _chatAttachmentTrayOpen.addListener(_syncAttachmentTrayEscape);
     _popGuardCtrl.addListener(_scheduleReplyNavigation);
     _replyNotifications = OxChatTaskNotifications(
       _chatRuntime,
@@ -435,6 +436,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _destFadeCtrl.dispose();
     _moreMenuCtrl.dispose();
     _navOverlayVisible.dispose();
+    _chatAttachmentTrayOpen.removeListener(_syncAttachmentTrayEscape);
+    FocusManager.instance.removeLateKeyEventHandler(_handleAttachmentTrayEscape);
     _chatAttachmentTrayOpen.dispose();
     _workflows?.dispose();
     _incomingShares?.dispose();
@@ -4290,6 +4293,37 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
+  bool get _attachmentTrayTakesEscape =>
+      _desktopSearchShortcut != null &&
+      _isChatRoot &&
+      _chatAttachmentTrayOpen.value &&
+      !_navOverlayVisible.value &&
+      !_desktopSheetOpen;
+
+  void _syncAttachmentTrayEscape() {
+    final focus = FocusManager.instance;
+    if (_desktopSearchShortcut != null && _chatAttachmentTrayOpen.value) {
+      focus.addLateKeyEventHandler(_handleAttachmentTrayEscape);
+    } else {
+      focus.removeLateKeyEventHandler(_handleAttachmentTrayEscape);
+    }
+  }
+
+  KeyEventResult _handleAttachmentTrayEscape(KeyEvent event) {
+    const escape = SingleActivator(
+      LogicalKeyboardKey.escape,
+      includeRepeats: false,
+    );
+    if (!escape.accepts(event, HardwareKeyboard.instance) ||
+        !_attachmentTrayTakesEscape ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return KeyEventResult.ignored;
+    }
+    return _chatPageKey.currentState?.dismissAttachmentTrayFromKeyboard() == true
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
+  }
+
   KeyEventResult _handleNavigationKey(KeyEvent event) {
     if (event is! KeyDownEvent || ModalRoute.isCurrentOf(context) != true) {
       return KeyEventResult.ignored;
@@ -4299,6 +4333,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (key == LogicalKeyboardKey.escape && _isDrawerVisible) {
       _closeDrawer();
       return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape && _attachmentTrayTakesEscape) {
+      // 先让输入控件和顶层浮层处理 Escape。
+      return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.keyK && _desktopSearchShortcut != null) {
       final primaryModifier = defaultTargetPlatform == TargetPlatform.macOS

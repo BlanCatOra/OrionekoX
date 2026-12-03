@@ -336,6 +336,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   double _trayHeight = 0;
   bool _replacingKeyboard = false;
   bool _resumeKeyboardAfterTray = false;
+  ({FocusNode node, int sessionRevision})? _attachmentTrayReturnFocus;
   Timer? _keyboardHandoff;
   double _heldTrayHeight = 0;
   double _observedKeyboardInset = 0;
@@ -376,6 +377,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final tray = widget.attachmentTrayOpen;
     if (tray == null) {
       _standaloneTrayOpen = open;
+      if (!open) _attachmentTrayReturnFocus = null;
       _trayRevision++;
     } else {
       tray.value = open;
@@ -540,7 +542,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     };
   }
 
-  void _handleTrayChange() => setState(() => _trayRevision++);
+  void _handleTrayChange() {
+    if (!_attachmentTrayOpen) _attachmentTrayReturnFocus = null;
+    setState(() => _trayRevision++);
+  }
 
   bool get _canPresentChatEffect {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -806,6 +811,33 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _closeAttachmentTray(toKeyboard: restoreKeyboard && _resumeKeyboardAfterTray);
   }
 
+  bool dismissAttachmentTrayFromKeyboard() {
+    if (!widget.chatVisible ||
+        !_attachmentTrayOpen ||
+        _pickingThisSession ||
+        View.of(context).viewInsets.bottom > 0) {
+      return false;
+    }
+    final editor = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    final editing = editor?.widget.controller.value;
+    if (editing != null &&
+        editing.isComposingRangeValid &&
+        !editing.composing.isCollapsed) {
+      return false;
+    }
+
+    final restore = _attachmentTrayReturnFocus;
+    dismissAttachmentTray();
+    if (restore != null &&
+        restore.sessionRevision == _runtime.sessionSelectionRevision &&
+        restore.node.context?.mounted == true &&
+        restore.node.canRequestFocus) {
+      restore.node.requestFocus();
+    }
+    return true;
+  }
+
   void _closeAttachmentTray({required bool toKeyboard}) {
     if (!_attachmentTrayOpen) return;
     final platform = Theme.of(context).platform;
@@ -844,6 +876,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       );
     }
     if (!returningToTray) _replacingKeyboard = keyboard > 0;
+    final focus = FocusManager.instance.primaryFocus;
+    if (_sendShortcut != null && focus != null && focus is! FocusScopeNode) {
+      _attachmentTrayReturnFocus = (
+        node: focus,
+        sessionRevision: _runtime.sessionSelectionRevision,
+      );
+    }
     _inputFocusNode.unfocus();
     setState(() {
       _attachmentError = null;
@@ -4401,48 +4440,50 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Semantics(
-            button: true,
-            expanded: _attachmentTrayOpen,
-            label: _attachmentTrayOpen ? '收起附件面板' : '添加附件',
-            child: InkWell(
-              borderRadius: BorderRadius.circular(22),
-              onTap: _toggleAttachmentTray,
-              child: SizedBox(
-                width: _attachmentControlSize,
-                height: _attachmentControlSize,
-                child: Center(
-                  child: AnimatedContainer(
-                    duration: OxMotionScope.of(context).microDuration,
-                    curve: OxMotionSpec.enterCurve,
-                    width: _attachmentControlDiameter,
-                    height: _attachmentControlDiameter,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: _attachmentTrayOpen
-                          ? c.brandPrimary.withValues(
-                              alpha: isLight ? 0.14 : 0.24,
-                            )
-                          : c.surfaceSubtle,
-                      border: Border.all(
-                        color: _attachmentTrayOpen
-                            ? c.brandPrimary.withValues(alpha: 0.55)
-                            : c.borderDefault,
-                        width: 0.9,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: AnimatedRotation(
-                      turns: _attachmentTrayOpen ? 0.125 : 0.0,
-                      duration: OxMotionScope.of(context)
-                          .scale(OxMotionSpec.enterDuration),
+          TextFieldTapRegion(
+            child: Semantics(
+              button: true,
+              expanded: _attachmentTrayOpen,
+              label: _attachmentTrayOpen ? '收起附件面板' : '添加附件',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(22),
+                onTap: _toggleAttachmentTray,
+                child: SizedBox(
+                  width: _attachmentControlSize,
+                  height: _attachmentControlSize,
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: OxMotionScope.of(context).microDuration,
                       curve: OxMotionSpec.enterCurve,
-                      child: Icon(
-                        Icons.add_rounded,
-                        size: 20,
+                      width: _attachmentControlDiameter,
+                      height: _attachmentControlDiameter,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
                         color: _attachmentTrayOpen
-                            ? c.brandPrimary
-                            : c.contentPrimary,
+                            ? c.brandPrimary.withValues(
+                                alpha: isLight ? 0.14 : 0.24,
+                              )
+                            : c.surfaceSubtle,
+                        border: Border.all(
+                          color: _attachmentTrayOpen
+                              ? c.brandPrimary.withValues(alpha: 0.55)
+                              : c.borderDefault,
+                          width: 0.9,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: AnimatedRotation(
+                        turns: _attachmentTrayOpen ? 0.125 : 0.0,
+                        duration: OxMotionScope.of(context)
+                            .scale(OxMotionSpec.enterDuration),
+                        curve: OxMotionSpec.enterCurve,
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: 20,
+                          color: _attachmentTrayOpen
+                              ? c.brandPrimary
+                              : c.contentPrimary,
+                        ),
                       ),
                     ),
                   ),
