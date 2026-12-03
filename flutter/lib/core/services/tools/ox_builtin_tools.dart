@@ -312,19 +312,8 @@ abstract final class OxBuiltinTools {
       if (saved == null) {
         registry.upsert(spec);
       } else if (saved.source == OxToolSource.builtin &&
-          const {
-            'memory_search',
-            'memory_add',
-            OxAskUserQuestion.name,
-            OxSkillReadTool.name,
-            OxPhoneSystemTool.name,
-            'workspace_list',
-            OxWorkspaceDocumentTools.searchName,
-            'workspace_read',
-            'workspace_write',
-            OxShellTool.name,
-          }.contains(saved.name) &&
-          !identical(saved.inputSchema, spec.inputSchema)) {
+          (saved.description != spec.description ||
+              !identical(saved.inputSchema, spec.inputSchema))) {
         registry.upsert(saved.copyWith(
           description: spec.description,
           inputSchema: spec.inputSchema,
