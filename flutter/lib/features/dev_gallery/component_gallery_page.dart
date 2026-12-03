@@ -7,6 +7,8 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+import 'gallery_header.dart';
+
 /// Ox 设计系统组件与八类物理动效交互画廊。
 ///
 /// 覆盖语义色彩令牌、核心交互控件与全部八种物理动效原语的实时验证。
@@ -59,7 +61,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
             body: SafeArea(
               child: Column(
                 children: [
-                  _buildTopBar(t),
+                  const GalleryHeader('组件画廊'),
                   Expanded(
                     child: ListView(
                       padding: EdgeInsets.all(sp.pageHorizontal),
@@ -319,9 +321,11 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  e.name,
-                  style: t.typography.mono.copyWith(fontSize: 11),
+                Flexible(
+                  child: Text(
+                    e.name,
+                    style: t.typography.mono.copyWith(fontSize: 11),
+                  ),
                 ),
               ],
             ),
@@ -1248,43 +1252,6 @@ final ratio = 16.4; // WCAG AAA
     );
   }
 
-  Widget _buildTopBar(OxThemeTokens t) {
-    final c = t.colors;
-    final sp = t.spacing;
-    return Container(
-      height: sp.topBarHeight,
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      decoration: BoxDecoration(
-        color: c.actionSurface,
-        border: Border(bottom: BorderSide(color: c.borderDefault)),
-      ),
-      child: Row(
-        children: [
-          const OxTopBarBackAction(),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '组件画廊',
-                  style: t.typography.topBarTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  'theme: ${t.id}',
-                  style: t.typography.topBarSubtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _buildThemeSwitcher(OxThemeTokens t) {
     return OxSegmentedControl<OxThemeVariant>(

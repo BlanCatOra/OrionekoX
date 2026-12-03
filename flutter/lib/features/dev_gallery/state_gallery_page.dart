@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
-import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+import 'gallery_header.dart';
 
 class OxStateGalleryPage extends StatefulWidget {
   const OxStateGalleryPage({super.key});
@@ -35,7 +36,7 @@ class _OxStateGalleryPageState extends State<OxStateGalleryPage> {
             body: SafeArea(
               child: Column(
                 children: [
-                  _buildTopBar(t),
+                  const GalleryHeader('状态画廊'),
                   Expanded(
                     child: ListView(
                       padding: EdgeInsets.all(sp.pageHorizontal),
@@ -101,41 +102,4 @@ class _OxStateGalleryPageState extends State<OxStateGalleryPage> {
     );
   }
 
-  Widget _buildTopBar(OxThemeTokens t) {
-    final c = t.colors;
-    final sp = t.spacing;
-    return Container(
-      height: sp.topBarHeight,
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(bottom: BorderSide(color: c.border)),
-      ),
-      child: Row(
-        children: [
-          const OxTopBarBackAction(),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '状态画廊',
-                  style: t.typography.topBarTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  'Empty / Error / Loading · ${t.id}',
-                  style: t.typography.topBarSubtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
