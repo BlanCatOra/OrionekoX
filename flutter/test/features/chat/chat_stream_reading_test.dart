@@ -326,10 +326,18 @@ void main() {
     expect(runtime.currentQuote?.excerpt, '已核对档案 3');
   });
 
-  for (final stopped in [false, true]) {
-    testWidgets(stopped ? '无正文停止后从原提问重新生成' : '无正文失败后按原轮次重新发送', (tester) async {
+  for (final (title, disposition, notice) in const [
+    ('无正文失败后按原轮次重新发送', 'failed', '服务端已停止回复'),
+    ('无正文停止后从原提问重新生成', 'interrupted', '已停止生成'),
+    ('只收到思考时保留思考卡并提供重新生成', 'sent', '未收到正文'),
+  ]) {
+    testWidgets(title, (tester) async {
       const prompt = '列出上午的安排';
       const body = '已列出安排';
+      const thought = '准备核对时间顺序。';
+      final stopped = disposition == 'interrupted';
+      final thinkingOnly = disposition == 'sent';
+      final regenerates = disposition != 'failed';
       final prompts = <String>[];
       final server = (await tester.runAsync(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -337,11 +345,15 @@ void main() {
           final payload =
               jsonDecode(await utf8.decoder.bind(request).join()) as Map;
           prompts.add((payload['messages'] as List).last['content'] as String);
-          final fail = !stopped && prompts.length == 1;
+          final fail = disposition == 'failed' && prompts.length == 1;
+          final includeThinking = thinkingOnly && prompts.length == 1;
           final frame = {
             'choices': [
               {
-                'delta': {if (!fail) 'content': body},
+                'delta': {
+                  if (includeThinking) 'reasoning_content': thought,
+                  if (!includeThinking && !fail) 'content': body,
+                },
                 'finish_reason': fail ? 'content_filter' : 'stop',
               },
             ],
@@ -399,16 +411,20 @@ void main() {
       await tester.pumpAndSettle();
       final originalReply = runtime.messages.last;
       expect(originalReply.text, isEmpty);
+      if (thinkingOnly) {
+        expect(originalReply.thinkingText, thought);
+        expect(find.text('思考过程 · 展开'), findsOneWidget);
+      }
       expect(
         find.descendant(
           of: _replySlot,
-          matching: find.text(stopped ? '已停止生成' : '服务端已停止回复'),
+          matching: find.text(notice),
         ),
         findsOneWidget,
       );
       final recovery = find.descendant(
         of: _replySlot,
-        matching: find.widgetWithText(OxButton, stopped ? '重新生成' : '重新发送'),
+        matching: find.widgetWithText(OxButton, regenerates ? '重新生成' : '重新发送'),
       );
       expect(recovery.hitTestable(), findsOneWidget);
 
@@ -432,9 +448,9 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(prompts, stopped ? [prompt] : [prompt, prompt]);
-      expect(runtime.activeSessionId, stopped ? isNot(session) : session);
+      expect(runtime.activeSessionId, regenerates ? isNot(session) : session);
       expect(runtime.messagesOf(session), contains(originalReply));
-      expect(originalReply.deliveryState, stopped ? 'interrupted' : 'failed');
+      expect(originalReply.deliveryState, disposition);
       expect(
         runtime.messages.where((row) => row.isUser).map((row) => row.text),
         [prompt],

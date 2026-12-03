@@ -3723,7 +3723,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     }
     final label = _replyEndLabel(message) ??
         (message.deliveryState == 'sent' &&
-                message.thinkingText.trim().isEmpty &&
+                message.approvalStatus != OxApprovalStatus.pending &&
                 message.toolChain.isEmpty &&
                 message.terminalActivity.isEmpty
             ? '未收到正文'
