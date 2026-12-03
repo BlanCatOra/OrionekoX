@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 
 /// 为自绘触控组件提供键盘焦点、焦点轮廓和激活操作。
@@ -8,10 +9,14 @@ class OxKeyboardAction extends StatefulWidget {
     super.key,
     required this.onActivate,
     required this.child,
+    this.surfaceColor,
+    this.borderRadius,
   });
 
   final VoidCallback? onActivate;
   final Widget child;
+  final Color? surfaceColor;
+  final BorderRadius? borderRadius;
 
   @override
   State<OxKeyboardAction> createState() => _OxKeyboardActionState();
@@ -42,6 +47,25 @@ class _OxKeyboardActionState extends State<OxKeyboardAction> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final enabled = widget.onActivate != null;
+    final showRing =
+        _hasFocus && enabled && _mode == FocusHighlightMode.traditional;
+    final surface = widget.surfaceColor;
+    Color ringColor() {
+      if (surface == null) return t.colors.accent;
+      final bg = Color.alphaBlend(surface, t.colors.canvas);
+      for (final candidate in [
+        t.colors.accent,
+        t.colors.accentOn,
+        t.colors.contentPrimary,
+      ]) {
+        if (OxContrastAudit.contrastRatio(candidate, bg) >= 3.5)
+          return candidate;
+      }
+      return bg.computeLuminance() > 0.179
+          ? const Color(0xFF000000)
+          : const Color(0xFFFFFFFF);
+    }
+
     return Focus(
       canRequestFocus: enabled,
       skipTraversal: !enabled,
@@ -61,15 +85,21 @@ class _OxKeyboardActionState extends State<OxKeyboardAction> {
         fit: StackFit.passthrough,
         children: [
           widget.child,
-          if (_hasFocus && enabled && _mode == FocusHighlightMode.traditional)
+          if (showRing)
             Positioned.fill(
               child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: t.radius.controlBorderRadius,
-                    border: Border.all(
-                      color: t.colors.accent,
-                      width: t.components.borderFocus,
+                child: Padding(
+                  padding: EdgeInsets.all(surface == null ? 0.0 : 3.0),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius:
+                          widget.borderRadius ?? t.radius.controlBorderRadius,
+                      border: Border.all(
+                        color: ringColor(),
+                        width: surface == null
+                            ? t.components.borderFocus
+                            : t.components.borderFocus.clamp(3.0, 4.0),
+                      ),
                     ),
                   ),
                 ),

@@ -320,6 +320,8 @@ class _OxButtonState extends State<OxButton>
       value: widget.busy ? '处理中' : null,
       child: OxKeyboardAction(
         onActivate: activate,
+        surfaceColor: bg,
+        borderRadius: radius,
         child: ExcludeSemantics(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
