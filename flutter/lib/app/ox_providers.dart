@@ -6191,9 +6191,12 @@ class OxAppProviders extends ChangeNotifier {
     return true;
   }
 
-  void updateFontScale(double scale) {
+  void updateFontScale(double scale, {bool exact = false}) {
     final clamped = scale.clamp(0.85, 1.35);
-    if ((_fontScale - clamped).abs() < 0.005) return;
+    if (_fontScale == clamped ||
+        (!exact && (_fontScale - clamped).abs() < 0.005)) {
+      return;
+    }
     _fontScale = clamped;
     persistNow();
     notifyListeners();

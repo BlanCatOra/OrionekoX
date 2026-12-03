@@ -46,26 +46,13 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
   double get _scale => widget.providers?.fontScale ?? _localScale;
 
   /// 修改字号缩放：有 providers 时写回。
-  void _setScale(double value) {
+  void _setScale(double value, {bool exact = false}) {
     final providers = widget.providers;
     if (providers != null) {
-      providers.updateFontScale(value);
+      providers.updateFontScale(value, exact: exact);
       return;
     }
     setState(() => _localScale = value);
-  }
-
-  double get _nearestPreset {
-    var best = _scalePresets[1].$1;
-    var bestDiff = double.infinity;
-    for (final p in _scalePresets) {
-      final diff = (_scale - p.$1).abs();
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        best = p.$1;
-      }
-    }
-    return best;
   }
 
   @override
@@ -73,28 +60,39 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
+    final scale = _scale;
+    final selectedPreset = _scalePresets.any((preset) => preset.$1 == scale)
+        ? scale
+        : null;
+    final scaleValue = scale.toStringAsFixed(2);
     final sectionStyle = t.typography.label.copyWith(
       fontSize: 12.5,
       fontWeight: FontWeight.w600,
       color: c.contentSecondary,
     );
+    final detailStyle = t.typography.mono.copyWith(
+      fontSize: 11.5,
+      color: c.inkMuted,
+    );
+
+    Widget sectionHeading(String title, [String? detail]) => Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: sp.sm,
+      runSpacing: sp.xs,
+      children: [
+        Text(title, style: sectionStyle),
+        if (detail != null) Text(detail, style: detailStyle),
+      ],
+    );
 
     return OxPageScaffold(
       title: '字体设置',
-      subtitle:
-          '缩放 ${_scale.toStringAsFixed(2)}x · 行高 ${_lineHeight.toStringAsFixed(2)}',
+      subtitle: '缩放 ${scaleValue}x · 行高 ${_lineHeight.toStringAsFixed(2)}',
       children: [
-        Row(
-          children: [
-            Expanded(child: Text('实时排版样本', style: sectionStyle)),
-            Text(
-              '${(14 * _scale).toStringAsFixed(1)}sp / LH ${_lineHeight.toStringAsFixed(2)}',
-              style: t.typography.mono.copyWith(
-                fontSize: 11.5,
-                color: c.inkMuted,
-              ),
-            ),
-          ],
+        sectionHeading(
+          '实时排版样本',
+          '${(14 * scale).toStringAsFixed(1)}sp / LH ${_lineHeight.toStringAsFixed(2)}',
         ),
         SizedBox(height: sp.xs),
         OxCard(
@@ -104,7 +102,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
               Text(
                 '本地智能体工作台',
                 style: t.typography.cardTitle.copyWith(
-                  fontSize: (16 * _scale).clamp(13.0, 22.0),
+                  fontSize: (16 * scale).clamp(13.0, 22.0),
                   height: 1.3,
                 ),
               ),
@@ -112,13 +110,14 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
               Text(
                 '正文预览：保持简洁与可读性。在长文阅读与多轮对话中，舒适的字号与行高让视线从容流动。',
                 style: t.typography.body.copyWith(
-                  fontSize: 14 * _scale,
+                  fontSize: 14 * scale,
                   height: _lineHeight,
                 ),
               ),
               SizedBox(height: sp.sm),
               OxCodeBlockCard(
-                code: 'final tokens = OxThemeScope.of(context);\nfinal scale = ${_scale.toStringAsFixed(2)}; // live preview',
+                code:
+                    'final tokens = OxThemeScope.of(context);\nfinal scale = ${scale.toStringAsFixed(2)}; // live preview',
                 language: 'dart',
                 title: 'typography_specimen.dart',
                 showLineNumbers: false,
@@ -131,7 +130,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                 copyBadgeFg: c.surface,
                 successColor: c.statusSuccess,
                 monoStyle: t.typography.mono.copyWith(
-                  fontSize: (12.0 * _scale).clamp(10.0, 17.0),
+                  fontSize: (12.0 * scale).clamp(10.0, 17.0),
                 ),
                 labelStyle: t.typography.label,
                 palette: OxSyntaxPalette.resolve(
@@ -143,19 +142,23 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
           ),
         ),
         SizedBox(height: sp.md),
-        Text('快捷预设', style: sectionStyle),
+        sectionHeading(
+          '快捷预设',
+          selectedPreset == null ? '自定义 ${scaleValue}x' : null,
+        ),
         SizedBox(height: sp.xs),
-        OxChoiceChipGroup<double>(
-          items: _scalePresets
-              .map(
-                (p) => OxSegmentItem<double>(
-                  value: p.$1,
-                  label: '${p.$2} ${p.$1.toStringAsFixed(2)}x',
-                ),
-              )
-              .toList(),
-          selectedValue: _nearestPreset,
-          onChanged: _setScale,
+        OxChoiceChipGroup<double?>(
+          items: [
+            for (final (value, name) in _scalePresets)
+              OxSegmentItem(
+                value: value,
+                label: '$name ${value.toStringAsFixed(2)}x',
+              ),
+          ],
+          selectedValue: selectedPreset,
+          onChanged: (value) {
+            if (value != null) _setScale(value, exact: true);
+          },
           compact: true,
         ),
         SizedBox(height: sp.md),
@@ -168,7 +171,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
               OxParameterSlider(
                 label: '字号缩放',
                 description: '等比缩放全局正文、标题与代码字体',
-                value: _scale.clamp(0.85, 1.3),
+                value: scale.clamp(0.85, 1.3),
                 min: 0.85,
                 max: 1.3,
                 defaultValue: 1.0,
