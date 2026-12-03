@@ -411,6 +411,59 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    testWidgets('窄屏搜索从设置返回保留筛选栏的位置', (tester) async {
+      tester.view.physicalSize = const Size(320, 760);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      router.pushSubRoute(OxSubRouteId.search);
+      await tester.pumpAndSettle();
+      final entry = router.activeSubEntry;
+      final page = find.byType(SearchPage);
+      final scopes = find.descendant(of: page, matching: find.byType(OxChoiceChipGroup<SearchScope>));
+      final settings = find.descendant(of: scopes, matching: find.text('设置'));
+      final field = find.descendant(of: page, matching: find.byType(EditableText));
+      final track = find.descendant(
+        of: scopes,
+        matching: find.byWidgetPredicate((widget) =>
+            widget is SingleChildScrollView && widget.scrollDirection == Axis.horizontal),
+      );
+      ScrollPosition position() => Scrollable.of(tester.element(settings)).position;
+      position().jumpTo(position().maxScrollExtent);
+      await tester.pumpAndSettle();
+      final offset = position().pixels;
+      expect(offset, greaterThan(0));
+      await tester.tap(settings);
+      await tester.enterText(field, 'FONT');
+      await tester.pumpAndSettle();
+
+      for (final systemBack in [false, true]) {
+        final result = find.descendant(of: page, matching: find.text('字体设置', findRichText: true));
+        await tester.tap(result);
+        await tester.pumpAndSettle();
+        expect(router.activeSubEntry?.subRoute, OxSubRouteId.appearanceFont);
+        if (systemBack) {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(find.bySemanticsLabel('返回').hitTestable().first);
+        }
+        await tester.pumpAndSettle();
+        expect(router.activeSubEntry, same(entry));
+        expect(tester.widget<EditableText>(field).controller.text, 'FONT');
+        expect(tester.widget<OxChoiceChipGroup<SearchScope>>(scopes).selectedValue, SearchScope.settings);
+        expect(position().pixels, closeTo(offset, 0.5));
+        expect(tester.getRect(track).contains(tester.getCenter(settings)), isTrue);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     testWidgets('从搜索查看消息或 Agent 后，返回恢复同一查询和原会话草稿', (tester) async {
       final router = OxRouter();
       final providers = OxAppProviders();

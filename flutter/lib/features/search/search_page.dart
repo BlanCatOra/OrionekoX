@@ -796,6 +796,17 @@ class _SearchPageState extends State<SearchPage> {
     final image = _reference != null;
     final hasQuery = _query.trim().isNotEmpty || image;
     final vision = widget.providers?.workspaceVisionIndex;
+    final scopes = OxChoiceChipGroup<SearchScope>(
+      key: PageStorageKey((#searchScopes, widget.providers?.currentAgentId)),
+      scrollable: true,
+      compact: true,
+      items: [
+        for (final scope in SearchScope.values)
+          OxSegmentItem(value: scope, label: _scopeLabel(scope)),
+      ],
+      selectedValue: _scope,
+      onChanged: _chooseScope,
+    );
 
     final content = <Widget>[
       if (image)
@@ -823,18 +834,10 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
       SizedBox(height: sp.sm),
-      OxChoiceChipGroup<SearchScope>(
-        scrollable: true,
-        compact: true,
-        items: SearchScope.values
-            .map(
-              (s) =>
-                  OxSegmentItem<SearchScope>(value: s, label: _scopeLabel(s)),
-            )
-            .toList(),
-        selectedValue: _scope,
-        onChanged: _chooseScope,
-      ),
+      if (widget.history case final history?)
+        PageStorage(bucket: history, child: scopes)
+      else
+        scopes,
       SizedBox(height: sp.md),
       if (_loadingReference)
         const LinearProgressIndicator(semanticsLabel: '正在读取参考图'),
