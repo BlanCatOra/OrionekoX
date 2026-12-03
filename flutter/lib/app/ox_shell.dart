@@ -4611,6 +4611,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onOpenConversation: _showReplyTask,
           onOpenSession: _selectChatSession,
           discovery: OxDeviceDiscoveryService(),
+          desktopSearchShortcut: _desktopSearchShortcut,
         );
       case OxSubRouteId.diagnostics:
         return DiagnosticsPage(

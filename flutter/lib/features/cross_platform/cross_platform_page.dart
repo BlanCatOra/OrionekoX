@@ -61,11 +61,22 @@ class _RemoteTask {
 }
 
 class CrossPlatformPage extends StatefulWidget {
-  const CrossPlatformPage({super.key, this.providers, this.discovery, this.chatRuntime, this.onOpenConversation, this.onOpenSession});
+  const CrossPlatformPage({
+    super.key,
+    this.providers,
+    this.discovery,
+    this.chatRuntime,
+    this.onOpenConversation,
+    this.onOpenSession,
+    this.desktopSearchShortcut,
+  });
 
   final OxChatRuntimeController? chatRuntime;
   final ValueChanged<OxChatTaskRef>? onOpenConversation;
   final ValueChanged<String>? onOpenSession;
+
+  /// 由主界面提供本机已启用的全局搜索键位。
+  final String? desktopSearchShortcut;
 
   /// 共享状态；传入后读真实配对记录。
   final OxAppProviders? providers;
@@ -269,15 +280,14 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final isWideDesktop = MediaQuery.of(context).size.width >= 900;
+    final isWide = MediaQuery.sizeOf(context).width >= 900;
 
     return OxPageScaffold(
       title: '跨端与局域网协同',
-      subtitle: isWideDesktop ? '宽屏双栏桌面模式已激活' : '移动端协同视图',
       children: [
         _buildTabBar(t),
         SizedBox(height: sp.md),
-        if (isWideDesktop)
+        if (isWide && _tab != _CrossTab.desktopLayout)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -288,7 +298,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
                 ),
               ),
               SizedBox(width: sp.md),
-              Expanded(child: _buildDesktopShortcutsPanel(t)),
+              Expanded(child: _buildNavigationGuide(t)),
             ],
           )
         else
@@ -339,7 +349,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
           onOpenSession: widget.onOpenSession,
         );
       case _CrossTab.desktopLayout:
-        return _buildDesktopShortcutsPanel(t);
+        return _buildNavigationGuide(t);
     }
   }
 
@@ -641,35 +651,24 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
     );
   }
 
-  Widget _buildDesktopShortcutsPanel(OxThemeTokens t) {
-    final sp = t.spacing;
+  Widget _buildNavigationGuide(OxThemeTokens t) {
+    final shortcut = widget.desktopSearchShortcut;
     return OxCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('桌面宽屏与键鼠交互', style: t.typography.sectionTitle),
-          SizedBox(height: sp.xs),
-          Text(
-            '窗口宽度 >= 900dp 自动展开双栏视图，支持外接键盘快捷键导航。',
-            style: t.typography.bodyMuted,
+          Text('本机操作', style: t.typography.sectionTitle),
+          SizedBox(height: t.spacing.xs),
+          OxListTile(
+            title: '全局搜索',
+            subtitle: '在「聊天」顶栏点按「全局搜索」。',
+            trailing: shortcut == null ? null : OxBadge(label: shortcut),
           ),
-          SizedBox(height: sp.sm),
-          const OxListTile(
-            title: '全局搜索 / 命令面板',
-            trailing: OxBadge(label: '⌘K'),
-          ),
-          const OxListTile(
-            title: '新建对话 / 切换 Agent',
-            trailing: OxBadge(label: '⌘N'),
-          ),
-          const OxListTile(
-            title: '切换三套主题',
-            trailing: OxBadge(label: '⌘⇧T'),
-          ),
-          const OxListTile(
-            title: '返回上一级 / 关闭弹层',
-            trailing: OxBadge(label: 'Esc'),
-          ),
+          if (shortcut != null)
+            const OxListTile(
+              title: '返回上一页',
+              trailing: OxBadge(label: 'Esc'),
+            ),
         ],
       ),
     );
