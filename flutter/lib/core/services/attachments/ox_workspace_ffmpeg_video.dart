@@ -287,11 +287,14 @@ Future<_Video> _probe(OxWorkspaceMediaSource source) async {
     final audioEnd = audio == null ? null : _streamEnd(audio, origin);
     final videoEnd = _streamEnd(video, origin);
     final fromContainer = _ms(details['duration']);
-    final duration = fromContainer != null && fromContainer > 0
-        ? fromContainer
-        : videoEnd != null && (audioId == null || audioEnd != null)
+    // Matroska 的容器时长可能包含起点偏移，播放器使用相对时间。
+    final useContainer = (format != 'matroska' || origin == 0) &&
+        fromContainer != null && fromContainer > 0;
+    final trackEnd = videoEnd != null && (audioId == null || audioEnd != null)
         ? math.max(videoEnd, audioEnd ?? 0)
-        : await _measure(source, format!, video['index'] as int, audioId);
+        : null;
+    final duration = (useContainer ? fromContainer : null) ?? trackEnd ??
+        await _measure(source, format!, video['index'] as int, audioId);
     return (
       format: format!,
       durationMs: duration,

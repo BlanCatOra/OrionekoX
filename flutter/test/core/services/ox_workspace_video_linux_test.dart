@@ -189,6 +189,33 @@ void main() {
     return available;
   }
 
+  test('非零起点的 MKV 和 MP4 共用从零起算的时间条及取帧边界', () async {
+    if (!needTools()) return;
+    final shiftedMp4 = '${dir.path}/timestamp.mp4';
+    final shiftedAudio = '${dir.path}/timestamp-audio.mkv';
+    for (final pair in [(scenes, shiftedMp4), (mkv, shiftedAudio)]) {
+      await _ffmpeg(['-i', pair.$1, '-map', '0', '-c', 'copy', '-output_ts_offset', '5', pair.$2]);
+    }
+    for (final file in [scenes, shifted, shiftedMp4, shiftedAudio]) {
+      final info = await OxWorkspaceFfmpegVideo.info(file);
+      expect(info['durationMs'], 4000, reason: File(file).uri.pathSegments.last);
+      final last = await OxWorkspaceFfmpegVideo.frames(file, startMs: 3900, endMs: 4000, limit: 1);
+      expect(last.single.timeMs, inInclusiveRange(3900, 3999));
+      await expectLater(
+        OxWorkspaceFfmpegVideo.frames(file, startMs: 4500, endMs: 5500, limit: 1),
+        throwsFormatException,
+      );
+    }
+    final info = await OxWorkspaceFfmpegVideo.info(shiftedAudio);
+    expect(info['audioDurationMs'], 2750);
+    expect(
+      await OxWorkspaceFfmpegVideo.pcm(shiftedAudio, startMs: 1379, endMs: 1531),
+      await OxWorkspaceFfmpegVideo.pcm(mkv, startMs: 1379, endMs: 1531),
+    );
+    expect(await OxWorkspaceFfmpegVideo.subtitles(shiftedAudio, trackId: 2),
+        await OxWorkspaceFfmpegVideo.subtitles(mkv, trackId: 2));
+  });
+
   test('从内容识别 MP4、AAC、MovText 以及无声音轨的视频', () async {
     if (!needTools()) return;
     final info = await OxWorkspaceFfmpegVideo.info(mp4);
