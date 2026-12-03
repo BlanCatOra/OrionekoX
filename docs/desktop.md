@@ -38,7 +38,7 @@ ox chat --backend codex --model MODEL_ID
 ox chat --resume oxs_SESSION_ID
 ```
 
-`ox` 打开当前目录的项目 Host，从已安装的 CLI 选择后端与模型。输入 `:multi` 增加多行，`:history` 查看本项目的提示词历史，`:edit` 用编辑器修改草稿。生成时按 `Ctrl+C` 停止本轮，交互提示仍可继续输入。
+`ox` 打开当前目录的项目 Host，从已安装的 CLI 选择后端与模型。输入 `:multi` 增加多行，`:history` 查看本项目的输入历史，`:history 2` 查看更早的一页，`:history 关键词` 搜索已保存的输入，`:edit` 用编辑器修改草稿。生成时按 `Ctrl+C` 停止本轮，交互提示仍可继续输入。
 
 Ox Host 0.61.58 起，终端界面在输入前显示当前工作区、后端、模型和 Provider。输入 `:help` 查看快捷键。有 Readline 的终端可用 `Tab` 补全命令，或用方向键找回历史。输入 `:edit 编号` 可把历史提示词带到编辑器，返回后检查草稿再发送。
 

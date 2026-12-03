@@ -712,6 +712,105 @@ file.write_text("编辑后的草稿")
         self.assertNotIn(b"fixture-payload", terminal.transcript)
         self.assertEqual(terminal.transcript.count(sid.encode()), 1)
 
+    def test_terminal_history_pages_and_search_reach_older_lines_without_sending(self):
+        for width, prompt in [(82, "你 ❯ "), (22, "发送 › ")]:
+            with self.subTest(columns=width):
+                term = self.terminal_pty("--backend", "claude", "--model", "fixture-model",
+                                         cols=width, env={"NO_COLOR": "1"})
+                term.expect(prompt)
+                saved = [(i, f"hour-{i}\nmeeting-{i:02d}") for i in range(1, 22)]
+                with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db, db:
+                    db.executemany("INSERT OR REPLACE INTO history (id, text) VALUES (?, ?)", saved)
+                term.send(":history\r")
+                term.expect("输入历史 · 1/3")
+                term.expect(r"21 +hour-21")
+                term.expect(":history 2")
+                term.expect(prompt)
+                term.send(":history 3\r")
+                term.expect("输入历史 · 3/3")
+                term.expect(r"1 +hour-1")
+                term.expect(prompt)
+                term.send(":history 2 MEETING\r")
+                term.expect("输入历史 · 2/3")
+                term.expect(r"2 +meeting-02")
+                term.expect(":history 3 MEETING")
+                term.expect(prompt)
+                term.send(":history 4\r")
+                term.expect("页码范围 1–3")
+                term.expect(prompt)
+                term.send(":history 未收录\r")
+                term.expect("没有匹配的输入")
+                term.expect(prompt)
+                term.send(":exit\r")
+                self.assertEqual(term.wait(), 0)
+                with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+                    self.assertEqual(db.execute("SELECT id, text FROM history ORDER BY id").fetchall(), saved)
+                sessions = self.state / "sessions.json"
+                self.assertEqual(json.loads(sessions.read_text())["sessions"] if sessions.exists() else [], [])
+
+    def test_cancelled_multiline_command_is_absent_from_plain_and_styled_recall(self):
+        for width, term_type, prompt in [(82, "xterm-256color", "你 ❯ "), (22, "xterm-256color", "发送 › "),
+                                         (82, "dumb", "发送 › ")]:
+            with self.subTest(columns=width, terminal=term_type):
+                term = self.terminal_pty("--backend", "claude", "--model", "fixture-model",
+                                         cols=width, env={"TERM": term_type, "NO_COLOR": "1"})
+                term.expect(prompt)
+                term.send("retained-input\r")
+                term.expect("工程 文件 --session-id")
+                term.expect(prompt)
+                term.send(":multi\r")
+                term.expect(":cancel 放弃")
+                term.send("unused-text\r:cancel\r")
+                term.expect(prompt)
+                term.send("\x10\r")
+                term.expect("工程 文件 --resume")
+                term.expect(prompt)
+                term.send(":exit\r")
+                self.assertEqual(term.wait(), 0)
+                with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+                    saved = db.execute("SELECT text FROM history ORDER BY id DESC LIMIT 2").fetchall()
+                    self.assertEqual(saved, [("retained-input",), ("retained-input",)])
+                sessions = json.loads((self.state / "sessions.json").read_text())["sessions"]
+                self.assertEqual(sessions[-1]["turn_count"], 2)
+
+    def test_complete_history_number_and_retry_editor_confirmation(self):
+        editor = self.executable("record-edit", """
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+Path("edited-number").write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+Path("open-draft").write_text(str(p), encoding="utf-8")
+p.write_text("改过的第二条", encoding="utf-8")
+""")
+        term = self.terminal_pty("--backend", "claude", "--model", "fixture-model",
+                                 env={"NO_COLOR": "1", "VISUAL": str(editor)})
+        term.expect("你 ❯ ")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db, db:
+            db.executemany("INSERT INTO history (id, text) VALUES (?, ?)",
+                           [(i, f"sample-{i}") for i in range(1, 21)])
+        for confirm in ("", "send"):
+            term.send(":edit 2\t\r")
+            term.expect("输入 send 发送")
+            self.assertEqual((self.work / "edited-number").read_text(), "sample-2")
+            draft = Path((self.work / "open-draft").read_text())
+            term.send("sned\r")
+            term.expect("草稿已保留")
+            self.assertEqual(draft.read_text(), "改过的第二条")
+            with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 20)
+            term.send(confirm + "\r")
+            if confirm:
+                term.expect("工程 文件 --session-id")
+            term.expect("你 ❯ ")
+            self.assertFalse(draft.exists())
+        term.send(":exit\r")
+        self.assertEqual(term.wait(), 0)
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT id,text FROM history WHERE id=2 OR id>20 ORDER BY id").fetchall(),
+                             [(2, "sample-2"), (21, "改过的第二条")])
+        session, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual(session["turn_count"], 1)
+
     def test_failed_editor_can_reopen_and_discard_its_draft(self):
         editor = self.executable("recover-draft", """
 from pathlib import Path

@@ -222,14 +222,19 @@ class History:
         except KeyboardInterrupt as exc:
             raise self.draft_error("编辑已中断。", path) from exc
 
-        try:
-            choice = read("保存草稿后输入 send 发送，回车放弃 › ")
-        except (EOFError, KeyboardInterrupt):
-            self.discard_draft()
-            raise
-        if choice != "send":
-            self.discard_draft()
-            return ""
+        prompt = "保存草稿后输入 send 发送，回车放弃 › "
+        while True:
+            try:
+                choice = read(prompt)
+            except (EOFError, KeyboardInterrupt):
+                self.discard_draft()
+                raise
+            if choice == "send":
+                break
+            if choice == "":
+                self.discard_draft()
+                return ""
+            prompt = "草稿已保留。输入 send 发送，回车放弃 › "
         try:
             with path.open(encoding="utf-8-sig") as source:
                 text = source.read(1_000_001)
@@ -261,9 +266,56 @@ def prepare_readline(view, *, bracketed_terminal):
     return readline, gnu_readline, bracketed_paste
 
 
+def show_input_history(history, args, view, bridge):
+    first, _, rest = args.strip().partition(" ")
+    page, query = 1, args.strip()
+    if first.isascii() and first.isdecimal():
+        page = int(first) if len(first) <= 3 else 0
+        query = rest.strip()
+    needle = query.casefold()
+    matches = []
+    for ident, message in history.recent():
+        lines = message.splitlines() or [""]
+        excerpt = next((line for line in lines if needle in line.casefold()), None)
+        if excerpt is not None:
+            matches.append((ident, excerpt, message.count("\n") + 1))
+    pages = max(1, (len(matches) + 9) // 10)
+
+    def say(text):
+        if view is None:
+            print(bridge.terminal_text(text), file=sys.stderr)
+        else:
+            view.notice(text)
+
+    if page < 1 or page > pages:
+        say(f"页码范围 1–{pages}。")
+        return
+    title = f"输入历史 · {page}/{pages}"
+    if view is None:
+        say(title)
+    else:
+        view.heading(title)
+    if not matches:
+        say("没有匹配的输入。" if needle else "本项目暂无输入记录。")
+        return
+    for ident, excerpt, count in reversed(matches[(page - 1) * 10:page * 10]):
+        if view is None:
+            print(f"{ident:4}  {bridge.terminal_text(excerpt[:96])}", file=sys.stderr)
+        else:
+            view.history_item(ident, excerpt, count)
+    if page < pages:
+        # 带入已有筛选，翻页后仍在同一结果集。
+        say(f"更早 · :history {page + 1}" + (f" {query}" if query else ""))
+    if page > 1:
+        say(f"较新 · :history {page - 1}" + (f" {query}" if query else ""))
+    say("使用 :edit 编号 打开历史草稿。")
+
+
 def local_command(line):
     if line in (":exit", ":help", ":history", ":multi", ":edit"):
         return line
+    if line.startswith(":history "):
+        return ":history"
     return ":edit" if line.startswith(":edit ") else ""
 
 
@@ -290,7 +342,9 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal)
             if index == 0:
                 before = readline.get_line_buffer()[:readline.get_begidx()]
                 if before.strip() == ":edit":
-                    options = [str(ident) for ident, _ in history.recent(10)]
+                    options = [str(ident) for ident, _ in history.recent()]
+                    if text in options:
+                        options = [text]
                 elif not before.strip() and text.startswith(":"):
                     options = view.command_names
                 else:
@@ -331,7 +385,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal)
                     return None
                 if command == ":help":
                     if view is None:
-                        print(":multi 多行输入 · :edit [编号] 编辑草稿 · :history 历史 · :exit 退出",
+                        print(":multi 多行输入 · :edit [编号] 编辑草稿 · :history [页码] [关键词] 历史 · :exit 退出",
                               file=sys.stderr)
                     else:
                         view.help(readline is not None)
@@ -342,19 +396,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal)
                     notice("编辑失败后用 :edit 重开草稿，或用 :edit discard 放弃。")
                     continue
                 if command == ":history":
-                    recent = history.recent(10)
-                    if view is not None:
-                        view.heading("输入历史")
-                        if not recent:
-                            view.notice("本项目暂无输入记录。")
-                    for ident, message in reversed(recent):
-                        first, *_ = message.splitlines() or [""]
-                        if view is None:
-                            print(f"{ident:4}  {bridge.terminal_text(first[:96])}", file=sys.stderr)
-                        else:
-                            view.history_item(ident, first, message.count("\n") + 1)
-                    if view is not None and recent:
-                        view.notice("使用 :edit 编号 打开历史草稿。")
+                    show_input_history(history, line[len(":history"):], view, bridge)
                     continue
                 if command == ":multi":
                     if view is not None:
