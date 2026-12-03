@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, listEquals, TargetPlatform, Uint8List;
+    show defaultTargetPlatform, listEquals, setEquals, TargetPlatform, Uint8List;
 import 'package:flutter/rendering.dart'
     show FlexParentData, RenderAbstractViewport, ScrollDirection;
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -2921,6 +2921,51 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
+  Future<void> _confirmDeleteMessages([OxChatMessage? single]) async {
+    final runtime = _runtime;
+    final session = runtime.activeSession;
+    final agent = session.agentId;
+    final ids = single == null ? runtime.selectedIds.toSet() : {single.id};
+    Set<OxChatMessage> selected() =>
+        runtime.messages.where((m) => ids.contains(m.id)).toSet();
+    final targets = selected();
+    if (ids.isEmpty || targets.length != ids.length ||
+        (single != null && !targets.contains(single))) return;
+    final stops = runtime.replyStoppedByDeleting(ids);
+    final subject = single == null ? '已选中的 ${ids.length} 条消息' : '该条消息';
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: single == null ? '删除已选消息' : '删除消息',
+      message: stops == null
+          ? '将永久删除$subject，此操作不可恢复。'
+          : '将结束本轮生成，并永久删除$subject。此操作不可恢复。',
+      confirmLabel: '确认删除',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    final now = _runtime.replyStoppedByDeleting(ids);
+    if (!identical(runtime, _runtime) ||
+        !identical(session, runtime.activeSession) ||
+        session.agentId != agent ||
+        (now != null && now != stops) ||
+        !setEquals(selected(), targets) ||
+        (single == null &&
+            (!runtime.multiSelect || !setEquals(runtime.selectedIds, ids)))) {
+      OxToast.show(context, '对话或选择已变化，请重新选择。', tone: OxToastTone.error);
+      return;
+    }
+    if (single == null) {
+      runtime.deleteSelected();
+    } else {
+      runtime.deleteMessage(single.id);
+    }
+    OxToast.show(
+      context,
+      single == null ? '已删除 ${ids.length} 条消息' : '已删除消息',
+      tone: OxToastTone.success,
+    );
+  }
+
   Widget _buildBatchBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
@@ -2952,23 +2997,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             size: OxButtonSize.compact,
             onPressed: _runtime.selectedIds.isEmpty
                 ? null
-                : () async {
-                    final count = _runtime.selectedIds.length;
-                    final confirmed = await OxDialog.confirm(
-                      context,
-                      title: '删除已选消息',
-                      message: '将永久删除已选中的 $count 条消息，此操作不可恢复。',
-                      confirmLabel: '确认删除',
-                      destructive: true,
-                    );
-                    if (!confirmed || !mounted) return;
-                    _runtime.deleteSelected();
-                    OxToast.show(
-                      context,
-                      '已删除 $count 条消息',
-                      tone: OxToastTone.success,
-                    );
-                  },
+                : () => _confirmDeleteMessages(),
           ),
           OxButton(
             label: '退出',
@@ -6774,7 +6803,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             title: '进入多选模式',
             onTap: () {
               Navigator.of(context).pop();
-              _runtime.enterMultiSelect(m.id);
+              if (_runtime.activeSessionId == origin.sessionId &&
+                  _runtime.activeSession.agentId == origin.agentId &&
+                  _runtime.messages.contains(m)) {
+                _runtime.enterMultiSelect(m.id);
+              }
             },
           ),
           OxListTile(
@@ -6786,18 +6819,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             title: '删除消息',
             destructive: true,
             showDivider: false,
-            onTap: () async {
+            onTap: () {
               Navigator.of(context).pop();
-              final confirmed = await OxDialog.confirm(
-                context,
-                title: '删除消息',
-                message: '将永久删除该条消息，此操作不可恢复。',
-                confirmLabel: '确认删除',
-                destructive: true,
-              );
-              if (!confirmed || !mounted) return;
-              _runtime.deleteMessage(m.id);
-              OxToast.show(context, '已删除消息', tone: OxToastTone.success);
+              if (_runtime.activeSessionId == origin.sessionId &&
+                  _runtime.activeSession.agentId == origin.agentId) {
+                unawaited(_confirmDeleteMessages(m));
+              }
             },
           ),
         ],

@@ -10146,23 +10146,32 @@ class OxChatRuntimeController extends ChangeNotifier {
     selectReplyVersion(activeSessionId, msgId, versions[index]);
   }
 
+  /// A turn also belongs to its question, even while showing another chat.
+  String? replyStoppedByDeleting(Set<String> ids) {
+    final reply = _streamingTarget ?? _harnessReply;
+    if (streamingSessionId == activeSessionId &&
+        reply != null &&
+        (ids.contains(reply.id) || ids.contains(reply.turnId))) {
+      return reply.id;
+    }
+    for (final replay in [_liveWatchReplay, activeSession._parkedTerminalReplay]) {
+      if (replay != null &&
+          replay.owner == activeSessionId &&
+          (ids.contains(replay.user) || ids.contains(replay.reply))) {
+        return replay.reply;
+      }
+    }
+    return null;
+  }
+
   void _stopDeletedTurn(Set<String> ids) {
     final parked = activeSession._parkedTerminalReplay;
     if (parked != null && (ids.contains(parked.user) || ids.contains(parked.reply))) {
       _discardParkedTerminalReplay(activeSession);
     }
-    final imageReply = _streamingTarget;
-    if (_activeImageGeneration != null &&
-        streamingSessionId == activeSessionId &&
-        imageReply != null &&
-        (ids.contains(imageReply.id) || ids.contains(imageReply.turnId))) {
-      stopStream();
-      return;
-    }
-    final replay = _liveWatchReplay;
-    if (replay != null &&
-        replay.owner == activeSessionId &&
-        (ids.contains(replay.user) || ids.contains(replay.reply))) {
+    // Invalidate request ownership before removing its target. A late frame
+    // must not revive it or release a newer operation's send slot.
+    if (replyStoppedByDeleting(ids) != null) {
       _stopStream(preserveTerminalReplay: false);
     }
   }
@@ -10196,10 +10205,17 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
-  void deleteMessage(String msgId) {
-    _stopDeletedTurn({msgId});
-    messages.removeWhere((m) => m.id == msgId);
-    selectedIds.remove(msgId);
+  void deleteMessage(String msgId) => _deleteMessages({msgId});
+
+  void _deleteMessages(Set<String> ids, {bool batch = false}) {
+    final session = activeSession;
+    final rows = messages;
+    _stopDeletedTurn(ids);
+    rows.removeWhere((m) => ids.contains(m.id));
+    if (identical(activeSession, session)) {
+      selectedIds.removeAll(ids);
+      if (batch) multiSelect = false;
+    }
     _discardInvalidQuotes();
     _persistNow();
     notifyListeners();
@@ -10227,13 +10243,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void deleteSelected() {
-    _stopDeletedTurn(selectedIds);
-    messages.removeWhere((m) => selectedIds.contains(m.id));
-    clearMultiSelect();
-    _discardInvalidQuotes();
-    _persistNow();
-  }
+  void deleteSelected() => _deleteMessages(selectedIds.toSet(), batch: true);
 
   void highlightMessage(String? msgId) {
     highlightedMessageId = msgId;
