@@ -20,12 +20,14 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     this.providers,
     this.open, {
     DateTime Function()? now,
+    this.hasContactNotice,
   }) : _now = now ?? DateTime.now;
 
   final OxChatRuntimeController runtime;
   final OxAppProviders providers;
   final void Function(OxChatTaskRef) open;
   final DateTime Function() _now;
+  final bool Function(OxChatTaskRef)? hasContactNotice;
   static const channel = MethodChannel('orionekox/chat_notifications');
   static bool get _android =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -99,6 +101,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
   late final _approvals = _ApprovalNotices(this);
   OxChatTaskRef? _tracked;
   bool _trackedPromotable = false;
+  bool _contactNotice = false;
   _Notice? _desired;
   bool _background = false;
   final _nativeFocus = ValueNotifier<bool?>(null);
@@ -189,6 +192,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     if (active != null && active != _tracked) {
       _tracked = active;
       _trackedPromotable = runtime.canPromoteNotificationTask(active);
+      _contactNotice = _android && hasContactNotice?.call(active) == true;
       _reported = false;
       _sawEndInForeground = false;
       _desktopCompletionSuppressed = false;
@@ -241,6 +245,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
           stage: status == 'running' ? message?.agentTaskStage?.name : null,
           promote: status == 'running' && _trackedPromotable,
           system:
+              !_contactNotice &&
               _background &&
               !quiet &&
               (_desktop

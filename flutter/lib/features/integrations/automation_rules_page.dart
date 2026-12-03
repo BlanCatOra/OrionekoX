@@ -17,6 +17,8 @@ import 'package:orionekox/features/integrations/workflow_runtime.dart';
 
 import 'workflow_policy_sheet.dart';
 
+part 'proactive_contact.dart';
+
 String oxFollowUpCheckStatusLabel(OxWorkflowStatus status) => switch (status) {
   OxWorkflowStatus.queued => '等待检查',
   OxWorkflowStatus.running => '正在检查',
@@ -132,7 +134,7 @@ class AutomationRulesPage extends StatelessWidget {
   }
 
   Future<void> _createRule(BuildContext context) async {
-    final leisureReading = await OxSheet.show<bool>(
+    final kind = await OxSheet.show<String>(
       context,
       title: '新建自动化规则',
       child: Builder(
@@ -142,20 +144,37 @@ class AutomationRulesPage extends StatelessWidget {
             OxListTile(
               title: '自定义规则',
               leading: const Icon(Icons.tune_rounded),
-              onTap: () => Navigator.pop(sheet, false),
+              onTap: () => Navigator.pop(sheet, 'custom'),
+            ),
+            OxListTile(
+              title: '主动联系',
+              leading: const Icon(Icons.chat_bubble_outline_rounded),
+              onTap: () => Navigator.pop(sheet, 'contact'),
             ),
             OxListTile(
               title: _leisureReadingName,
               leading: const Icon(Icons.auto_stories_outlined),
               showDivider: false,
-              onTap: () => Navigator.pop(sheet, true),
+              onTap: () => Navigator.pop(sheet, 'reading'),
             ),
           ],
         ),
       ),
     );
-    if (!context.mounted || leisureReading == null) return;
-    if (leisureReading) {
+    if (!context.mounted || kind == null) return;
+    if (kind == 'contact') {
+      final chat = runtime.chat;
+      final agents = {
+        for (final s in chat.sessions)
+          if (!s.usesDesktopSettings && chat.appProviders?.activeAgentById(s.agentId) != null)
+            s.agentId: chat.appProviders!.activeAgentById(s.agentId)!.name,
+      };
+      final id = agents.length == 1 ? agents.keys.single :
+          await showOxSearchPicker(context, title: '谁来联系我', choices: agents,
+            selectedId: chat.activeSession.agentId, showIdentifiers: false,
+            searchHint: '搜索 Agent', emptyLabel: '请先创建会话');
+      if (context.mounted && id != null) await _contact(context, agentId: id);
+    } else if (kind == 'reading') {
       await showLeisureReadingPreset(context, runtime: runtime);
     } else {
       await _edit(context);
@@ -199,6 +218,10 @@ class AutomationRulesPage extends StatelessWidget {
     String? readingAgentId,
   }) async {
     final chat = runtime.chat;
+    if (original?.trigger == OxWorkflowTrigger.idle) {
+      await _contact(context, existing: original);
+      return;
+    }
     final followUp = original?.followUp;
     final title = followUp != null
         ? '编辑跟进'
@@ -1059,7 +1082,9 @@ class AutomationRulesPage extends StatelessWidget {
         : rule.enabled || rule.trigger == OxWorkflowTrigger.manual
         ? rule.schedule
         : '${rule.schedule} · 已暂停';
-    final deferral = isReminder ? _reminderDeferral(rule) : null;
+    final deferral = isReminder ? _reminderDeferral(rule)
+        : rule.trigger == OxWorkflowTrigger.idle && rule.enabled && active == null
+        ? _contactNext(rule) : null;
     final status = active?.status ?? last;
     final statusLabel = switch (status) {
       final status? when isReminder || active != null => status.label,
@@ -1166,6 +1191,13 @@ class AutomationRulesPage extends StatelessWidget {
                   tone: OxButtonTone.secondary,
                   onPressed: () =>
                       _action(context, () => runtime.cancel(active.id)),
+                )
+              else if (rule.trigger == OxWorkflowTrigger.idle)
+                OxButton(
+                  label: '联系设置',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: () => _contact(context, existing: rule),
                 )
               else if (!isReminder)
                 OxButton(

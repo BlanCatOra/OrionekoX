@@ -45,7 +45,7 @@ class OxWorkflowPolicy {
 extension OxWorkflowScheduling on OxWorkflowStore {
   static const _enabledBound =
       'deleted=0 AND enabled=1 AND session IS NOT NULL';
-  static const _timedTriggers = "trigger IN ('daily','interval','once')";
+  static const _timedTriggers = "trigger IN ('daily','interval','once','idle')";
 
   OxWorkflowPolicy get policy {
     final rows = _db.select(
@@ -74,6 +74,12 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       [jsonEncode(updated)],
     );
     if (value.enabled && value.allowChat) {
+      if (!previous.enabled || !previous.allowChat) {
+        _db.execute(
+          "UPDATE workflow_rule SET next_ms=?+minutes*60000 WHERE $_enabledBound AND trigger='idle' AND next_ms IS NOT NULL",
+          [_now],
+        );
+      }
       if (previous.toJson().entries.any(
         (field) => updated[field.key] != field.value,
       )) {
@@ -130,12 +136,41 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     }
   });
 
-  void humanTurn(String agent) {
+  /// A new message to the Agent starts a new period of inactivity.
+  void humanTurn(String agent, {DateTime? time}) => _write(() {
+    final ms = time?.millisecondsSinceEpoch ?? _now;
+    _db.execute(
+      "UPDATE workflow_rule SET next_ms=?+minutes*60000 WHERE $_enabledBound AND agent=? AND trigger='idle'",
+      [ms, agent],
+    );
+    _db.execute(
+      "UPDATE workflow_run SET status='skipped', ended_ms=?,detail='已继续聊天，重新计时。' WHERE trigger='idle' AND agent=? AND status='queued'",
+      [ms, agent],
+    );
     _db.execute(
       'UPDATE workflow_unanswered SET count=0 WHERE agent=? AND count<>0',
       [agent],
     );
-  }
+  });
+
+  void deferContact(String id) => _write(() {
+    final request = run(id);
+    if (request == null || request.trigger != 'idle' ||
+        request.status != OxWorkflowStatus.queued) return;
+    final now = DateTime.now();
+    _skip(request, now, '正在编辑消息，稍后再联系。');
+    if (_authorizationDenied(request, now) == null) {
+      _db.execute(
+        'UPDATE workflow_rule SET next_ms=? WHERE id=? AND next_ms IS NULL',
+        [now.add(const Duration(minutes: 15)).millisecondsSinceEpoch, request.rule],
+      );
+    }
+  });
+
+  List<OxWorkflowRun> pendingContactNotices() => _db
+      .select("SELECT * FROM workflow_run WHERE trigger='idle' AND status='succeeded' AND notice=''")
+      .map(OxWorkflowRun._)
+      .toList();
 
   int? nextDue() {
     final p = policy;
@@ -308,6 +343,16 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       return;
     }
     final p = policy;
+    if (run.trigger == 'idle' && _authorizationDenied(run, now) == null) {
+      final pause = _frequencyPause(run.agent, now, p);
+      if (pause?.reconsiderMs case final int retry) {
+        _db.execute(
+          'UPDATE workflow_rule SET next_ms=? WHERE id=? AND next_ms IS NULL',
+          [retry, run.rule],
+        );
+      }
+      return;
+    }
     if (run.trigger != 'interval') return;
     var earliest = ms + const Duration(hours: 1).inMilliseconds;
     if (p.quiet(now.hour)) {
@@ -330,7 +375,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
   }
 
   /// 在同一事务中消耗一个到期时间或启动事件，无论调度器重复投递多少次。
-  List<String> collectDue(DateTime time, {String? startup}) => _write(() {
+  List<String> collectDue(DateTime time, {String? startup, String? composing}) => _write(() {
     final now = time.toLocal();
     final ms = now.millisecondsSinceEpoch;
     final p = policy;
@@ -350,7 +395,15 @@ extension OxWorkflowScheduling on OxWorkflowStore {
         if (queued != null) ids.add(queued);
         continue;
       }
-      if (r.trigger == OxWorkflowTrigger.startup) {
+      if (r.trigger == OxWorkflowTrigger.idle) {
+        final pause = _frequencyPause(r.agent, now, p);
+        final busy = composing == r.session;
+        final next = pause != null
+            ? pause.reconsiderMs
+            : busy ? now.add(const Duration(minutes: 15)).millisecondsSinceEpoch : null;
+        _db.execute('UPDATE workflow_rule SET next_ms=? WHERE id=?', [next, r.id]);
+        if (pause != null || busy) continue;
+      } else if (r.trigger == OxWorkflowTrigger.startup) {
         final old = _db.select(
           'SELECT value FROM workflow_schedule_meta WHERE key=?',
           ['startup:${r.id}'],

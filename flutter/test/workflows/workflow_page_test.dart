@@ -28,6 +28,62 @@ OxAppProviders _readingProviders() => OxAppProviders()
   );
 
 void main() {
+  testWidgets('主动联系可配置收件会话、等待时长和语气，保存前不启动', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final app = _readingProviders()..upsertAgent(const OxAgentSummary(
+      id: 'friend', name: '小森', providerId: 'catalog', model: 'reader-model',
+    ));
+    final chat = OxChatRuntimeController(appProviders: app, seedInitialDemo: false)
+      ..createSession('散步', agentId: 'friend');
+    final session = chat.activeSessionId;
+    final store = OxWorkflowStore.open(null);
+    final runtime = OxWorkflowRuntime(store, chat);
+    addTearDown(() {
+      runtime.dispose();
+      chat.dispose();
+      app.dispose();
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: OxThemeHost(controller: app.themeController, child: Scaffold(
+        body: OxContactTile(runtime: runtime, agentId: 'friend'),
+      )),
+    ));
+    Future<void> tap(String label) async {
+      final button = find.text(label, findRichText: true).last;
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    await tap('主动联系');
+    expect(find.textContaining('小森 · 散步'), findsOneWidget);
+    await tap('12 小时');
+    await tap('保存设置');
+    expect(store.rules(), isEmpty);
+    expect(find.textContaining('允许自动运行和写入会话'), findsOneWidget);
+    await tap('自动运行设置');
+    final enable = find.byWidgetPredicate((w) =>
+      w is OxSwitch && w.semanticLabel == '启用自动运行');
+    await tester.ensureVisible(enable);
+    await tester.tap(enable);
+    await tester.pumpAndSettle();
+    await tap('保存设置');
+    await tap('保存设置');
+    final rule = store.rules().single;
+    expect(rule.session, session);
+    expect(rule.minutes, 720);
+    expect(rule.trigger, OxWorkflowTrigger.idle);
+    expect(store.openRuns(), isEmpty);
+    await tap('主动联系');
+    await tester.tap(find.byType(OxSwitch).first);
+    await tester.pumpAndSettle();
+    await tap('保存设置');
+    expect(store.rule(rule.id)!.enabled, isFalse);
+    expect(store.nextDue(), isNull);
+  });
+
   testWidgets('窄屏大字号可启用调度、选择提醒时间并确认取消', (tester) async {
     tester.view.physicalSize = const Size(320, 680);
     tester.view.devicePixelRatio = 1;

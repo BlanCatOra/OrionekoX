@@ -254,6 +254,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       _chatRuntime,
       widget.providers,
       _openReplyTask,
+      hasContactNotice: (task) => _workflows?.hasContactNotice(task) == true,
     )..attach();
     if (!kIsWeb && {TargetPlatform.android, TargetPlatform.linux}.contains(defaultTargetPlatform)) {
       _incomingShares = OxIncomingShareInbox(
@@ -4706,6 +4707,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           providers: widget.providers,
           runtime: _chatRuntime,
           nameDraft: nameDraft,
+          workflows: _workflows,
           onOpenProviders: () =>
               widget.router.pushSubRoute(OxSubRouteId.providers),
         );

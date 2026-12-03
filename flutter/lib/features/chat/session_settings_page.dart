@@ -11,6 +11,8 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/integrations/automation_rules_page.dart';
+import 'package:orionekox/features/integrations/workflow_runtime.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 /// 仅在当前设置路由内保留会话名称草稿。
@@ -28,12 +30,14 @@ class SessionSettingsPage extends StatefulWidget {
     this.runtime,
     this.onOpenProviders,
     this.nameDraft,
+    this.workflows,
   });
 
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
   final VoidCallback? onOpenProviders;
   final OxSessionSettingsNameDraft? nameDraft;
+  final OxWorkflowRuntime? workflows;
 
   @override
   State<SessionSettingsPage> createState() => _SessionSettingsPageState();
@@ -457,20 +461,24 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
         if (!terminal && pv != null && pv.activeAgentById(_agentId) != null) ...[
           OxCard(
             padding: EdgeInsets.zero,
-            child: OxListTile(
-              title: '切句',
-              showChevron: true,
-              showDivider: false,
-              onTap: () {
-                final agent = pv.activeAgentById(_agentId);
-                if (agent == null) return;
-                Navigator.of(context).push(
-                  OxPageRoute<void>(
-                    builder: (_) => WaifuRulesPage(providers: pv, agent: agent),
-                  ),
-                );
-              },
-            ),
+            child: Column(children: [
+              OxListTile(
+                title: '切句',
+                showChevron: true,
+                showDivider: widget.workflows != null,
+                onTap: () {
+                  final agent = pv.activeAgentById(_agentId);
+                  if (agent == null) return;
+                  Navigator.of(context).push(
+                    OxPageRoute<void>(
+                      builder: (_) => WaifuRulesPage(providers: pv, agent: agent),
+                    ),
+                  );
+                },
+              ),
+              if (widget.workflows case final runtime?)
+                OxContactTile(runtime: runtime, agentId: _agentId),
+            ]),
           ),
           SizedBox(height: sp.md),
         ],

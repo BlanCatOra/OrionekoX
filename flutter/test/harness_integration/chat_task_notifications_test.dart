@@ -68,6 +68,41 @@ class _SegmentWrite extends OxPersistenceService {
 }
 
 void main() {
+  testWidgets('主动联系保留应用内状态，后台不重复通用系统提醒', (tester) async {
+    final app = OxAppProviders();
+    final stream = _WaitingStream();
+    final runtime = OxChatRuntimeController(
+      appProviders: app, streamService: stream, seedInitialDemo: false,
+    );
+    final calls = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = OxChatTaskNotifications.channel;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    final notices = OxChatTaskNotifications(
+      runtime, app, (_) {}, hasContactNotice: (_) => true,
+    )..attach();
+    addTearDown(() {
+      notices.dispose();
+      runtime.dispose();
+      app.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    final pending = runtime.sendLiveSse(
+      endpoint: Uri.parse('https://example.test/chat'), headers: {}, prompt: '问候',
+    );
+    await tester.pump();
+    notices.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await tester.pump();
+    await stream.finish();
+    await pending;
+    await tester.pump();
+    expect(calls, isNot(contains('show')));
+    expect(app.notificationSync.inAppTasks.single.summary, '回复已完成');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('切句回复待保存，原通知和会话在重试写入后更新', (tester) async {
     final directory = Directory.systemTemp.createTempSync('reply_save_');
     final disk = _SegmentWrite(filePath: '${directory.path}/state.json');

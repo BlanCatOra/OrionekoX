@@ -326,6 +326,12 @@ class OxWorkflowRuntime extends ChangeNotifier {
     message: run.replyId,
   );
 
+  bool hasContactNotice(OxChatTaskRef task) {
+    final run = _current;
+    return run != null && run.trigger == OxWorkflowTrigger.idle.name &&
+        _task(run) == task;
+  }
+
   OxChatTaskRef? chatTarget(OxWorkflowRun run) {
     if (run.session == null) return null;
     final task = _task(run);
@@ -607,6 +613,14 @@ class OxWorkflowRuntime extends ChangeNotifier {
           continue;
         }
       }
+      if (_headless && next.trigger == OxWorkflowTrigger.idle.name &&
+          !automation._includedInJob(next.id)) continue;
+      if (next.trigger == OxWorkflowTrigger.idle.name &&
+          automation._composing == next.session) {
+        store.deferContact(next.id);
+        notifyListeners();
+        continue;
+      }
       if (!store.claim(next.id)) {
         notifyListeners();
         continue;
@@ -683,15 +697,19 @@ class OxWorkflowRuntime extends ChangeNotifier {
       _ => OxWorkflowStatus.failed,
     };
     final receiptMissing =
-        (run.publication != null || run.trigger == OxWorkflowTrigger.once.name) &&
+        (run.publication != null || run.trigger == OxWorkflowTrigger.once.name ||
+            run.trigger == OxWorkflowTrigger.idle.name) &&
         status == OxWorkflowStatus.succeeded &&
         !_publications.hasSentReceipt(run, reply);
     if (receiptMissing) status = OxWorkflowStatus.interrupted;
+    final emptyContact = run.trigger == OxWorkflowTrigger.idle.name &&
+        status == OxWorkflowStatus.succeeded && reply.text.trim().isEmpty;
+    if (emptyContact) status = OxWorkflowStatus.failed;
     store.finish(
       run.id,
       status,
       text: _body(reply),
-      detail: receiptMissing
+      detail: emptyContact ? '未收到消息正文。' : receiptMissing
           ? '已收到回复，会话回执尚未保存。'
           : status == OxWorkflowStatus.succeeded
           ? ''

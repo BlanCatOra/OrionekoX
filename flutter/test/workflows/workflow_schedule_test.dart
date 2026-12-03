@@ -35,6 +35,42 @@ void main() {
     quietEnd: 0,
     intervalHours: 0,
   );
+  test('主动联系遵守跨午夜免扰，编辑中顺延，返聊取消排队，每次空闲只运行一次', () {
+    store.savePolicy(const OxWorkflowPolicy(enabled: true, intervalHours: 0));
+    OxWorkflowRule contact() => store.save(
+      name: '联系', agent: 'a', session: 's_a', prompt: '问候',
+      trigger: OxWorkflowTrigger.idle, minutes: 60,
+    );
+    final saved = contact();
+    expect(contact, throwsStateError);
+    final day = DateTime.now().add(const Duration(days: 2));
+    DateTime at(int hour, [int minute = 0]) =>
+        DateTime(day.year, day.month, day.day, hour, minute);
+    store.humanTurn('a', time: at(22));
+    store.humanTurn('b', time: at(22, 50));
+    expect(store.nextDue(), at(23).millisecondsSinceEpoch);
+    expect(store.collectDue(at(23)), isEmpty);
+    expect(store.nextDue(), at(32).millisecondsSinceEpoch);
+    expect(store.collectDue(at(32), composing: 's_a'), isEmpty);
+    final queued = store.collectDue(at(32, 15)).single;
+    store.humanTurn('a', time: at(32, 16));
+    expect(store.claim(queued, time: at(32, 17)), isFalse);
+    expect(store.run(queued)!.status, OxWorkflowStatus.skipped);
+    expect(store.collectDue(at(33, 15)), isEmpty);
+    final id = store.collectDue(at(33, 16)).single;
+    expect(store.claim(id, time: at(33, 16)), isTrue);
+    expect(store.finish(id, OxWorkflowStatus.succeeded, text: '最近好吗'), isTrue);
+    store.close();
+    store = OxWorkflowStore.open(path);
+    expect(store.collectDue(at(80)), isEmpty);
+    expect(store.rule(saved.id)!.nextMs, isNull);
+    expect(store.pendingContactNotices().single.id, id);
+    store.recordNotice(id, '通知已关闭');
+    expect(store.pendingContactNotices(), isEmpty);
+    store.humanTurn('a', time: at(80, 30));
+    expect(store.nextDue(), at(81, 30).millisecondsSinceEpoch);
+  });
+
   test('第一版数据库的完整结果和归属在调度升级后保留', () {
     final stored = rule(OxWorkflowTrigger.manual);
     final id = store.enqueue(stored.id).id;

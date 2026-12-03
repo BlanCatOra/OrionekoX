@@ -208,6 +208,8 @@ class OxWorkflowJob : JobService() {
                                     call.argument<String>("status").orEmpty(),
                                     call.argument<Boolean>("reminder") == true,
                                     call.argument<Boolean>("followUp") == true,
+                                    call.argument<Boolean>("proactive") == true,
+                                    call.argument<String>("agentName").orEmpty(),
                                 )
                             )
                             else -> result.notImplemented()
@@ -235,11 +237,18 @@ class OxWorkflowJob : JobService() {
                 })
             }
 
-            private fun notifyRun(run: String, status: String, reminder: Boolean, followUp: Boolean): String {
+            private fun notifyRun(
+                run: String, status: String, reminder: Boolean, followUp: Boolean,
+                proactive: Boolean, agentName: String,
+            ): String {
                 if (!run.matches(Regex("[0-9a-f]{32}"))) return "无有效运行记录"
-                val receiptPrefix = if (followUp) "follow_up_posted." else "reminder_posted."
+                val receiptPrefix = when {
+                    proactive -> "proactive_posted."
+                    followUp -> "follow_up_posted."
+                    else -> "reminder_posted."
+                }
                 val receiptKey = "$receiptPrefix$run"
-                val scheduledNotice = reminder || followUp
+                val scheduledNotice = reminder || followUp || proactive
                 if (scheduledNotice && prefs.contains(receiptKey)) return "已发送系统通知"
                 val manager = context.getSystemService(NotificationManager::class.java)
                 if (Build.VERSION.SDK_INT >= 33 &&
@@ -247,9 +256,14 @@ class OxWorkflowJob : JobService() {
                 ) return "未获系统通知权限"
                 if (!manager.areNotificationsEnabled()) return "系统通知已关闭"
                 val builder = if (Build.VERSION.SDK_INT >= 26) {
-                    manager.createNotificationChannel(NotificationChannel(NOTICE, "工作流", NotificationManager.IMPORTANCE_LOW))
-                    if (manager.getNotificationChannel(NOTICE).importance == NotificationManager.IMPORTANCE_NONE) return "工作流通知渠道已关闭"
-                    Notification.Builder(context, NOTICE)
+                    val channel = if (proactive) "ox_agent_messages" else NOTICE
+                    val name = if (proactive) "主动联系" else "工作流"
+                    val level = if (proactive) NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_LOW
+                    manager.createNotificationChannel(NotificationChannel(channel, name, level))
+                    if (manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) {
+                        return "${name}通知渠道已关闭"
+                    }
+                    Notification.Builder(context, channel)
                 } else {
                     @Suppress("DEPRECATION")
                     Notification.Builder(context)
@@ -267,11 +281,17 @@ class OxWorkflowJob : JobService() {
                 prefs.edit().putString("notice.$run", nonce).apply()
                 builder.setSmallIcon(R.drawable.ic_notification).setAutoCancel(true)
                     .setContentTitle(when {
+                        proactive -> agentName.trim().lineSequence().first().ifBlank { "Agent" }
                         followUp -> "跟进有新进展"
                         reminder -> "提醒时间到了"
                         else -> "工作流 · $status"
                     })
-                    .setContentText("查看所属会话").setContentIntent(target)
+                    .setContentText(if (proactive) "发来一条消息" else "查看所属会话")
+                    .setContentIntent(target)
+                if (proactive) {
+                    builder.setCategory(Notification.CATEGORY_MESSAGE)
+                        .setVisibility(Notification.VISIBILITY_PRIVATE)
+                }
                 if (scheduledNotice) builder.setOnlyAlertOnce(true)
                 manager.notify(run, 1, builder.build())
                 if (scheduledNotice) {

@@ -228,6 +228,7 @@ class OxWorkflowBackup {
           rule['deleted'] is! bool ||
           !OxWorkflowTrigger.values.any((item) => item.name == trigger) ||
           minutes is! int ||
+          (trigger == 'idle' && (minutes < 15 || minutes > 43200)) ||
           (trigger == 'daily' && (minutes < 0 || minutes >= 1440)) ||
           (trigger == 'interval' && (minutes < 1 || minutes > maxInterval)) ||
           (rule.containsKey('legacy_preview') &&

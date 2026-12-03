@@ -36,6 +36,7 @@ class OxWorkflowAutomation {
     runtime.chat.onHumanTurnAccepted = (agent) {
       try {
         store.humanTurn(agent);
+        runtime._scheduleChanged();
         runtime._wake();
         unawaited(rearm());
       } catch (error) {
@@ -58,7 +59,8 @@ class OxWorkflowAutomation {
               final run = store.run(id);
               if (run?.status == OxWorkflowStatus.queued &&
                   (run?.publication != null ||
-                      run?.trigger == OxWorkflowTrigger.once.name)) {
+                      run?.trigger == OxWorkflowTrigger.once.name ||
+                      run?.trigger == OxWorkflowTrigger.idle.name)) {
                 batch!.remove(id);
               } else {
                 runtime._stop(id, OxWorkflowStatus.interrupted, '系统已停止本次后台作业。');
@@ -105,6 +107,14 @@ class OxWorkflowAutomation {
     }
   }
 
+  String? get _composing {
+    final chat = runtime.chat;
+    return chat.currentDraft.isNotEmpty || chat.pendingAttachments.isNotEmpty ||
+            chat.currentQuote != null
+        ? chat.activeSessionId
+        : null;
+  }
+
   Future<void> foregroundOpened() async {
     if (_hasUi || _closed) return;
     _hasUi = true;
@@ -112,7 +122,7 @@ class OxWorkflowAutomation {
     runtime._headless = false;
     runtime._publications.collect();
     final launch = DateTime.now().microsecondsSinceEpoch.toString();
-    store.collectDue(DateTime.now(), startup: launch);
+    store.collectDue(DateTime.now(), startup: launch, composing: _composing);
     runtime._wake();
     runtime._scheduleChanged();
     deliverOpen();
@@ -137,7 +147,7 @@ class OxWorkflowAutomation {
       final delayed = DateTime.now().add(const Duration(minutes: 5));
       _jobRetryAfter = delayed.millisecondsSinceEpoch;
       runtime._publications.collect();
-      store.collectDue(DateTime.now());
+      store.collectDue(DateTime.now(), composing: _composing);
       _batches[tag] = {
         for (final run in store.openRuns())
           if (run.trigger != 'manual' && !_runMustWait(run)) run.id,
@@ -167,7 +177,8 @@ class OxWorkflowAutomation {
     if (run.status != OxWorkflowStatus.queued) return false;
     final now = DateTime.now();
     final once = run.trigger == OxWorkflowTrigger.once.name;
-    if (!once && run.publication == null) {
+    final contact = run.trigger == OxWorkflowTrigger.idle.name;
+    if (!once && !contact && run.publication == null) {
       return false;
     }
     if (once &&
@@ -176,8 +187,8 @@ class OxWorkflowAutomation {
     }
     return (once
             ? store.onceWait(run, now) != null
-            : store.publicationWait(run, now) != null ||
-                runtime._publications.waitingForSource(run)) ||
+            : !contact && (store.publicationWait(run, now) != null ||
+                runtime._publications.waitingForSource(run))) ||
         (runtime._current == null &&
             runtime.chat.activeOperationToken != null) ||
         runtime.chat.isCompacting ||
@@ -200,7 +211,7 @@ class OxWorkflowAutomation {
         if (run != null &&
             !_hasUi &&
             run.followUp == null &&
-            (run.trigger != OxWorkflowTrigger.once.name ||
+            ((run.trigger != OxWorkflowTrigger.once.name && run.trigger != 'idle') ||
                 (run.status == OxWorkflowStatus.approval && runtime.chatTarget(run) != null)) &&
             (run.status == OxWorkflowStatus.approval || !run.status.active) &&
             _noticeStatus[id] != run.status.name) {
@@ -253,6 +264,7 @@ class OxWorkflowAutomation {
     if (!_android || !_attached || _closed) return;
     for (final run in [
       ...store.pendingReminderNotices(),
+      ...store.pendingContactNotices(),
       ...store.pendingFollowUpNotices(),
     ]) {
       if (!_scheduledNotices.add(run.id)) continue;
@@ -274,7 +286,8 @@ class OxWorkflowAutomation {
     final task = runtime.chatTarget(run);
     final reply = task == null ? null : runtime.chat.notificationMessage(task);
     final followUp = run.followUp != null;
-    final label = followUp ? '更新' : '提醒';
+    final contact = run.trigger == OxWorkflowTrigger.idle.name;
+    final label = contact ? '消息' : followUp ? '更新' : '提醒';
     final saved = followUp
         ? runtime._hasSavedFollowUp(run)
         : reply != null && runtime._publications.hasSentReceipt(run, reply);
@@ -283,19 +296,31 @@ class OxWorkflowAutomation {
       info = '所属规则或会话回执已不可用';
     } else if (followUp && (!rule.enabled || run.trigger == 'manual')) {
       info = rule.enabled ? '手动检查的更新已保存到会话' : '跟进已暂停';
-    } else if (!followUp && now.millisecondsSinceEpoch >= (rule.onceExpiresMs ?? 0)) {
+    } else if (contact && (!rule.enabled ||
+        rule.trigger != OxWorkflowTrigger.idle || rule.agent != run.agent ||
+        rule.session != run.session || rule.nextMs != null ||
+        now.millisecondsSinceEpoch - (run.endedMs ?? 0) > 3600000)) {
+      info = '消息已保存到会话，已结束通知';
+    } else if (!contact && !followUp &&
+        now.millisecondsSinceEpoch >= (rule.onceExpiresMs ?? 0)) {
       info = '通知时段已结束';
     } else if (!policy.enabled || !policy.allowChat ||
         app == null || !app.notificationsEnabled || !app.notifyTaskComplete) {
       info = '$label已保存到会话，通知已关闭';
-    } else if (app.notifyQuietHours && (now.hour >= 23 || now.hour < 7)) {
+    } else if (contact && _composing == run.session) {
+      info = '消息已保存到会话，正在编辑时不通知';
+    } else if ((contact && policy.quiet(now.hour)) ||
+        (app.notifyQuietHours && (now.hour >= 23 || now.hour < 7))) {
       info = '$label已保存到会话，当前为通知免打扰时段';
     } else {
       try {
         info = await _channel.invokeMethod<String>('notice', {
           'run': run.id,
           'status': run.status.label,
-          if (followUp) 'followUp': true else 'reminder': true,
+          if (contact) ...{
+            'proactive': true,
+            'agentName': app.activeAgentById(run.agent)?.name,
+          } else if (followUp) 'followUp': true else 'reminder': true,
         }) ?? '系统未返回通知回执';
       } on MissingPluginException {
         info = '系统通知通道暂不可用';
@@ -330,6 +355,11 @@ class OxWorkflowAutomation {
           review = _earliest(review, wait?.reconsiderMs ?? expires);
           job = _earliest(job, wait?.reconsiderMs ?? min(recovery, expires));
         }
+        if (run.trigger == OxWorkflowTrigger.idle.name &&
+            run.status == OxWorkflowStatus.queued) {
+          // A job can end before claiming the queued contact.
+          job = _earliest(job, recovery);
+        }
         if (event == null) continue;
         if (run.status == OxWorkflowStatus.queued) {
           final wait = store.publicationWait(run, now);
@@ -361,7 +391,7 @@ class OxWorkflowAutomation {
         milliseconds: local - DateTime.now().millisecondsSinceEpoch,
       );
       _timer = Timer(delay, () {
-        store.collectDue(DateTime.now());
+        store.collectDue(DateTime.now(), composing: _composing);
         runtime._wake();
         runtime._scheduleChanged();
         unawaited(rearm(force: true));

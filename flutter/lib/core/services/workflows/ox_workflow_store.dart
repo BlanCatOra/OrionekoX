@@ -21,6 +21,7 @@ enum OxWorkflowTrigger {
   interval,
   artifactPublished,
   once,
+  idle,
 }
 
 enum OxWorkflowStatus {
@@ -76,6 +77,9 @@ class OxWorkflowRule {
     OxWorkflowTrigger.startup => '启动应用时',
     OxWorkflowTrigger.artifactPublished => '作品发布时',
     OxWorkflowTrigger.once => '一次性提醒',
+    OxWorkflowTrigger.idle => minutes % 60 == 0
+        ? '${minutes ~/ 60} 小时没聊天时'
+        : '$minutes 分钟没聊天时',
   };
 }
 
@@ -357,7 +361,7 @@ class OxWorkflowStore {
   }
 
   static int? nextTime(OxWorkflowTrigger trigger, int minutes, DateTime from) {
-    if (trigger == OxWorkflowTrigger.interval) {
+    if (trigger == OxWorkflowTrigger.idle || trigger == OxWorkflowTrigger.interval) {
       // DateTime 支持的最大毫秒时间戳；先检查可表示范围再构造 Duration。
       const maxTimestamp = 8640000000000000;
       if (minutes > (maxTimestamp - from.millisecondsSinceEpoch) ~/ 60000) {
@@ -408,6 +412,17 @@ class OxWorkflowStore {
       throw const FormatException('请检查触发时间。');
     }
     final id = original?.id ?? _newId();
+    if (trigger == OxWorkflowTrigger.idle) {
+      if (minutes < 15 || minutes > 43200) {
+        throw const FormatException('主动联系可等待 15 分钟至 30 天。');
+      }
+      if (enabled && _db.select(
+        "SELECT 1 FROM workflow_rule WHERE deleted=0 AND enabled=1 AND trigger='idle' AND agent=? AND id<>?",
+        [agent, id],
+      ).isNotEmpty) {
+        throw StateError('这个 Agent 已有主动联系，请先修改或暂停原规则。');
+      }
+    }
     final title = name.trim().isEmpty
         ? (followUp ? '跟进任务' : '自定义规则')
         : name.trim();
@@ -416,7 +431,9 @@ class OxWorkflowStore {
         original.trigger == trigger &&
         original.minutes == minutes &&
         original.enabled == enabled &&
-        original.session != null;
+        original.session != null &&
+        (trigger != OxWorkflowTrigger.idle ||
+            (original.session == session && original.agent == agent));
     final next = sameSchedule
         ? rule(id)?.nextMs
         : (enabled ? nextTime(trigger, minutes, DateTime.now()) : null);
@@ -452,6 +469,17 @@ class OxWorkflowStore {
       _checkEdited();
       if (followUp) {
         _invalidateFollowUps('rule=?', [id], '规则已暂停或修改。');
+      } else if (original.trigger == OxWorkflowTrigger.idle &&
+          (!sameSchedule || original.prompt != prompt.trim())) {
+        _db.execute(
+          "UPDATE workflow_run SET status='skipped',ended_ms=?,detail='主动联系设置已修改。' WHERE rule=? AND status='queued' AND trigger='idle'",
+          [_now, id],
+        );
+        if (_db.updatedRows > 0 && sameSchedule) {
+          _db.execute('UPDATE workflow_rule SET next_ms=? WHERE id=?', [
+            nextTime(trigger, minutes, DateTime.now()), id,
+          ]);
+        }
       } else if (original.trigger == OxWorkflowTrigger.artifactPublished) {
         _db.execute(
           """UPDATE workflow_run SET status='skipped',ended_ms=?,detail=?
@@ -490,6 +518,9 @@ class OxWorkflowStore {
   OxWorkflowRun enqueue(String id, {String trigger = 'manual'}) => _write(() {
     final r = rule(id);
     if (r == null) throw StateError('规则已删除。');
+    if (r.trigger == OxWorkflowTrigger.idle || trigger == 'idle') {
+      throw StateError('主动联系按聊天间隔触发。');
+    }
     if (r.trigger == OxWorkflowTrigger.once ||
         trigger == OxWorkflowTrigger.once.name) {
       throw StateError('一次性提醒按约定时间运行。');
@@ -615,7 +646,7 @@ class OxWorkflowStore {
       return false;
     }
     final once = row.trigger == OxWorkflowTrigger.once.name;
-    final notice = once && outcome == OxWorkflowStatus.succeeded
+    final notice = (once || row.trigger == 'idle') && outcome == OxWorkflowStatus.succeeded
         ? ",notice=''"
         : '';
     _db.execute(
