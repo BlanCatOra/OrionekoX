@@ -222,9 +222,12 @@ void main() {
     for (final old in ['原刻号。', '作者题记。', '固定书签。']) {
       expect(preview.text, isNot(contains(old)));
     }
+    expect(OxCharacterCard.fromAgent(cold).book!.name, '碑拓');
     expect(
       jsonDecode(
-        utf8.decode(OxCharacterCard.fromAgent(cold).jsonBytes()),
+        utf8.decode(
+          OxCharacterCard.fromAgent(cold, useStandaloneBook: false).jsonBytes(),
+        ),
       )['data']['character_book'],
       jsonDecode(original.sourceJson)['data']['character_book'],
     );

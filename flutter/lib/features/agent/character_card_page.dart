@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
 import 'package:orionekox/core/services/agents/ox_character_card_documents.dart';
 import 'package:orionekox/core/services/agents/ox_character_card_png.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
@@ -19,39 +20,109 @@ String _message(Object error) => switch (error) {
   _ => '无法处理角色卡，请检查文件后重试',
 };
 
+enum _ExportFormat { json, png, book }
+
 Future<void> exportCharacterCard(
   BuildContext context,
   OxAppProviders providers,
   String agentId,
 ) async {
-  final png = await OxSheet.show<bool>(
+  final owner = providers.activeAgentById(agentId);
+  if (owner == null) return;
+  final independent = owner.standaloneBook?.source;
+  final original = independent == null
+      ? owner
+      : owner.copyWith(removeStandaloneBook: true);
+  final embedded = original.characterBook;
+  var useCurrent = independent?.book != null;
+  final format = await OxSheet.show<_ExportFormat>(
     context,
     title: '导出角色卡',
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final item in [
-          (false, 'JSON 文本', Icons.description_outlined),
-          (true, '带头像的 PNG', Icons.image_outlined),
-        ])
-          Builder(
-            builder: (sheet) => OxListTile(
-              leading: Icon(item.$3),
-              title: item.$2,
-              onTap: () => Navigator.of(sheet).pop(item.$1),
-            ),
-          ),
-      ],
+    child: StatefulBuilder(
+      builder: (sheet, update) {
+        final t = OxThemeScope.of(sheet);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (independent != null) ...[
+              const OxSectionHeader(title: '随卡角色书'),
+              OxListTile(
+                title: '当前独立书',
+                subtitle: independent.book == null
+                    ? '原书无法读取，可单独导出原文件'
+                    : [
+                        '《${independent.book!.name}》',
+                        if (!owner.activeBookEnabled) '本机已停用',
+                        if (independent.disabledOnExport > 0)
+                          '随卡停用 ${independent.disabledOnExport} 条',
+                      ].join(' · '),
+                selected: useCurrent,
+                leading: Icon(
+                  useCurrent
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                ),
+                onTap: independent.book == null
+                    ? null
+                    : () => update(() => useCurrent = true),
+              ),
+              OxListTile(
+                title: embedded == null ? '不附独立书' : '原卡内书',
+                subtitle: embedded == null ? null : '《${embedded.name}》',
+                selected: !useCurrent,
+                leading: Icon(
+                  !useCurrent
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                ),
+                onTap: () => update(() => useCurrent = false),
+              ),
+              OxSectionHeader(title: '角色卡格式', topPadding: t.spacing.md),
+            ] else if (embedded != null)
+              Text('随卡保存《${embedded.name}》', style: t.typography.bodyMuted),
+            for (final item in [
+              (_ExportFormat.json, 'JSON 文本', Icons.description_outlined),
+              (_ExportFormat.png, '带头像的 PNG', Icons.image_outlined),
+            ])
+              OxListTile(
+                leading: Icon(item.$3),
+                title: item.$2,
+                onTap: () => Navigator.of(sheet).pop(item.$1),
+              ),
+            if (independent != null)
+              OxListTile(
+                title: '导出独立角色书',
+                subtitle: '原文件 · ${independent.fileName}',
+                leading: const Icon(Icons.menu_book_outlined),
+                onTap: () => Navigator.of(sheet).pop(_ExportFormat.book),
+              ),
+          ],
+        );
+      },
     ),
   );
-  if (png == null || !context.mounted) return;
+  if (format == null || !context.mounted) return;
   final agent = providers.activeAgentById(agentId);
-  if (agent == null) {
-    OxToast.show(context, '这份 Agent 资料已不可用');
+  if (agent == null || !owner.sameBookSource(agent)) {
+    OxToast.show(context, '角色资料已变更，请重新选择');
     return;
   }
   try {
-    final card = OxCharacterCard.fromAgent(agent);
+    if (format == _ExportFormat.book) {
+      final saved = await OxWorkspaceDocuments.save(
+        independent!.fileName,
+        independent.text,
+        bom: independent.bom,
+      );
+      if (saved && context.mounted) OxToast.show(context, '已导出独立角色书');
+      return;
+    }
+    final png = format == _ExportFormat.png;
+    final card = OxCharacterCard.fromAgent(
+      agent,
+      useStandaloneBook: useCurrent,
+    );
     final bytes = png
         ? await OxCharacterCardFile.exportPng(
             card,

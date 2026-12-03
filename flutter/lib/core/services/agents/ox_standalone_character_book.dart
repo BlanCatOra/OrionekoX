@@ -29,7 +29,27 @@ class OxStandaloneBookSource {
     return source;
   }
 
-  ({OxCharacterBook? book, String format, String? error}) _decode() {
+  // 限制条件在卡内无法复现时，防止词条无条件触发。
+  static bool _disableInCard(OxCharacterBookEntry entry) =>
+      entry.enabled &&
+      (entry.retainedReason != null ||
+          (entry.worldInfoFilter != null &&
+              entry.worldInfoFilter != OxWorldInfoFilter.andAny));
+
+  late final int disabledOnExport =
+      book?.entries.where(_disableInCard).length ?? 0;
+
+  /// 提供角色卡使用的条目列表。独立文件的原文、包装和 BOM 保留在 source。
+  Map<String, dynamic> forCard() {
+    final portable = <String, dynamic>{};
+    final result = _decode(export: portable);
+    if (result.error case final error?) throw FormatException(error);
+    return portable;
+  }
+
+  ({OxCharacterBook? book, String format, String? error}) _decode({
+    Map<String, dynamic>? export,
+  }) {
     try {
       if (text.length > maxBytes ||
           utf8.encode(text).length + (bom ? 3 : 0) > maxBytes) {
@@ -62,7 +82,7 @@ class OxStandaloneBookSource {
         }
         if (native) {
           final r = _worldInfoEntry(input, native: true);
-          normalized.add(r.fields);
+          normalized.add(export == null ? r.fields : {...input, ...r.fields});
           if (r.reason case final reason?) retained[n] = reason;
           if (r.mode case final mode?) modes[n] = mode;
         } else {
@@ -146,6 +166,17 @@ class OxStandaloneBookSource {
         worldInfoFilters: modes,
         standalone: true,
       )!;
+      if (export != null) {
+        export.addAll(Map<String, dynamic>.from(raw));
+        export.putIfAbsent('name', () => book.name);
+        export['entries'] = [
+          for (final entry in book.entries)
+            {
+              ...normalized[entry.index],
+              if (_disableInCard(entry)) 'enabled': false,
+            },
+        ];
+      }
       return (
         book: book,
         format: worldInfo ? 'SillyTavern World Info' : 'Character Book',

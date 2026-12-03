@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart' show getCrc32;
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,9 +14,11 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
 import 'package:orionekox/core/services/agents/ox_character_card_documents.dart';
 import 'package:orionekox/core/services/agents/ox_character_card_png.dart';
+import 'package:orionekox/core/services/agents/ox_standalone_character_book.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 Uint8List encoded(Map<String, Object?> value) => utf8.encode(jsonEncode(value));
 Map<String, dynamic> data(OxCharacterCard card) =>
@@ -160,6 +164,266 @@ void main() {
     expect(data(OxCharacterCard.fromAgent(changed))['first_mes'], '今晚好。');
     expect(data(OxCharacterCard.fromAgent(changed))['description'], '新的人设资料。');
   });
+  test('场景编辑后保留代码块、原文换行和真实开场白', () async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    for (final fence in ['```', '~~~~']) {
+      final description =
+          '车站范例\r\n${fence}md\r\n## 开场白示例\r\n仅用于演示\r\n$fence\r\n';
+      final card = readCard({
+        ...sample(),
+        'description': description,
+      }, v3: true);
+      expect(await OxCharacterCardFile(card).install(app, card), isTrue);
+      final before = app.activeAgentById(card.sourceId)!;
+      expect(
+        await app.saveAgentPersonaText(
+          card.sourceId,
+          before.systemPrompt.replaceFirst('黄昏的车站', '清晨的车站'),
+          previous: before.systemPrompt,
+        ),
+        isTrue,
+      );
+      final out = OxCharacterCard.fromAgent(
+        app.activeAgentById(card.sourceId)!,
+      );
+      final returned = await OxCharacterCardFile.read(out.jsonBytes());
+      expect(data(returned.card), {...data(card), 'scenario': '清晨的车站'});
+      expect(returned.card.v3, isTrue);
+      expect(await returned.install(app, returned.card), isTrue);
+      final agent = app.activeAgentById(returned.card.sourceId)!;
+      final chat = OxChatRuntimeController(
+        appProviders: app,
+        seedInitialDemo: false,
+      );
+      final session = chat.createSession('初次交谈', agentId: agent.id);
+      expect(chat.messagesOf(session.id).first.text, '欢迎来到东站。');
+      expect(OxCharacterCard.openingsFor(agent), ['欢迎来到东站。', '下一班车。']);
+      chat.dispose();
+    }
+  });
+
+  test('挂载独立书后角色卡默认携带当前书，其他 Agent 和原卡不变', () async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    final first = readCard(sample());
+    final second = readCard({...sample(), 'name': '另一站'});
+    for (final card in [first, second]) {
+      expect(await OxCharacterCardFile(card).install(app, card), isTrue);
+    }
+    final book = {
+      'name': '支线',
+      'entries': [
+        {
+          'keys': ['支线'],
+          'content': '通往码头',
+          'enabled': true,
+          'custom': [7],
+        },
+      ],
+      'extensions': {'display': '沿河走'},
+    };
+    final source = OxStandaloneBookSource.read(
+      '支线.json',
+      jsonEncode({'spec': 'lorebook_v3', 'data': book}),
+      bom: true,
+    );
+    expect(source.disabledOnExport, 0);
+    for (final id in [first.sourceId, 'ox']) {
+      expect(
+        await app.replaceStandaloneBook(app.activeAgentById(id)!, source),
+        isTrue,
+      );
+      final owner = app.activeAgentById(id)!;
+      final exported = OxCharacterCard.fromAgent(owner);
+      final returned = await OxCharacterCardFile.read(exported.jsonBytes());
+      expect(data(returned.card)['character_book'], book);
+      expect(
+        await returned.install(app, returned.card, useCharacterBook: true),
+        isTrue,
+      );
+      final copy = app.activeAgentById(returned.card.sourceId)!;
+      expect(copy.characterBook!.entries.single.body, '通往码头');
+      expect(copy.activeBookEnabled, isTrue);
+    }
+    final untouched = OxCharacterCard.fromAgent(
+      app.activeAgentById(second.sourceId)!,
+    );
+    expect(data(untouched)['character_book'], data(second)['character_book']);
+    expect(
+      app.activeAgentById(first.sourceId)!.characterCardJson,
+      first.sourceJson,
+    );
+  });
+
+  testWidgets('资料页选择随卡角色书，编辑场景后可重新导入或单独保存原书', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('station-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    const description = '示例\n```md\n## 开场白示例\n请勿代入\n```';
+    final card = readCard({...sample(), 'description': description});
+    final saved = File('${dir.path}/station.json')
+      ..writeAsBytesSync(card.jsonBytes());
+    const picker = MethodChannel('orionekox/file_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      switch (call.method) {
+        case 'pickFiles':
+          return [saved.path];
+        case 'saveFile':
+          return saved.path;
+        case 'commitPreparedFile':
+          File(call.arguments['stagedPath'] as String).renameSync(saved.path);
+          return null;
+        default:
+          throw UnsupportedError(call.method);
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    final imported = (await tester.runAsync(OxCharacterCardDocuments.open))!;
+    expect(await imported.install(app, imported.card), isTrue);
+    final raw = const JsonEncoder.withIndent('  ')
+        .convert({
+          'entries': {
+            '8': {
+              'key': ['码头'],
+              'content': '支线位置',
+              'custom': '批注',
+            },
+            '9': {
+              'key': ['船班'],
+              'content': '受限班次',
+              'probability': 5,
+            },
+            '10': {
+              'key': ['潮汐'],
+              'keysecondary': ['退潮'],
+              'selectiveLogic': 2,
+              'content': '只可在涨潮时通行',
+            },
+            '11': {
+              'key': ['旧船班'],
+              'content': '已取消',
+              'probability': 5,
+              'disable': true,
+            },
+          },
+        })
+        .replaceAll('\n', '\r\n');
+    final source = OxStandaloneBookSource.read('潮汐.json', raw, bom: true);
+    final id = imported.card.sourceId;
+    await app.replaceStandaloneBook(app.activeAgentById(id)!, source);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (c, child) =>
+            OxThemeHost(controller: app.themeController, child: child!),
+        home: AgentDetailPage(providers: app, agentId: id),
+      ),
+    );
+    Future<void> press(String text) async {
+      final found = find.text(text).last;
+      await tester.ensureVisible(found);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(found));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> save(String label) async {
+      saved.deleteSync();
+      await press(label);
+      for (var i = 0; i < 100 && !saved.existsSync(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(saved.existsSync(), isTrue);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    }
+
+    await press('人设与资料');
+    await press('人物设定');
+    await tester.enterText(
+      find.byType(EditableText).last,
+      card.localPrompt.replaceFirst('黄昏的车站', '清晨的车站'),
+    );
+    await press('保存');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await press('导出角色卡');
+    expect(find.text('《潮汐》 · 随卡停用 2 条'), findsOneWidget);
+    expect(find.text('《车站》'), findsOneWidget);
+    await save('JSON 文本');
+    final result = (await tester.runAsync(OxCharacterCardDocuments.open))!;
+    expect(result.card.field('scenario'), '清晨的车站');
+    expect(result.card.field('description'), description);
+    expect(result.card.field('first_mes'), '欢迎来到东站。');
+    expect(result.card.book!.entries.first.body, '支线位置');
+    expect(result.card.book!.entries.map((e) => e.enabled), [
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect(data(result.card)['character_book']['entries'][0]['custom'], '批注');
+    final empty = OxAppProviders();
+    addTearDown(empty.dispose);
+    expect(
+      await result.install(empty, result.card, useCharacterBook: true),
+      isTrue,
+    );
+    expect(
+      empty.activeAgentById(result.card.sourceId)!.characterBook!.name,
+      '潮汐',
+    );
+    await press('导出角色卡');
+    await press('原卡内书');
+    await save('JSON 文本');
+    final original = OxCharacterCard.read(saved.readAsBytesSync());
+    expect(original.field('scenario'), '清晨的车站');
+    expect(data(original)['character_book'], data(card)['character_book']);
+    await press('导出角色卡');
+    await save('导出独立角色书');
+    expect(saved.readAsBytesSync(), [0xef, 0xbb, 0xbf, ...utf8.encode(raw)]);
+    expect(app.activeAgentById(id)!.characterBook!.name, '潮汐');
+    final local = OxStandaloneBookSource.read(
+      '船票.json',
+      jsonEncode({
+        'entries': [
+          {
+            'keys': ['船票'],
+            'content': '检票',
+            'enabled': true,
+          },
+        ],
+      }),
+    );
+    expect(
+      await app.replaceStandaloneBook(app.activeAgentById(id)!, local),
+      isTrue,
+    );
+    expect(
+      await app.saveCharacterBookUse(app.activeAgentById(id)!, false),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    await press('导出角色卡');
+    expect(find.text('《船票》 · 本机已停用'), findsOneWidget);
+    expect(find.textContaining('随卡停用'), findsNothing);
+    await save('JSON 文本');
+    expect(OxCharacterCard.read(saved.readAsBytesSync()).book!.name, '船票');
+    expect(app.activeAgentById(id)!.activeBookEnabled, isFalse);
+  });
+
   test('本机导出只采用当前 Agent 的资料与启用的人设模块', () {
     const agent = OxAgentSummary(
       id: 'local',

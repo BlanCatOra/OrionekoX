@@ -279,7 +279,10 @@ class OxCharacterCard {
     return const [];
   }
 
-  static OxCharacterCard fromAgent(OxAgentSummary agent) {
+  static OxCharacterCard fromAgent(
+    OxAgentSummary agent, {
+    bool useStandaloneBook = true,
+  }) {
     final stored = agent.characterCardJson;
     if (utf8.encode(stored).length > maxJsonBytes) {
       throw const FormatException('原卡资料超过 4 MB');
@@ -293,15 +296,23 @@ class OxCharacterCard {
     final data = _portable(source);
     final original = OxCharacterCard._(data, '');
     if (stored.isEmpty || agent.systemPrompt != original.localPrompt) {
-      final parsed = _parsePrompt(agent.systemPrompt);
+      final parsed = _parsePrompt(
+        agent.systemPrompt,
+        imported: stored.isNotEmpty,
+      );
       for (final key in _sections.keys) {
-        if (key == 'first_mes' &&
-            stored.isNotEmpty &&
-            !parsed.containsKey(key)) {
-          continue;
-        }
-        data[key] = parsed[key] ?? '';
+        // 原卡的开场白独立于人物设定，编辑正文不能覆盖该字段。
+        if (key == 'first_mes' && stored.isNotEmpty) continue;
+        final next = parsed[key] ?? '';
+        final previous = const LineSplitter()
+            .convert(original.field(key))
+            .join('\n')
+            .trimRight();
+        if (next != previous) data[key] = next;
       }
+    }
+    if (agent.standaloneBook case final attachment? when useStandaloneBook) {
+      data['character_book'] = attachment.source.forCard();
     }
     final modules = agent.promptModules.where(
       (m) =>
@@ -321,14 +332,30 @@ class OxCharacterCard {
     return OxCharacterCard._(_portable(data), '', v3: v3);
   }
 
-  static Map<String, String> _parsePrompt(String prompt) {
+  static final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
+
+  static Map<String, String> _parsePrompt(
+    String prompt, {
+    required bool imported,
+  }) {
     final headings = {
-      for (final entry in _sections.entries) '## ${entry.value}': entry.key,
+      for (final entry in _sections.entries)
+        if (!imported || entry.key != 'first_mes')
+          '## ${entry.value}': entry.key,
     };
     final parts = <String, List<String>>{};
-    String? section;
+    String? section, fence;
     for (final line in const LineSplitter().convert(prompt)) {
-      final key = headings[line];
+      final key = fence == null ? headings[line] : null;
+      final match = _fence.firstMatch(line);
+      if (match != null) {
+        final marker = match[1]!;
+        if (fence == null) {
+          if (marker[0] == '~' || !match[2]!.contains('`')) fence = marker;
+        } else if (marker.startsWith(fence) && match[2]!.trim().isEmpty) {
+          fence = null;
+        }
+      }
       if (key != null) {
         section = key;
         if (parts.containsKey(key)) return {'description': prompt};
