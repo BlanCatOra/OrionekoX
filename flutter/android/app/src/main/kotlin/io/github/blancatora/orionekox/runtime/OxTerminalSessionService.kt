@@ -117,11 +117,17 @@ class OxTerminalSessionService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         builder.setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("OrionekoX 终端")
-            .setContentText(if (sessions.isEmpty()) "终端已结束" else "${sessions.size} 个终端正在运行")
+            .setContentText(if (sessions.isEmpty()) "终端已结束" else "管理后台会话与通知")
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setOnlyAlertOnce(true).setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_SERVICE)
         if (sessions.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                val settings = PendingIntent.getActivity(
+                    this, 0x4f5854, channelSettings(this), PendingIntent.FLAG_IMMUTABLE,
+                )
+                builder.addAction(Notification.Action.Builder(null, "通知设置", settings).build())
+            }
             val stop = Intent(this, OxTerminalSessionService::class.java).setAction(STOP).setData(uri)
             val action = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE)
             builder.addAction(Notification.Action.Builder(null, "停止全部", action).build())
@@ -247,10 +253,16 @@ class OxTerminalSessionService : Service() {
             return mapOf("count" to sessions.size, "revision" to revision, "permission" to permission(activity), "service" to service)
         }
 
+        private fun channelSettings(context: Context) = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL)
+
         internal fun notificationSettings(activity: Activity) {
-            val intent = if (Build.VERSION.SDK_INT >= 26 && permission(activity) == "channel") {
-                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL)
+            val intent = if (Build.VERSION.SDK_INT >= 26 && permission(activity) in setOf("allowed", "channel")) {
+                activity.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                    NotificationChannel(CHANNEL, "终端会话", NotificationManager.IMPORTANCE_LOW),
+                )
+                channelSettings(activity)
             } else if (Build.VERSION.SDK_INT >= 26) {
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
             } else {

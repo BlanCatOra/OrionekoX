@@ -193,16 +193,17 @@ class _TerminalBackgroundPageState extends State<TerminalBackgroundPage>
             ),
           ),
         if (status == null) Text(_loaded ? '无法读取终端状态' : '正在读取终端状态…'),
-        if (status?.count != 0 ||
-            status?.permission != 'allowed' ||
-            problem != null)
-          SizedBox(height: theme.spacing.md),
+        SizedBox(height: theme.spacing.md),
         if (problem != null) Text(problem),
         if (status == null && _loaded)
           OxButton(label: '重新读取', expanded: true, onPressed: _refresh),
-        if (status != null && status.permission != 'allowed')
+        if (status != null)
           OxButton(
-            label: status.permission == 'request' ? '允许通知' : '打开系统通知设置',
+            label: switch (status.permission) {
+              'request' => '允许通知',
+              'allowed' => '管理终端通知',
+              _ => '打开系统通知设置',
+            },
             tone: OxButtonTone.secondary,
             expanded: true,
             onPressed: _busy
@@ -211,9 +212,7 @@ class _TerminalBackgroundPageState extends State<TerminalBackgroundPage>
                     status.permission == 'request' ? 'permission' : 'settings',
                   ),
           ),
-        if (status != null &&
-            status.permission != 'allowed' &&
-            status.count > 0)
+        if (status != null && status.count > 0)
           SizedBox(height: theme.spacing.sm),
         if (status != null && status.count > 0)
           OxButton(

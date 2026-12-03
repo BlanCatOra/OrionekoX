@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/chat/chat_task_notifications.dart';
+import 'package:orionekox/features/terminal/terminal_background_page.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -239,6 +240,12 @@ class _NotificationsPageState extends State<NotificationsPage>
                     size: OxButtonSize.compact,
                     onPressed: () => _checkPermission(request: true),
                   ),
+                ),
+              if (TerminalBackgroundPage.supported)
+                OxListTile(
+                  title: '终端后台通知',
+                  showChevron: true,
+                  onTap: () => TerminalBackgroundPage.show(context),
                 ),
               _preferenceRow(
                 '长任务完成通知',

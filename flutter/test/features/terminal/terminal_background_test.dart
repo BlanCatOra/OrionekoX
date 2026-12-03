@@ -68,6 +68,22 @@ void main() {
     expect(calls.where((call) => call.method == 'settings'), hasLength(1));
   }, variant: android);
 
+  testWidgets('后台终端可以单独管理通知，不结束当前任务', (tester) async {
+    final actions = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'status') {
+        return {'count': 1, 'service': 'running', 'revision': 'one', 'permission': 'allowed'};
+      }
+      actions.add(call.method);
+      return null;
+    });
+    await pump(tester, const TerminalBackgroundPage());
+    await tester.tap(find.text('管理终端通知'));
+    await tester.pumpAndSettle();
+    expect(actions, ['settings']);
+    expect(find.text('停止全部终端'), findsOneWidget);
+  }, variant: android);
+
   testWidgets('过期操作使用显示时的会话集合，失败后重新读取当前会话', (tester) async {
     var ticket = 'old';
     String? stopped;
