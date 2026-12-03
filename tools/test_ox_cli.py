@@ -973,6 +973,74 @@ file.write_text("编辑后的草稿")
         self.assertNotIn(b"fixture-payload", terminal.transcript)
         self.assertEqual(terminal.transcript.count(sid.encode()), 1)
 
+    def test_terminal_keeps_the_tool_row_while_streaming_the_same_line(self):
+        import fcntl
+        import termios
+
+        self.executable("claude", r"""
+import json
+from pathlib import Path
+import sys
+import time
+
+sid = sys.argv[sys.argv.index('--session-id') + 1]
+
+def send(**event):
+    print(json.dumps({**event, 'session_id': sid}), flush=True)
+
+def delta(text):
+    send(type='stream_event', event={'type': 'content_block_delta',
+         'delta': {'type': 'text_delta', 'text': text}})
+
+def until(name):
+    deadline = time.monotonic() + 5
+    while not Path(name).exists() and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert Path(name).is_file()
+
+send(type='system', subtype='init')
+delta('开头：')
+send(type='assistant', message={'content': [{'type': 'tool_use', 'id': 'read', 'name': 'Read'}]})
+until('append')
+delta('甲')
+delta('乙')
+until('newline')
+delta('\n下一行')
+until('resized')
+delta('尾段')
+send(type='user', message={'content': [{'type': 'tool_result', 'tool_use_id': 'read'}]})
+send(type='result', result='开头：甲乙\n下一行尾段', is_error=False)
+""")
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture",
+                                     cols=32, rows=8, env={"NO_COLOR": "1"})
+        terminal.expect("你 ❯ ")
+        terminal.send("Stream one reply\r")
+        terminal.expect("开头：")
+        terminal.expect("执行工具  Read")
+        start = terminal.cursor
+        (self.work / "append").touch()
+        terminal.expect("乙")
+        appended = terminal.transcript[start:terminal.cursor]
+        self.assertIn("甲乙".encode(), appended)
+        self.assertNotIn(b"\x1b[2K", appended)
+        self.assertNotIn(b"\x1bD", appended)
+
+        start = terminal.cursor
+        (self.work / "newline").touch()
+        terminal.expect("下一行")
+        terminal.expect("执行工具  Read")
+        self.assertIn(b"\x1b[2K", terminal.transcript[start:terminal.cursor])
+
+        start = terminal.cursor
+        fcntl.ioctl(terminal.master, termios.TIOCSWINSZ, struct.pack("HHHH", 7, 28, 0, 0))
+        (self.work / "resized").touch()
+        terminal.expect("尾段")
+        self.assertIn(b"\x1b[2K", terminal.transcript[start:terminal.cursor])
+        terminal.expect("工具完成  Read")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+
     def test_terminal_history_pages_and_search_reach_older_lines_without_sending(self):
         for width, prompt in [(82, "你 ❯ "), (22, "发送 › ")]:
             with self.subTest(columns=width):

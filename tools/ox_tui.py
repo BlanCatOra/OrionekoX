@@ -491,6 +491,7 @@ class TerminalView:
         self.line_open = False
         self.stage_text = ""
         self.stage_cells = 0
+        self._stage_below_size = None
         self.active_tools = {}
         self.tool_notices = []
         self.extra_tool_notices = {}
@@ -717,6 +718,7 @@ class TerminalView:
             else:
                 self.write("\r" + erase)
             self.stage_text = ""
+            self._stage_below_size = None
 
     def write_stage_row(self, row):
         # IND 在终端底部滚动一行，并保持正文所在列。
@@ -752,6 +754,7 @@ class TerminalView:
         row = "  " + self.ink("┊") + " " + label
         if self.line_open:
             self.write_stage_row(row)
+            self._stage_below_size = size
         else:
             self.write(row + "\r")
         self.stage_text = text
@@ -796,7 +799,16 @@ class TerminalView:
             self.answer = Answer(self.accent)
         text = self.answer.feed(value, end=final)
         if text:
-            self.clear_stage()
+            # 同一终端行内追加正文时，保留下方的工具状态。
+            size = self._stage_below_size
+            same_row = (
+                not final and self.active_tools and size is not None
+                and "\n" not in text
+                and self.answer.line_width < min(size.columns - 1, 88) - 1
+                and size == self.terminal_size
+            )
+            if not same_row:
+                self.clear_stage()
             if not self.response_started:
                 self.heading("Ox")
                 self.response_started = True
