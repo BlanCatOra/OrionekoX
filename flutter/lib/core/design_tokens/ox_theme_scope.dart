@@ -43,6 +43,7 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
   double _sunLatitude = 39.9042;
   double _sunLongitude = 116.4074;
   String _sunLocationLabel = '北京';
+  int _sunSettingsRevision = 0;
 
   bool get hasCommittedSkin => _committedConfig != null;
 
@@ -55,9 +56,13 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
   double get sunLongitude => _sunLongitude;
   String get sunLocationLabel => _sunLocationLabel;
 
+  /// 城市或日夜模式改变后，已发起的定位回执失效。
+  int get sunSettingsRevision => _sunSettingsRevision;
+
   void setBrightnessMode(OxBrightnessMode mode) {
     if (_brightnessMode == mode) return;
     _brightnessMode = mode;
+    _sunSettingsRevision++;
     notifyListeners();
   }
 
@@ -71,6 +76,7 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
     if (label != null && label.trim().isNotEmpty) {
       _sunLocationLabel = label.trim();
     }
+    _sunSettingsRevision++;
     notifyListeners();
   }
 
