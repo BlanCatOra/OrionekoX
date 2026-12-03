@@ -27,7 +27,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
       (_appProviders == null ||
           _appProviders.activeAgentById(session.agentId) != null);
 
-  /// 系统截图选目标时，只显示已配置的 API 模型图片能力。
+  /// 图片草稿的目标能力沿用 API 发送时的会话与模型设置。
   bool? configuredShareImageSupport(OxChatSessionMeta session) {
     final providers = _appProviders;
     if (providers == null ||
@@ -37,20 +37,14 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     }
     final agent = providers.activeAgentById(session.agentId);
     if (agent == null || harnessConfigForSession(session) != null) return null;
-    final provider = providers.resolveProviderForAgent(agent);
-    if (provider == null || !provider.isConfigured) return null;
-    final model = providers.resolveEffectiveModel(
-      agentId: session.agentId,
-      modelOverride: session.modelOverride,
+    final destination = _resolveConfiguredApiChatModel(
+      providers,
+      agent,
+      session,
     );
-    final explicit = provider.modelCapabilities[model];
-    if (explicit != null) return explicit.supportsVision;
-    if (provider.modelCapabilities.isEmpty &&
-        model == provider.selectedModel.trim()) {
-      // 与发送入口一致，旧版开关只适用于 Provider 的选中模型。
-      return provider.supportsVision;
-    }
-    return null;
+    if (destination == null) return null;
+    final (:provider, :model) = destination;
+    return provider.capabilitiesForModel(model).supportsVision;
   }
 
   /// 对话归属、文字、附件和系统交付回执在同一次写入中确认。

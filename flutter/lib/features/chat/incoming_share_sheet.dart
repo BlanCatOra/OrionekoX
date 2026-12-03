@@ -182,7 +182,7 @@ typedef OxShareReview = ({
 
 typedef OxShareDestination = ({OxChatSessionMeta session, String agent});
 
-String? _screenDestinationSubtitle(
+String? _imageDestinationSubtitle(
   OxChatRuntimeController runtime,
   OxChatSessionMeta session, {
   String? imageNote,
@@ -216,7 +216,7 @@ Future<OxShareDestination?> chooseOxDraftDestination(
           return OxListTile(
             title: session.title,
             subtitle: showImageSupport
-                ? _screenDestinationSubtitle(
+                ? _imageDestinationSubtitle(
                     runtime,
                     session,
                     imageNote: switch (runtime.configuredShareImageSupport(
@@ -287,6 +287,13 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   bool get _previewReady =>
       !widget.share.isAssistantScreen || _screenReady == true;
 
+  bool get _showImageSupport =>
+      widget.share.isAssistantScreen ||
+      (_readable &&
+          widget.share.attachments.any(
+            (file) => file.kind == OxAttachmentKind.image,
+          ));
+
   bool get _hasContent {
     final share = widget.share;
     if (share.isAssistantScreen) {
@@ -356,7 +363,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       context,
       runtime,
       selected: _reviewTarget,
-      showImageSupport: widget.share.isAssistantScreen,
+      showImageSupport: _showImageSupport,
     );
     if (mounted && result != null) {
       setState(() {
@@ -401,7 +408,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.share.isAssistantScreen
+  Widget build(BuildContext context) => _showImageSupport
       ? ListenableBuilder(
           listenable: Listenable.merge([
             widget.runtime,
@@ -433,10 +440,9 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     final theme = OxThemeScope.of(context);
     final share = widget.share;
     final target = _reviewTarget;
-    final imageUnsupported =
-        share.isAssistantScreen &&
-        target != null &&
-        widget.runtime.configuredShareImageSupport(target.session) == false;
+    final imageSupport = _showImageSupport && target != null
+        ? widget.runtime.configuredShareImageSupport(target.session)
+        : null;
     final content = _hasContent;
     final problem =
         share.error ??
@@ -501,14 +507,18 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
             title: target?.session.title ?? '选择会话',
             subtitle: target == null
                 ? null
-                : share.isAssistantScreen
-                ? _screenDestinationSubtitle(
+                : _showImageSupport
+                ? _imageDestinationSubtitle(
                     widget.runtime,
                     target.session,
-                    imageNote: imageUnsupported ? '当前模型不支持图片' : null,
+                    imageNote: switch (imageSupport) {
+                      true => '当前模型支持图片',
+                      false => '当前模型不支持图片',
+                      null => null,
+                    },
                   )
                 : widget.runtime.agentLabelOf(target.agent),
-            leading: imageUnsupported
+            leading: imageSupport == false
                 ? Icon(
                     Icons.hide_image_outlined,
                     color: theme.colors.statusWarning,

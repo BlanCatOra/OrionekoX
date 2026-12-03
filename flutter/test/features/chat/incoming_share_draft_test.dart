@@ -11,8 +11,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/attachments/ox_music_invitation.dart';
-import 'package:orionekox/core/services/harness/harness.dart' show oxContainerHarnessEndpoint;
+import 'package:orionekox/core/services/harness/harness.dart'
+    show oxContainerHarnessEndpoint;
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/providers/ox_provider_model_info.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -25,11 +27,15 @@ const _screenApi = OxProviderConfig(
   id: 'screen-api',
   name: '图片能力夹具',
   endpoint: 'http://127.0.0.1:9/v1',
-  models: ['plain-alias', 'gpt-6-text-route', 'unconfirmed'],
+  models: ['plain-alias', 'gpt-6-text-route', 'unconfirmed', 'catalog-alias'],
   selectedModel: 'plain-alias',
   modelCapabilities: {
     'plain-alias': OxModelCapabilities(supportsVision: true),
     'gpt-6-text-route': OxModelCapabilities(supportsVision: false),
+  },
+  modelCatalog: {
+    'catalog-alias': OxProviderModelInfo(vision: true),
+    'gpt-6-text-route': OxProviderModelInfo(vision: true),
   },
 );
 
@@ -123,7 +129,7 @@ void main() {
     runtime.dispose();
   });
 
-  test('问屏识别目标的 API 服务商、模型覆盖、旧开关和未知或 Harness 路由', () {
+  test('图片分享目标沿用发送的 API 服务商、模型配置、目录、推断与旧开关', () {
     final runtime = OxChatRuntimeController(
       appProviders: providers,
       seedInitialDemo: false,
@@ -153,15 +159,17 @@ void main() {
     expect(support(), isTrue);
     desk.modelOverride = ' gpt-6-text-route ';
     expect(support(), isFalse);
+    desk.modelOverride = 'catalog-alias';
+    expect(support(), isTrue);
     desk.modelOverride = 'unconfirmed';
-    expect(support(), isNull);
+    expect(support(), isFalse);
     desk.modelOverride = 'suggestive-vision-vl';
-    expect(support(), isNull);
+    expect(support(), isTrue);
     desk.modelOverride = '';
     providers.upsertAgent(api.copyWith(providerId: 'legacy', model: ''));
     expect(support(), isFalse);
     desk.modelOverride = 'another-gpt-6-model';
-    expect(support(), isNull);
+    expect(support(), isTrue);
     desk.modelOverride = 'gpt-6-text-route';
     for (final endpoint in [
       oxContainerHarnessEndpoint,
@@ -1014,7 +1022,7 @@ void main() {
     await _tapShareControl(tester, '书桌笔记');
     await tester.tap(find.widgetWithText(OxListTile, '山野笔记').last);
     await tester.pumpAndSettle();
-    expect(row('山野笔记').subtitle, isNull);
+    expect(row('山野笔记').subtitle, '当前模型支持图片');
     await _tapShareControl(tester, '追加到草稿');
     expect(runtime.activeSessionId, 'field');
     expect(runtime.draftAttachmentCount('desk'), 0);
@@ -1029,7 +1037,85 @@ void main() {
     expect(runtime.currentDraft, '书桌旧稿');
     expect(runtime.pendingAttachments.single.path, second.path);
     expect(runtime.messagesOf('desk'), isEmpty);
-    expect(incoming.finished, [('screen-reroute', true), ('screen-keep', true)]);
+    expect(incoming.finished, [
+      ('screen-reroute', true),
+      ('screen-keep', true),
+    ]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('系统分享图片和问屏显示同一目标能力，按选择分别加入草稿', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(424, 850);
+    addTearDown(tester.view.reset);
+    providers.upsertProvider(_screenApi);
+    for (final (id, name, model) in [
+      ('map', '地图 Agent', 'gpt-6-text-route'),
+      ('notebook', '笔记 Agent', 'catalog-alias'),
+    ]) {
+      providers.upsertAgent(
+        OxAgentSummary(
+          id: id,
+          name: name,
+          providerId: _screenApi.id,
+          model: model,
+        ),
+      );
+    }
+    providers.setSystemAssistantBinding((agent: 'map', session: 'field'));
+    final inbox = _ScreenshotInbox()..attach();
+    final png = await _screenshotPng(tester, width: 80, height: 120);
+    final source = File('${directory.path}/分享.png')..writeAsBytesSync(png);
+    final screenshot = File('${directory.path}/问屏.png')..writeAsBytesSync(png);
+    final runtime = await _launchShareApp(tester, storage, providers);
+
+    OxListTile row(String title) =>
+        tester.widget<OxListTile>(find.widgetWithText(OxListTile, title).last);
+    void checkList() {
+      expect(row('山野笔记').subtitle, '地图 Agent · 不支持图片');
+      expect(row('书桌笔记').subtitle, '笔记 Agent · 支持图片');
+    }
+
+    await inbox.deliver(tester, source, 'ordinary-image', screen: false);
+    expect(row('山野笔记').subtitle, '地图 Agent · 当前模型不支持图片');
+    await _tapShareControl(tester, '山野笔记');
+    checkList();
+    await tester.tap(find.widgetWithText(OxListTile, '书桌笔记').last);
+    await tester.pumpAndSettle();
+    expect(row('书桌笔记').subtitle, '笔记 Agent · 当前模型支持图片');
+    await _tapShareControl(tester, '书桌笔记');
+    await tester.tap(find.widgetWithText(OxListTile, '山野笔记').last);
+    await tester.pumpAndSettle();
+    await _tapShareControl(tester, '追加到草稿');
+    expect(runtime.currentDraft, '山野旧稿');
+    expect(runtime.pendingAttachments.single.path, source.path);
+    expect(
+      runtime.pendingApiAttachmentIssues.single.kind,
+      OxChatAttachmentIssueKind.vision,
+    );
+
+    await inbox.deliver(tester, screenshot, 'assistant-image');
+    await _waitForScreenshot(tester);
+    expect(row('山野笔记').subtitle, '地图 Agent · 当前模型不支持图片');
+    await _tapShareControl(tester, '山野笔记');
+    checkList();
+    await tester.tap(find.widgetWithText(OxListTile, '书桌笔记').last);
+    await tester.pumpAndSettle();
+    expect(row('书桌笔记').subtitle, '笔记 Agent · 当前模型支持图片');
+    await _tapShareControl(tester, '追加到草稿');
+    expect(runtime.activeSessionId, 'desk');
+    expect(runtime.currentDraft, '书桌旧稿');
+    expect(runtime.pendingAttachments.single.path, screenshot.path);
+    expect(runtime.pendingApiAttachmentIssues, isEmpty);
+    expect(runtime.draftAttachmentCount('field'), 1);
+    expect(runtime.messagesOf('field').single.id, 'old');
+    expect(runtime.messagesOf('desk'), isEmpty);
+    expect(source.readAsBytesSync(), screenshot.readAsBytesSync());
+    expect(inbox.finished, [
+      ('ordinary-image', true),
+      ('assistant-image', true),
+    ]);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -1051,12 +1137,16 @@ Future<OxChatRuntimeController> _launchShareApp(
       .runtime!;
 }
 
-Future<Uint8List> _screenshotPng(WidgetTester tester) async =>
+Future<Uint8List> _screenshotPng(
+  WidgetTester tester, {
+  int width = 1080,
+  int height = 2400,
+}) async =>
     (await tester.runAsync(() async {
       final recorder = ui.PictureRecorder();
       ui.Canvas(recorder).drawColor(const Color(0xff3c7593), ui.BlendMode.src);
       final picture = recorder.endRecording();
-      final image = picture.toImageSync(1080, 2400);
+      final image = picture.toImageSync(width, height);
       try {
         return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer
             .asUint8List();
@@ -1128,15 +1218,20 @@ class _ScreenshotInbox {
     addTearDown(() => _messenger.setMockMethodCallHandler(_channel, null));
   }
 
-  Future<void> deliver(WidgetTester tester, File file, String id) => enqueue(tester, {
-      'id': id,
-      'source': 'assistantScreen',
-      'name': file.uri.pathSegments.last,
-      'path': file.path,
-      'mime': 'image/png',
-      'bytes': file.lengthSync(),
-      'sha256': sha256.convert(file.readAsBytesSync()).toString(),
-    });
+  Future<void> deliver(
+    WidgetTester tester,
+    File file,
+    String id, {
+    bool screen = true,
+  }) => enqueue(tester, {
+    'id': id,
+    if (screen) 'source': 'assistantScreen',
+    'name': file.uri.pathSegments.last,
+    'path': file.path,
+    'mime': 'image/png',
+    'bytes': file.lengthSync(),
+    'sha256': sha256.convert(file.readAsBytesSync()).toString(),
+  });
 
   Future<void> enqueue(WidgetTester tester, Map<String, Object?> share) async {
     _queue.add(share);
