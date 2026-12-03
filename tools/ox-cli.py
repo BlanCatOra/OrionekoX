@@ -514,6 +514,11 @@ def route_failure(args, message, *, code="route_command_failed", status=None):
     return 2
 
 
+def route_label(route):
+    profile = f' · {route["profile"]}' if route["profile"] != "official" else ""
+    return f'{route["name"]} · {route["backend"]} · {route["model"] or "CLI 默认模型"}{profile}'
+
+
 def route_command(bridge, uri, token, lease, args):
     fields = {"action": f"route.{args.action}"}
     for key in ("name", "backend", "model", "profile", "make_default"):
@@ -538,10 +543,61 @@ def route_command(bridge, uri, token, lease, args):
     else:
         for route in result["routes"]:
             status = " · 默认" if route["name"] == result["default"] else ""
-            profile = f' · {route["profile"]}' if route["profile"] != "official" else ""
-            print(bridge.terminal_text(
-                f'{route["name"]} · {route["backend"]} · {route["model"] or "CLI 默认模型"}{profile}{status}'))
+            print(bridge.terminal_text(route_label(route) + status))
     return 0
+
+
+def select_project_route(bridge, routes, cwd, view):
+    """Return a route name, an empty string for the backend menu, or None to exit."""
+    page_size = 4 if view is not None and view.width < 40 else 6
+    pages = (len(routes) + page_size - 1) // page_size
+    page = 0
+    while True:
+        start = page * page_size
+        end = min(start + page_size, len(routes))
+        heading = f"选择项目路由 · {page + 1}/{pages}"
+        if view is None:
+            print(heading, bridge.terminal_text(str(cwd)).replace("\n", " "), sep="\n", file=sys.stderr)
+        else:
+            view.heading(heading)
+            view.meta((str(cwd),))
+        for index, route in enumerate(routes[start:end], start + 1):
+            label = route_label(route)
+            if view is None:
+                print(f"  {index}. {bridge.terminal_text(label)}", file=sys.stderr)
+            else:
+                view.option(f"{index}.", label)
+        choices = ["输入本页编号"]
+        if page + 1 < pages:
+            choices.append("n 下一页")
+        if page:
+            choices.append("p 上一页")
+        choices.extend(("0 选择后端", "回车退出"))
+        bridge.terminal_notice(sys.stderr, view, "，".join(choices) + "。")
+        try:
+            if view is None:
+                print("路由 › ", end="", file=sys.stderr, flush=True)
+                value = input()
+            else:
+                value = view.prompt("  路由 ❯ ")
+        except EOFError:
+            return None
+        selection = value.strip().lower()
+        if not selection:
+            return None
+        if selection == "0":
+            return ""
+        if selection == "n" and page + 1 < pages:
+            page += 1
+            continue
+        if selection == "p" and page:
+            page -= 1
+            continue
+        if len(selection) <= 3 and selection.isascii() and selection.isdecimal():
+            index = int(selection)
+            if start < index <= end:
+                return routes[index - 1]["name"]
+        bridge.terminal_notice(sys.stderr, view, "请输入本页编号或选择提示中的操作。", mark="!")
 
 
 def show_chat_context(bridge, view, uri, token, args, cwd, route):
@@ -739,12 +795,20 @@ def main(argv=None):
             route_name = ""
             if not args.resume:
                 fields = {"action": "route.resolve", "provider_profiles": True}
-                for key, value in (("name", args.route), ("backend", args.harness), ("model", args.model),
-                                   ("profile", args.profile)):
-                    if value is not None:
-                        fields[key] = value
+                overrides = {key: value for key, value in (("name", args.route), ("backend", args.harness),
+                                                          ("model", args.model), ("profile", args.profile))
+                             if value is not None}
+                fields.update(overrides)
                 try:
                     selected = request_route(bridge, uri, token, lease, fields, optional=args.route is None)["route"]
+                    if interactive and selected is None and not overrides and not args.approve_tools:
+                        saved = request_route(bridge, uri, token, lease, {"action": "route.list"}, optional=True)
+                        if routes := saved.get("routes"):
+                            name = select_project_route(bridge, routes, cwd, view)
+                            if name is None:
+                                return 0
+                            if name:
+                                selected = request_route(bridge, uri, token, lease, {**fields, "name": name})["route"]
                 except bridge.SessionOperationError as exc:
                     raise ValueError(str(exc)) from None
                 if selected:

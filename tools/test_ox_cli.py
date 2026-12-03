@@ -726,6 +726,47 @@ file.write_text("编辑后的草稿")
         terminal.send(":exit\r")
         self.assertEqual(terminal.wait(), 0)
 
+    def test_terminal_can_browse_saved_routes_or_choose_a_backend(self):
+        gui, port = self.controller()
+        for index in range(1, 12):
+            self.share(gui, "route.set", name=f"检查路由-{index:02}", backend="claude", model="fixture/review")
+        self.share(gui, "route.set", name="共同路由", backend="claude", model="fixture/picked")
+
+        terminal = self.terminal_pty(cols=32, command=CLI)
+        terminal.expect("选择项目路由 · 1/3")
+        terminal.expect("检查路由-04")
+        terminal.expect("路由 ❯ ")
+        terminal.send("12\r")
+        terminal.expect("请输入本页编号")
+        terminal.expect("路由 ❯ ")
+        for key, page in (("n", 2), ("p", 1), ("n", 2), ("n", 3)):
+            terminal.send(key + "\r")
+            terminal.expect(f"选择项目路由 · {page}/3")
+            terminal.expect("路由 ❯ ")
+        terminal.send("12\r")
+        terminal.expect(r"fixture/pi\r\n     cked")
+        terminal.expect("路由 共同路由")
+        terminal.expect("你 ❯ ")
+        terminal.send("Review this project\r")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        status, body = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}")
+        self.assertEqual(status, 200)
+        session = json.loads(body)["session"]
+        self.assertEqual((session["cwd"], session["model"]), (str(self.work), "fixture/picked"))
+
+        fallback = self.terminal_pty(command=CLI)
+        fallback.expect("路由 ❯ ")
+        fallback.send("0\r")
+        fallback.expect("选择后端")
+        fallback.expect("后端 ❯ ")
+        fallback.send("\r")
+        self.assertEqual(fallback.wait(), 0)
+
     def test_terminal_menus_keep_multiline_paste_out_of_the_chat(self):
         try:
             import readline
