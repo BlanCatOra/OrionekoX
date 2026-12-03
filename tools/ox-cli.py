@@ -199,30 +199,30 @@ class History:
                 return source.read(1_000_001)
 
 
-def prepare_readline(view):
+def prepare_readline(view, *, bracketed_terminal):
     try:
         import readline
     except ImportError:
-        return None, False
-    gnu_readline = False
+        return None, False, False
+    gnu_readline = "libedit" not in (readline.__doc__ or "").lower()
+    version = getattr(readline, "_READLINE_RUNTIME_VERSION", 0) if gnu_readline else 0
+    bracketed_paste = bracketed_terminal and version >= 0x0700
+    if bracketed_paste:
+        readline.parse_and_bind("set enable-bracketed-paste on")
     if view is not None:
-        gnu_readline = "libedit" not in (readline.__doc__ or "").lower()
         readline.set_auto_history(False)
         readline.set_completer_delims(" \t\n")
         readline.parse_and_bind("tab: complete" if gnu_readline else "bind ^I rl_complete")
-        if gnu_readline:
-            version = getattr(readline, "_READLINE_RUNTIME_VERSION", 0)
+        if not view.color:
             if version >= 0x0700:
-                readline.parse_and_bind("set enable-bracketed-paste on")
-                if not view.color:
-                    readline.parse_and_bind("set colored-completion-prefix off")
-            if version >= 0x0802 and not view.color:
+                readline.parse_and_bind("set colored-completion-prefix off")
+            if version >= 0x0802:
                 readline.parse_and_bind("set enable-active-region off")
-    return readline, gnu_readline
+    return readline, gnu_readline, bracketed_paste
 
 
 def prompt_reader(history, bridge, view, editor):
-    readline, gnu_readline = editor
+    readline, gnu_readline, bracketed_paste = editor
     if readline is not None:
         for _, entry in reversed(history.recent()):
             visible = bridge.terminal_text(entry) == entry and (view is not None or "\n" not in entry)
@@ -259,6 +259,9 @@ def prompt_reader(history, bridge, view, editor):
             print(bridge.terminal_text(message), file=sys.stderr)
         else:
             view.notice(message)
+
+    if not bracketed_paste:
+        notice("此终端未启用括号粘贴。请用 :edit 编辑多行草稿，或用 :multi 逐行输入。")
 
     def read():
         while True:
@@ -781,13 +784,15 @@ def main(argv=None):
         cwd = Path.cwd().resolve(strict=True)
         state = project_state(desktop_home(), cwd)
         interactive = args.command == "chat" and sys.stdin.isatty()
+        editor = None
         if interactive:
             module = bridge.desktop_module("ox_tui")
             if module is not None:
                 view = module.TerminalView.create(sys.stdin, sys.stdout, sys.stderr)
             if view is not None:
                 view.title()
-        editor = prepare_readline(view) if interactive else None
+            editor = prepare_readline(view, bracketed_terminal=(
+                module is not None and sys.stdout.isatty() and module.supports_vt(sys.stdout)))
         with bridge.open_local_project(
                 state, state / "token", cwd, search_path=os.environ.get("PATH")) as (uri, token, lease):
             if args.command == "route":

@@ -839,6 +839,37 @@ file.write_text("编辑后的草稿")
         self.assertNotIn(b"\x1b[38;", terminal.transcript)
         self.assertNotIn(b"\x1b[1m", terminal.transcript)
 
+    def test_narrow_terminal_keeps_bracketed_multiline_paste_until_enter(self):
+        try:
+            import readline
+        except ImportError:
+            self.skipTest("requires GNU Readline")
+        if "libedit" in (readline.__doc__ or "").lower() or getattr(readline, "_READLINE_RUNTIME_VERSION", 0) < 0x0700:
+            self.skipTest("requires GNU Readline 7 or newer")
+
+        _, port = self.controller()
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture-model", cols=22,
+                                     env={"NO_COLOR": "1"})
+        terminal.expect(re.escape("\x1b[?2004h"))
+        terminal.expect("发送 › ")
+        pasted = "首行贴入\n:exit\n末行贴入"
+        terminal.send("\x1b[200~" + pasted.replace("\n", "\r") + "\x1b[201~")
+        terminal.expect("末行贴入")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone(), (0,))
+
+        terminal.send("\r")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("发送 › ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        status, result = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after=0")
+        self.assertEqual(status, 200, result)
+        self.assertEqual([row["user_text"] for row in json.loads(result)["continuations"]], [pasted])
+
     def test_terminal_presentation_resumes_at_narrow_width_using_stored_model(self):
         session = self.terminal("Create a session", "--backend", "claude", "--model", "team/审阅模型")
         _, log = session.communicate(timeout=12)
@@ -949,6 +980,7 @@ else:
         self.assertRegex(status.decode(), r"^会话 oxs_[0-9a-f]{16}\n观看码 [A-Z2-7]{12}\n可在 Ox 原对话中观看本轮\n$")
         plain = self.terminal_pty("--backend", "claude", "--model", "fixture-model", env={"TERM": "dumb"})
         plain.expect("输入消息或 :help")
+        plain.expect("未启用括号粘贴。请用 :edit 编辑多行草稿，或用 :multi 逐行输入")
         plain.expect("发送 › ")
         plain.send(":exit\r")
         self.assertEqual(plain.wait(), 0)
