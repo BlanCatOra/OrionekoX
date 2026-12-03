@@ -77,6 +77,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         receiveTutorialLink(intent)
         super.onCreate(savedInstanceState)
+        filePicker?.restoreSelection(savedInstanceState)
         systemAssistant.receive(intent)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -266,12 +267,11 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        // 文件选择器：用 SAF，不靠存储权限。
-        //
-        // Dart 侧一直在调 orionekox/file_picker，但这里从未注册——
-        // 真机上点「选择文件」只会拿到 MissingPluginException。
+        // 注册系统选件通道，恢复的附件由收件队列交给聊天页确认。
         releaseFilePicker()
-        val picker = OxFilePickerRuntime(this, flutterEngine.renderer)
+        val picker = OxFilePickerRuntime(this, flutterEngine.renderer) {
+            incomingShares?.invokeMethod("available", null)
+        }
         filePicker = picker
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -400,7 +400,11 @@ class MainActivity : FlutterActivity() {
         hz == 0 || requested != null
     }.getOrDefault(false)
 
-    /// 转发选择器结果。
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        filePicker?.saveSelection(outState)
+    }
+
     @Deprecated("FlutterActivity 仍走 onActivityResult 转发")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         if (OxSystemAssistant.isRoleRequestResult(requestCode)) return

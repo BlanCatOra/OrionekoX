@@ -6,15 +6,22 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executor
 import java.util.zip.ZipFile
 import org.hjson.JsonValue
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * 文件选择器通道。
@@ -31,10 +38,32 @@ import org.hjson.JsonValue
  * 失败一律用 `result.error` 带明确 code，由 Dart 侧映射成
  * permissionDenied / error，不静默返回空列表假装用户取消。
  */
-class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegistry) {
+class OxFilePickerRuntime(
+    private val activity: Activity,
+    textures: TextureRegistry,
+    private val recoveryWorker: Executor = Executor { Thread(it, "ox-recover-attachment").start() },
+    private val onRecovered: () -> Unit = {},
+) {
 
     /** 进行中的请求；同一时间只允许一个选择器。 */
     private var pending: MethodChannel.Result? = null
+    private var chatSelection: String? = null
+    private var resultReceived = false
+
+    // 系统重建时只恢复用途和去重编号。目标会话在收件面板中重新确认。
+    internal fun saveSelection(out: Bundle) {
+        out.putString(CHAT_SELECTION, chatSelection)
+    }
+
+    internal fun restoreSelection(state: Bundle?) {
+        chatSelection = state?.getString(CHAT_SELECTION)
+    }
+
+    private fun beginSelection(result: MethodChannel.Result, chatAttachment: Boolean = false) {
+        pending = result
+        chatSelection = if (chatAttachment) UUID.randomUUID().toString() else null
+        resultReceived = false
+    }
 
     private enum class TemporaryPhoto { AVATAR, WALLPAPER }
     private var pendingPhoto: TemporaryPhoto? = null
@@ -190,7 +219,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             val file = File.createTempFile("capture-", ".jpg", cameraDirectory).also { target = it }
             val output = FileProvider.getUriForFile(activity, "${activity.packageName}.camera", file)
             uri = output
-            pending = result
+            beginSelection(result)
             pendingCapture = file to output
             activity.startActivityForResult(Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
                 putExtra(MediaStore.EXTRA_OUTPUT, output)
@@ -247,12 +276,12 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             return
         }
         val allowMultiple = call.method != "pickWallpaper" && call.argument<Boolean>("allowMultiple") == true
-        pending = result
         pendingPhoto = when {
             call.method == "pickWallpaper" -> TemporaryPhoto.WALLPAPER
             call.argument<Boolean>("avatar") == true -> TemporaryPhoto.AVATAR
             else -> null
         }
+        beginSelection(result, pendingPhoto == null && call.argument<Boolean>("chatAttachment") == true)
         // Android 13+ 优先唤起原生系统相册 Photo Picker，旧版回退至系统图库 ACTION_PICK
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Intent(MediaStore.ACTION_PICK_IMAGES).apply {
@@ -284,6 +313,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             } catch (t: Throwable) {
                 pending = null
                 pendingPhoto = null
+                chatSelection = null
                 result.error(
                     "PICKER_UNAVAILABLE",
                     t.message ?: t.javaClass.simpleName,
@@ -446,7 +476,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
                 putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed"))
             }
         }
-        pending = result
+        beginSelection(result)
         pendingDocument = method
         try {
             activity.startActivityForResult(intent, requestCode)
@@ -480,7 +510,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             return
         }
         val allowMultiple = !operitRoles && (call.argument<Boolean>("allowMultiple") ?: true)
-        pending = result
+        beginSelection(result, !operitRoles && call.argument<Boolean>("chatAttachment") == true)
         pendingOperitRoles = operitRoles
         pendingFileMime = !operitRoles && call.argument<Boolean>("includeMime") == true
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -494,6 +524,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             pending = null
             pendingOperitRoles = false
             pendingFileMime = false
+            chatSelection = null
             result.error(
                 "PICKER_UNAVAILABLE",
                 t.message ?: t.javaClass.simpleName,
@@ -509,7 +540,15 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
      */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != this.requestCode) return false
-        val result = pending ?: return true
+        if (resultReceived) return true
+        resultReceived = true
+        val delivery = chatSelection
+        chatSelection = null
+        val result = pending
+        if (result == null) {
+            if (resultCode == Activity.RESULT_OK) recoverSelection(delivery, data)
+            return true
+        }
         pendingCapture?.let { capture ->
             pendingCapture = null
             pending = null
@@ -720,6 +759,41 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
         return true
     }
 
+    private fun recoverSelection(delivery: String?, data: Intent?) {
+        val context = activity.applicationContext
+        if (delivery == null || data == null) {
+            Toast.makeText(context, RESELECT, Toast.LENGTH_LONG).show()
+            return
+        }
+        recoveryWorker.execute {
+            val error = stageSelection(delivery, data)
+            activity.runOnUiThread {
+                if (error == null) onRecovered()
+                else Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun stageSelection(delivery: String, data: Intent): String? {
+        val context = activity.applicationContext
+        val item = JSONObject().put("id", delivery).put("source", "recoveredAttachment").put("batch", true)
+        try {
+            val clip = data.clipData
+            val uris = if (clip == null) listOfNotNull(data.data) else {
+                if (clip.itemCount > OxIncomingShares.MAX_FILES) return "一次最多添加 8 个附件，请重新选择。"
+                List(clip.itemCount) { requireNotNull(clip.getItemAt(it).uri) }
+            }
+            require(uris.isNotEmpty() && uris.all { it.scheme == "content" })
+            item.put("files", JSONArray(OxIncomingShares.stageFiles(context, uris, data.type.orEmpty(), CancellationSignal())))
+            if (OxIncomingShares.add(context, item) != OxIncomingShares.Admission.Full) return null
+            OxIncomingShares.discardFiles(context, item)
+            return "待处理的分享已满，请先处理后再选择附件。"
+        } catch (error: Exception) {
+            OxIncomingShares.discardFiles(context, item)
+            return if (error is OxPickedAttachment.TooLarge) "单个附件不能超过 16 MB，请重新选择。" else RESELECT
+        }
+    }
+
     private fun readOperitRoleDocuments(uri: Uri, result: MethodChannel.Result) {
         Thread({
             try {
@@ -774,6 +848,8 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
     private fun displayName(uri: Uri): String? = OxPickedAttachment.displayName(activity, uri)
 
     companion object {
+        private const val CHAT_SELECTION = "orionekox.chatSelection"
+        private const val RESELECT = "应用重新打开后无法恢复这次选择，请重新选择文件。"
         private const val CAMERA_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         private const val MAX_SHARED_ATTACHMENT_BYTES = 16 * 1024 * 1024
         private const val GRANITE_ARCHIVE_BYTES = 123_549_550L + 2 * 1024 * 1024
