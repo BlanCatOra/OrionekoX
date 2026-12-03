@@ -1041,6 +1041,14 @@ abstract final class OxThemes {
           (tokens.id == 'terminal_mono' ? monoFontFamily : uiFontFamily),
       fontFamilyFallback: tokens.typography.body.fontFamilyFallback,
       scaffoldBackgroundColor: c.canvas,
+      snackBarTheme: SnackBarThemeData(
+        insetPadding: EdgeInsets.fromLTRB(
+          tokens.spacing.pageHorizontal,
+          0,
+          tokens.spacing.pageHorizontal,
+          14,
+        ),
+      ),
       pageTransitionsTheme: PageTransitionsTheme(
         builders: <TargetPlatform, PageTransitionsBuilder>{
           TargetPlatform.android: pageBuilder,

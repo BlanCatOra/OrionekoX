@@ -6,9 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/app/ox_v4_drawer.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/main.dart';
 
 Future<OxRouter> _mountShell(WidgetTester tester, Size size) async {
@@ -117,6 +121,106 @@ void main() {
     expect(titleFocus.hasPrimaryFocus, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('桌面状态提示显示时导航的关闭和新建仍可操作', (tester) async {
+    for (final viewport in [const Size(1280, 800), const Size(600, 760)]) {
+      final router = await _mountShell(tester, viewport);
+      final narrow = viewport.width < OxV4DrawerPanel.wideBreakpoint;
+      final chat = tester.widget<ChatWorkbenchPage>(
+        find.byType(ChatWorkbenchPage),
+      ).runtime!;
+      final sessionCount = chat.sessions.length;
+      if (narrow) {
+        tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+        await tester.pumpAndSettle();
+      }
+      router.switchTab(OxMainTab.settings);
+      await tester.pumpAndSettle();
+
+      const feedback = '同步设置已保存';
+      var actionCount = 0;
+      OxToast.show(
+        tester.element(find.byType(OxShell)),
+        feedback,
+        tone: OxToastTone.success,
+        actionLabel: '查看详情',
+        onAction: () => actionCount++,
+        duration: const Duration(seconds: 30),
+      );
+      await tester.pumpAndSettle();
+      final toast = find.byType(SnackBar);
+      final surface = find
+          .descendant(of: toast, matching: find.byType(Material))
+          .first;
+      final noticeBounds = tester.getRect(surface);
+      expect(find.text(feedback), findsOneWidget);
+      expect(noticeBounds.width, lessThan(viewport.width));
+
+      final titleButton = find.descendant(
+        of: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label == '打开 OrionekoX 导航面板',
+        ),
+        matching: find.byType(InkWell),
+      );
+      final newChat = find.widgetWithText(OxButton, '新建对话');
+      final close = find.byWidgetPredicate(
+        (widget) => widget is OxIconButton && widget.semanticLabel == '关闭导航',
+      );
+      Future<void> openDrawer() async {
+        await tester.tap(titleButton, kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 55));
+        expect(
+          tester.getTopLeft(drawer).dx,
+          inExclusiveRange(-OxV4DrawerPanel.widthFor(viewport.width), 0),
+        );
+        expect(tester.getRect(surface), noticeBounds);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(surface), noticeBounds);
+        expect(noticeBounds.overlaps(tester.getRect(newChat)), isFalse);
+        expect(noticeBounds.overlaps(tester.getRect(close)), isFalse);
+        expect(FocusScope.of(tester.element(drawer)).hasFocus, isTrue);
+      }
+
+      Future<void> activate(Finder control) async {
+        final hitArea = find.descendant(
+          of: control,
+          matching: find.byType(GestureDetector),
+        ).first;
+        if (narrow) {
+          final node = Focus.of(tester.element(hitArea));
+          for (var i = 0; i < 40 && !node.hasPrimaryFocus; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+          }
+          expect(node.hasPrimaryFocus, isTrue);
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        } else {
+          await tester.tap(hitArea, kind: PointerDeviceKind.mouse);
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await openDrawer();
+      await activate(close);
+      expect(drawer, findsNothing);
+      expect(find.text(feedback), findsOneWidget);
+      await openDrawer();
+      await activate(newChat);
+      expect(chat.sessions.length, sessionCount + 1);
+      expect(router.tab, OxMainTab.chat);
+      expect(drawer, findsNothing);
+      expect(find.text(feedback), findsOneWidget);
+      await tester.tap(find.text('查看详情'));
+      await tester.pumpAndSettle();
+      expect(actionCount, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      tester.view.resetViewInsets();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('边缘滑动可打开导航，拖出边界后反向移动仍跟手', (tester) async {
     const viewport = Size(390, 780);

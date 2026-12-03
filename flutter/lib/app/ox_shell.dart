@@ -1953,7 +1953,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             dimOpacity: wpDim,
                             showBotanical: !isDarkTerminal,
                             baseColor: isDarkTerminal ? OxPalette.ptyCanvas : null,
-                            child: Scaffold(
+                            child: _placeDesktopToast(
+                              themedContext,
+                              t,
+                              media,
+                              drawerMaxW,
+                              Scaffold(
                           backgroundColor: const Color(0x00000000),
                           resizeToAvoidBottomInset: false,
                           extendBodyBehindAppBar: true,
@@ -2380,6 +2385,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             ],
                           ),
                         ),
+                            ),
                       );
                         },
                       ),
@@ -2392,6 +2398,50 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           ),
         );
       },
+    );
+  }
+
+  Widget _placeDesktopToast(
+    BuildContext context,
+    OxThemeTokens t,
+    MediaQueryData media,
+    double drawerWidth,
+    Widget child,
+  ) {
+    if (!OxToast.usesDesktopPlacement) return child;
+    final theme = SnackBarTheme.of(context);
+    final width = math.max(0.0, media.size.width - media.padding.horizontal);
+    final gap = math.min(t.spacing.pageHorizontal, width / 8);
+    final drawerEdge = math.max(0.0, drawerWidth - media.padding.left);
+    final besideDrawer = width - drawerEdge - 2.0 * gap >= 280;
+    final left = math.max(
+      besideDrawer ? drawerEdge + gap : gap,
+      width - gap - 440,
+    );
+    final safeBottom = media.viewPadding.bottom;
+    final keyboard = math.max(0.0, media.viewInsets.bottom - safeBottom);
+    final bottom =
+        (theme.insetPadding?.bottom ?? 14.0) + (safeBottom > 0 ? 4.0 : 0.0);
+    // 窄窗口为抽屉底部两行留出空间，开合时提示保持在同一位置。
+    final labelSize = (t.typography.body.fontSize ?? 15) * 0.93;
+    final rowHeight = math.max(
+      t.components.buttonMinHeight,
+      media.textScaler.scale(labelSize.clamp(11.5, 22.0)) * 1.25 + 24,
+    );
+    final availableHeight = media.size.height - safeBottom - keyboard;
+    final reserved = besideDrawer
+        ? 0.0
+        : math.min(2.0 * rowHeight + 24.0, math.max(0.0, availableHeight - 112));
+    return SnackBarTheme(
+      data: theme.copyWith(
+        insetPadding: EdgeInsets.fromLTRB(
+          left,
+          0,
+          gap,
+          bottom + keyboard + reserved,
+        ),
+      ),
+      child: child,
     );
   }
 

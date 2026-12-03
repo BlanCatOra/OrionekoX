@@ -1155,6 +1155,14 @@ class _OxSheetPanelState extends State<_OxSheetPanel> {
 enum OxToastTone { info, success, warning, error }
 
 abstract final class OxToast {
+  static bool get usesDesktopPlacement =>
+      !kIsWeb &&
+      const {
+        TargetPlatform.linux,
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }.contains(defaultTargetPlatform);
+
   static void show(
     BuildContext context,
     String message, {
@@ -1181,12 +1189,14 @@ abstract final class OxToast {
       SnackBar(
         behavior: SnackBarBehavior.floating,
         elevation: 6,
-        margin: EdgeInsets.fromLTRB(
-          t.spacing.pageHorizontal,
-          0,
-          t.spacing.pageHorizontal,
-          14 + (bottomSafe > 0 ? 4 : 0),
-        ),
+        margin: usesDesktopPlacement
+            ? null
+            : EdgeInsets.fromLTRB(
+                t.spacing.pageHorizontal,
+                0,
+                t.spacing.pageHorizontal,
+                14 + (bottomSafe > 0 ? 4 : 0),
+              ),
         duration: duration,
         backgroundColor: c.surfaceElevated,
         shape: RoundedRectangleBorder(
