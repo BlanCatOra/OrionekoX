@@ -207,10 +207,10 @@ def prepare_readline(view, *, bracketed_terminal):
     gnu_readline = "libedit" not in (readline.__doc__ or "").lower()
     version = getattr(readline, "_READLINE_RUNTIME_VERSION", 0) if gnu_readline else 0
     bracketed_paste = bracketed_terminal and version >= 0x0700
+    readline.set_auto_history(False)
     if bracketed_paste:
         readline.parse_and_bind("set enable-bracketed-paste on")
     if view is not None:
-        readline.set_auto_history(False)
         readline.set_completer_delims(" \t\n")
         readline.parse_and_bind("tab: complete" if gnu_readline else "bind ^I rl_complete")
         if not view.color:
@@ -221,13 +221,27 @@ def prepare_readline(view, *, bracketed_terminal):
     return readline, gnu_readline, bracketed_paste
 
 
-def prompt_reader(history, bridge, view, editor):
+def local_command(line):
+    if line in (":exit", ":help", ":history", ":multi", ":edit"):
+        return line
+    return ":edit" if line.startswith(":edit ") else ""
+
+
+def prompt_reader(history, bridge, view, editor, input_adapter):
     readline, gnu_readline, bracketed_paste = editor
+
+    def remember(entry):
+        if readline is None or bridge.terminal_text(entry) != entry:
+            return
+        if view is None and not bracketed_paste and "\n" in entry:
+            return
+        if input_adapter is None and (local_command(entry) or entry in (":send", ":cancel")):
+            return
+        readline.add_history(entry)
+
     if readline is not None:
         for _, entry in reversed(history.recent()):
-            visible = bridge.terminal_text(entry) == entry and (view is not None or "\n" not in entry)
-            if visible:
-                readline.add_history(entry)
+            remember(entry)
     if view is not None and readline is not None:
         matches = []
 
@@ -251,8 +265,13 @@ def prompt_reader(history, bridge, view, editor):
     else:
         view.hints(readline is not None)
 
-    def ask(prefix):
+    def read_line(prefix):
         return input(prefix) if view is None else view.prompt(prefix, readline_colors=gnu_readline)
+
+    def ask(prefix):
+        if input_adapter is not None:
+            return input_adapter.read(read_line, prefix)
+        return read_line(prefix), False
 
     def notice(message):
         if view is None:
@@ -266,17 +285,22 @@ def prompt_reader(history, bridge, view, editor):
     def read():
         while True:
             try:
-                line = ask("发送 › " if view is None else "  你 ❯ ")
-                if line == ":exit":
+                line, literal = ask("发送 › " if view is None else "  你 ❯ ")
+                command = "" if literal else local_command(line)
+                if command == ":exit":
                     return None
-                if line == ":help":
+                if command == ":help":
                     if view is None:
                         print(":multi 多行输入 · :edit [编号] 编辑草稿 · :history 历史 · :exit 退出",
                               file=sys.stderr)
                     else:
                         view.help(readline is not None)
+                    if input_adapter is not None and input_adapter.supports_paste():
+                        notice("括号粘贴的命令按正文发送。直接键入命令可执行。")
+                    else:
+                        notice("要发送命令本身，可用 :edit 写入草稿，或用 :multi 逐行输入。")
                     continue
-                if line == ":history":
+                if command == ":history":
                     recent = history.recent(10)
                     if view is not None:
                         view.heading("输入历史")
@@ -291,31 +315,33 @@ def prompt_reader(history, bridge, view, editor):
                     if view is not None and recent:
                         view.notice("使用 :edit 编号 打开历史草稿。")
                     continue
-                if line == ":multi":
+                if command == ":multi":
                     if view is not None:
                         view.heading("多行草稿")
                     notice(":send 发送 · :cancel 放弃")
                     rows = []
                     size = 0
-                    while (part := ask("   … ")) not in (":send", ":cancel"):
+                    while True:
+                        part, literal = ask("   … ")
+                        if not literal and part in (":send", ":cancel"):
+                            break
                         rows.append(part)
                         size += len(part) + 1
                         if size > bridge.MAX_TEXT:
                             raise ValueError("消息超过长度上限。")
                     line = "\n".join(rows) if part == ":send" else ""
-                elif line == ":edit" or line.startswith(":edit "):
+                elif command == ":edit":
                     index = line[5:].strip()
                     rows = dict(history.recent())
                     if index and (not index.isdecimal() or int(index) not in rows):
                         raise ValueError("找不到历史编号。")
-                    line = history.edit(rows[int(index)] if index else "", ask)
+                    line = history.edit(rows[int(index)] if index else "", read_line)
                 if line.strip():
                     try:
                         history.save(line)
                     except sqlite3.Error:
                         notice("本条输入未写入历史。")
-                    if view is not None and readline is not None and bridge.terminal_text(line) == line:
-                        readline.add_history(line)
+                    remember(line)
                     return line
             except EOFError:
                 return None
@@ -785,6 +811,7 @@ def main(argv=None):
         state = project_state(desktop_home(), cwd)
         interactive = args.command == "chat" and sys.stdin.isatty()
         editor = None
+        input_adapter = None
         if interactive:
             module = bridge.desktop_module("ox_tui")
             if module is not None:
@@ -793,6 +820,9 @@ def main(argv=None):
                 view.title()
             editor = prepare_readline(view, bracketed_terminal=(
                 module is not None and sys.stdout.isatty() and module.supports_vt(sys.stdout)))
+            readline, gnu_readline, bracketed_paste = editor
+            if module is not None and gnu_readline:
+                input_adapter = module.ReadlineInput.create(readline, sys.stdin.fileno(), bracketed_paste, bridge.MAX_TEXT)
         with bridge.open_local_project(
                 state, state / "token", cwd, search_path=os.environ.get("PATH")) as (uri, token, lease):
             if args.command == "route":
@@ -845,7 +875,7 @@ def main(argv=None):
             args.share = args.sync = args.live_sync = True
             if view is not None:
                 show_chat_context(bridge, view, uri, token, args, cwd, route_name)
-            read = prompt_reader(History(state), bridge, view, editor) if interactive else None
+            read = prompt_reader(History(state), bridge, view, editor, input_adapter) if interactive else None
             bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
                                       read_prompt=read, presentation=view)
     except KeyboardInterrupt:

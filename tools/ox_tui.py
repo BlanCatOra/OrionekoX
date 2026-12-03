@@ -28,6 +28,114 @@ _FENCE_CLOSE = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*\n?")
 _TOOL_NOTICE_LIMIT = 12
 
 
+class ReadlineInput:
+    """Keep bracketed paste bytes and history selection available to the chat prompt."""
+
+    start = b"\x1b[200~"
+    end = b"\x1b[201~"
+
+    @classmethod
+    def create(cls, readline, fd, bracketed, max_text):
+        if os.name != "posix":
+            return None
+        try:
+            return cls(readline, fd, bracketed, max_text)
+        except (AttributeError, ImportError, OSError, ValueError):
+            return None
+
+    def __init__(self, readline, fd, bracketed, max_text):
+        import ctypes
+
+        self.native = native = ctypes.CDLL(readline.__file__)
+        self.history_length = readline.get_current_history_length
+        native.where_history.argtypes = ()
+        native.where_history.restype = ctypes.c_int
+        self.fd = fd
+        self.limit = max_text * 4 + len(self.end)
+        self.keymaps = ()
+        if not bracketed:
+            return
+
+        pointer = ctypes.c_void_p
+        native.rl_get_keymap_by_name.argtypes = (ctypes.c_char_p,)
+        native.rl_get_keymap_by_name.restype = pointer
+        native.rl_function_of_keyseq.argtypes = (ctypes.c_char_p, pointer, ctypes.POINTER(ctypes.c_int))
+        native.rl_function_of_keyseq.restype = pointer
+        native.rl_bind_keyseq_in_map.argtypes = (ctypes.c_char_p, pointer, pointer)
+        native.rl_insert_text.argtypes = (ctypes.c_char_p,)
+        native.rl_variable_value.argtypes = (ctypes.c_char_p,)
+        native.rl_variable_value.restype = ctypes.c_char_p
+        self.default = ctypes.cast(native.rl_bracketed_paste_begin, pointer).value
+        self.done = ctypes.c_int.in_dll(native, "rl_done")
+        self.mark = ctypes.c_int.in_dll(native, "rl_mark")
+        self.point = ctypes.c_int.in_dll(native, "rl_point")
+        self.activate_mark = getattr(native, "rl_activate_mark", None)
+        if self.activate_mark:
+            self.activate_mark.argtypes = ()
+            self.activate_mark.restype = None
+        callback = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.c_int)
+        self.callback = callback(self.paste)
+        self.binding = ctypes.cast(self.callback, pointer).value
+        self.kind = ctypes.c_int()
+        self.kind_pointer = ctypes.pointer(self.kind)
+        self.keymaps = tuple(filter(None, (native.rl_get_keymap_by_name(name)
+                                           for name in (b"emacs", b"vi-insert", b"vi-move"))))
+
+    def matches(self, keymap, binding):
+        address = self.native.rl_function_of_keyseq(self.start, keymap, self.kind_pointer)
+        return self.kind.value == 0 and address == binding  # Readline's ISFUNC
+
+    def supports_paste(self):
+        return any(self.matches(keymap, self.default) for keymap in self.keymaps)
+
+    def read(self, reader, prefix):
+        self.pasted = False
+        self.error = None
+        modified = []
+        try:
+            for keymap in self.keymaps:
+                if (self.matches(keymap, self.default)
+                        and self.native.rl_bind_keyseq_in_map(self.start, self.binding, keymap) == 0):
+                    modified.append(keymap)
+            line = reader(prefix)
+        finally:
+            for keymap in modified:
+                if self.matches(keymap, self.binding):
+                    self.native.rl_bind_keyseq_in_map(self.start, self.default, keymap)
+        if self.error is not None:
+            raise self.error
+        return line, self.pasted or self.native.where_history() < self.history_length()
+
+    def paste(self, _count, _key):
+        # Read only through the closing marker so a queued Enter stays with Readline.
+        data = bytearray()
+        overflow = False
+        try:
+            while not data.endswith(self.end):
+                char = os.read(self.fd, 1)
+                if not char:
+                    raise EOFError
+                data.extend(char)
+                if overflow or len(data) > self.limit:
+                    overflow = True
+                    del data[:-len(self.end)]
+            if overflow:
+                raise ValueError("消息超过长度上限。")
+            text = bytes(data[:-len(self.end)]).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            if b"\0" in text:
+                raise ValueError("粘贴内容含有空字符。")
+            if text:
+                self.pasted = True
+                self.mark.value = self.point.value
+                self.native.rl_insert_text(text)
+                if self.activate_mark and self.native.rl_variable_value(b"enable-active-region") == b"on":
+                    self.activate_mark()
+        except (EOFError, KeyboardInterrupt, OSError, ValueError) as exc:
+            self.error = exc
+            self.done.value = 1
+        return 0
+
+
 class DisplayText:
     """Remove control sequences without exposing split CSI/OSC payloads."""
 

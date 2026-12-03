@@ -854,8 +854,8 @@ file.write_text("编辑后的草稿")
                                      env={"NO_COLOR": "1"})
         terminal.expect(re.escape("\x1b[?2004h"))
         terminal.expect("发送 › ")
-        pasted = "首行贴入\n:exit\n末行贴入"
-        terminal.send("\x1b[200~" + pasted.replace("\n", "\r") + "\x1b[201~")
+        pasted = "首行贴入\n\n:exit\n末行贴入"
+        terminal.send("\x1b[200~" + pasted.replace("\n", "\r\n") + "\x1b[201~")
         terminal.expect("末行贴入")
         with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone(), (0,))
@@ -869,6 +869,53 @@ file.write_text("编辑后的草稿")
         status, result = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after=0")
         self.assertEqual(status, 200, result)
         self.assertEqual([row["user_text"] for row in json.loads(result)["continuations"]], [pasted])
+
+    def test_pasted_and_recalled_commands_are_chat_text(self):
+        try:
+            import readline
+        except ImportError:
+            self.skipTest("requires GNU Readline")
+        if "libedit" in (readline.__doc__ or "").lower() or getattr(readline, "_READLINE_RUNTIME_VERSION", 0) < 0x0700:
+            self.skipTest("requires GNU Readline 7 or newer")
+
+        _, port = self.controller()
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        args = ("--backend", "claude", "--model", "fixture-model")
+        terminal = self.terminal_pty(*args, env={"NO_COLOR": "1"})
+        terminal.expect("你 ❯ ")
+        terminal.send(":help\r")
+        terminal.expect("括号粘贴的命令按正文发送")
+        terminal.expect("你 ❯ ")
+
+        terminal.send("\x1b[200~待中断")
+        terminal.send("\x03")
+        terminal.expect("你 ❯ ")
+        terminal.send("\x1b[200~:exit\x1b[201~")
+        terminal.expect(":exit")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone(), (0,))
+        terminal.send("\r")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+
+        resumed = self.terminal_pty("--resume", sid, cols=22, env={"NO_COLOR": "1"})
+        resumed.expect("发送 › ")
+        resumed.send("\x10")
+        resumed.expect(":exit")
+        resumed.send("\r")
+        resumed.expect("工程 文件 --resume")
+        resumed.expect("发送 › ")
+        resumed.send(":exit\r")
+        self.assertEqual(resumed.wait(), 0)
+        status, result = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after=0")
+        self.assertEqual(status, 200, result)
+        self.assertEqual([row["user_text"] for row in json.loads(result)["continuations"]], [":exit", ":exit"])
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history ORDER BY id").fetchall(), [(":exit",), (":exit",)])
 
     def test_terminal_presentation_resumes_at_narrow_width_using_stored_model(self):
         session = self.terminal("Create a session", "--backend", "claude", "--model", "team/审阅模型")
