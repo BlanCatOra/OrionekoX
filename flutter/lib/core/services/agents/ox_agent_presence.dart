@@ -93,6 +93,13 @@ typedef OxAgentConversationTask = ({
   int? updatedAtMs,
 });
 
+typedef OxAgentArchiveActivity = ({
+  String session,
+  String title,
+  String status,
+  OxChatTaskRef? task,
+});
+
 class OxAgentPresence extends ChangeNotifier {
   OxAgentPresence(this._reading, this._workspace) {
     _reading.addListener(_removeEndedReadings);
@@ -106,6 +113,37 @@ class OxAgentPresence extends ChangeNotifier {
   final _remoteTasks = <Object, List<OxAgentRemoteTask>>{};
   final _conversationTasks = <Object, List<OxAgentConversationTask>>{};
   bool _disposed = false;
+
+  OxAgentArchiveActivity? archiveActivityFor(String agent) {
+    final request = requestsFor(agent).firstOrNull;
+    if (request != null) {
+      return (
+        session: request.task.session,
+        title: request.sessionTitle,
+        status: request.kind.label,
+        task: request.task,
+      );
+    }
+    final remote = remoteTasksFor(agent).firstOrNull;
+    if (remote != null) {
+      return (
+        session: remote.task.session,
+        title: remote.sessionTitle,
+        status: remote.stage?.label ?? remote.phase.label,
+        task: remote.task,
+      );
+    }
+    final local = conversationTasksFor(agent).firstOrNull;
+    if (local != null) {
+      return (
+        session: local.task.session,
+        title: local.sessionTitle,
+        status: local.stage?.label ?? '正在生成回复',
+        task: local.task,
+      );
+    }
+    return null;
+  }
 
   List<OxAgentActivity> activitiesFor(String agentId) => [
     for (final activity in _activities.values)

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart'
+    show OxAgentArchiveActivity;
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_catalog.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
@@ -31,6 +33,7 @@ class AgentWorkspacePage extends StatefulWidget {
     this.runtime,
     this.workflows,
     this.openWorkflowChat,
+    this.openArchiveSession,
     this.diarySharing,
   });
 
@@ -38,6 +41,7 @@ class AgentWorkspacePage extends StatefulWidget {
   final OxChatRuntimeController? runtime;
   final OxWorkflowRuntime? workflows;
   final void Function(OxChatTaskRef)? openWorkflowChat;
+  final ValueChanged<String>? openArchiveSession;
   final OxDiaryConversationSharing Function(String agentId)? diarySharing;
 
   @override
@@ -363,6 +367,14 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
         providers: widget.providers,
         create: true,
         archiveTarget: archiveTarget,
+        commitReplacement: archiveTarget == null || widget.providers == null
+            ? null
+            : (editor, save) => _commitArchive(
+                editor,
+                widget.providers!,
+                archiveTarget,
+                save,
+              ),
         onSave: widget.providers == null
             ? (draft) {
                 final created = OxAgentSummary(
@@ -382,14 +394,177 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
     );
   }
 
+  Future<bool> _reviewActiveArchive(
+    BuildContext source,
+    OxAppProviders app,
+    OxAgentSummary agent,
+  ) async {
+    final chat = widget.runtime;
+    OxAgentArchiveActivity? activityForOwner() => chat == null
+        ? app.agentPresence.archiveActivityFor(agent.id)
+        : chat.archiveActivityFor(agent.id);
+    final initial = activityForOwner();
+    if (initial == null) return true;
+    var latest = initial;
+    final fromEditor = !identical(source, context);
+    final choice =
+        await OxSheet.show<
+          ({bool archive, String session, OxChatTaskRef? task})
+        >(
+          source,
+          title: '归档「${agent.name}」',
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              if (chat != null) chat.layoutChanges,
+              app.agentPresence,
+            ]),
+            builder: (sheet, _) {
+              final activity = activityForOwner();
+              if (activity != null) latest = activity;
+              final target = latest;
+              final task = target.task;
+              final state = task == null
+                  ? null
+                  : chat?.notificationMessage(task)?.deliveryState;
+              final settled = switch (state) {
+                'sent' => '回复已完成',
+                'interrupted' => '已停止生成',
+                'failed' => '回复失败',
+                _ => '本轮已结束',
+              };
+              final t = OxThemeScope.of(sheet);
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: t.spacing.sm,
+                children: [
+                  OxStatusBanner(
+                    title: target.title,
+                    message: activity?.status ?? settled,
+                    tone: activity != null
+                        ? OxStatusTone.info
+                        : switch (state) {
+                            'sent' => OxStatusTone.success,
+                            'failed' => OxStatusTone.error,
+                            _ => OxStatusTone.info,
+                          },
+                  ),
+                  Text(
+                    activity == null
+                        ? '可以继续归档。会话记录会保留。'
+                        : task != null && task == chat?.runningNotificationTask
+                        ? '等本轮结束后可继续归档。需要提前停止时，请返回会话。'
+                        : '请先处理这条会话，再继续归档。',
+                    style: t.typography.bodyMuted,
+                  ),
+                  if (fromEditor)
+                    Text(
+                      '返回会话会放弃新 Agent 的资料。选「暂不归档」可继续编辑。',
+                      style: t.typography.bodyMuted,
+                    ),
+                  Wrap(
+                    spacing: t.spacing.sm,
+                    runSpacing: t.spacing.xs,
+                    children: [
+                      if (activity == null)
+                        OxButton(
+                          label: '继续归档',
+                          onPressed: () => Navigator.of(sheet).pop((
+                            archive: true,
+                            session: target.session,
+                            task: target.task,
+                          )),
+                        ),
+                      if (widget.openArchiveSession != null ||
+                          target.task != null &&
+                              widget.openWorkflowChat != null)
+                        OxButton(
+                          label: '返回会话',
+                          tone: activity == null
+                              ? OxButtonTone.secondary
+                              : OxButtonTone.primary,
+                          onPressed: () => Navigator.of(sheet).pop((
+                            archive: false,
+                            session: target.session,
+                            task: target.task,
+                          )),
+                        ),
+                      OxButton(
+                        label: '暂不归档',
+                        tone: OxButtonTone.ghost,
+                        onPressed: () => Navigator.of(sheet).pop(),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+    if (!mounted || !source.mounted || app.activeAgentById(agent.id) == null) {
+      return false;
+    }
+    if (choice == null) return false;
+    if (choice.archive) return activityForOwner() == null;
+    final localSession =
+        chat?.sessions.any(
+          (s) => s.id == choice.session && s.agentId == agent.id,
+        ) ??
+        false;
+    final task = choice.task;
+    final openTask =
+        task != null &&
+        task.agent == agent.id &&
+        task.session == choice.session &&
+        widget.openWorkflowChat != null &&
+        (!localSession || chat!.notificationMessage(task) != null);
+    if (!openTask && (!localSession || widget.openArchiveSession == null)) {
+      return false;
+    }
+    if (fromEditor) Navigator.of(source).pop();
+    if (openTask) {
+      widget.openWorkflowChat!(task);
+    } else {
+      widget.openArchiveSession!(choice.session);
+    }
+    return false;
+  }
+
+  Future<bool?> _commitArchive(
+    BuildContext source,
+    OxAppProviders app,
+    OxAgentSummary agent,
+    Future<bool> Function() save,
+  ) async {
+    if (!await _reviewActiveArchive(source, app, agent) ||
+        !mounted ||
+        !source.mounted) {
+      return null;
+    }
+    return app.commitChatAgentArchive(
+      agent.id,
+      () => widget.runtime?.prepareAgentArchive(agent.id) ?? true,
+      save,
+    );
+  }
+
   Future<void> _archive(OxAppProviders app, OxAgentSummary agent) async {
     if (app.activeAgentById(agent.id) == null) return;
     if (app.agents.length == 1) {
-      _openCreatePage(archiveTarget: agent);
+      if (await _reviewActiveArchive(context, app, agent) && mounted) {
+        _openCreatePage(archiveTarget: agent);
+      }
       return;
     }
-    final saved = await app.setAgentArchived(agent.id, true);
-    if (mounted) OxToast.show(context, saved ? '已归档' : 'Agent 未归档');
+    final saved = await _commitArchive(
+      context,
+      app,
+      agent,
+      () => app.setAgentArchived(agent.id, true),
+    );
+    if (mounted && saved != null) {
+      OxToast.show(context, saved ? '已归档' : '未能保存归档，请重试');
+    }
   }
 
   @override

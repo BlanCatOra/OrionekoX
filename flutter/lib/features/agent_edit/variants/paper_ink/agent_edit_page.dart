@@ -23,6 +23,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
     this.agentId,
     this.create = false,
     this.archiveTarget,
+    this.commitReplacement,
     this.onSave,
     this.onCancel,
   });
@@ -38,6 +39,8 @@ class PaperInkAgentEditPage extends StatefulWidget {
   final String? agentId;
   final bool create;
   final OxAgentSummary? archiveTarget;
+  final Future<bool?> Function(BuildContext, Future<bool> Function())?
+  commitReplacement;
   final void Function(Map<String, dynamic> draft)? onSave;
   final VoidCallback? onCancel;
 
@@ -52,6 +55,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   late String _model;
   late String _providerId;
   bool _saving = false;
+  String? _replacementError;
 
   OxAppProviders? get _app => widget.providers;
   String get _displayName => _name.text.trim().isEmpty
@@ -157,9 +161,14 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _replacementError = null;
+    });
     try {
-      final saved = await _avatar.commit(app?.persistence?.filePath, (spec) {
+      Future<bool> commit() => _avatar.commit(app?.persistence?.filePath, (
+        spec,
+      ) {
         if (!mounted || ModalRoute.of(context)?.isCurrent == false) {
           return false;
         }
@@ -198,14 +207,30 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
         });
         return true;
       });
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final replacement = widget.commitReplacement;
+      final saved = replacement == null
+          ? await commit()
+          : await replacement(context, commit);
+      if (!mounted ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          saved == null) {
+        return;
+      }
       if (!saved) {
-        OxToast.show(context, 'Agent 未保存，请重试');
+        if (widget.archiveTarget != null) {
+          _replacementError = '未能创建并归档，原 Agent 仍可使用。请重试。';
+        } else {
+          OxToast.show(context, 'Agent 未保存，请重试');
+        }
       } else if (app != null && (original != null || widget.create)) {
         Navigator.of(context).pop();
       }
     } on FileSystemException {
-      if (mounted) OxToast.show(context, '头像未保存，请检查存储空间');
+      if (widget.archiveTarget != null) {
+        _replacementError = '头像未保存，请检查存储空间后重试。';
+      } else if (mounted) {
+        OxToast.show(context, '头像未保存，请检查存储空间');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -240,7 +265,23 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                 sp.pageHorizontal,
                 sp.sm,
               ),
-              child: save,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: sp.xs,
+                children: [
+                  if (_replacementError case final error?)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        error,
+                        style: t.typography.bodyMuted.copyWith(
+                          color: t.colors.statusError,
+                        ),
+                      ),
+                    ),
+                  save,
+                ],
+              ),
             ),
       children: [
         if (archive != null) OxSectionHeader(title: '归档 ${archive.name}'),

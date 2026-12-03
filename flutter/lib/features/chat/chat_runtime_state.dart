@@ -2088,6 +2088,57 @@ class OxChatRuntimeController extends ChangeNotifier {
     _cancelledOperations.remove(operation);
   }
 
+  ({Object operation, String session})? _archiveTurnOwner;
+
+  /// 返回目标 Agent 仍需处理的会话。没有绑定回复的发送准备也保留会话归属。
+  OxAgentArchiveActivity? archiveActivityFor(String agent) {
+    final task = _appProviders?.agentPresence.archiveActivityFor(agent);
+    if (task != null) return task;
+    final admitted = _archiveTurnOwner;
+    final owner =
+        preparingSendSession ??
+        streamingSessionId ??
+        (admitted != null &&
+                identical(admitted.operation, _activeOperationToken)
+            ? admitted.session
+            : null);
+    final session = sessions
+        .where((s) => s.id == owner && s.agentId == agent)
+        .firstOrNull;
+    if (session != null && _activeOperationToken != null) {
+      return (
+        session: session.id,
+        title: session.title,
+        status: streamingSessionId == null ? '正在准备发送' : '正在生成回复',
+        task: runningNotificationTask,
+      );
+    }
+    for (final reply in _uncommittedReplies) {
+      final owner = sessions
+          .where((s) => s.agentId == agent && messagesOf(s.id).contains(reply))
+          .firstOrNull;
+      if (owner != null) {
+        return (
+          session: owner.id,
+          title: owner.title,
+          status: '回复待保存',
+          task: (
+            session: owner.id,
+            agent: agent,
+            message: reply.id,
+            turn: reply.turnId,
+          ),
+        );
+      }
+    }
+    return null;
+  }
+
+  bool prepareAgentArchive(String agent) =>
+      !_disposed &&
+      archiveActivityFor(agent) == null &&
+      (!_chatCheckpointFailed || _persistSafely());
+
   OxChatTaskRef? get runningNotificationTask {
     final reply = _harnessReply ?? _streamingTarget;
     if (reply == null || reply.turnId.isEmpty ||
@@ -4187,6 +4238,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
+    if (providersState.isArchivingAgent(session.agentId)) {
+      _setSessionError(session.id, '此 Agent 正在归档，请稍后再试。');
+      notifyListeners();
+      return false;
+    }
     final agent = providersState.activeAgentById(session.agentId);
     if (agent == null) {
       _setSessionError(session.id,'此会话的 Agent 已不可用，请重新选择 Agent。');
@@ -4521,6 +4577,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 结束全过程都由它标识。停止时按令牌取消，准备阶段也立即生效。
     final operation = Object();
     _activeOperationToken = operation;
+    _archiveTurnOwner = (operation: operation, session: originSessionId);
     final now = DateTime.now().millisecondsSinceEpoch;
     final list = _sessionMessages.putIfAbsent(
       originSessionId,
@@ -6299,6 +6356,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
+  bool _chatCheckpointFailed = false;
+
   /// 安全持久化：写盘失败不向上抛，返回是否成功。
   ///
   /// 首轮写盘失败时如果直接抛出，本轮的所有权与运行态都来不及收尾。
@@ -6306,8 +6365,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   bool _persistSafely() {
     try {
       _persistNow();
+      _chatCheckpointFailed = false;
       return true;
     } catch (_) {
+      _chatCheckpointFailed = true;
       return false;
     }
   }
@@ -6454,6 +6515,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       _notifySafely();
       return false;
     }
+    if (_appProviders?.isArchivingAgent(originSession.agentId) == true) {
+      _setSessionError(originSession.id, '此 Agent 正在归档，请稍后再试。');
+      _notifySafely();
+      return false;
+    }
     // 直接调用本入口时同样遵守并发语义：与上层分流前的校验一致。
     if (_activeOperationToken != null) {
       _setSessionError(originSession.id,'上一轮仍在进行，请等待结束或先停止。');
@@ -6482,6 +6548,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 结束全过程都由它标识。停止时按令牌取消，准备阶段也立即生效。
     final operation = Object();
     _activeOperationToken = operation;
+    _archiveTurnOwner = (operation: operation, session: originSessionId);
     final selected = List<OxChatAttachment>.of(userAttachments);
     final originAgent = originSession.agentId;
     final revision = sessionSelectionRevision;

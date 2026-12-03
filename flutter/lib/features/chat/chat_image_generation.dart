@@ -73,6 +73,7 @@ extension on OxChatRuntimeController {
     if (providers == null || providers.activeAgentById(owner) == null) {
       return reject('此会话的 Agent 已不可用，请重新选择 Agent。');
     }
+    if (providers.isArchivingAgent(owner)) return reject('此 Agent 正在归档，请稍后再试。');
     if (session.usesDesktopSettings) return reject('请在本机会话中生成图片。');
     if (_desktopSaving) return reject('正在保存电脑消息，请稍后生成图片。');
     if (_activeOperationToken != null ||

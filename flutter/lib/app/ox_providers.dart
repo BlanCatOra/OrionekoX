@@ -5527,6 +5527,26 @@ class OxAppProviders extends ChangeNotifier {
     ),
   );
 
+  final _archivingAgents = <String>{};
+
+  bool isArchivingAgent(String id) => _archivingAgents.contains(id);
+
+  /// 从聊天管理入口写入归档期间，仅阻止目标 Agent 开始新回复。
+  Future<bool> commitChatAgentArchive(
+    String id,
+    bool Function() ready,
+    Future<bool> Function() save,
+  ) async {
+    if (activeAgentById(id) == null || !_archivingAgents.add(id)) return false;
+    try {
+      return agentPresence.archiveActivityFor(id) == null &&
+          ready() &&
+          await save();
+    } finally {
+      _archivingAgents.remove(id);
+    }
+  }
+
   Future<bool> setAgentArchived(String id, bool archived) =>
       _enqueueConfirmedMutation(() => _saveAgentLocked(id, (current) {
         if (current == null || current.archived == archived) return null;

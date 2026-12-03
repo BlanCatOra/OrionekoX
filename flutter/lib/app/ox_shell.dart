@@ -4727,6 +4727,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           runtime: _chatRuntime,
           workflows: _workflows,
           openWorkflowChat: _openReplyTask,
+          openArchiveSession: _selectChatSession,
           diarySharing: (agentId) => _diarySharingFor(entry, agentId),
         );
       case OxSubRouteId.agentDetail:
