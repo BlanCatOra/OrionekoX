@@ -2,10 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -452,4 +456,76 @@ void main() {
     fake['data'][OxWorkflowBackup.pendingKey] = {'id': 'injected'};
     expect(cold.backupService.preflight(jsonEncode(fake)).ok, isFalse);
   });
+
+  for (final fromPage in [true, false]) {
+    testWidgets('备份页同步${fromPage ? '就地恢复' : '其他入口恢复'}的工作流回执', (tester) async {
+      final source = app('source', sessions: {'pages': 'ink'});
+      final target = app('target');
+      final sourceDb = store(source);
+      final targetDb = store(target);
+      final rule = saveRule(sourceDb, '阅读进度');
+      final run = sourceDb.enqueue(rule.id);
+      sourceDb.finish(run.id, OxWorkflowStatus.failed, detail: '还有一页待读');
+      final raw = (await tester.runAsync(() => source.backupService.exportDocument(OxBackupScope.all)))!.json;
+      final path = target.persistence!.filePath;
+      final fault = sqlite3.open('$path.workflows.sqlite3');
+      addTearDown(fault.close);
+      fault.execute('''
+CREATE TRIGGER fixture_pause_workflow BEFORE INSERT ON workflow_run
+BEGIN SELECT RAISE(ABORT, 'fixture write interrupted'); END
+''');
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(580, 1250);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(home: OxThemeHost(
+        controller: target.themeController,
+        child: BackupPage(providers: target),
+      )));
+      await tester.pumpAndSettle();
+      final input = find.byType(TextField).first;
+      await tester.ensureVisible(input);
+      await tester.enterText(input, raw);
+      await tester.pumpAndSettle();
+      final prepare = find.widgetWithText(OxButton, '按预检方案导入');
+      await tester.ensureVisible(prepare);
+      await tester.tap(prepare);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('开始导入'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('备份已保存'), findsOneWidget);
+      expect(find.text('工作流待恢复'), findsOneWidget);
+      expect(prepare, findsNothing);
+      expect(targetDb.rules(), isEmpty);
+      expect(targetDb.history(null), isEmpty);
+      final state = target.persistence!.loadSync();
+      expect(state['chatSessions'] as List, contains(containsPair('id', 'pages')));
+      final id = state[OxWorkflowBackup.pendingKey]['id'] as String;
+      expect(target.pendingWorkflowImport, id);
+      final before = File(path).readAsBytesSync();
+
+      expect(() => target.ensureWorkflowBackupRestored(expectedImport: 'different'), throwsFormatException);
+      fault.execute('DROP TRIGGER fixture_pause_workflow');
+      final resume = find.widgetWithText(OxButton, '继续恢复工作流');
+      if (fromPage) {
+        await tester.ensureVisible(resume);
+        await tester.tap(resume);
+      } else {
+        target.ensureWorkflowBackupRestored();
+      }
+      await tester.pumpAndSettle();
+      expect(resume, findsNothing);
+      expect(find.text('导入完成'), findsOneWidget);
+      expect(target.pendingWorkflowImport, isNull);
+      expect(File(path).readAsBytesSync(), before);
+      expect(targetDb.rules().single.id, rule.id);
+      expect(targetDb.history(null).single.id, run.id);
+      expect(targetDb.run(run.id)?.detail, '还有一页待读');
+
+      final cold = app('target');
+      expect(cold.pendingWorkflowImport, isNull);
+      expect(targetDb.history(null), hasLength(1));
+    });
+  }
 }

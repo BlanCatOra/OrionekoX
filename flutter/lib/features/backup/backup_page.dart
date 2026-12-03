@@ -17,6 +17,7 @@ import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart' show formatBytes;
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -52,6 +53,7 @@ class _BackupPageState extends State<BackupPage> {
   String? _importSummary;
   String? _importWarning;
   String? _importError;
+  String? _workflowImport;
   bool _importingOperit = false;
   String? _operitStatus;
 
@@ -86,6 +88,12 @@ class _BackupPageState extends State<BackupPage> {
       _workspaceFiles = const [];
       _lastDocument = null;
       _exportMessage = null;
+      if (_workflowImport != null) {
+        _workflowImport = null;
+        _importDone = false;
+        _importSummary = null;
+        _importWarning = null;
+      }
       _readHistory();
     }
   }
@@ -636,6 +644,7 @@ class _BackupPageState extends State<BackupPage> {
       _importDone = false;
       _importSummary = null;
       _importWarning = null;
+      _workflowImport = null;
     });
     try {
       final importRes = await providers.importBackupJson(
@@ -660,6 +669,17 @@ class _BackupPageState extends State<BackupPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      if (e is OxWorkflowBackupPending) {
+        _replaceStagedBackup(null);
+        setState(() {
+          _importing = false;
+          _importDone = true;
+          _importSummary = '备份已保存';
+          _importWarning = e.warning;
+          _workflowImport = e.importId;
+        });
+        return;
+      }
       if (e is OxVaultException) {
         setState(() {
           _importing = false;
@@ -691,6 +711,15 @@ class _BackupPageState extends State<BackupPage> {
           },
         );
       });
+    }
+  }
+
+  void _resumeWorkflowImport(OxAppProviders app, String id) {
+    try {
+      app.ensureWorkflowBackupRestored(expectedImport: id);
+      if (mounted) OxToast.show(context, '工作流已恢复');
+    } on FormatException catch (error) {
+      if (mounted) OxToast.show(context, error.message);
     }
   }
 
@@ -1007,6 +1036,30 @@ class _BackupPageState extends State<BackupPage> {
                             ),
                         ],
                         SizedBox(height: sp.md),
+                        if (app != null)
+                          ListenableBuilder(
+                            listenable: app,
+                            builder: (context, _) {
+                              final pending = app.pendingWorkflowImport;
+                              if (pending == null) return const SizedBox.shrink();
+                              return Padding(
+                                padding: EdgeInsets.only(bottom: sp.sm),
+                                child: Wrap(
+                                  spacing: sp.sm,
+                                  runSpacing: sp.sm,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    const OxBadge(label: '工作流待恢复', tone: OxBadgeTone.warning),
+                                    OxButton(
+                                      label: '继续恢复工作流', size: OxButtonSize.compact,
+                                      tone: OxButtonTone.secondary,
+                                      onPressed: _importing ? null : () => _resumeWorkflowImport(app, pending),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
                         if (_importError case final error?) ...[
                           Text(error, style: t.typography.body.copyWith(color: t.colors.danger)),
                           SizedBox(height: sp.sm),
@@ -1017,14 +1070,23 @@ class _BackupPageState extends State<BackupPage> {
                             progress: 0.85,
                           )
                         else if (_importDone) ...[
-                          OxBadge(
-                            label: widget.providers == null
-                                ? '导入完成：已合并 12 项，覆盖 2 项'
-                                : (_importSummary ?? '导入完成'),
-                            tone: _importWarning != null
-                                ? OxBadgeTone.warning
-                                : OxBadgeTone.success,
-                          ),
+                          if (_workflowImport case final id? when app != null)
+                            ListenableBuilder(
+                              listenable: app,
+                              builder: (context, _) => OxBadge(
+                                label: app.workflowBackupApplied(id) ? '导入完成' : '备份已保存',
+                                tone: _importWarning == null ? OxBadgeTone.success : OxBadgeTone.warning,
+                              ),
+                            )
+                          else
+                            OxBadge(
+                              label: app == null
+                                  ? '导入完成：已合并 12 项，覆盖 2 项'
+                                  : (_importSummary ?? '导入完成'),
+                              tone: _importWarning != null
+                                  ? OxBadgeTone.warning
+                                  : OxBadgeTone.success,
+                            ),
                           if (_importWarning != null) ...[
                             SizedBox(height: sp.sm),
                             Text(

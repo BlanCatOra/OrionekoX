@@ -1250,6 +1250,7 @@ class OxAppProviders extends ChangeNotifier {
   bool _suppressThemeSave = false;
   String? _lastCredentialError;
   String? _appliedWorkflowImport;
+  String? _pendingWorkflowImport;
   String? workflowRestoreError;
   void Function(Map<String, dynamic>?)? onWorkflowBackupRestored;
   OxScheduleReminderWriter? onScheduleReminder;
@@ -1257,24 +1258,46 @@ class OxAppProviders extends ChangeNotifier {
 
   void _restoreWorkflowBackup(Map<String, dynamic>? state) {
     final path = persistence?.filePath;
+    _pendingWorkflowImport = null;
     if (state == null || path == null || state[OxWorkflowBackup.pendingKey] == null) {
       workflowRestoreError = null;
       return;
     }
     final pending = state[OxWorkflowBackup.pendingKey];
-    if (pending is Map && _appliedWorkflowImport != null && pending['id'] == _appliedWorkflowImport) return;
+    if (pending is Map && _appliedWorkflowImport != null && pending['id'] == _appliedWorkflowImport) {
+      workflowRestoreError = null;
+      return;
+    }
     try {
       _appliedWorkflowImport = OxWorkflowBackup.recover(path, state);
       workflowRestoreError = null;
     } catch (_) {
       workflowRestoreError = '备份已保存，工作流待恢复。请检查可用空间和写入权限后重试。';
+      if (pending case {'id': final String id}) _pendingWorkflowImport = id;
       return;
     }
     onWorkflowBackupRestored?.call(pending is Map && pending['chatSessions'] == true ? state : null);
   }
 
-  void ensureWorkflowBackupRestored() {
-    _restoreWorkflowBackup(persistence?.loadSync());
+  String? get pendingWorkflowImport => _pendingWorkflowImport;
+
+  bool workflowBackupApplied(String id) => _appliedWorkflowImport == id;
+
+  void ensureWorkflowBackupRestored({String? expectedImport}) {
+    if (expectedImport != null && workflowBackupApplied(expectedImport)) return;
+    final current = persistence?.loadSync();
+    if (expectedImport != null) {
+      final pending = current?[OxWorkflowBackup.pendingKey];
+      if (pending is! Map || pending['id'] != expectedImport) {
+        throw const FormatException('待恢复的工作流已变更，请重新打开备份页。');
+      }
+    }
+    final previous = _pendingWorkflowImport;
+    final applied = _appliedWorkflowImport;
+    _restoreWorkflowBackup(current);
+    if (!_disposed && (previous != _pendingWorkflowImport || applied != _appliedWorkflowImport)) {
+      notifyListeners();
+    }
     if (workflowRestoreError case final String message) throw FormatException(message);
   }
 
@@ -5121,7 +5144,11 @@ class OxAppProviders extends ChangeNotifier {
           }
           if (waifu != null && _waifuRestoreError != null) throw FormatException(_waifuRestoreError!);
           if (workflowId != null && workflowId != _appliedWorkflowImport) {
-            throw FormatException(workflowRestoreError ?? '备份已保存，工作流待恢复。');
+            throw OxWorkflowBackupPending(
+              workflowId,
+              workflowRestoreError ?? '备份已保存，工作流待恢复。',
+              warning: res.warningMessage,
+            );
           }
           if (importId != null && !memoryStore.hasAppliedImport(importId)) {
             throw OxMemoryStorageException(

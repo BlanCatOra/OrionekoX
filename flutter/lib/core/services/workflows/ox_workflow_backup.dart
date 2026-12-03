@@ -1,5 +1,12 @@
 part of 'ox_workflow_store.dart';
 
+class OxWorkflowBackupPending extends FormatException {
+  const OxWorkflowBackupPending(this.importId, String message, {this.warning}) : super(message);
+
+  final String importId;
+  final String? warning;
+}
+
 class OxWorkflowBackupCounts {
   int rules = 0, runs = 0, replaces = 0, kept = 0, unbound = 0, paused = 0;
 }
