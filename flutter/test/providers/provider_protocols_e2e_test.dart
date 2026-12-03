@@ -9,6 +9,8 @@ import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_openai_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
+import 'package:orionekox/core/services/providers/ox_web_settings.dart';
+import 'package:orionekox/core/services/providers/ox_deepseek_app_api.dart';
 import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -774,59 +776,134 @@ void main() {
     }
   });
 
-  test('Provider 选配联网服务复用当前连接，并按 Agent 归属启用', () async {
+  test('只在官方地址使用 DeepSeek 搜索，旧连接直接启用通用工具', () async {
+    for (final suffix in [
+      '',
+      '/',
+      ':443/v1',
+      '/v1/',
+      '/anthropic',
+      '/anthropic/v1',
+    ]) {
+      final p = OxProviderConfig.fromJson({
+        'endpoint': 'https://api.deepseek.com$suffix',
+      });
+      expect(p.web.search, OxWebEngine.provider);
+      expect(p.web.fetch, OxWebEngine.direct);
+      expect(
+        OxDeepSeekAppApi.endpoint(p, 'search').toString(),
+        'https://api.deepseek.com/v1/tools/search',
+      );
+    }
+    for (final url in [
+      'http://api.deepseek.com/v1',
+      'https://api.deepseek.com.evil.example/v1',
+      'https://api.deepseek.com:444/v1',
+      'https://a@api.deepseek.com/',
+      'https://api.deepseek.com/other/../v1',
+      'https://api.deepseek.com/v1?k=v',
+      'https://api.deepseek.com/v1#v',
+      'https://api.deepseek.com/V1',
+    ]) {
+      final p = OxProviderConfig.fromJson({
+        'endpoint': url,
+        'deepSeekWebServices': true,
+      });
+      expect(p.web, oxDefaultWeb, reason: url);
+      expect(p.copyWith(webSettings: oxProviderWeb).web, oxDefaultWeb);
+      expect(OxProviderWebTool.available(OxProviderWebTool.name, p), isFalse);
+    }
+    expect(
+      OxProviderConfig.fromJson({
+        'endpoint': 'https://api.deepseek.com',
+        'deepSeekWebServices': false,
+      }).web,
+      oxDefaultWeb,
+    );
+  });
+
+  test('独立搜索不携带聊天凭据，可单独关闭且能识别异常回执', () async {
     final h = await setupProtocolHarness(
       buildProvider: (port) => OxProviderConfig(
         id: 'web-fixture',
-        name: 'Provider 联网测试',
+        name: '联网测试',
         protocol: 'openai',
         endpoint: 'http://127.0.0.1:$port/relay/v1/chat/completions',
         apiKey: 'test-credential',
-        models: const ['test-model'],
-        selectedModel: 'test-model',
+        customHeaders: const {'X-Private': 'synthetic'},
+        models: const ['deepseek-example'],
+        selectedModel: 'deepseek-example',
         deepSeekWebServices: true,
       ),
-      onRequest: (request, _, call) async {
-        request.response.write(jsonEncode(
-          call.uri.path.endsWith('/search')
-              ? {
-                  'results': [
-                    {'url': 'https://example.com', 'title': '测试文档', 'snippet': '站点内容'},
-                  ],
-                }
-              : {'title': '测试文档', 'content': '# 网页正文'},
-        ));
-        await request.response.close();
-      },
+      onRequest: (request, _, call) async => request.response.close(),
     );
     final app = h.providers..ensureBuiltinTools();
     final agent = app.activeAgentById('agent_proto')!;
-    expect(app.toolsForAgent(agent).map((tool) => tool.name), contains(OxProviderWebTool.name));
-    Future<String> call(Map<String, String> args) async {
+    OxProviderConfig current() => app.resolveProviderForAgent(agent)!;
+    Iterable<String> offered() => app.toolsForAgent(agent).map((t) => t.name);
+    expect(current().web, oxDefaultWeb);
+    expect(
+      offered(),
+      containsAll([OxProviderWebTool.search, OxProviderWebTool.fetch]),
+    );
+    expect(offered(), isNot(contains(OxProviderWebTool.name)));
+    final host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => host.close(force: true));
+    final calls = <String>[];
+    var status = 200;
+    host.listen((request) async {
+      expect(request.headers.value('Authorization'), isNull);
+      expect(request.headers.value('X-Private'), isNull);
+      expect(Uri.splitQueryString(await utf8.decoder.bind(request).join()), {
+        'q': '技术文档',
+        'format': 'json',
+      });
+      calls.add(request.uri.path);
+      request.response.statusCode = status;
+      request.response.write(
+        jsonEncode({
+          'results': [
+            {'url': 'https://example.com', 'title': '资料', 'content': '站点内容'},
+            {'url': 'http://127.0.0.1', 'title': '内部'},
+          ],
+        }),
+      );
+      await request.response.close();
+    });
+    Future<String> call(String name, Map<String, String> args) async {
       final result = await app.toolExecutor.execute(
-        callId: args['action']!,
-        toolName: OxProviderWebTool.name,
+        callId: name,
+        toolName: name,
         arguments: args,
         context: (agentId: agent.id, sessionId: h.runtime.activeSessionId),
-        confirmed: true,
       );
+      expect(result.needsConfirmation, isFalse);
       return result.ok ? result.output : result.error;
     }
 
-    expect(await call({'action': 'search', 'query': '技术文档'}), contains('测试文档'));
-    expect(await call({'action': 'fetch', 'url': 'https://example.com'}), contains('网页正文'));
-    expect(h.recorded.map((request) => request.uri.path), [
-      '/relay/v1/tools/search',
-      '/relay/v1/tools/fetch',
-    ]);
-    expect(h.recorded.first.headers['authorization'], 'Bearer test-credential');
-    expect(h.recorded.first.body, {'query': '技术文档', 'count': 8});
-    expect(await app.saveProvider(app.resolveProviderForAgent(agent)!.copyWith(
-      deepSeekWebServices: false,
-    )), isTrue);
-    expect(app.toolsForAgent(agent).map((tool) => tool.name), isNot(contains(OxProviderWebTool.name)));
-    expect(await call({'action': 'search', 'query': '技术文档'}), contains('没有启用'));
-    expect(h.recorded, hasLength(2));
+    final settings = (
+      search: OxWebEngine.searxng,
+      fetch: OxWebEngine.off,
+      instance: 'http://127.0.0.1:${host.port}/custom',
+    );
+    expect(await app.setProviderWebSettings(current(), settings), isTrue);
+    expect(OxProviderConfig.fromJson(current().toJson()).web, settings);
+    expect(offered(), isNot(contains(OxProviderWebTool.fetch)));
+    final result = await call(OxProviderWebTool.search, {'query': '技术文档'});
+    expect(result, contains('站点内容'));
+    expect(result, isNot(contains('内部')));
+    status = 404;
+    final failed = await call(OxProviderWebTool.search, {'query': '技术文档'});
+    expect(failed, contains('HTTP 404'));
+    expect(failed, contains('更换'));
+    expect(await app.setProviderWebSettings(current(), oxNoWeb), isTrue);
+    expect(offered().where(OxProviderWebTool.names.contains), isEmpty);
+    expect(
+      await call(OxProviderWebTool.search, {'query': '技术文档'}),
+      contains('没有启用'),
+    );
+    expect(calls, ['/custom/search', '/custom/search']);
+    expect(h.recorded, isEmpty);
   });
 
   void expectParameters(

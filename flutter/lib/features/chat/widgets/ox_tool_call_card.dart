@@ -23,6 +23,7 @@ import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -361,6 +362,13 @@ class OxToolPresentation {
           icon: Icons.timelapse_rounded,
           category: '设备',
         );
+      case OxProviderWebTool.search:
+      case OxProviderWebTool.fetch:
+        return OxToolPresentation(
+          title: name == OxProviderWebTool.search ? '搜索网页' : '读取网页',
+          icon: Icons.public_rounded,
+          category: '网络',
+        );
       case OxProviderWebTool.name:
         return const OxToolPresentation(
           title: '搜索或读取网页',
@@ -495,6 +503,8 @@ class OxToolCallCard extends StatelessWidget {
     required this.onToggle,
     this.onOpenTerminal,
     this.onOpenToolChain,
+    this.onWebLink,
+    this.onConfigureWeb,
     this.followUpDetailsAction,
   });
 
@@ -506,6 +516,8 @@ class OxToolCallCard extends StatelessWidget {
   final VoidCallback onToggle;
   final VoidCallback? onOpenTerminal;
   final VoidCallback? onOpenToolChain;
+  final ValueChanged<String>? onWebLink;
+  final VoidCallback? onConfigureWeb;
   final VoidCallback? Function(String ruleId)? followUpDetailsAction;
 
   static bool showsFor(OxChatMessage message) =>
@@ -1001,6 +1013,16 @@ class OxToolCallCard extends StatelessWidget {
                   )
                 : null,
           ),
+          if (onConfigureWeb != null && steps.any((step) =>
+              _isWeb(step) && (step.resolvedOutcome == OxToolCallOutcome.failed ||
+                  step.resolvedOutcome == OxToolCallOutcome.timeout)))
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OxButton(
+                label: '更换联网服务', tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact, onPressed: onConfigureWeb,
+              ),
+            ),
           if (!summarized && steps.length > 1)
             Padding(
               padding: EdgeInsetsDirectional.fromSTEB(sp.md, 0, sp.md, sp.sm),
@@ -1147,6 +1169,42 @@ class OxToolCallCard extends StatelessWidget {
     );
   }
 
+  bool _isWeb(OxToolCallTrace step) =>
+      step.mcpLabel.isEmpty && OxProviderWebTool.names.contains(step.toolName);
+
+  Widget? _webResult(OxToolCallTrace step, String text) {
+    if (!_isWeb(step) || !step.success || text.isEmpty) return null;
+    try {
+      final data = jsonDecode(text);
+      if (data is! Map) return null;
+      final results = data['results'];
+      final rows = results is List ? results.whereType<Map>().take(8) : [data];
+      final tiles = <Widget>[];
+      for (final row in rows) {
+        final url = row['url'];
+        if (url is! String || !OxProviderWebTool.publicUrl(url)) continue;
+        final host = Uri.parse(url).host;
+        final title = row['title'];
+        final snippet = row['snippet'];
+        tiles.add(OxListTile(
+          title: title is String && title.trim().isNotEmpty ? title : host,
+          subtitle: snippet is String && snippet.isNotEmpty ? '$host\n$snippet' : host,
+          subtitleMaxLines: 3, horizontalPadding: 0, wrapTitle: true,
+          showChevron: onWebLink != null,
+          onTap: onWebLink == null ? null : () => onWebLink!(url),
+        ));
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (data['engine'] case final String engine) Text('来源 · $engine'),
+        if (tiles.isEmpty) const Text('未找到可用来源') else ...tiles,
+        if (data['content'] case final String content)
+          _PayloadWell(label: data['truncated'] == true ? '正文节选' : '正文', content: content),
+      ]);
+    } on FormatException {
+      return null;
+    }
+  }
+
   Widget _buildStep(
     BuildContext context,
     OxToolCallTrace step, {
@@ -1266,7 +1324,7 @@ class OxToolCallCard extends StatelessWidget {
                       expanded: output.trim().isNotEmpty,
                       child: Padding(
                         padding: EdgeInsets.only(top: sp.xs),
-                        child: _PayloadWell(
+                        child: (expanded ? _webResult(step, output) : null) ?? _PayloadWell(
                           label: switch (outcome) {
                             OxToolCallOutcome.denied ||
                             OxToolCallOutcome.rejected => '未执行原因',

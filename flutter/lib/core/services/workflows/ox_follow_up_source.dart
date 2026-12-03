@@ -146,7 +146,28 @@ final class OxFollowUpObservation {
   final String preview;
 }
 
+typedef OxPublicPage = ({Uri url, String title, String content});
+
 final class OxFollowUpReader {
+  OxFollowUpReader.web() : this(readWorkspace: (_, _) async => null);
+
+  static Uri pageUrl(String address) {
+    final uri = OxFollowUpSource._readUrl(address.split('#').first);
+    if (uri.port != (uri.isScheme('https') ? 443 : 80)) {
+      throw const FormatException('网页地址须使用标准 HTTP 或 HTTPS 端口。');
+    }
+    return uri;
+  }
+
+  Future<OxPublicPage> readPage(
+    String address,
+    HttpClient client,
+    void Function() check,
+  ) {
+    client.findProxy = (_) => 'DIRECT';
+    return _fetch(pageUrl(address), client, check: check);
+  }
+
   OxFollowUpReader({
     required Future<String?> Function(String agent, String path) readWorkspace,
   }) : this.forTesting(readWorkspace: readWorkspace);
@@ -220,7 +241,7 @@ final class OxFollowUpReader {
       ..autoUncompress = false
       ..findProxy = (_) => 'DIRECT';
     try {
-      return await _fetch(url, client).timeout(_timeout);
+      return (await _fetch(url, client).timeout(_timeout)).content;
     } on _SourceReadFailure {
       rethrow;
     } on TimeoutException {
@@ -232,7 +253,13 @@ final class OxFollowUpReader {
     }
   }
 
-  Future<String> _fetch(Uri url, HttpClient client) async {
+  Future<OxPublicPage> _fetch(
+    Uri url,
+    HttpClient client, {
+    void Function()? check,
+    int hops = 0,
+  }) async {
+    check?.call();
     final literal = InternetAddress.tryParse(url.host);
     final addresses = literal == null
         ? [...await _lookup(url.host)]
@@ -246,19 +273,37 @@ final class OxFollowUpReader {
       }
       return _connect(uri, addresses);
     };
+    check?.call();
     final request = await client.getUrl(url);
+    check?.call();
     request.followRedirects = false;
     request.persistentConnection = false;
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     final response = await request.close();
     final status = response.statusCode;
+    if (check != null && const {301, 302, 303, 307, 308}.contains(status)) {
+      final target = response.headers.value(HttpHeaders.locationHeader);
+      await response.listen(null).cancel();
+      if (target == null || hops >= 3) {
+        throw const FormatException('网页跳转次数过多或缺少目标地址。');
+      }
+      final next = pageUrl(url.resolve(target).toString());
+      if (url.isScheme('https') && !next.isScheme('https')) {
+        throw const FormatException('已停止跳转到未加密的网页。');
+      }
+      return _fetch(next, client, check: check, hops: hops + 1);
+    }
     if (status >= 300 && status < 400) {
       throw const _SourceReadFailure('该网页需要跳转。请使用跳转后的公开地址。');
     }
     if (status < 200 || status >= 300 || status == HttpStatus.partialContent) {
       throw _SourceReadFailure('网页返回 HTTP $status，无法读取完整文本。');
     }
-    if (response.contentLength > maxBytes) throw _tooLarge;
+    final limit = check == null ? maxBytes : 2 * 1024 * 1024;
+    final tooLarge = check == null
+        ? _tooLarge
+        : const FormatException('网页超过 2 MiB。');
+    if (response.contentLength > limit) throw tooLarge;
     final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
     final type = response.headers.contentType;
     if (encoding != null && encoding.toLowerCase() != 'identity' ||
@@ -267,7 +312,8 @@ final class OxFollowUpReader {
     }
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in response) {
-      if (chunk.length > maxBytes - bytes.length) throw _tooLarge;
+      check?.call();
+      if (chunk.length > limit - bytes.length) throw tooLarge;
       bytes.add(chunk);
     }
     final String text;
@@ -277,10 +323,16 @@ final class OxFollowUpReader {
       throw _invalidText;
     }
     _validateText(text);
-    return switch (type?.mimeType) {
-      'text/html' || 'application/xhtml+xml' => _htmlText(text),
-      _ => text,
-    };
+    if (type?.mimeType == 'text/html' ||
+        type?.mimeType == 'application/xhtml+xml') {
+      final doc = html.parse(text);
+      return (
+        url: url,
+        title: doc.head?.querySelector('title')?.text.trim() ?? '',
+        content: _htmlText(doc.body, article: check != null),
+      );
+    }
+    return (url: url, title: '', content: text);
   }
 
   ConnectionTask<Socket> _connect(Uri uri, List<InternetAddress> addresses) {
@@ -398,8 +450,7 @@ final class OxFollowUpReader {
     'ul',
   };
 
-  static String _htmlText(String source) {
-    final body = html.parse(source).body;
+  static String _htmlText(dom.Element? body, {required bool article}) {
     if (body == null || !_elementVisible(body)) return '';
     final out = StringBuffer();
     final stack = [(nodes: body.nodes.iterator, block: false, preserve: false)];
@@ -420,6 +471,9 @@ final class OxFollowUpReader {
       }
       if (node is! dom.Element || !_elementVisible(node)) continue;
       final tag = node.localName;
+      if (article &&
+          const {'nav', 'footer', 'aside', 'form', 'button'}.contains(tag))
+        continue;
       if (tag == 'br') {
         out.writeln();
         continue;

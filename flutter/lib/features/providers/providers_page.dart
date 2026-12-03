@@ -15,6 +15,9 @@ import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_glass/ox_glass.dart';
+import 'package:orionekox/core/services/providers/ox_web_settings.dart';
+
+import 'provider_web_settings.dart';
 
 typedef _ProviderPreset = ({
   String id,
@@ -176,7 +179,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late int _timeoutSec;
   late int _maxRetries;
   bool _advancedOpen = false;
-  bool _deepSeekWebServices = false;
+  OxWebSettings _web = oxAutoWeb;
   String? _endpointErrorText;
   OxModelCapabilities _modelCaps = const OxModelCapabilities();
 
@@ -282,7 +285,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _draftEndpoint.trim() != base.endpoint.trim() ||
         _draftApiKey.trim() != base.apiKey.trim() ||
         _draftModel != base.selectedModel ||
-        _deepSeekWebServices != base.deepSeekWebServices ||
+        _web != base.webPreference ||
         _timeoutSec != base.timeoutSec ||
         _maxRetries != base.maxRetries ||
         _fetchedModels != null ||
@@ -330,7 +333,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _draftEndpoint = base.endpoint;
     _draftApiKey = base.apiKey;
     _draftModel = base.selectedModel;
-    _deepSeekWebServices = base.deepSeekWebServices;
+    _web = base.webPreference;
     _clearCatalog();
     _modelCatalog = base.modelCatalog;
     _capabilityDraft
@@ -407,7 +410,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       supportsThinking: _modelCaps.supportsThinking,
       supportsLongContext: _modelCaps.supportsLongContext,
       modelCatalog: _modelCatalog,
-      deepSeekWebServices: _deepSeekWebServices,
+      webSettings: _web,
       modelCapabilities: Map.of(_capabilityDraft),
       modelSettings: {
         ..._modelSettingsDraft,
@@ -1387,19 +1390,21 @@ class _ProvidersPageState extends State<ProvidersPage> {
               }),
             ),
             SizedBox(height: sp.lg),
-            Text('上游服务', style: t.typography.label),
             OxListTile(
-              title: 'DeepSeek 搜索和网页读取',
+              title: '联网服务',
+              subtitle: describeWebSettings(_web, _draftEndpoint),
+              subtitleMaxLines: null,
               horizontalPadding: 0,
               showDivider: false,
-              wrapTitle: true,
-              trailing: OxSwitch(
-                value: _deepSeekWebServices,
-                semanticLabel: 'DeepSeek 搜索和网页读取',
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _deepSeekWebServices = value),
-              ),
+              showChevron: true,
+              onTap: _saving ? null : () async {
+                final provider = _draftProviderId;
+                final endpoint = _draftEndpoint;
+                final choice = await pickWebSettings(context, _web, endpoint);
+                if (!mounted || choice == null || _saving ||
+                    provider != _draftProviderId || endpoint != _draftEndpoint) return;
+                setState(() => _web = choice);
+              },
             ),
           ],
         ),

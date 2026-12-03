@@ -88,6 +88,7 @@ import 'package:orionekox/core/services/tools/ox_operit_tool_prompt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
+import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_document_tools.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
@@ -8019,6 +8020,14 @@ class OxChatRuntimeController extends ChangeNotifier {
           sourceMessageDigest: conversation.sourceMessageDigest,
           ownsExecution: () {
             if (!ownsExecution()) return false;
+            if (entry.registration?.source == OxToolSource.builtin.name &&
+                OxProviderWebTool.names.contains(entry.trace.toolName)) {
+              final owner = providers.activeAgentById(toolContext.agentId);
+              final before = conversation.imageRecipient;
+              final now = owner == null ? null : providers.resolveProviderForAgent(owner);
+              if (before == null || !before.hasSameChatDestination(now) ||
+                  before.web != now?.web) return false;
+            }
             if (!conversation.mcpElicitationCatalogs.containsKey(entry.registration)) {
               return true;
             }

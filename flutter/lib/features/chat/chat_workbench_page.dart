@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart'
     show FlexParentData, RenderAbstractViewport, ScrollDirection;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
+import 'package:orionekox/features/providers/provider_web_settings.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
 import 'package:orionekox/features/chat/widgets/ox_attachment_name.dart';
@@ -4382,6 +4383,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           expanded: expanded,
           highlighted: highlighted,
           onToggle: onToggle,
+          onWebLink: (url) => _openReplyLink(url),
+          onConfigureWeb: () => _configureWeb(session.agentId),
           followUpDetailsAction: followUpDetailsAction == null
               ? null
               : (ruleId) => followUpDetailsAction(ruleId, origin),
@@ -4396,6 +4399,25 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ),
       ),
     );
+  }
+
+  Future<void> _configureWeb(String agentId) async {
+    final providers = widget.providers;
+    final agent = providers.activeAgentById(agentId);
+    if (agent == null || providers.agentUsesHarness(agent)) return;
+    final before = providers.resolveProviderForAgent(agent);
+    if (before == null) return;
+    final revision = _runtime.sessionSelectionRevision;
+    final choice = await pickWebSettings(context, before.webPreference, before.endpoint);
+    if (!mounted || choice == null || revision != _runtime.sessionSelectionRevision ||
+        !widget.chatVisible || _runtime.multiSelect) return;
+    final current = providers.activeAgentById(agentId);
+    if (current == null || providers.agentUsesHarness(current) ||
+        providers.resolveProviderForAgent(current)?.id != before.id) return;
+    final saved = await providers.setProviderWebSettings(before, choice);
+    if (mounted && revision == _runtime.sessionSelectionRevision) {
+      OxToast.show(context, saved ? '联网服务已更新' : '设置未保存，请重新选择');
+    }
   }
 
   Widget _buildMcpElicitationCard(String id, OxChatMcpElicitationView view) {

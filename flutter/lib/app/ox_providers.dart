@@ -83,6 +83,7 @@ import 'package:orionekox/core/services/desktop/ox_desktop_window_control.dart';
 import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
 import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
+import 'package:orionekox/core/services/providers/ox_web_settings.dart';
 import 'package:orionekox/core/services/tools/ox_music_lyrics_tool.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
@@ -190,6 +191,7 @@ class OxProviderConfig {
     this.nativeToolSearch = false,
     this.responsesToolSearch = false,
     this.deepSeekWebServices = false,
+    this.webSettings,
     this.extraBody = '',
     this.timeoutSec = 30,
     this.maxRetries = 2,
@@ -279,6 +281,9 @@ class OxProviderConfig {
   final bool nativeToolSearch;
   final bool responsesToolSearch;
   final bool deepSeekWebServices;
+  final OxWebSettings? webSettings;
+  OxWebSettings get webPreference => webSettings ?? oxAutoWeb;
+  OxWebSettings get web => oxEffectiveWeb(webPreference, endpoint);
   final String extraBody;
   final int timeoutSec;
   final int maxRetries;
@@ -488,6 +493,7 @@ class OxProviderConfig {
     bool? nativeToolSearch,
     bool? responsesToolSearch,
     bool? deepSeekWebServices,
+    OxWebSettings? webSettings,
     String? extraBody,
     int? timeoutSec,
     int? maxRetries,
@@ -527,7 +533,9 @@ class OxProviderConfig {
       parallelToolCalls: parallelToolCalls ?? this.parallelToolCalls,
       nativeToolSearch: nativeToolSearch ?? this.nativeToolSearch,
       responsesToolSearch: responsesToolSearch ?? this.responsesToolSearch,
-      deepSeekWebServices: deepSeekWebServices ?? this.deepSeekWebServices,
+      deepSeekWebServices: webSettings == null &&
+          (deepSeekWebServices ?? this.deepSeekWebServices),
+      webSettings: webSettings ?? (deepSeekWebServices == null ? this.webSettings : null),
       extraBody: extraBody ?? this.extraBody,
       timeoutSec: timeoutSec ?? this.timeoutSec,
       maxRetries: maxRetries ?? this.maxRetries,
@@ -579,7 +587,13 @@ class OxProviderConfig {
     'parallelToolCalls': parallelToolCalls,
     if (nativeToolSearch) 'nativeToolSearch': true,
     if (responsesToolSearch) 'responsesToolSearch': true,
-    if (deepSeekWebServices) 'deepSeekWebServices': true,
+    if (webSettings != null)
+      'webSettings': {
+        'search': webPreference.search.name,
+        'fetch': webPreference.fetch.name,
+        if (web.instance.isNotEmpty) 'instance': web.instance,
+      }
+    else if (deepSeekWebServices) 'deepSeekWebServices': true,
     if (extraBody.isNotEmpty) 'extraBody': extraBody,
     'timeoutSec': timeoutSec,
     'maxRetries': maxRetries,
@@ -688,7 +702,8 @@ class OxProviderConfig {
       parallelToolCalls: rawParallel is bool ? rawParallel : true,
       nativeToolSearch: json['nativeToolSearch'] == true,
       responsesToolSearch: json['responsesToolSearch'] == true,
-      deepSeekWebServices: json['deepSeekWebServices'] == true,
+      webSettings: oxReadWebSettings(json['webSettings']) ??
+          (json['deepSeekWebServices'] == false ? oxDefaultWeb : null),
       extraBody: parsedExtraBody,
       timeoutSec: (json['timeoutSec'] as num?)?.toInt() ?? 30,
       maxRetries: (json['maxRetries'] as num?)?.toInt() ?? 2,
@@ -1955,8 +1970,8 @@ class OxAppProviders extends ChangeNotifier {
       if (toolRegistry.byName(files.name) == null) toolRegistry.upsert(files);
       OxPhoneFilesTool.bind(toolExecutor);
     }
-    if (toolRegistry.byName(OxProviderWebTool.name) == null) {
-      toolRegistry.upsert(OxProviderWebTool.spec);
+    for (final spec in OxProviderWebTool.specs) {
+      if (toolRegistry.byName(spec.name) == null) toolRegistry.upsert(spec);
     }
     OxProviderWebTool.bind(toolExecutor, _providerWebServices);
     if (desktopBrowser case final browser?) {
@@ -1974,10 +1989,12 @@ class OxAppProviders extends ChangeNotifier {
 
   OxProviderConfig? _providerWebServices(String agentId) {
     final agent = activeAgentById(agentId);
-    if (agent == null || agentUsesHarness(agent)) return null;
+    if (agent == null || agentUsesHarness(agent) ||
+        agent.disabledTools.contains(OxProviderWebTool.name) ||
+        toolRegistry.denyReason(OxProviderWebTool.name) != null) return null;
     final provider = resolveProviderForAgent(agent);
     return provider != null &&
-            provider.deepSeekWebServices &&
+            provider.web != oxNoWeb &&
             provider.hasConfiguredEndpoint
         ? provider
         : null;
@@ -2003,6 +2020,11 @@ class OxAppProviders extends ChangeNotifier {
       }
       if (agent.archived) return 'Agent 已归档，无法调用工具';
       if (!agent.allowsAppToolCalls) return '此 Agent 的工具策略为「从不调用」';
+      if (OxProviderWebTool.names.contains(name) &&
+          toolRegistry.byName(name)?.source == OxToolSource.builtin &&
+          !OxProviderWebTool.available(name, _providerWebServices(id))) {
+        return '此会话没有启用对应的联网服务。';
+      }
       if (name == oxDeviceUsageToolName &&
           toolRegistry.byName(name)?.source == OxToolSource.builtin &&
           !deviceUsage.hasSelection(id)) {
@@ -2110,9 +2132,9 @@ class OxAppProviders extends ChangeNotifier {
             t.source != OxToolSource.builtin || onScheduleReminder != null) &&
         (t.name != OxScheduleFollowUpTool.name ||
             t.source != OxToolSource.builtin || onScheduleFollowUp != null) &&
-        (t.name != OxProviderWebTool.name ||
+        (!OxProviderWebTool.names.contains(t.name) ||
             t.source != OxToolSource.builtin ||
-            _providerWebServices(agent.id) != null) &&
+            OxProviderWebTool.available(t.name, _providerWebServices(agent.id))) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid) &&
         (t.name != OxDesktopWindowTool.name || t.source != OxToolSource.builtin ||
             _desktopWindowControl?.availableTo(agent.id, sessionId) == true) &&
@@ -5531,6 +5553,15 @@ class OxAppProviders extends ChangeNotifier {
       () => _saveProviderLocked(config.copyWith(userAdded: true)),
     );
   }
+
+  Future<bool> setProviderWebSettings(
+    OxProviderConfig before, OxWebSettings settings,
+  ) => _enqueueConfirmedMutation<bool>(() async {
+    final current = _providers.where((entry) => entry.id == before.id).firstOrNull;
+    if (current == null || !before.hasSameChatDestination(current) ||
+        current.web != before.web) return false;
+    return _saveProviderLocked(current.copyWith(webSettings: settings), activate: false);
+  });
 
   Future<bool> setProviderToolSearch(String id, bool enabled) {
     return _enqueueConfirmedMutation<bool>(() async {
