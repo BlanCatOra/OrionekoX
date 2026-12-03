@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -143,6 +144,23 @@ void main() {
         expect(records.any((m) => m['content'] == original.text), isTrue);
         expect(jsonEncode(records), isNot(contains('internal note')));
       }
+
+      final cut = runtime.messages.last;
+      cut.text = '第一句。第二句。还没显示的第三句。';
+      cut.replySegments = [
+        const OxReplySegment('第一句。', 0),
+        const OxReplySegment('第二句。', 0),
+        OxReplySegment('还没显示的第三句。', DateTime.now().millisecondsSinceEpoch + 60000),
+      ];
+      expect(runtime.toggleMessageReaction(cut, '👍', segment: 2), isNotNull);
+      expect(runtime.toggleMessageReaction(cut, '💡', segment: 1), isNull);
+      expect(runtime.toggleMessageReaction(cut, '❤️', segment: 0), isNull);
+      await _when(runtime, () => runtime.messages.length == originalIds.length + 2);
+      final sent = requests.last['messages'] as List;
+      final feedback = sent.last['content'] as String;
+      expect(feedback, contains('"emoji":"❤️","part":1,"excerpt":"第一句。"'));
+      expect(feedback, contains('"emoji":"💡","part":2,"excerpt":"第二句。"'));
+      expect(jsonEncode(sent), isNot(contains('还没显示的第三句')));
     }, _LoopbackHttp());
   });
 
