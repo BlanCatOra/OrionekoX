@@ -1456,6 +1456,7 @@ class OxChatMessage {
         if (_greetingLocked) 'locked': true,
       },
     if (inputSource == OxChatInputSource.followUp ||
+        inputSource == OxChatInputSource.interaction ||
         (isUser && inputSource != OxChatInputSource.chat))
       'inputSource': inputSource.name,
     'text': text,
@@ -4570,6 +4571,17 @@ class OxChatRuntimeController extends ChangeNotifier {
           m.turnId,
     };
     for (final m in prior) {
+      // A gesture has no user bubble. Pair its visible reply with an
+      // interaction marker so later turns can refer to it.
+      if (!m.isUser && m.inputSource == OxChatInputSource.interaction &&
+          m.deliveryState == 'sent' && !m.fromTranscript && !m.isHistoricalOnly) {
+        final visible = m.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
+        if (visible.trim().isNotEmpty) {
+          history.add({'role': 'user', 'content': '【会话互动】'});
+          history.add({'role': 'assistant', 'content': visible});
+        }
+        continue;
+      }
       if (!m.isModelHistory ||
           identical(m, retry) ||
           !m.isUser && m.deliveryState == 'interrupted' &&

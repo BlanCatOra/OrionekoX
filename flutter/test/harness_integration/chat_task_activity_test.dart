@@ -161,6 +161,13 @@ void main() {
       expect(feedback, contains('"emoji":"❤️","part":1,"excerpt":"第一句。"'));
       expect(feedback, contains('"emoji":"💡","part":2,"excerpt":"第二句。"'));
       expect(jsonEncode(sent), isNot(contains('还没显示的第三句')));
+      expect(OxChatMessage.fromJson(cut.toJson()).inputSource, OxChatInputSource.interaction);
+      expect(await runtime.sendMessageWithActiveConfig('接着说'), isTrue);
+      final continuation = requests.last['messages'] as List;
+      expect(continuation.any((row) =>
+          row['role'] == 'assistant' && row['content'] == '收到你的表情啦。'), isTrue);
+      expect(jsonEncode(continuation), isNot(contains('还没显示的第三句')));
+
     }, _LoopbackHttp());
   });
 
