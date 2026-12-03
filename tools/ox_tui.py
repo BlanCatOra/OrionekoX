@@ -434,7 +434,10 @@ class Answer:
                     heading = _HEADING.match(line) if not self.fence else None
                     self.style = "1" if heading else ""
                     if heading:
-                        line = line[heading.end():]
+                        if "NO_COLOR" in os.environ:
+                            self.margin = ""
+                        else:
+                            line = line[heading.end():]
             body = line.removesuffix("\n")
             if body:
                 if self.at_margin:
