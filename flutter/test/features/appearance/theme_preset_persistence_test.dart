@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -236,6 +237,58 @@ void main() {
     await _tap(tester, _restore);
     _expectCustom(tester, cold);
     expect(profile.skin.readAsStringSync(), original);
+    await _close(tester);
+  });
+
+  testWidgets('主状态损坏时拒绝换肤，修复后同一按钮读取最新数据并重试', (tester) async {
+    _viewport(tester);
+    final profile = _Profile();
+    final original = profile.saveCustom();
+    final app = await profile.open(tester);
+    final disk = app.persistence!;
+    final stateFile = File(disk.filePath);
+    final restored =
+        jsonDecode(stateFile.readAsStringSync()) as Map<String, dynamic>;
+    const broken = '{"theme":';
+    stateFile.writeAsStringSync(broken);
+
+    final applyGlass = _status(_glass, '应用');
+    await _tap(tester, applyGlass);
+    expect(find.text('主题切换失败，请重试。'), findsOneWidget);
+    expect(disk.stateUnavailable, isTrue);
+    expect(
+      () => disk.saveThemePreferenceSync(_glass.name),
+      throwsFormatException,
+    );
+    expect(stateFile.readAsStringSync(), broken);
+    expect(profile.skin.readAsStringSync(), original);
+    _expectCustom(tester, app);
+
+    final repaired = File('${profile.root.path}/repaired.json');
+    repaired.writeAsStringSync(
+      jsonEncode(restored..['notifyQuietHours'] = true),
+    );
+    repaired.renameSync(stateFile.path);
+    expect(disk.stateUnavailable, isTrue);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await _tap(tester, applyGlass);
+
+    _expectBuiltin(tester, app, _glass);
+    expect(disk.stateUnavailable, isFalse);
+    final written = disk.loadSync();
+    expect(written['theme'], _glass.name);
+    expect(written['notifyQuietHours'], isTrue);
+    expect(
+      written[OxPersistenceService.parkedCustomSkinKey],
+      app.themeSkinService.savedFingerprint,
+    );
+    expect(profile.skin.readAsStringSync(), original);
+    await _close(tester);
+
+    final cold = await profile.open(tester);
+    _expectBuiltin(tester, cold, _glass);
+    expect(cold.notifyQuietHours, isTrue);
     await _close(tester);
   });
 

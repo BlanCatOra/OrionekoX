@@ -326,13 +326,18 @@ class OxPersistenceService {
   void saveBodyLineHeightSync(double? value) =>
       _savePreferenceFieldSync('bodyLineHeightOverride', value);
 
-  void _savePreferenceFieldSync(String key, Object? value) {
+  Map<String, dynamic> _readStateForPreferenceWrite() {
     final raw = _readRawDiskMapSync(strict: true);
     if (_stateNeedsRecovery &&
         FileSystemEntity.typeSync(_filePath, followLinks: false) ==
             FileSystemEntityType.file) {
       _inspectStateOnDisk();
     }
+    return raw;
+  }
+
+  void _savePreferenceFieldSync(String key, Object? value) {
+    final raw = _readStateForPreferenceWrite();
     _ensureDiskStateInitializedSync(raw);
     raw[key] = value;
     _writeAtomicSync(raw);
@@ -344,6 +349,8 @@ class OxPersistenceService {
     String variant, {
     String? parkedSkinFingerprint,
   }) {
+    // 恢复标记按磁盘复查，提交仍在锁内读取最新字段。
+    if (_stateNeedsRecovery) _readStateForPreferenceWrite();
     final selection = <String, dynamic>{
       'theme': variant,
       parkedCustomSkinKey: parkedSkinFingerprint,
