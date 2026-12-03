@@ -8113,6 +8113,32 @@ def terminal_text(value):
     return "".join(char for char in value if char in "\n\t\u200c\u200d" or char.isprintable())
 
 
+_TERMINAL_ESCAPES = re.compile(
+    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?P<csi>\Z))"
+    r"|(?:\x1b[PX\]^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*"
+    r"(?:\x07|\x1b\\|\x9c|(?P<string>\x1b?\Z))"
+    r"|\x1b[ -/]*(?:[0-~]|(?P<escape>\Z))"
+)
+
+
+class DisplayText:
+    """Remove control sequences without exposing split CSI/OSC payloads."""
+
+    def __init__(self):
+        self.pending = ""
+
+    def feed(self, value, *, final=False):
+        text = self.pending + value
+        self.pending = ""
+
+        def remove(match):
+            if match.lastgroup and not final and len(match[0]) <= 4096:
+                self.pending = match[0]
+            return ""
+
+        return terminal_text(_TERMINAL_ESCAPES.sub(remove, text))
+
+
 def terminal_notice(status, presentation, text, *, mark="·"):
     if presentation is None:
         print(text, file=status, flush=True)
@@ -8124,6 +8150,8 @@ class TerminalReply:
     def __init__(self, output, status, presentation=None):
         self.output, self.status = output, status
         self.presentation = presentation
+        self.body_text = DisplayText()
+        self.thought_text = DisplayText()
         self.digest = hashlib.sha256()
         self.length = 0
         self.thinking = False
@@ -8144,15 +8172,18 @@ class TerminalReply:
             self.digest.update(text.encode())
             self.length += len(text)
             if view is None:
-                print(terminal_text(text), file=self.output, end="", flush=True)
+                print(self.body_text.feed(text), file=self.output, end="", flush=True)
             else:
                 view.reply(text)
         elif kind == "thinking":
             if view is None:
+                thought = self.thought_text.feed(text)
+                if not thought:
+                    return False
                 if not self.thinking:
                     print("[思考] ", file=self.status, end="")
                     self.thinking = True
-                print(terminal_text(text), file=self.status, end="", flush=True)
+                print(thought, file=self.status, end="", flush=True)
             else:
                 view.stage("正在思考")
         elif kind in ("tool_call", "tool_result"):
@@ -8176,14 +8207,17 @@ class TerminalReply:
                 if hashlib.sha256(text[:self.length].encode()).digest() == self.digest.digest():
                     tail = text[self.length:]
                     if view is None:
-                        self.output.write(terminal_text(tail))
+                        self.output.write(self.body_text.feed(tail, final=True))
                     else:
                         view.reply(tail, final=True)
                 elif view is not None:
                     view.final_reply(text)
                 else:
-                    self.output.write("\n[最终回复]\n" + terminal_text(text))
+                    self.output.write("\n[最终回复]\n" + DisplayText().feed(text, final=True))
+            elif view is None:
+                self.output.write(self.body_text.feed("", final=True))
             if view is None:
+                self.thought_text.feed("", final=True)
                 print(file=self.output, flush=True)
             return True
         return False

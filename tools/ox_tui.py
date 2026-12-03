@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import unicodedata
 
+from ox_harness_bridge import DisplayText
+
 
 COMMANDS = (
     (":help", "查看命令和快捷键", "快捷键"),
@@ -79,12 +81,6 @@ _MASCOT_PLAYBACK = (
     (3, .05), (4, .7), (5, .05), (4, .35), (6, .05), (7, .95),
 )
 
-_ESCAPES = re.compile(
-    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|(?P<csi>\Z))"
-    r"|(?:\x1b[PX\]^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*"
-    r"(?:\x07|\x1b\\|\x9c|(?P<string>\x1b?\Z))"
-    r"|\x1b[ -/]*(?:[0-~]|(?P<escape>\Z))"
-)
 _MARKER_PREFIX = re.compile(r" {0,3}(?:#{1,6}|`+|~+)?")
 _HEADING = re.compile(r" {0,3}#{1,6} ")
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
@@ -213,25 +209,6 @@ class ReadlineInput:
             self.error = exc
             self.done.value = 1
         return 0
-
-
-class DisplayText:
-    """Remove control sequences without exposing split CSI/OSC payloads."""
-
-    def __init__(self):
-        self.pending = ""
-
-    def feed(self, value, *, final=False):
-        text = self.pending + value
-        self.pending = ""
-
-        def remove(match):
-            if match.lastgroup and not final and len(match[0]) <= 4096:
-                self.pending = match[0]
-            return ""
-
-        text = _ESCAPES.sub(remove, text)
-        return "".join(char for char in text if char in "\n\t" or char in _JOIN_CONTROLS or char.isprintable())
 
 
 def display_text(value):
