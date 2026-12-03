@@ -1,11 +1,16 @@
 package io.github.blancatora.orionekox.runtime
 
+import android.app.Activity
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.content.res.AssetFileDescriptor
 import android.net.Uri
 import android.os.CancellationSignal
 import android.util.AtomicFile
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.view.TextureRegistry
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -22,12 +27,14 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class OxIncomingSharesTest {
     @get:Rule val folder = TemporaryFolder()
 
     private class ProviderFixture(val cache: File) {
-        val context = mock(Context::class.java)
+        val context = mock(Activity::class.java)
         val cancel = mock(CancellationSignal::class.java)
         private val resolver = mock(ContentResolver::class.java)
 
@@ -43,6 +50,7 @@ class OxIncomingSharesTest {
             if (source == null) {
                 `when`(resolver.openAssetFileDescriptor(uri, "r", cancel)).thenThrow(FileNotFoundException())
             } else {
+                `when`(resolver.openInputStream(uri)).thenAnswer { source.inputStream() }
                 val descriptor = mock(AssetFileDescriptor::class.java)
                 `when`(descriptor.createInputStream()).thenReturn(source.inputStream())
                 `when`(resolver.openAssetFileDescriptor(uri, "r", cancel)).thenReturn(descriptor)
@@ -56,6 +64,63 @@ class OxIncomingSharesTest {
 
     private fun batch(files: List<JSONObject>) = JSONObject().put("id", "batch").put("batch", true)
         .put("files", JSONArray(files))
+
+    @Test fun extensionlessImageHasSameNameBytesAndTypeInBothEntrances() {
+        val provider = ProviderFixture(folder.newFolder("cache"))
+        val sample = folder.newFile().apply {
+            writeBytes(java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            ))
+        }
+        val uri = provider.uri("图样", "application/octet-stream", sample)
+        val shared = provider.stage(uri).single()
+        assertEquals("image/png", shared.getString("mime"))
+        val activity = provider.context
+        `when`(activity.applicationContext).thenReturn(activity)
+        org.mockito.Mockito.doAnswer {
+            it.getArgument<Runnable>(0).run()
+            null
+        }.`when`(activity).runOnUiThread(org.mockito.ArgumentMatchers.any())
+        val picker = mockConstruction(OxWorkspaceAudioRuntime::class.java).use {
+            OxFilePickerRuntime(activity, mock(TextureRegistry::class.java))
+        }
+        val selection = mock(Intent::class.java)
+        `when`(selection.data).thenReturn(uri)
+        fun pick(arguments: Map<String, Boolean>): Any? {
+            val future = CompletableFuture<Any?>()
+            val result = object : MethodChannel.Result {
+                override fun success(result: Any?) { future.complete(result) }
+                override fun error(code: String, message: String?, details: Any?) {
+                    future.completeExceptionally(IllegalStateException(code))
+                }
+                override fun notImplemented() { future.completeExceptionally(UnsupportedOperationException()) }
+            }
+            mockConstruction(Intent::class.java).use { picker.handle(MethodCall("pickFiles", arguments), result) }
+            assertTrue(picker.onActivityResult(OxFilePickerRuntime.REQUEST_CODE, Activity.RESULT_OK, selection))
+            return (future.get(5, TimeUnit.SECONDS) as List<*>).single()
+        }
+        val record = pick(mapOf("includeMime" to true)) as Map<*, *>
+        assertEquals(shared.getString("mime"), record["mime"])
+        val paths = listOf(record["path"] as String, pick(emptyMap()) as String, shared.getString("path"))
+        for (path in paths) {
+            assertEquals("图样", File(path).name)
+            assertTrue(sample.readBytes().contentEquals(File(path).readBytes()))
+        }
+    }
+
+    @Test fun retainsDeclaredImageTypeForFormatChecksAndLimitsErrorDetails() {
+        val provider = ProviderFixture(folder.newFolder("cache"))
+        val text = folder.newFile().apply { writeText("notes") }
+        val staged = provider.stage(
+            provider.uri("图样", "IMAGE/PNG", text),
+            provider.uri("笔记", "text/plain; charset=utf-8", text),
+        )
+        assertEquals(listOf("image/png", "text/plain"), staged.map { it.getString("mime") })
+        assertEquals(mapOf("name" to "图样"), OxPickedAttachment.failureDetails("folder/sub\\图样"))
+        for (name in listOf(null, "../..", "content://docs/key", "a\nb")) {
+            assertEquals(null, OxPickedAttachment.failureDetails(name))
+        }
+    }
 
     @Test fun deferredAssistantTextSurvivesOtherSharesAndLeavesOnlyAReceipt() {
         val context = mock(Context::class.java)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.CancellationSignal
 import android.provider.OpenableColumns
+import java.io.DataInputStream
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -26,6 +27,30 @@ internal object OxPickedAttachment {
         val raw = displayName(context, uri) ?: uri.lastPathSegment.orEmpty()
         val name = File(raw).name.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "picked.bin"
         return selection(context, name) { file -> copyInto(context, uri, file, digest, cancel) }
+    }
+
+    /** 只检查本地副本的文件头，保留显示名。发送前还会核对完整内容的摘要与格式。 */
+    fun mime(context: Context, uri: Uri, file: File, fallback: String = ""): String {
+        val prefix = ByteArray(minOf(12L, file.length()).toInt())
+        DataInputStream(file.inputStream()).use { it.readFully(prefix) }
+        val header = prefix.toString(Charsets.ISO_8859_1)
+        return when {
+            header.startsWith("\u0089PNG\r\n\u001a\n") -> "image/png"
+            header.startsWith("\u00ff\u00d8\u00ff") -> "image/jpeg"
+            header.startsWith("GIF87a") || header.startsWith("GIF89a") -> "image/gif"
+            header.startsWith("RIFF") && header.startsWith("WEBP", 8) -> "image/webp"
+            else -> {
+                val declared = try { context.contentResolver.getType(uri) } catch (_: Exception) { null }
+                declared.orEmpty().ifBlank { fallback }.substringBefore(';').trim().lowercase()
+            }
+        }
+    }
+
+    fun failureDetails(displayName: String?): Map<String, String>? {
+        val name = displayName?.substringAfterLast('/')?.substringAfterLast('\\')?.trim() ?: return null
+        if (name.isEmpty() || name == "." || name == ".." || name.length > 255 ||
+            name.any { it.isISOControl() } || "://" in displayName) return null
+        return mapOf("name" to name)
     }
 
     fun selection(context: Context, name: String, write: (File) -> Unit): File {

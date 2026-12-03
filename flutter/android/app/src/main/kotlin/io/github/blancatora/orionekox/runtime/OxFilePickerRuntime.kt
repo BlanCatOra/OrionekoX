@@ -41,6 +41,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
     private var pendingCapture: Pair<File, Uri>? = null
     private val cameraDirectory = File(activity.cacheDir, "camera-attachments")
     private var pendingOperitRoles = false
+    private var pendingFileMime = false
     private var pendingDocument: String? = null
     private var textDocumentContents: String? = null
     private var backupContents: String? = null
@@ -481,6 +482,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
         val allowMultiple = !operitRoles && (call.argument<Boolean>("allowMultiple") ?: true)
         pending = result
         pendingOperitRoles = operitRoles
+        pendingFileMime = !operitRoles && call.argument<Boolean>("includeMime") == true
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -491,6 +493,7 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
         } catch (t: Throwable) {
             pending = null
             pendingOperitRoles = false
+            pendingFileMime = false
             result.error(
                 "PICKER_UNAVAILABLE",
                 t.message ?: t.javaClass.simpleName,
@@ -528,8 +531,10 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
         val photo = pendingPhoto
         pendingPhoto = null
         val operitRoles = pendingOperitRoles
+        val includeMime = pendingFileMime
         pending = null
         pendingOperitRoles = false
+        pendingFileMime = false
 
         if (resultCode == Activity.RESULT_OK && data?.data == null) {
             val code = when (document) {
@@ -675,13 +680,22 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
         pending = result
         Thread({
             val files = mutableListOf<File>()
+            var current: Uri? = null
             try {
+                val records = mutableListOf<Map<String, String>>()
                 for (uri in if (photo != null) uris.take(1) else uris) {
-                    files.add(copyToCache(uri, temporary = photo != null))
+                    current = uri
+                    val file = copyToCache(uri, temporary = photo != null)
+                    files.add(file)
+                    if (includeMime) {
+                        records.add(mapOf("path" to file.absolutePath, "mime" to OxPickedAttachment.mime(activity, uri, file)))
+                    }
                 }
                 val payload = if (photo == TemporaryPhoto.WALLPAPER) {
                     val name = displayName(uris.first())?.let { File(it).name }?.takeIf { it.isNotBlank() }
                     mapOf("path" to files.single().absolutePath, "name" to (name ?: "自定义图片"))
+                } else if (includeMime) {
+                    records
                 } else {
                     files.map { it.absolutePath }
                 }
@@ -691,14 +705,15 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
                 }
             } catch (error: Exception) {
                 files.forEach { discardIncompleteCopy(it) }
-                val code = when (error) {
-                    is SecurityException -> "PERMISSION_DENIED"
-                    is OxPickedAttachment.TooLarge -> "FILE_TOO_LARGE"
-                    else -> "COPY_FAILED"
+                val details = OxPickedAttachment.failureDetails(current?.let(::displayName))
+                val (code, message) = when (error) {
+                    is SecurityException -> "PERMISSION_DENIED" to "没有读取所选文件的权限。"
+                    is OxPickedAttachment.TooLarge -> "FILE_TOO_LARGE" to error.message
+                    else -> "COPY_FAILED" to "无法读取所选文件，请重新选择。"
                 }
                 activity.runOnUiThread {
                     pending = null
-                    result.error(code, error.message, null)
+                    result.error(code, message, details)
                 }
             }
         }, "ox-picked-file").start()

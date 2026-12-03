@@ -163,13 +163,13 @@ internal object OxIncomingShares {
         try {
             return uris.map { uri ->
                 cancel.throwIfCanceled()
-                val mime = try { context.contentResolver.getType(uri) } catch (_: Exception) { null }
                 val sha = MessageDigest.getInstance("SHA-256")
                 val file = OxPickedAttachment.copy(context, uri, sha, cancel)
                 copies.add(file)
+                val mime = OxPickedAttachment.mime(context, uri, file, fallbackMime)
                 cancel.throwIfCanceled()
                 JSONObject().put("path", file.path).put("name", file.name).put("bytes", file.length())
-                    .put("mime", mime ?: fallbackMime).put("sha256", sha.digest().joinToString("") { "%02x".format(it) })
+                    .put("mime", mime).put("sha256", sha.digest().joinToString("") { "%02x".format(it) })
             }
         } catch (error: Exception) {
             for (file in copies) OxPickedAttachment.discard(context, file)
