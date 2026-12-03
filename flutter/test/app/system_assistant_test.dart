@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show SemanticsAction;
 
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show RenderParagraph, RenderSliver;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +16,7 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_model_picker.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_search_highlight.dart';
 import 'package:orionekox/core/widgets/ox_segmented_control.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
@@ -353,6 +354,115 @@ void main() {
       await type(query);
       expect(resultTitle('Android 助手').hitTestable(), findsOneWidget);
     }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('助手搜索定位首帧显示目标，迟到或不可用的值在原位更新', (tester) async {
+    largePhone(tester);
+    native.presentation = 'floating';
+    native.listenOnOpen = false;
+    native.wakeState = 'stopped';
+    await launch(tester);
+    expect(
+      providers.updateMotion(const OxMotionConfig(reduceMotion: true)),
+      isTrue,
+    );
+    router.pushSubRoute(OxSubRouteId.search, onTab: OxMainTab.settings);
+    await tester.pumpAndSettle();
+
+    final volume = field('音量键快捷方式');
+    double quarterOfBody() {
+      final header = find.descendant(
+        of: find.byType(SystemAssistantPage),
+        matching: find.byType(PinnedHeaderSliver),
+      );
+      final pinned = tester
+          .renderObject<RenderSliver>(header)
+          .geometry!
+          .maxScrollObstructionExtent;
+      return pinned + (tester.view.physicalSize.height - pinned) * 0.25;
+    }
+
+    for (final status in ['off', null]) {
+      if (status == null) {
+        tester.view.physicalSize = const Size(320, 1000);
+        await tester.pumpAndSettle();
+      }
+      final gate = Completer<void>();
+      native.volumeStatusGate = gate;
+      native.volumeShortcut = status;
+      native.volumeStatusError = status == null;
+      router.pushSubRoute(
+        OxSubRouteId.systemAssistant,
+        params: OxSearchSetting.assistantVolume.routeParams,
+        returnToResults: true,
+      );
+      await tester.pump();
+      expect(volume.hitTestable(), findsOneWidget);
+      var top = tester.getTopLeft(volume).dy;
+      expect(
+        top,
+        inInclusiveRange(
+          54,
+          tester.view.physicalSize.height - tester.getSize(volume).height,
+        ),
+      );
+      expect(tester.widget<OxSelectField>(volume).placeholder, '正在读取');
+      expect(tester.widget<OxSelectField>(volume).onChanged, isNull);
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(tester.getTopLeft(volume).dy, closeTo(top, 0.5));
+      expect(tester.widget<OxSelectField>(volume).onChanged, isNull);
+
+      if (status == null) {
+        expect(top, greaterThan(quarterOfBody() + 1));
+        tester.view.physicalSize = const Size(320, 560);
+        await tester.pump();
+        expect(volume.hitTestable(), findsOneWidget);
+        final resizedTop = tester.getTopLeft(volume).dy;
+        expect(resizedTop, closeTo(quarterOfBody(), 0.5));
+        top = resizedTop;
+      }
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(volume.hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(volume).dy, closeTo(top, 0.5));
+      if (status == null) {
+        expect(tester.widget<OxSelectField>(volume).placeholder, '当前不可用');
+        expect(tester.widget<OxSelectField>(volume).onChanged, isNull);
+      } else {
+        expectValue(tester, volume, '关闭');
+      }
+      native.volumeStatusGate = null;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.search);
+      tester.view.physicalSize = const Size(320, 760);
+      await tester.pumpAndSettle();
+    }
+
+    final gate = Completer<void>();
+    native.volumeStatusGate = gate;
+    native.volumeShortcut = 'off';
+    native.volumeStatusError = false;
+    router.pushSubRoute(
+      OxSubRouteId.systemAssistant,
+      params: OxSearchSetting.assistantVolume.routeParams,
+      returnToResults: true,
+    );
+    await tester.pump();
+    final anchored = tester.getTopLeft(volume).dy;
+    final scroll = find.descendant(
+      of: find.byType(SystemAssistantPage),
+      matching: find.byType(CustomScrollView),
+    );
+    await tester.drag(scroll, const Offset(0, 160));
+    await tester.pumpAndSettle();
+    expect((tester.getTopLeft(volume).dy - anchored).abs(), greaterThan(40));
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect((tester.getTopLeft(volume).dy - anchored).abs(), greaterThan(40));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -996,6 +1106,8 @@ class _AssistantChannel {
   String? presentation;
   bool? listenOnOpen;
   String? volumeShortcut;
+  Completer<void>? volumeStatusGate;
+  bool volumeStatusError = false;
   int requests = 0;
   int settingsOpens = 0;
   String? displayName;
@@ -1031,6 +1143,8 @@ class _AssistantChannel {
           listenOnOpen = call.arguments as bool;
           return true;
         case 'getVolumeShortcut':
+          if (volumeStatusGate case final gate?) await gate.future;
+          if (volumeStatusError) throw PlatformException(code: 'unavailable');
           return volumeShortcut == null
               ? null
               : {'key': volumeShortcut, 'enabled': true};

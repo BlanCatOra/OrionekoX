@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart'
+    show BoxParentData, RenderAbstractViewport, RenderObject, RenderSliver, RenderViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -35,7 +37,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
   static const _automaticChoice = 'automatic';
   static const _fixedChoicePrefix = 'fixed:';
   final _searchAnchor = GlobalKey();
-  bool _revealSearchResult = false;
+  _AssistantSectionScrollController? _sectionScroll;
 
   OxSystemAssistantStatus? _status;
   OxAssistantPresentation? _presentation;
@@ -50,8 +52,9 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
   @override
   void initState() {
     super.initState();
-    _revealSearchResult =
-        OxSystemAssistant.isAndroid && widget.initialSection != null;
+    if (OxSystemAssistant.isAndroid && widget.initialSection != null) {
+      _sectionScroll = _AssistantSectionScrollController(_searchAnchor);
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refreshStatus());
   }
@@ -64,6 +67,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _sectionScroll?.dispose();
     super.dispose();
   }
 
@@ -86,12 +90,9 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
       _brightnessWritable = system['brightness_writable'] == true;
       _loading = false;
     });
-    if (_revealSearchResult) {
+    if (_sectionScroll case final scroll? when scroll.anchoring) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _searchAnchor.currentContext;
-        if (!mounted || !_revealSearchResult || target == null) return;
-        _revealSearchResult = false;
-        unawaited(Scrollable.ensureVisible(target, alignment: 0.28));
+        scroll.anchoring = false;
       });
     }
   }
@@ -302,6 +303,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
         return OxPageScaffold(
           title: SystemAssistantPage.title,
           onRefresh: _refreshStatus,
+          scrollController: _sectionScroll,
           children: layoutCards([
             OxCard(
               padding: EdgeInsets.zero,
@@ -451,7 +453,8 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                 ),
               ),
               SizedBox(height: theme.spacing.lg),
-              if (_shortcut case final shortcut?) ...[
+              if (_shortcut != null ||
+                  section == OxSearchSetting.assistantVolume)
                 OxCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -464,11 +467,14 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                           'up': '长按音量加键',
                           'down': '长按音量减键',
                         },
-                        value: shortcut.key.name,
-                        onChanged: _actionPending ? null : _setVolumeShortcut,
+                        value: _shortcut?.key.name,
+                        placeholder: _loading ? '正在读取' : '当前不可用',
+                        onChanged: _actionPending || _shortcut == null
+                            ? null
+                            : _setVolumeShortcut,
                       ),
-                      if (shortcut.key != OxAssistantVolumeKey.off &&
-                          !shortcut.enabled) ...[
+                      if (_shortcut case (key: final key, enabled: false)
+                          when key != OxAssistantVolumeKey.off) ...[
                         SizedBox(height: theme.spacing.sm),
                         OxListTile(
                           title: '启用助手快捷操作',
@@ -481,17 +487,6 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                     ],
                   ),
                 ),
-              ] else if (section == OxSearchSetting.assistantVolume) ...[
-                OxCard(
-                  padding: EdgeInsets.zero,
-                  child: OxListTile(
-                    key: _searchAnchor,
-                    title: OxSearchSetting.assistantVolume.title,
-                    subtitle: _loading ? '正在读取' : '当前不可用',
-                    showDivider: false,
-                  ),
-                ),
-              ],
               OxAssistantWakeControls(
                 searchAnchor: anchor(OxSearchSetting.assistantWake),
               ),
@@ -528,5 +523,134 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
         );
       },
     );
+  }
+}
+
+class _AssistantSectionScrollController extends ScrollController {
+  _AssistantSectionScrollController(this.target) : super(keepScrollOffset: false);
+
+  final GlobalKey target;
+  bool anchoring = true;
+  ({Size size, double adjustment})? initialPlacement;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _AssistantSectionScrollPosition(
+    controller: this,
+    physics: physics,
+    context: context,
+    oldPosition: oldPosition,
+  );
+}
+
+class _AssistantSectionScrollPosition extends ScrollPositionWithSingleContext {
+  _AssistantSectionScrollPosition({
+    required this.controller,
+    required super.physics,
+    required super.context,
+    super.oldPosition,
+  }) : super(keepScrollOffset: false);
+
+  final _AssistantSectionScrollController controller;
+
+  ({Size size, double offset})? _targetLayout() {
+    final target = controller.target.currentContext?.findRenderObject();
+    if (target == null || !target.attached) return null;
+    final viewport = RenderAbstractViewport.maybeOf(target);
+    if (viewport is! RenderViewport ||
+        viewport.axisDirection != AxisDirection.down ||
+        viewport.center != viewport.firstChild) {
+      return null;
+    }
+
+    // 只读取本次布局的子项偏移，首帧尚未建立绘制变换。
+    var offset = 0.0;
+    RenderObject child = target;
+    while (child.parent != viewport) {
+      final parent = child.parent;
+      if (parent == null) return null;
+      if (parent is RenderSliver) {
+        final leading = parent.childScrollOffset(child);
+        if (leading == null) return null;
+        offset += leading;
+      } else if (child.parentData case final BoxParentData data) {
+        offset += data.offset.dy;
+      }
+      child = parent;
+    }
+    if (child is! RenderSliver) return null;
+
+    var pinned = 0.0;
+    var preceding = viewport.firstChild;
+    while (preceding != null && preceding != child) {
+      final geometry = preceding.geometry;
+      if (geometry == null) return null;
+      offset += geometry.scrollExtent;
+      pinned += geometry.maxScrollObstructionExtent;
+      preceding = viewport.childAfter(preceding);
+    }
+    if (preceding == null) return null;
+    return (
+      size: viewport.size,
+      offset: offset - pinned - (viewportDimension - pinned) * 0.25,
+    );
+  }
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final target = controller.anchoring ? _targetLayout() : null;
+    if (target != null) {
+      final ideal = target.offset;
+      var placement = controller.initialPlacement;
+      // 同一视口的 ScrollPosition 重建时继续沿用首次落定的位置。
+      if (placement == null || placement.size != target.size) {
+        placement = (
+          size: target.size,
+          adjustment:
+              ideal.clamp(minScrollExtent, maxScrollExtent).toDouble() - ideal,
+        );
+        controller.initialPlacement = placement;
+      }
+      final offset = (ideal + placement.adjustment).clamp(
+        minScrollExtent,
+        maxScrollExtent,
+      );
+      if ((pixels - offset).abs() > 0.25) {
+        correctPixels(offset.toDouble());
+        return false;
+      }
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+
+  @override
+  void applyUserOffset(double delta) {
+    controller.anchoring = false;
+    super.applyUserOffset(delta);
+  }
+
+  @override
+  void pointerScroll(double delta) {
+    if (delta != 0) controller.anchoring = false;
+    super.pointerScroll(delta);
+  }
+
+  @override
+  void jumpTo(double value) {
+    if (value != pixels) controller.anchoring = false;
+    super.jumpTo(value);
+  }
+
+  @override
+  Future<void> animateTo(
+    double to, {
+    required Duration duration,
+    required Curve curve,
+  }) {
+    if (to != pixels) controller.anchoring = false;
+    return super.animateTo(to, duration: duration, curve: curve);
   }
 }
