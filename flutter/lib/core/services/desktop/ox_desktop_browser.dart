@@ -15,7 +15,11 @@ typedef OxBrowserTab = ({String id, String title, String url});
 typedef _BrowserElement = ({int backend, String role, String name});
 
 class OxDesktopBrowser extends ChangeNotifier {
-  OxDesktopBrowser(this.profiles);
+  OxDesktopBrowser(
+    this.profiles, {
+    Future<OxChromiumSession> Function(Directory) startSession =
+        OxChromiumSession.start,
+  }) : _startSession = startSession;
 
   static const _largestViewport = Size(1440, 1000);
 
@@ -27,6 +31,7 @@ class OxDesktopBrowser extends ChangeNotifier {
       }.contains(defaultTargetPlatform) &&
       (Platform.isLinux || Platform.isWindows);
   final Directory profiles;
+  final Future<OxChromiumSession> Function(Directory) _startSession;
   final frames = ValueNotifier<Uint8List?>(null);
   final pointer = ValueNotifier<Offset?>(null);
   final _tabs = <String, OxBrowserTab>{};
@@ -37,6 +42,7 @@ class OxDesktopBrowser extends ChangeNotifier {
   Timer? _navigationFrame;
   OxToolContext? _scope;
   String? _target, _pageSession, _mainFrame;
+  bool _pageReady = false;
   bool _agentControls = false;
   bool _opening = false, _visible = false, _loading = false, _disposed = false;
   int _lease = 0, _snapshot = 0, _lastFrame = 0;
@@ -61,7 +67,7 @@ class OxDesktopBrowser extends ChangeNotifier {
       !_awaitingDocumentFrame &&
       _awaitedViewport == null;
   bool get opening => _opening;
-  bool get ready => _pageSession != null;
+  bool get ready => _pageReady && _browser?.connected == true;
   bool get loading => _loading;
   bool get agentControls => _agentControls;
   String get activity => _activity;
@@ -97,16 +103,17 @@ class OxDesktopBrowser extends ChangeNotifier {
   }
 
   Future<void> open(OxToolContext scope) => _run(() async {
-    if (_browser != null && _scope == scope && ready) return;
+    if (_browser?.connected == true && _scope == scope) {
+      if (!ready) await _recoverPage();
+      return;
+    }
     await _close();
     _opening = true;
     _scope = scope;
     _notify();
     try {
       final owner = OxHarnessDigest.sha256Hex(scope.agentId);
-      final browser = await OxChromiumSession.start(
-        Directory('${profiles.path}/$owner'),
-      );
+      final browser = await _startSession(Directory('${profiles.path}/$owner'));
       if (_disposed || _scope != scope) {
         await browser.close();
         return;
@@ -115,9 +122,8 @@ class OxDesktopBrowser extends ChangeNotifier {
       _events = browser.events.listen(
         _receive,
         onDone: () {
-          if (!identical(_browser, browser)) return;
-          _pageSession = null;
-          setAgentControl(false);
+          if (_disposed || !identical(_browser, browser)) return;
+          _clearPage();
           _notify();
         },
       );
@@ -133,12 +139,7 @@ class OxDesktopBrowser extends ChangeNotifier {
         }
       }
       await browser.command('Target.setDiscoverTargets', {'discover': true});
-      final first = _tabs.keys.firstOrNull;
-      if (first != null) {
-        await _select(first);
-      } else {
-        await _newTab();
-      }
+      await _selectAvailablePage();
     } on Exception {
       await _close();
       rethrow;
@@ -173,27 +174,21 @@ class OxDesktopBrowser extends ChangeNotifier {
           _updateTarget(info);
           _notify();
         }
+      case 'Target.detachedFromTarget':
+        if (_pageSession != null && params['sessionId'] == _pageSession) {
+          final wasReady = ready;
+          _clearPage();
+          if (wasReady) _schedulePageRecovery();
+          _notify();
+        }
       case 'Target.targetDestroyed':
-        _tabs.remove(params['targetId']);
-        if (params['targetId'] == _target) {
-          _target = _pageSession = null;
-          _resetDocument();
-          frames.value = null;
-          setAgentControl(false);
-          final owner = _scope;
-          if (owner != null) {
-            _ignore(
-              _run<void>(() async {
-                if (_scope != owner || _browser == null || ready) return;
-                final next = _tabs.keys.firstOrNull;
-                if (next == null) {
-                  await _newTab();
-                } else {
-                  await _select(next);
-                }
-              }),
-            );
-          }
+        final target = params['targetId'];
+        if (target is! String) return;
+        _tabs.remove(target);
+        if (target == _target) {
+          _target = null;
+          _clearPage();
+          _schedulePageRecovery();
         }
         _notify();
       default:
@@ -264,6 +259,51 @@ class OxDesktopBrowser extends ChangeNotifier {
               // 后续帧可独立显示。
             }
         }
+    }
+  }
+
+  void _clearPage() {
+    _pageSession = null;
+    _pageReady = false;
+    _loading = false;
+    _resetDocument();
+    _invalidateElements();
+    frames.value = null;
+    setAgentControl(false);
+  }
+
+  void _schedulePageRecovery() {
+    final browser = _browser;
+    final owner = _scope;
+    if (browser == null || owner == null) return;
+    _ignore(_run<void>(() async {
+      if (!identical(_browser, browser) ||
+          !browser.connected ||
+          _scope != owner ||
+          ready) {
+        return;
+      }
+      await _recoverPage();
+    }));
+  }
+
+  Future<void> _recoverPage() async {
+    _opening = true;
+    _notify();
+    try {
+      await _selectAvailablePage();
+    } finally {
+      _opening = false;
+      _notify();
+    }
+  }
+
+  Future<void> _selectAvailablePage() async {
+    final id = _target ?? _tabs.keys.firstOrNull;
+    if (id == null) {
+      await _newTab();
+    } else {
+      await _select(id);
     }
   }
 
@@ -481,26 +521,43 @@ class OxDesktopBrowser extends ChangeNotifier {
     final browser = _browser;
     if (browser == null || id == _target && ready) return;
     await browser.command('Target.activateTarget', {'targetId': id});
+    if (!_tabs.containsKey(id)) return;
     final prior = _pageSession;
-    _pageSession = null;
-    _resetDocument();
-    if (prior != null) {
-      await browser.command('Target.detachFromTarget', {'sessionId': prior});
-    }
+    _target = id;
+    _clearPage();
+    if (prior != null) await _detach(browser, prior);
     final attached = await browser.command('Target.attachToTarget', {
       'targetId': id,
       'flatten': true,
     });
-    _pageSession = attached['sessionId'] as String?;
-    _target = id;
-    _elements.clear();
-    _loading = false;
-    frames.value = null;
-    pointer.value = null;
-    await _page('Page.enable');
-    await _setViewport(_viewport);
-    if (_visible) await _primePreview();
+    final session = attached['sessionId'];
+    if (session is! String || session.isEmpty) {
+      throw const OxBrowserException('浏览器标签未连接，请重试。');
+    }
+    if (_target != id || !browser.connected) return;
+    _pageSession = session;
+    try {
+      await _page('Page.enable');
+      await _setViewport(_viewport);
+      if (_visible && _wantsPreview) await _primePreview();
+      _pageReady = _pageSession == session;
+    } on OxBrowserException {
+      if (_pageSession == session) {
+        _clearPage();
+        _notify();
+        await _detach(browser, session);
+      }
+      rethrow;
+    }
     _notify();
+  }
+
+  Future<void> _detach(OxChromiumSession browser, String session) async {
+    try {
+      await browser.command('Target.detachFromTarget', {'sessionId': session});
+    } on OxBrowserException {
+      // 切换标签时，引擎可能已释放原调试会话。
+    }
   }
 
   Future<void> _newTab() async {
@@ -888,6 +945,7 @@ class OxDesktopBrowser extends ChangeNotifier {
     _browser = null;
     _scope = null;
     _pageSession = _target = null;
+    _pageReady = false;
     _resetDocument();
     _tabs.clear();
     _elements.clear();

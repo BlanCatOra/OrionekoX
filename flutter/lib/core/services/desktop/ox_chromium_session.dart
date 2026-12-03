@@ -19,13 +19,15 @@ class OxChromiumSession {
 
   final Process _process;
   final WebSocket _socket;
-  final _pending = <int, Completer<Map<String, dynamic>>>{};
+  final _pending =
+      <int, ({String? session, Completer<Map<String, dynamic>> reply})>{};
   final _events = StreamController<Map<String, dynamic>>.broadcast();
   int _next = 0;
   bool _disconnected = false;
   Future<void>? _closing;
 
   Stream<Map<String, dynamic>> get events => _events.stream;
+  bool get connected => !_disconnected;
 
   static Future<OxChromiumSession> start(Directory profile) async {
     await profile.create(recursive: true);
@@ -135,7 +137,8 @@ class OxChromiumSession {
   ]) async {
     if (_disconnected) throw const OxBrowserException('浏览器连接已关闭。');
     final id = ++_next;
-    final pending = _pending[id] = Completer<Map<String, dynamic>>();
+    final pending = Completer<Map<String, dynamic>>();
+    _pending[id] = (session: sessionId, reply: pending);
     try {
       _socket.add(
         jsonEncode({
@@ -162,9 +165,21 @@ class OxChromiumSession {
       final id = message['id'];
       if (id is! int) {
         if (!_events.isClosed) _events.add(message);
+        if (message['params'] case {'sessionId': final String session}
+            when message['method'] == 'Target.detachedFromTarget') {
+          final detached = [
+            for (final entry in _pending.entries)
+              if (entry.value.session == session) entry.key,
+          ];
+          for (final id in detached) {
+            _pending.remove(id)?.reply.completeError(
+              const OxBrowserException('浏览器标签连接已断开，请稍后重试。'),
+            );
+          }
+        }
         return;
       }
-      final response = _pending.remove(id);
+      final response = _pending.remove(id)?.reply;
       if (response == null) return;
       if (message['error'] != null) {
         response.completeError(const OxBrowserException('页面状态已改变，请刷新后再操作。'));
@@ -184,7 +199,7 @@ class OxChromiumSession {
     if (_disconnected) return;
     _disconnected = true;
     for (final item in _pending.values) {
-      item.completeError(const OxBrowserException('浏览器连接已关闭。'));
+      item.reply.completeError(const OxBrowserException('浏览器连接已关闭。'));
     }
     _pending.clear();
     unawaited(_events.close());

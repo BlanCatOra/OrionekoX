@@ -497,7 +497,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
       constraints: const BoxConstraints(maxWidth: 360),
       child: Padding(
         padding: EdgeInsets.all(t.spacing.pageHorizontal),
-        child: _starting
+        child: _starting || _browser.opening
             ? const CircularProgressIndicator()
             : Column(
                 mainAxisSize: MainAxisSize.min,
