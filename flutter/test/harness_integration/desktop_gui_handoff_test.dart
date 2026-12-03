@@ -7,11 +7,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/cross_platform/desktop_continuation_sheet.dart';
 import 'package:orionekox/main.dart';
 
 import '../data_migration/synthetic_keyed_vault.dart';
@@ -615,4 +619,246 @@ void main() {
     });
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('重回原对话后恢复正在接收的手机回复和阅读位置', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final dir = Directory.systemTemp.createTempSync('ox-received-reading-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final service = _ReadingHandoffService();
+    final disk = _RepairDisk(filePath: '${dir.path}/state.json');
+    final providers = OxAppProviders(
+      persistence: disk,
+      harnessService: service,
+    );
+    addTearDown(providers.dispose);
+    for (final (id, name) in [('project-a', '项目甲'), ('project-b', '项目乙')]) {
+      providers.upsertAgent(
+        OxAgentSummary(
+          id: id,
+          name: name,
+          harness: 'pi',
+          harnessEndpoint: oxDesktopHarnessEndpoint,
+        ),
+      );
+    }
+    disk.saveSync({
+      ...disk.loadSync(),
+      'sessionId': 'a1',
+      'chatSessions': [
+        {'id': 'a1', 'title': '原会话', 'agentId': 'project-a'},
+        {'id': 'a2', 'title': '最近会话', 'agentId': 'project-a'},
+        {'id': 'b1', 'title': '另一项目', 'agentId': 'project-b'},
+      ],
+      'chatMessages': {
+        for (final route in service.routes.entries)
+          route.key: [
+            {
+              'id': 'local-${route.key}',
+              'text': '从桌面发送的回复',
+              'backend': 'pi',
+              'nativeSession': route.value.native,
+              'turnId': 'local-turn',
+            },
+          ],
+      },
+    });
+    final chat = OxChatRuntimeController(
+      appProviders: providers,
+      resumeHarness: false,
+    );
+    addTearDown(chat.dispose);
+    for (final owner in service.routes.keys) {
+      chat.switchSession(owner);
+      final target = chat.localDesktopTarget!;
+      expect(target.owner, owner);
+      chat.setDesktopSync(
+        target,
+        enable: await chat.readDesktopContinuation(target),
+      );
+    }
+    chat.switchSession('a1');
+
+    final reading = OxDesktopReplyReadingState();
+    final desktopFocus = ValueNotifier<bool?>(true);
+    addTearDown(desktopFocus.dispose);
+    Future<void> display({bool receiving = true}) async {
+      await tester.pumpWidget(
+        OxThemeScope(
+          tokens: OxThemes.paperInk,
+          child: MaterialApp(
+            home: Scaffold(
+              body: receiving
+                  ? OxDesktopContinuationReceiver(
+                      chat: chat,
+                      providers: providers,
+                      review: (_) {},
+                      desktopFocus: desktopFocus,
+                      reading: reading,
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final expand = find.byWidgetPredicate(
+      (widget) => widget is OxIconButton && widget.semanticLabel == '展开手机回复',
+    );
+    final field = find.byType(TextField);
+    TextField answer() => tester.widget<TextField>(field);
+    final aRows = List.generate(96, (i) => '项目甲正文第 ${i + 1} 行\n');
+    final bRows = List.generate(96, (i) => '项目乙正文第 ${i + 1} 行\n').join();
+
+    await display();
+    final firstAView = service.views['a1']!.call;
+    service.text('a1', 1, aRows.join());
+    await tester.pumpAndSettle();
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    const savedPosition = 420.0;
+    answer().scrollController!.jumpTo(savedPosition);
+    await tester.pumpAndSettle();
+    expect(answer().scrollController!.position.extentAfter, greaterThan(20));
+
+    chat.switchSession('b1');
+    await tester.pumpAndSettle();
+    expect(providers.currentAgentId, 'project-b');
+    expect(chat.autoReceiveDesktopTarget?.owner, 'b1');
+    expect(firstAView.isCancelled, isTrue);
+    expect(firstAView.shouldStopRemote, isFalse);
+    expect(service.views, contains('b1'));
+    service.text('b1', 1, bRows);
+    await tester.pumpAndSettle();
+    expect(expand, findsOneWidget);
+    expect(field, findsNothing);
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    final bScroll = answer().scrollController!;
+    bScroll.jumpTo(bScroll.position.maxScrollExtent);
+    expect(answer().controller!.text, bRows);
+
+    chat.switchSession('a2');
+    await tester.pumpAndSettle();
+    expect(providers.currentAgentId, 'project-a');
+    expect(chat.autoReceiveDesktopTarget, isNull);
+    expect(expand, findsNothing);
+    expect(field, findsNothing);
+    // 主界面切到其它入口后，接收组件可以重新挂载。
+    await display(receiving: false);
+    chat.switchSession('a1');
+    await display();
+    expect(find.text('收起'), findsOneWidget);
+    expect(expand, findsNothing);
+    service.text('a1', 1, aRows.first);
+    await tester.pumpAndSettle();
+    expect(
+      answer().scrollController!.position.maxScrollExtent,
+      lessThan(savedPosition),
+    );
+    service.text('a1', 2, aRows.skip(1).join());
+    await tester.pumpAndSettle();
+    expect(answer().controller!.text, aRows.join());
+    expect(answer().scrollController!.offset, closeTo(savedPosition, 0.5));
+    service.text('a1', 3, '切换期间新增正文\n' * 20);
+    await tester.pumpAndSettle();
+    expect(answer().scrollController!.offset, closeTo(savedPosition, 0.5));
+    expect(find.text('回到最新'), findsOneWidget);
+
+    chat.switchSession('b1');
+    await tester.pumpAndSettle();
+    service.text('b1', 1, '$bRows乙项目的新正文\n');
+    await tester.pumpAndSettle();
+    expect(answer().controller!.text, startsWith(bRows));
+    expect(answer().scrollController!.position.extentAfter, 0);
+    expect(find.text('回到最新'), findsNothing);
+
+    service.turns['b1'] = 'b' * 32;
+    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pumpAndSettle();
+    expect(expand, findsOneWidget);
+    expect(field, findsNothing);
+    await display(receiving: false);
+  });
+}
+
+class _ReadingHandoffService extends OxHarnessService {
+  final routes = const {
+    'a1': (bridge: 'oxs_0000000000000001', native: 'native-a'),
+    'b1': (bridge: 'oxs_0000000000000002', native: 'native-b'),
+  };
+  // 两个会话共用轮次 ID，确保阅读位置实际按会话隔离。
+  final turns = {'a1': 'a' * 32, 'b1': 'a' * 32};
+  final views =
+      <String, ({OxHarnessCall call, void Function(OxWatchEvent) emit})>{};
+
+  void text(String owner, int sequence, String value) {
+    views[owner]!.emit(
+      OxWatchEvent(sequence, OxWatchEventKind.text, text: value),
+    );
+  }
+
+  @override
+  Future<OxHarnessContinuationPage> readContinuations(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required String expectedNative,
+    OxHarnessCall? call,
+  }) async {
+    final route = routes[owner]!;
+    expectSync(expectedNative, route.native);
+    return OxHarnessContinuationPage.fromJson(
+      {
+        'ok': true,
+        'session_id': route.bridge,
+        'harness': config.harness,
+        'retained_after': 0,
+        'next_after': 0,
+        'has_more': false,
+        'continuations': [
+          {
+            'seq': 1,
+            'turn_id': turns[owner],
+            'status': 'running',
+            'created_at': 1,
+            'finished_at': null,
+            'user_text': '来自手机的问题',
+            'assistant_text': '',
+          },
+        ],
+      },
+      owner: owner,
+      binding: config.memoryBinding,
+      bridge: route.bridge,
+      nativeSession: route.native,
+      harness: config.harness,
+      after: 0,
+    );
+  }
+
+  @override
+  Future<void> readLocalHandoffReply(
+    OxHarnessConnectionConfig config,
+    String owner,
+    OxHarnessContinuationPage page, {
+    required int after,
+    required OxHarnessCall call,
+    required void Function() onConnected,
+    required void Function(OxWatchEvent) onEvent,
+  }) async {
+    expectSync(page.belongsTo(owner, config.memoryBinding), isTrue);
+    expectSync(page.bridge, routes[owner]!.bridge);
+    expectSync(after, 0);
+    final closed = Completer<void>();
+    final token = call.attachCancelHook(closed.complete);
+    try {
+      views[owner] = (call: call, emit: onEvent);
+      onConnected();
+      await closed.future;
+    } finally {
+      call.detachCancelHook(token);
+    }
+  }
 }

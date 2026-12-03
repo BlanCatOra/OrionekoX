@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
@@ -9,6 +10,13 @@ import 'remote_watch_reader.dart';
 
 enum _Detail { thinking, tools }
 
+typedef _ReadingProgress = ({double offset, bool following});
+
+/// 同一轮正文重新挂载时使用的阅读位置。
+class OxRemoteWatchReadingPosition {
+  _ReadingProgress? _progress;
+}
+
 class OxRemoteWatchReading extends StatefulWidget {
   const OxRemoteWatchReading({
     super.key,
@@ -16,12 +24,14 @@ class OxRemoteWatchReading extends StatefulWidget {
     required this.owner,
     required this.onExit,
     this.exitLabel = '退出观看',
+    this.position,
   });
 
   final OxRemoteWatchReader reader;
   final String owner;
   final VoidCallback onExit;
   final String exitLabel;
+  final OxRemoteWatchReadingPosition? position;
 
   @override
   State<OxRemoteWatchReading> createState() => _OxRemoteWatchReadingState();
@@ -115,6 +125,8 @@ class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
                             text: answer,
                             style: t.typography.resolvedBodyReading,
                             expand: true,
+                            position: widget.position,
+                            finished: reader.finished,
                           ),
                         ),
                         if (details != null) ...[
@@ -279,11 +291,15 @@ class _ReadingText extends StatefulWidget {
     required this.text,
     required this.style,
     this.expand = false,
+    this.position,
+    this.finished = false,
   });
 
   final String label, text;
   final TextStyle style;
   final bool expand;
+  final OxRemoteWatchReadingPosition? position;
+  final bool finished;
 
   @override
   State<_ReadingText> createState() => _ReadingTextState();
@@ -292,10 +308,33 @@ class _ReadingText extends StatefulWidget {
 class _ReadingTextState extends State<_ReadingText> {
   late final _text = TextEditingController(text: widget.text);
   final _scroll = ScrollController();
-  bool _unseen = false;
+  late _ReadingProgress? _restore = widget.position?._progress;
+  late bool _unseen = _restore?.following == false;
   int _textRevision = 0;
 
   bool get _selected => _text.selection.isValid && !_text.selection.isCollapsed;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.position != null) {
+      _scroll.addListener(_rememberPosition);
+      _afterLayout(follow: false);
+    }
+  }
+
+  void _rememberPosition() {
+    final reading = widget.position;
+    if (reading == null || _restore != null || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    if (!position.hasContentDimensions) return;
+    reading._progress = (
+      offset: position.pixels
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble(),
+      following: position.extentAfter <= 2 && !_selected,
+    );
+  }
 
   void _afterLayout({required bool follow, double? from}) {
     final revision = _textRevision;
@@ -304,10 +343,25 @@ class _ReadingTextState extends State<_ReadingText> {
       final position = _scroll.position;
       if (!position.hasContentDimensions) return;
       final moved = from != null && (from - position.pixels).abs() > 2;
-      if (follow && !moved && !_selected && !position.isScrollingNotifier.value &&
+      if (_restore case final restore?) {
+        // 重连先重播已有片段。等正文超过原位置后再恢复暂停跟随的阅读。
+        if (!restore.following &&
+            !widget.finished &&
+            position.maxScrollExtent - restore.offset <= 2) {
+          return;
+        }
+        final offset = restore.following
+            ? position.maxScrollExtent
+            : restore.offset
+                  .clamp(position.minScrollExtent, position.maxScrollExtent)
+                  .toDouble();
+        _restore = null;
+        if (position.pixels != offset) position.jumpTo(offset);
+      } else if (follow && !moved && !_selected && !position.isScrollingNotifier.value &&
           position.extentAfter > 0) {
         position.jumpTo(position.maxScrollExtent);
       }
+      _rememberPosition();
       final unseen = position.extentAfter > 2;
       if (_unseen != unseen) setState(() => _unseen = unseen);
     });
@@ -316,9 +370,16 @@ class _ReadingTextState extends State<_ReadingText> {
   @override
   void didUpdateWidget(_ReadingText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.text == widget.text) return;
+    if (oldWidget.text == widget.text) {
+      if (_restore != null && widget.finished && !oldWidget.finished) {
+        _afterLayout(follow: false);
+      }
+      return;
+    }
     _textRevision++;
-    if (widget.expand && _scroll.hasClients && _scroll.position.hasContentDimensions) {
+    if (_restore != null) {
+      _afterLayout(follow: false);
+    } else if (widget.expand && _scroll.hasClients && _scroll.position.hasContentDimensions) {
       final position = _scroll.position;
       if (widget.text.startsWith(oldWidget.text)) {
         _afterLayout(
@@ -373,9 +434,15 @@ class _ReadingTextState extends State<_ReadingText> {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Expanded(
-          child: NotificationListener<ScrollEndNotification>(
+          child: NotificationListener<ScrollNotification>(
             onNotification: (event) {
-              if (_unseen && event.metrics.extentAfter <= 2) {
+              if (_restore != null && event is UserScrollNotification &&
+                  event.direction != ScrollDirection.idle) {
+                _restore = null;
+                _rememberPosition();
+              }
+              if (_restore == null && event is ScrollEndNotification &&
+                  _unseen && event.metrics.extentAfter <= 2) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted && _unseen && _scroll.hasClients &&
                       _scroll.position.extentAfter <= 2 && !_selected) {
@@ -395,6 +462,7 @@ class _ReadingTextState extends State<_ReadingText> {
             size: OxButtonSize.compact,
             tone: OxButtonTone.ghost,
             onPressed: () {
+              _restore = null;
               _text.selection = const TextSelection.collapsed(offset: -1);
               setState(() => _unseen = false);
               _afterLayout(follow: true);

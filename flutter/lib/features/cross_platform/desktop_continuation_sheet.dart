@@ -249,6 +249,29 @@ class _DesktopSheetState extends State<_DesktopSheet> {
   }
 }
 
+/// 保留各接收会话当前一轮的阅读位置，生命周期与桌面聊天界面一致。
+class OxDesktopReplyReadingState {
+  final _replies = <OxDesktopTarget, _LocalReplyReading>{};
+
+  _LocalReplyReading _forReply(OxDesktopHandoff handoff) {
+    final identity = (
+      bridge: handoff.page.bridge,
+      turn: handoff.page.turns.last.turnId,
+    );
+    final previous = _replies[handoff.target];
+    if (previous != null && previous.identity == identity) return previous;
+    return _replies[handoff.target] = _LocalReplyReading(identity);
+  }
+}
+
+class _LocalReplyReading {
+  _LocalReplyReading(this.identity);
+
+  final ({String bridge, String turn}) identity;
+  final position = OxRemoteWatchReadingPosition();
+  bool expanded = false;
+}
+
 /// 仅在聊天位于前台且用户已为这个连接启用同步时读取主机。
 class OxDesktopContinuationReceiver extends StatefulWidget {
   const OxDesktopContinuationReceiver({
@@ -257,11 +280,13 @@ class OxDesktopContinuationReceiver extends StatefulWidget {
     required this.providers,
     required this.review,
     required this.desktopFocus,
+    required this.reading,
   });
   final OxChatRuntimeController chat;
   final OxAppProviders providers;
   final ValueChanged<OxDesktopTarget> review;
   final ValueListenable<bool?> desktopFocus;
+  final OxDesktopReplyReadingState reading;
   @override
   State<OxDesktopContinuationReceiver> createState() => _ReceiverState();
 }
@@ -273,9 +298,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   OxDesktopTarget? _target;
   AppLifecycleState? _lifecycle;
   ({OxDesktopTarget target, bool gap, String? liveView})? _notice;
-  OxRemoteWatchReader? _localReply;
-  String? _localTurn;
-  bool _expandedReply = false;
+  ({OxRemoteWatchReader reader, _LocalReplyReading reading})? _localReply;
 
   void _setNotice(({OxDesktopTarget target, bool gap, String? liveView})? next) {
     if (mounted && next != _notice) setState(() => _notice = next);
@@ -332,6 +355,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
       if (!mounted || call.isCancelled || _target != target) return;
       if (!handoff.page.supportsSync ||
           !widget.chat.desktopSyncMatches(handoff)) {
+        widget.reading._replies.remove(target);
         _clearLocalReply();
         _setNotice(null);
         pollAgain = false;
@@ -361,6 +385,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
         if (running) {
           _watchLocalReply(handoff);
         } else {
+          widget.reading._replies.remove(target);
           _clearLocalReply();
         }
       }
@@ -378,8 +403,8 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   }
 
   void _watchLocalReply(OxDesktopHandoff handoff) {
-    final turn = handoff.page.turns.last.turnId;
-    if (_localTurn == turn) return;
+    final reading = widget.reading._forReply(handoff);
+    if (_localReply?.reading == reading) return;
     _clearLocalReply();
     final reader = OxRemoteWatchReader.fromStream(
       ({required after, required call, required onConnected, required onEvent}) =>
@@ -387,19 +412,14 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
             handoff, after: after, call: call, onConnected: onConnected, onEvent: onEvent,
           ),
     );
-    setState(() {
-      _localReply = reader;
-      _localTurn = turn;
-    });
+    setState(() => _localReply = (reader: reader, reading: reading));
     reader.start();
   }
 
   void _clearLocalReply() {
-    final reply = _localReply;
+    final reader = _localReply?.reader;
     _localReply = null;
-    _localTurn = null;
-    _expandedReply = false;
-    reply?.dispose();
+    reader?.dispose();
   }
 
   @override
@@ -429,8 +449,8 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final local = notice.target.endpoint == oxDesktopHarnessEndpoint;
-    if (_localReply case final reply? when local && !notice.gap) {
-      return _liveLocalReply(reply);
+    if (_localReply case (:final reader, :final reading) when local && !notice.gap) {
+      return _liveLocalReply(reader, reading);
     }
     return Padding(
       padding: EdgeInsets.only(bottom: t.spacing.sm),
@@ -469,7 +489,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
     );
   }
 
-  Widget _liveLocalReply(OxRemoteWatchReader reader) {
+  Widget _liveLocalReply(OxRemoteWatchReader reader, _LocalReplyReading reading) {
     final t = OxThemeScope.of(context);
     return Padding(
       padding: EdgeInsets.only(bottom: t.spacing.sm),
@@ -479,7 +499,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
-          child: _expandedReply
+          child: reading.expanded
               ? SizedBox(
                   height: (MediaQuery.sizeOf(context).height * 0.36).clamp(0, 240).toDouble(),
                   child: Padding(
@@ -489,7 +509,8 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
                       reader: reader,
                       owner: '手机续聊',
                       exitLabel: '收起',
-                      onExit: () => setState(() => _expandedReply = false),
+                      position: reading.position,
+                      onExit: () => setState(() => reading.expanded = false),
                     ),
                   ),
                 )
@@ -513,7 +534,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
                     OxIconButton(
                       icon: Icons.expand_more_rounded,
                       semanticLabel: '展开手机回复',
-                      onPressed: () => setState(() => _expandedReply = true),
+                      onPressed: () => setState(() => reading.expanded = true),
                     ),
                   ],
                 ),

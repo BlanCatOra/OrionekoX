@@ -171,6 +171,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final GlobalKey<OxV4DevicesPageState> _devicesPageKey =
       GlobalKey<OxV4DevicesPageState>();
   final _chatPageKey = GlobalKey<ChatWorkbenchPageState>();
+  final _desktopReplyReading = OxDesktopReplyReadingState();
   OxToolContext? _desktopBrowserOwner;
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   final _drawerTitleFocus = FocusNode(debugLabel: 'OrionekoX');
@@ -2171,6 +2172,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                                   providers: widget.providers,
                                                                   review: _reviewDesktopContinuation,
                                                                   desktopFocus: _replyNotifications.desktopFocus,
+                                                                  reading: _desktopReplyReading,
                                                                 )
                                                               : null,
                                                           attachmentTrayOpen:
