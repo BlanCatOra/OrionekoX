@@ -18,6 +18,7 @@ import 'package:ox_motion/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 import 'ox_companion_editor.dart';
+import 'ox_desk_note_editor.dart';
 import 'ox_companion_page.dart';
 
 /// 应用桌面（Desk）：日期头、双列错落网格、编辑态拖拽换位、
@@ -1953,7 +1954,10 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: _store.isEditing ? null : () => _editNoteSheet(context, app),
+      onTap: _store.isEditing ? null : () async {
+        await showOxDeskNoteEditor(context, widget.providers, app.id);
+        if (mounted) setState(() {});
+      },
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: hasText ? 74 : 0),
         child: Column(
@@ -2546,75 +2550,6 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                       setSheetState(() {});
                     },
                   ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _editNoteSheet(BuildContext context, OxHomeApp app) async {
-    await OxSheet.show<void>(
-      context,
-      title: '编辑便笺',
-      child: OxModalControllers(
-        create: () => <TextEditingController>[
-          TextEditingController(
-            text: app.title.isEmpty ? '便笺' : app.title,
-          ),
-          TextEditingController(text: app.content),
-        ],
-        builder: (sheetCtx, ctrls) {
-          final titleCtrl = ctrls[0];
-          final ctrl = ctrls[1];
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OxTextField(
-                controller: titleCtrl,
-                label: '标题',
-                hint: '便笺标题',
-              ),
-              const SizedBox(height: 10),
-              OxTextField(
-                controller: ctrl,
-                label: '便笺正文',
-                hint: '输入灵感、记录或备忘内容…',
-                maxLines: 6,
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  OxButton(
-                    label: '复制',
-                    tone: OxButtonTone.secondary,
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: ctrl.text));
-                      OxToast.show(sheetCtx, '已复制便笺正文');
-                    },
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OxButton(
-                      label: '保存便笺',
-                      expanded: true,
-                      onPressed: () {
-                        _store.updateApp(
-                          app.copyWith(
-                            title: titleCtrl.text.trim().isEmpty
-                                ? '便笺'
-                                : titleCtrl.text.trim(),
-                            content: ctrl.text.trim(),
-                          ),
-                        );
-                        _persistAndRefresh();
-                        Navigator.of(sheetCtx).pop();
-                      },
-                    ),
-                  ),
-                ],
-              ),
             ],
           );
         },

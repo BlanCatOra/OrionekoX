@@ -17,6 +17,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_vision_index.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart' show OxHomeAppType;
 import 'package:orionekox/core/services/settings/ox_data_usage.dart'
     show formatBytes;
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -48,6 +49,7 @@ class SearchResultHit {
     this.setting,
     this.settingValue,
     this.workspace,
+    this.deskNoteId,
     this.tool,
   });
 
@@ -65,6 +67,7 @@ class SearchResultHit {
   final OxSearchSetting? setting;
   final String? settingValue;
   final OxWorkspaceSearchHit? workspace;
+  final String? deskNoteId;
   final OxToolSpec? tool;
 }
 
@@ -569,6 +572,7 @@ class _SearchPageState extends State<SearchPage> {
             hits.add(
               SearchResultHit(
                 id: 'desk_${app.id}',
+                deskNoteId: app.type == OxHomeAppType.note ? app.id : null,
                 scope: SearchScope.file,
                 title: app.title,
                 locationPath: '应用桌面 · ${app.type.label}',

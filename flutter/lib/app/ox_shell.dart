@@ -100,6 +100,7 @@ import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
 import 'package:orionekox/features/life/life_hub_page.dart';
 import 'package:orionekox/features/life/ox_v4_apps_desk_page.dart';
+import 'package:orionekox/features/life/ox_desk_note_editor.dart';
 import 'package:orionekox/features/memory/memory_diff_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_timeline_page.dart';
@@ -5072,6 +5073,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         )
                         .then((_) => _resumeGlobalSearchInput(entry, agent)),
                   );
+                } else if (hit.deskNoteId case final id?) {
+                  final agent = widget.providers.currentAgentId;
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  unawaited(showOxDeskNoteEditor(context, widget.providers, id).then((_) {
+                    if (!mounted || !identical(widget.router.activeSubEntry, entry)) return;
+                    setState(() {});
+                    _resumeGlobalSearchInput(entry, agent);
+                  }));
                 } else {
                   widget.router.switchTab(OxMainTab.life);
                   widget.router.popToRootOfTab();
