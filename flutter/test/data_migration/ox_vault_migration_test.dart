@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/backup/ox_backup_chat_assets.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
@@ -297,6 +299,110 @@ void main() {
     expect(reopened.loadSync()['fontScale'], 1.22);
     expect(reopened.loadSync()['highContrast'], true);
     expect(reopened.loadSync()['notifyQuietHours'], true);
+  });
+
+  const paper = OxThemeVariant.paperInk;
+  const glass = OxThemeVariant.obsidianGlass;
+  const parkedKey = OxPersistenceService.parkedCustomSkinKey;
+
+  void saveCustomPaper(OxAppProviders app) {
+    final saved = app.themeSkinService.saveCommitted(
+      variant: paper,
+      config: OxAppearanceConfig.forVariant(paper, fontScale: 1.15),
+      controller: app.themeController,
+    );
+    expect(saved.ok, isTrue);
+    expect(app.themeController.hasCommittedSkin, isTrue);
+  }
+
+  for (final (action, initiallyParked) in [
+    ('切到同基色的内置主题', false),
+    ('切回原自定义皮肤', true),
+  ]) {
+    test('导入未携带主题的旧备份时保留本机$action', () async {
+      final vault = _BackupRetryVault();
+      final disk = OxPersistenceService(filePath: statePath, vaultClient: vault);
+      final app = OxAppProviders(persistence: disk);
+      addTearDown(app.dispose);
+      saveCustomPaper(app);
+      final fingerprint = app.themeSkinService.savedFingerprint!;
+      if (initiallyParked) expect(app.applyThemePreset(paper), isTrue);
+
+      final waiting = Completer<void>();
+      final started = Completer<void>();
+      addTearDown(() {
+        if (!waiting.isCompleted) waiting.complete();
+      });
+      vault
+        ..unwrapGate = waiting
+        ..unwrapStarted = started;
+      final request = app.importBackupJson(
+        _settingsBackup(vault, {'highContrast': true}),
+      );
+      await started.future.timeout(const Duration(seconds: 8));
+      expect(app.applyThemePreset(initiallyParked ? null : paper), isTrue);
+      final expectedMarker = initiallyParked ? null : fingerprint;
+      expect(disk.loadSync()['theme'], paper.name);
+      expect(disk.loadSync()[parkedKey], expectedMarker);
+      waiting.complete();
+      await request;
+
+      expect(app.themeController.hasCommittedSkin, initiallyParked);
+      expect(app.highContrast, isTrue);
+      expect(disk.loadSync()[parkedKey], expectedMarker);
+      final cold = OxAppProviders(
+        persistence: OxPersistenceService(filePath: statePath, vaultClient: vault),
+      );
+      addTearDown(cold.dispose);
+      await cold.restoreFromDiskAsync();
+      expect(cold.themeController.value, paper);
+      expect(cold.themeController.hasCommittedSkin, initiallyParked);
+      expect(cold.themeSkinService.savedFingerprint, fingerprint);
+      expect(cold.themeSkinService.savedSnapshot?.config.fontScale, 1.15);
+      expect(cold.highContrast, isTrue);
+    });
+  }
+
+  test('明确导入主题时若本机同基色切换须重新确认', () async {
+    final vault = _BackupRetryVault();
+    final disk = OxPersistenceService(filePath: statePath, vaultClient: vault);
+    final app = OxAppProviders(persistence: disk);
+    addTearDown(app.dispose);
+    saveCustomPaper(app);
+
+    final waiting = Completer<void>();
+    final started = Completer<void>();
+    addTearDown(() {
+      if (!waiting.isCompleted) waiting.complete();
+    });
+    vault
+      ..unwrapGate = waiting
+      ..unwrapStarted = started;
+    final raw = _settingsBackup(vault, {'theme': glass.name});
+    final rejected = expectLater(
+      app.importBackupJson(raw),
+      throwsA(
+        isA<OxBackupPreferencesChanged>().having(
+          (error) => error.message,
+          '提示',
+          contains('本机主题已更新'),
+        ),
+      ),
+    );
+    await started.future.timeout(const Duration(seconds: 8));
+    expect(app.applyThemePreset(paper), isTrue);
+    final before = File(statePath).readAsBytesSync();
+    waiting.complete();
+    await rejected;
+    expect(File(statePath).readAsBytesSync(), before);
+    expect(app.themeController.value, paper);
+    expect(app.themeController.hasCommittedSkin, isFalse);
+
+    await app.importBackupJson(raw);
+    expect(app.themeController.value, glass);
+    expect(app.themeController.hasCommittedSkin, isFalse);
+    expect(disk.loadSync()['theme'], glass.name);
+    expect(disk.loadSync()[parkedKey], app.themeSkinService.savedFingerprint);
   });
 
   testWidgets('备份中的设置已经改动时刷新预检并重新确认', (tester) async {

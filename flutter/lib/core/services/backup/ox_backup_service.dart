@@ -262,6 +262,7 @@ class OxBackupPreferencesChanged extends FormatException {
     'bodyLineHeightOverride': '正文行高',
     'highContrast': '高对比度',
     'theme': '主题',
+    OxPersistenceService.parkedCustomSkinKey: '主题',
     'customWallpaperPath': '壁纸',
     'motion': '动效设置',
     'appLanguage': '应用语言',
@@ -1000,10 +1001,16 @@ class OxBackupService {
     final included = {
       ...incoming.keys.whereType<String>(),
       if (incoming.containsKey('fontScale')) 'fontScaleFollowsTheme',
+      // 同基色切换只改变暂存标记。核对归档中的主题选择时同时检查两项。
+      if (incoming.containsKey('theme'))
+        OxPersistenceService.parkedCustomSkinKey,
+      if (incoming.containsKey(OxPersistenceService.parkedCustomSkinKey)) 'theme',
       if (archive.wallpaper.hasImage) 'customWallpaperPath',
       if (archive.appearance != null) OxLegacySkinPresets.stateKey,
     };
-    bool same(Map a, Map b, String key) => a.containsKey(key) == b.containsKey(key) &&
+    bool same(Map a, Map b, String key) =>
+        (key == OxPersistenceService.parkedCustomSkinKey ||
+            a.containsKey(key) == b.containsKey(key)) &&
         OxStateSecretCodec.deepEquals(a[key], b[key]);
 
     return (proposed, latest) {
@@ -1480,6 +1487,7 @@ class OxBackupService {
   static const _commitPreferenceKeys = <String>{
     ..._settingKeys,
     OxLegacySkinPresets.stateKey,
+    OxPersistenceService.parkedCustomSkinKey,
     'semanticLabels', 'preferredRefreshRate', 'embeddingModel',
     'userNickname', 'userAvatar', 'chatSplitMode', 'showChatAvatars',
     'chatAvatarSize', 'chatAvatarsCircular', 'chatAvatarRoundness',
