@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart' show TextSelection;
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, TextSelection;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -148,7 +149,124 @@ Future<void> _finish(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox.shrink());
 }
 
+Finder _chip(String name) => find.byWidgetPredicate(
+  (widget) => widget is Semantics && widget.properties.label == '预览附件 $name',
+);
+
+String _paintedName(WidgetTester tester, String name) {
+  final spans = find.descendant(
+    of: _chip(name),
+    matching: find.byType(RichText),
+  );
+  final painted = StringBuffer();
+  for (final element in spans.evaluate()) {
+    final paragraph = element.renderObject! as RenderParagraph;
+    final text = paragraph.text.toPlainText();
+    if (text.isEmpty || !name.contains(text)) continue;
+    for (var i = 0; i < text.length; i++) {
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: i, extentOffset: i + 1),
+      );
+      if (boxes.any(
+        (box) =>
+            box.right > box.left &&
+            box.left >= -0.5 &&
+            box.right <= paragraph.size.width + 0.5,
+      ))
+        painted.write(text[i]);
+    }
+  }
+  return painted.toString();
+}
+
 void main() {
+  testWidgets('窄屏大字号可以从待发附件标签区分两个版本的文件', (tester) async {
+    final fixture = await _Fixture.open(tester);
+    tester.view.physicalSize = const Size(360, 900);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    fixture.runtime.removePendingAttachment(fixture.attachment.id);
+    for (final suffix in ['v03.pdf', 'v04.pdf']) {
+      final name = 'Riverside-project-design-review-$suffix';
+      fixture.runtime.addPendingAttachments([
+        OxChatAttachment.local(
+          id: suffix,
+          path: '/tmp/$name',
+          name: name,
+          bytes: 8,
+        ),
+      ], session: fixture.origin);
+    }
+    await tester.pumpAndSettle();
+    for (final suffix in ['v03.pdf', 'v04.pdf']) {
+      final name = 'Riverside-project-design-review-$suffix';
+      await tester.ensureVisible(_chip(name));
+      await tester.pumpAndSettle();
+      final visible = _paintedName(tester, name);
+      expect(visible, contains(suffix), reason: '标签绘出的字符为 $visible');
+    }
+    await _finish(tester);
+  }, variant: _android);
+
+  testWidgets('键盘从待发附件预览移到移除并保留会话草稿', (tester) async {
+    final fixture = await _Fixture.open(tester);
+    final name = fixture.attachment.name;
+    final preview = find.descendant(of: _chip(name), matching: find.text(name));
+    final target = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics && widget.properties.label == '移除附件 $name',
+    );
+    // 先从键盘进入文件预览的焦点，再前进到同一行的移除操作。
+    Focus.of(tester.element(preview)).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    final focus = FocusManager.instance.primaryFocus!.context! as Element;
+    expect(
+      target.evaluate().single == focus ||
+          find
+              .ancestor(
+                of: find.byElementPredicate(
+                  (element) => identical(element, focus),
+                ),
+                matching: target,
+              )
+              .evaluate()
+              .isNotEmpty,
+      isTrue,
+      reason: 'Tab 应聚焦此附件的移除按钮',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(fixture.runtime.pendingAttachments, isEmpty);
+    expect(_preview, findsNothing);
+    expect(_editor(tester).controller.text, _draft);
+    await _finish(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('离开会话后旧附件按钮不能移除另一个会话的同 ID 文件', (tester) async {
+    final fixture = await _Fixture.open(tester);
+    final target = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.label == '移除附件 ${fixture.attachment.name}',
+    );
+    final remove = tester.widget<Semantics>(target).properties.onTap!;
+    fixture.runtime.switchSession(fixture.other.id);
+    final next = OxChatAttachment.local(
+      id: fixture.attachment.id,
+      name: '另一份.txt',
+      path: fixture.attachment.path,
+      bytes: fixture.attachment.bytes,
+    );
+    fixture.runtime.addPendingAttachments([next], session: fixture.other);
+    remove();
+    await tester.pumpAndSettle();
+    expect(fixture.runtime.pendingAttachments.single, same(next));
+    expect(_editor(tester).controller.text, _otherDraft);
+    await _finish(tester);
+  }, variant: _android);
+
   for (final (method, label) in [
     (_Dismiss.button, '关闭按钮'),
     (_Dismiss.backdrop, '遮罩点击'),

@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
+import 'package:orionekox/features/chat/widgets/ox_attachment_name.dart';
 import 'package:orionekox/features/chat/widgets/first_request_memory.dart';
 import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
@@ -5784,6 +5785,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     double maxWidth, {
     required bool compact,
   }) {
+    final runtime = _runtime;
+    final revision = runtime.sessionSelectionRevision;
+    bool current() => mounted && identical(_runtime, runtime) &&
+        runtime.sessionSelectionRevision == revision &&
+        runtime.pendingAttachments.contains(att);
     final path = att.path.trim();
     final placeholder = compact
         ? null
@@ -5812,14 +5818,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       label: '预览附件 ${att.name}',
       child: InkWell(
         borderRadius: t.radius.controlBorderRadius,
-        onTap: () => _previewPendingAttachment(att),
+        onTap: () {
+          if (current()) _previewPendingAttachment(att);
+        },
         child: _buildDraftItemChip(
           t,
           title: att.name,
+          fileName: true,
           detail: compact ? '' : att.sizeLabel,
           maxWidth: maxWidth,
           leading: leading,
-          onRemove: () => _runtime.removePendingAttachment(att.id),
+          onRemove: () {
+            if (current()) runtime.removePendingAttachment(att.id);
+          },
         ),
       ),
     );
@@ -5843,8 +5854,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     required double maxWidth,
     required Widget? leading,
     required VoidCallback onRemove,
+    bool fileName = false,
   }) {
     final c = t.colors;
+    final titleStyle = t.typography.label.copyWith(
+      color: c.contentPrimary,
+      fontWeight: FontWeight.w500,
+    );
     return Container(
       constraints: BoxConstraints(maxWidth: maxWidth),
       padding: leading == null
@@ -5864,15 +5880,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.label.copyWith(
-                    color: c.contentPrimary,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
+                if (fileName)
+                  OxAttachmentName(title, style: titleStyle)
+                else
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: titleStyle),
                 if (detail.isNotEmpty)
                   Text(
                     detail,
@@ -5890,17 +5901,20 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           Semantics(
             button: true,
             label: '移除附件 $title',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onRemove,
-              child: SizedBox(
-                width: 44,
-                height: 44,
-                child: Center(
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 16,
-                    color: c.inkMuted,
+            onTap: onRemove,
+            child: TextFieldTapRegion(
+              child: OxKeyboardAction(
+                onActivate: onRemove,
+                surfaceColor: c.surfaceElevated,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  onTap: onRemove,
+                  canRequestFocus: false,
+                  excludeFromSemantics: true,
+                  borderRadius: BorderRadius.circular(12),
+                  child: SizedBox.square(
+                    dimension: 44,
+                    child: Icon(Icons.close_rounded, size: 16, color: c.inkMuted),
                   ),
                 ),
               ),
