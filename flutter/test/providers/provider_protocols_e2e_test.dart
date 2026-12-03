@@ -482,6 +482,49 @@ void main() {
     ]);
   });
 
+  test('Provider 冷读后在原会话重发中断问题', () async {
+    final h = await setupProtocolHarness(
+      buildProvider: streamingFixture,
+      onRequest: (request, index, _) async {
+        final response = request.response;
+        response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        response.write(deltaFrame(index == 1 ? '已收到首段' : '重发后的完整正文'));
+        if (index == 2) writeSuccessfulStreamEnd(response, 'openai');
+        await response.close();
+      },
+    );
+
+    const question = '核对原始记录';
+    expect(await h.runtime.sendMessageWithActiveConfig(question), isTrue);
+    final sessionId = h.runtime.activeSessionId;
+    final userId = h.runtime.retryableFailedMessage?.id;
+    expect(userId, isNotNull);
+    final originalReply = h.runtime.messages.last;
+
+    final restored = OxChatRuntimeController(
+      appProviders: h.providers,
+      persistence: OxPersistenceService(filePath: '${h.dir.path}/state.json'),
+      seedInitialDemo: false,
+      resumeHarness: false,
+    );
+    addTearDown(restored.dispose);
+    expect(restored.activeSessionId, sessionId);
+    expect(restored.lastErrorMessage, '连接中断');
+    expect(restored.retryableFailedMessage?.id, userId);
+    expect(restored.messages.last.id, originalReply.id);
+    expect(restored.messages.last.text, '已收到首段');
+    expect(h.recorded, hasLength(1));
+
+    expect(await restored.resendFailedMessage(), isTrue);
+    expect(restored.activeSessionId, sessionId);
+    expect(restored.sessions, hasLength(1));
+    expect(restored.messages.where((row) => row.isUser).map((row) => row.id), [userId]);
+    expect(restored.messages.last.turnId, userId);
+    expect(restored.messages.last.text, '重发后的完整正文');
+    expect(restored.messages.last.deliveryState, 'sent');
+    expect(h.recorded, hasLength(2));
+  });
+
   test('Provider 自动重试让出鉴权、正文事件与工具续轮的失败', () async {
     final h = await setupProtocolHarness(
       buildProvider: (port) => streamingFixture(port).copyWith(maxRetries: 2),

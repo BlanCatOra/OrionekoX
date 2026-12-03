@@ -2344,20 +2344,24 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     for (final entry in _sessionMessages.entries) {
       final last = entry.value.lastOrNull;
-      if (last != null &&
-          last.harnessError.isNotEmpty &&
-          (last.deliveryState == 'failed' ||
-              last.deliveryState == 'interrupted')) {
-        _setSessionError(
-          entry.key,
-          last.harnessError,
-          userMessageId: last.hostTurnInterrupted ||
-                  (last.deliveryState == 'interrupted' &&
-                      OxHarnessTerminalPreview.isTerminalOwner(entry.key))
-              ? null
-              : last.turnId,
-        );
+      if (last == null ||
+          (last.deliveryState != 'failed' &&
+              last.deliveryState != 'interrupted')) {
+        continue;
       }
+      final message = last.harnessError.isNotEmpty
+          ? last.harnessError
+          : last.providerEndLabel;
+      if (message == null) continue;
+      _setSessionError(
+        entry.key,
+        message,
+        userMessageId: last.hostTurnInterrupted ||
+                (last.deliveryState == 'interrupted' &&
+                    OxHarnessTerminalPreview.isTerminalOwner(entry.key))
+            ? null
+            : last.turnId,
+      );
     }
     return sessions.isNotEmpty;
   }
