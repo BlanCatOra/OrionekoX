@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/core/widgets/ox_avatar_crop.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
@@ -180,12 +181,9 @@ class OxAvatar extends StatelessWidget {
         height: size,
         color: tint,
         alignment: Alignment.center,
-        child: Text(
+        child: _badgeGlyph(
           emoji.isEmpty ? '✨' : emoji,
-          style: TextStyle(
-            fontSize: (size * 0.52).clamp(12.0, 32.0),
-            height: 1.05,
-          ),
+          TextStyle(fontSize: (size * 0.52).clamp(12.0, 32.0), height: 1.05),
         ),
       );
       borderColor = c.borderStrong.withValues(alpha: isDark ? 0.48 : 0.38);
@@ -236,30 +234,57 @@ class OxAvatar extends StatelessWidget {
     return box;
   }
 
-  Widget _buildMonogram({required dynamic t, required Color bg}) {
-    final initial = extractInitial(name, isAssistant: isAssistant);
-    final isLightBg = bg.computeLuminance() > 0.58;
-    final fg = isLightBg ? const Color(0xFF1A1918) : const Color(0xFFFDFCFB);
+  Widget _badgeGlyph(String value, TextStyle style) => FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Text(
+      value,
+      style: style,
+      maxLines: 1,
+      softWrap: false,
+      textScaler: TextScaler.noScaling,
+    ),
+  );
+
+  Widget _buildMonogram({required OxThemeTokens t, required Color bg}) {
+    final surface = bg.a == 1.0
+        ? bg
+        : Color.alphaBlend(
+            bg,
+            Color.alphaBlend(
+              t.colors.surface,
+              t.colors.canvas.withValues(alpha: 1),
+            ),
+          );
+    final lum = surface.computeLuminance();
+    double contrast(Color ink) {
+      final other = ink.computeLuminance();
+      return other > lum
+          ? (other + 0.05) / (lum + 0.05)
+          : (lum + 0.05) / (other + 0.05);
+    }
+
+    final ink = t.colors.inkPrimary.withValues(alpha: 1);
+    final paper = t.colors.canvas.withValues(alpha: 1);
+    final inkRatio = contrast(ink), paperRatio = contrast(paper);
+    final Color foreground;
+    if (inkRatio >= 4.5 || paperRatio >= 4.5) {
+      foreground = inkRatio >= paperRatio ? ink : paper;
+    } else {
+      foreground = (lum + 0.05) / 0.05 >= 1.05 / (lum + 0.05)
+          ? Colors.black
+          : Colors.white;
+    }
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            bg,
-            Color.lerp(bg, const Color(0xFF000000), 0.16)!,
-          ],
-        ),
-      ),
+      decoration: BoxDecoration(color: surface),
       alignment: Alignment.center,
-      child: Text(
-        initial,
-        style: TextStyle(
+      child: _badgeGlyph(
+        extractInitial(name, isAssistant: isAssistant),
+        TextStyle(
           fontSize: (size * 0.44).clamp(11.0, 28.0),
           fontWeight: FontWeight.w700,
-          color: fg,
+          color: foreground,
           height: 1.0,
         ),
       ),
