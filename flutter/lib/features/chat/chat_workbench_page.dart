@@ -309,7 +309,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   final Set<String> _initialMessageIds = <String>{};
   String _searchQuery = '';
   bool _composerFocused = false;
-  bool _pickingAttachment = false;
+  OxChatSessionMeta? _attachmentPickOwner;
   String? _attachmentError;
   int _pasteEpoch = 0;
   bool _standaloneTrayOpen = false;
@@ -369,6 +369,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   bool get _canSendComposer =>
       !_requestInFlight &&
+      !_pickingThisSession &&
       !_runtime.isCompacting &&
       _assistantInputBlockReason == null &&
       !_runtime.hasParkedTerminalReply &&
@@ -389,6 +390,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   bool get _preparingThisSession =>
       _runtime.preparingSendSession == _runtime.activeSessionId;
+
+  bool get _pickingThisSession =>
+      identical(_attachmentPickOwner, _runtime.activeSession);
 
   @override
   void initState() {
@@ -1425,7 +1429,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   Future<void> _pickAttachment({bool imagesOnly = false, bool camera = false}) async {
-    if (_pickingAttachment) return;
+    if (_attachmentPickOwner != null) return;
     final owner = _runtime.activeSession;
     final selection = _runtime.sessionSelectionRevision;
     final tray = _trayRevision;
@@ -1439,10 +1443,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         _attachmentTrayOpen &&
         ModalRoute.of(context)?.isCurrent != false;
 
-    _pickingAttachment = true;
-    if (_attachmentError != null) {
-      setState(() => _attachmentError = null);
-    }
+    setState(() {
+      _attachmentPickOwner = owner;
+      _attachmentError = null;
+    });
     try {
       final picker = widget.filePicker ?? OxFilePickerService();
       final result = camera ? await picker.capturePhoto() : imagesOnly
@@ -1495,7 +1499,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         });
       }
     } finally {
-      _pickingAttachment = false;
+      if (mounted) setState(() => _attachmentPickOwner = null);
     }
   }
 
@@ -4529,6 +4533,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               ],
             ),
           ),
+        if (_attachmentPickOwner != null &&
+            (_pickingThisSession || _attachmentTrayOpen))
+          OxChatTurnStatus(
+            label: _pickingThisSession
+                ? '正在读取附件，完成后可发送'
+                : '正在为其他会话读取附件',
+            icon: Icons.attach_file_rounded,
+            motionVisible: widget.chatVisible,
+          ),
         ?_buildComposerStatus(reply),
         _withReturnToLatest(t, glassCapsule),
       ],
@@ -4677,30 +4690,33 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildAttachmentTrayPanel(OxThemeTokens t) {
     final c = t.colors;
+    final pickerAvailable = _attachmentPickOwner == null;
     final items = <({
       String label,
       IconData icon,
       Color tint,
-      VoidCallback onTap,
+      VoidCallback? onTap,
     })>[
       (
         label: '相册图片',
         icon: Icons.photo_library_outlined,
-        tint: c.brandPrimary,
-        onTap: _pickImageAttachment,
+        tint: pickerAvailable ? c.brandPrimary : c.inkMuted,
+        onTap: pickerAvailable ? _pickImageAttachment : null,
       ),
       if (Theme.of(context).platform == TargetPlatform.android)
         (
           label: '拍照',
           icon: Icons.photo_camera_outlined,
-          tint: c.brandPrimary,
-          onTap: () => _pickAttachment(imagesOnly: true, camera: true),
+          tint: pickerAvailable ? c.brandPrimary : c.inkMuted,
+          onTap: pickerAvailable
+              ? () => _pickAttachment(imagesOnly: true, camera: true)
+              : null,
         ),
       (
         label: '文件',
         icon: Icons.folder_open_outlined,
-        tint: c.statusInfo,
-        onTap: _pickAttachment,
+        tint: pickerAvailable ? c.statusInfo : c.inkMuted,
+        onTap: pickerAvailable ? _pickAttachment : null,
       ),
       (
         label: '一起听',
@@ -4759,7 +4775,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.label.copyWith(
-                            color: c.contentPrimary,
+                            color: item.onTap == null
+                                ? c.inkMuted
+                                : c.contentPrimary,
                             fontWeight: FontWeight.w500,
                           ),
                         ),

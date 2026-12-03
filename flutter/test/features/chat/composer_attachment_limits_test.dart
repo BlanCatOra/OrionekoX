@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -220,6 +221,129 @@ Future<void> _unmount(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('等待系统文件回执时禁用发送，读完后原正文和附件同批发出', (tester) async {
+    final fixture = await _Fixture.open(tester);
+    const fileText = '合成文件包含待核对的读数。';
+    final file = fixture.file('reading.txt')..writeAsStringSync(fileText);
+    final result = Completer<List<String>?>();
+    final pickerCalls = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_channel, (call) {
+      pickerCalls.add(call.method);
+      return result.future;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(_channel, null);
+      if (!result.isCompleted) result.complete(null);
+    });
+
+    await fixture.mount(tester);
+    final previousSend = fixture.sendControl(tester).onTap!;
+    await _press(tester, find.bySemanticsLabel('添加附件'));
+    await _press(tester, find.text('文件'));
+    expect(find.text('正在读取附件，完成后可发送'), findsOneWidget);
+    expect(fixture.sendControl(tester).enabled, isFalse);
+    expect(fixture.sendControl(tester).onTap, isNull);
+    for (final label in ['相册图片', '拍照']) {
+      await tester.tap(find.text(label), warnIfMissed: false);
+    }
+    await tester.tap(find.byKey(const ValueKey('send')), warnIfMissed: false);
+    await tester.runAsync(
+      () => HttpOverrides.runWithHttpOverrides(
+        previousSend as Future<void> Function(),
+        _RealHttp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(pickerCalls, ['pickFiles']);
+    expect(fixture.requests, isEmpty);
+    expect(fixture.runtime.messagesOf(fixture.session), isEmpty);
+    expect(fixture.runtime.currentDraft, _draft);
+    expect(fixture.runtime.pendingAttachments, isEmpty);
+
+    result.complete([file.path]);
+    await _waitFor(tester, find.text(file.uri.pathSegments.last));
+    expect(find.text('正在读取附件，完成后可发送'), findsNothing);
+    expect(fixture.runtime.pendingAttachments.single.path, file.path);
+    expect(fixture.runtime.pendingAttachments.single.sha256, hasLength(64));
+    await fixture.send(tester);
+    final request = fixture.requests.single;
+    final rows = (request.body['messages'] as List).cast<Map>();
+    final content = jsonEncode(
+      rows.singleWhere((row) => row['role'] == 'user')['content'],
+    );
+    expect(request.path, '/v1/chat/completions');
+    expect(content, allOf(contains(_draft), contains(fileText)));
+    final sent = fixture.runtime
+        .messagesOf(fixture.session)
+        .singleWhere((row) => row.isUser);
+    expect(sent.text, _draft);
+    expect(sent.attachments.single.path, file.path);
+    expect(pickerCalls, ['pickFiles']);
+    await _unmount(tester);
+  }, variant: _android);
+
+  testWidgets('选件占用属于发起会话，另一个会话可发送，取消后原正文可发送', (tester) async {
+    final fixture = await _Fixture.open(tester);
+    final result = Completer<List<String>?>();
+    final calls = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_channel, (call) {
+      calls.add(call.method);
+      return result.future;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(_channel, null);
+      if (!result.isCompleted) result.complete(null);
+    });
+
+    await fixture.mount(tester);
+    await _press(tester, find.bySemanticsLabel('添加附件'));
+    await _press(tester, find.text('文件'));
+    expect(fixture.sendControl(tester).enabled, isFalse);
+    const otherDraft = '另一条会话的待发文字。';
+    final other = fixture.runtime
+        .createSession('另一条会话', agentId: 'reader', modelOverride: _textModel)
+        .id;
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), otherDraft);
+    await _press(tester, find.bySemanticsLabel('添加附件'));
+    expect(find.text('正在为其他会话读取附件'), findsOneWidget);
+    await tester.tap(find.text('相册图片'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(calls, ['pickFiles']);
+    expect(fixture.sendControl(tester).enabled, isTrue);
+    await fixture.send(tester);
+    expect(fixture.requests, hasLength(1));
+    expect(
+      fixture.runtime.messagesOf(other).singleWhere((row) => row.isUser).text,
+      otherDraft,
+    );
+    expect(fixture.runtime.messagesOf(fixture.session), isEmpty);
+
+    fixture.runtime.switchSession(fixture.session);
+    await tester.pumpAndSettle();
+    expect(find.text('正在读取附件，完成后可发送'), findsOneWidget);
+    expect(fixture.sendControl(tester).enabled, isFalse);
+    expect(fixture.runtime.currentDraft, _draft);
+    result.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('正在读取附件，完成后可发送'), findsNothing);
+    expect(fixture.runtime.pendingAttachments, isEmpty);
+    expect(fixture.runtime.currentDraft, _draft);
+    await fixture.send(tester);
+    expect(fixture.requests, hasLength(2));
+    final original = fixture.runtime
+        .messagesOf(fixture.session)
+        .singleWhere((row) => row.isUser);
+    expect(original.text, _draft);
+    expect(original.attachments, isEmpty);
+    expect(jsonEncode(fixture.requests.last.body), isNot(contains(otherDraft)));
+    await _unmount(tester);
+  }, variant: _android);
+
   testWidgets('超长文本选入时给出上限和摘录入口，边界大小仍可发送', (tester) async {
     final fixture = await _Fixture.open(tester);
     final oversized = fixture.file('长记录.txt')
