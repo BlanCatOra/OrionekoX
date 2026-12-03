@@ -16,6 +16,7 @@ internal object OxIncomingShares {
     const val OPEN = "io.github.blancatora.orionekox.OPEN_SHARED_DRAFT"
     // 与消息的附件数量上限一致。每个文件由 OxPickedAttachment 按读到的字节限量。
     const val MAX_FILES = 8
+    private const val MAX_FINISHED_SHARES = 64
     enum class Admission { Added, Duplicate, Full }
 
     private fun journal(context: Context) = AtomicFile(File(context.noBackupFilesDir, "incoming-chat-shares.json"))
@@ -38,6 +39,20 @@ internal object OxIncomingShares {
         }
     }
 
+    private fun findFinished(history: JSONArray, id: String): JSONObject? =
+        (history.length() - 1 downTo 0).firstNotNullOfOrNull { index ->
+            history.optJSONObject(index)?.takeIf { it.optString("id") == id }
+        }
+
+    private fun finishedHistory(state: JSONObject): JSONArray {
+        val history = state.optJSONArray("finishedShares") ?: JSONArray()
+        val previous = state.optString("finished")
+        if (previous.isNotEmpty() && findFinished(history, previous) == null) {
+            history.put(JSONObject().put("id", previous))
+        }
+        return history
+    }
+
     @Synchronized
     fun add(context: Context, share: JSONObject): Admission {
         val id = share.getString("id")
@@ -51,8 +66,11 @@ internal object OxIncomingShares {
                 return Admission.Duplicate
             }
         }
-        if (state.optString("finished") == id) {
-            discardFiles(context, share)
+        val finished = findFinished(finishedHistory(state), id)
+        if (finished != null) {
+            val paths = finished.optJSONArray("keptPaths")
+            val kept = if (paths == null) emptySet() else List(paths.length(), paths::getString).toSet()
+            discardFiles(context, share, kept)
             return Admission.Duplicate
         }
         if (items.length() >= 8) return Admission.Full
@@ -71,9 +89,16 @@ internal object OxIncomingShares {
         val state = read(context)
         val items = state.optJSONArray("queue") ?: return true
         val item = items.optJSONObject(0) ?: return true
-        if (item.optString("id") != id) return false
+        val finishedId = item.getString("id")
+        if (finishedId != id) return false
+        val receipt = JSONObject().put("id", finishedId)
+        if (keepFile) {
+            receipt.put("keptPaths", JSONArray(fileEntries(item).map { it.getString("path") }))
+        }
+        val history = finishedHistory(state).put(receipt)
+        while (history.length() > MAX_FINISHED_SHARES) history.remove(0)
         items.remove(0)
-        write(context, state.put("finished", id), items)
+        write(context, state.put("finished", finishedId).put("finishedShares", history), items)
         if (!keepFile) discardFiles(context, item)
         return true
     }
