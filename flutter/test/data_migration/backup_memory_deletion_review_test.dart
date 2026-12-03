@@ -157,7 +157,8 @@ void main() {
     final preview = await service.preflightDocument(raw);
     expect(preview.ok, isTrue, reason: preview.message);
     expect(preview.needsConfirmation, isTrue);
-    expect(preview.entries, 1);
+    expect(preview.chatChanges.summary(), '将新增 1 个会话，将新增 1 条消息');
+    expect(preview.entries, 3);
     expect(preview.memoryDeletion.skippedIncoming, 1);
     expect(preview.memoryDeletion.removedLocal, 1);
     expect(preview.chatSourceCopies[session], startsWith('s_backup_'));

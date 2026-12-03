@@ -13,6 +13,8 @@ import 'package:orionekox/core/services/backup/ox_legacy_agent_backup.dart' show
 import 'package:orionekox/core/services/backup/ox_legacy_local_backup.dart';
 import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'ox_backup_companions.dart';
+import 'ox_backup_chat_changes.dart';
+
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_state.dart';
@@ -27,6 +29,8 @@ import '../memory/ox_memory_record.dart';
 import '../migration/ox_legacy_groups.dart' show oxLegacyGroupHistoryKey;
 import '../migration/ox_legacy_life.dart';
 import 'ox_backup_chat_sources.dart';
+
+export 'ox_backup_chat_changes.dart' show OxBackupChatChanges;
 
 /// 备份导出范围。
 enum OxBackupScope {
@@ -65,6 +69,7 @@ class OxBackupPreflight {
     this.workflowSummary = '',
     this.terminalHistory,
     this.chatSourceCopies = const {},
+    this.chatChanges = OxBackupChatChanges.empty,
     this.memoryDeletion = const OxBackupMemoryDeletionImpact._(),
     this.workspace,
     this.waifu,
@@ -73,6 +78,7 @@ class OxBackupPreflight {
   /// 预检是否通过。
   final bool ok;
   final Map<String, String> chatSourceCopies;
+  final OxBackupChatChanges chatChanges;
   String get chatSourceSummary => chatSourceCopies.isEmpty
       ? ''
       : '${chatSourceCopies.length} 个来源会话将通过副本恢复，保留本机原话。';
@@ -128,6 +134,7 @@ class OxBackupPreflight {
         if (workflowSummary.isNotEmpty) 'workflowSummary': workflowSummary,
         if (terminalHistorySummary.isNotEmpty) 'terminalHistorySummary': terminalHistorySummary,
         if (chatSourceSummary.isNotEmpty) 'chatSourceSummary': chatSourceSummary,
+        if (chatChanges.entries > 0) 'chatChanges': chatChanges.summary(),
         if (memoryDeletion.skippedIncoming > 0)
           'skippedDeletedIncoming': memoryDeletion.skippedIncoming,
         if (memoryDeletion.removedLocal > 0)
@@ -241,8 +248,13 @@ typedef OxBackupImportPlan = ({
   OxBackupWaifu? waifu,
   bool restoresChatSessions,
   Map<String, String> chatSourceCopies,
+  OxBackupChatChanges chatChanges,
   OxBackupMemoryDeletionImpact memoryDeletion,
 });
+
+class OxBackupChatChanged extends FormatException {
+  const OxBackupChatChanged() : super('聊天内容已变更，请核对最新预检后再导入。');
+}
 
 class OxBackupChatSourcesChanged extends FormatException {
   const OxBackupChatSourcesChanged() : super('会话来源已变更，请重新确认导入方案。');
@@ -622,6 +634,7 @@ class OxBackupService {
     OxWorkspaceBackupCounts? workspace;
     OxWaifuBackupReview? waifu;
     late OxBackupChatSources chatSources;
+    late OxBackupChatChanges chatChanges;
     late OxBackupMemoryDeletionImpact memoryDeletion;
     var foreignSessions = 0;
     try {
@@ -657,6 +670,8 @@ class OxBackupService {
       workflow = _workflows(decoded, chatSources.data);
       final filtered = _ownedChatData(current, chatSources.data);
       foreignSessions = filtered.foreign.length;
+      final chat = _mergeChatHistory(current, filtered.data);
+      chatChanges = OxBackupChatChanges.inspect(current, filtered.data, chat);
       if (workflow != null) {
         workflowCounts = workflow.preview(_avatars.statePath, {
           for (final key in ['agents', 'chatSessions'])
@@ -668,13 +683,13 @@ class OxBackupService {
     } on Exception {
       return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
     }
-    var entries = companions.images.length + avatars.count +
+    var entries = chatChanges.entries + companions.images.length + avatars.count +
         chatAssets.count +
         (wallpaper.hasImage ? 1 : 0) +
         (workspace?.added ?? 0) +
         (waifu?.added ?? 0) +
         (appearance?.count ?? 0);
-    var conflicts = 0;
+    var conflicts = chatChanges.conflicts;
     var preserved = (workspace?.retainedLocal ?? 0) + (waifu?.retained ?? 0);
     var missing = companions.missing + avatars.missing +
         (wallpaper.missing ? 1 : 0) +
@@ -766,6 +781,7 @@ class OxBackupService {
       workflowSummary: workflowSummary,
       terminalHistory: terminalHistory,
       chatSourceCopies: chatSources.copies,
+      chatChanges: chatChanges,
       memoryDeletion: memoryDeletion,
       workspace: workspace,
       waifu: waifu,
@@ -870,9 +886,10 @@ class OxBackupService {
     final workflows = chatSources.copies.isEmpty
         ? archive.workflows
         : OxWorkflowBackup.decode(sourceData[OxWorkflowBackup.key], owner: archive.workflows?.owner);
-    final hasArchives = sourceData.containsKey('chatMessages') &&
-        (OxLocalCompaction.containsArchives(current) || OxLocalCompaction.containsArchives(sourceData));
     final data = _ownedChatData(current, sourceData).data;
+    final chat = _mergeChatHistory(current, data);
+    final chatChanges = OxBackupChatChanges.inspect(current, data, chat);
+    merged.addAll(chat);
     final incomingMemory = data['memoryStore'];
     if (incomingMemory is Map && readMemory != null) {
       merged['memoryStore'] = localMemory;
@@ -922,27 +939,7 @@ class OxBackupService {
         merged[key] = quotes;
         continue;
       }
-      if (hasArchives && key == 'chatMessages' && incoming is Map && current[key] is Map) {
-        final local = current[key] as Map;
-        final owners = OxWorkflowBackup.sessionOwners(data);
-        final chats = Map<String, dynamic>.from(local);
-        for (final entry in incoming.entries) {
-          final id = entry.key;
-          final rows = local[id];
-          final incomingRows = entry.value;
-          if (id is! String) continue;
-          if (rows is List && incomingRows is List &&
-              (OxLocalCompaction.archivedRows(rows) || OxLocalCompaction.archivedRows(incomingRows))) {
-            final agent = owners[id];
-            if (agent != null) {
-              chats[id] = OxLocalCompaction.mergeSession(rows, incomingRows, id, agent);
-            }
-          } else {
-            chats[id] = _mergeValue(rows, incomingRows, [key, id]);
-          }
-        }
-        merged[key] = chats;
-      } else {
+      if (key != 'chatMessages' && key != 'chatSessions') {
         merged[key] = _mergeValue(merged[key], incoming, [key]);
       }
     }
@@ -982,11 +979,51 @@ class OxBackupService {
       workflows: workflows,
       restoresChatSessions: data['chatSessions'] is List && (data['chatSessions'] as List).isNotEmpty,
       chatSourceCopies: chatSources.copies,
+      chatChanges: chatChanges,
       memoryDeletion: OxBackupMemoryDeletionImpact._inspect(localMemory, incomingMemory),
       incomingMemory: incomingMemory is Map<String, dynamic>
           ? incomingMemory
           : null,
     );
+  }
+
+  Map<String, dynamic> _mergeChatHistory(Map current, Map data) {
+    final merged = <String, dynamic>{};
+    if (data.containsKey('chatSessions')) {
+      if (data['chatSessions'] is! List) throw const FormatException('备份会话列表格式有误。');
+      merged['chatSessions'] = _mergeValue(current['chatSessions'], data['chatSessions'], ['chatSessions']);
+    }
+    const key = 'chatMessages';
+    if (!data.containsKey(key)) return merged;
+    final incoming = data[key];
+    if (incoming is! Map || incoming.values.any((rows) => rows is! List)) {
+      throw const FormatException('备份聊天记录格式有误。');
+    }
+    if (current[key] is Map &&
+        (OxLocalCompaction.containsArchives(current) || OxLocalCompaction.containsArchives(data))) {
+      final local = current[key] as Map;
+      final owners = OxWorkflowBackup.sessionOwners(data);
+      final chats = Map<String, dynamic>.from(local);
+      for (final entry in incoming.entries) {
+        final id = entry.key;
+        final rows = local[id];
+        final incomingRows = entry.value;
+        if (id is! String) continue;
+        if (rows is List && incomingRows is List &&
+            (OxLocalCompaction.archivedRows(rows) || OxLocalCompaction.archivedRows(incomingRows))) {
+          final agent = owners[id];
+          if (agent != null) {
+            chats[id] = OxLocalCompaction.mergeSession(rows, incomingRows, id, agent);
+          }
+        } else {
+          chats[id] = _mergeValue(rows, incomingRows, [key, id]);
+        }
+      }
+      merged[key] = chats;
+    } else {
+      merged[key] = _mergeValue(current[key], incoming, [key]);
+    }
+    return merged;
   }
 
   static OxBackupPreferenceMerge _reconcilePreferences(
@@ -1014,6 +1051,17 @@ class OxBackupService {
         OxStateSecretCodec.deepEquals(a[key], b[key]);
 
     return (proposed, latest) {
+      for (final key in ['chatSessions', 'chatMessages']) {
+        if (same(original, latest, key) || same(proposed, latest, key)) continue;
+        if (incoming.containsKey('chatSessions') || incoming.containsKey('chatMessages')) {
+          throw const OxBackupChatChanged();
+        }
+        if (latest.containsKey(key)) {
+          proposed[key] = latest[key];
+        } else {
+          proposed.remove(key);
+        }
+      }
       for (final key in _commitPreferenceKeys) {
         if (same(starting, latest, key) || same(proposed, latest, key)) continue;
         if (included.contains(key) || !same(proposed, starting, key)) {

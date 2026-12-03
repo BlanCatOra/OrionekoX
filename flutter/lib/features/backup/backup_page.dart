@@ -630,6 +630,7 @@ class _BackupPageState extends State<BackupPage> {
         if (preflight.workflowSummary.isNotEmpty) preflight.workflowSummary,
         if (preflight.terminalHistorySummary.isNotEmpty) preflight.terminalHistorySummary,
         if (preflight.chatSourceSummary.isNotEmpty) preflight.chatSourceSummary,
+        if (preflight.chatChanges.entries > 0) preflight.chatChanges.summary(),
         ...preflight.memoryDeletion.summary,
         if (preflight.workspace case final workspace?) workspace.summary,
         if (preflight.waifu case final rules?) rules.summary,
@@ -653,6 +654,7 @@ class _BackupPageState extends State<BackupPage> {
         reviewedWorkspace: preflight.workspace,
         reviewedWaifu: preflight.waifu,
         reviewedChatSources: preflight.chatSourceCopies,
+        reviewedChatChanges: preflight.chatChanges,
         reviewedMemoryDeletion: preflight.memoryDeletion,
       );
       if (!mounted) return;
@@ -665,6 +667,9 @@ class _BackupPageState extends State<BackupPage> {
             : preflight.settingsOnly
             ? '已更新 ${preflight.conflicts} 项设置'
             : '导入完成：已处理 ${preflight.entries} 项，覆盖 ${preflight.conflicts} 项';
+        if (preflight.chatChanges.entries > 0) {
+          _importSummary = '$_importSummary。${preflight.chatChanges.summary(applied: true)}';
+        }
         _importWarning = importRes.warningMessage;
       });
     } catch (e) {
@@ -691,6 +696,7 @@ class _BackupPageState extends State<BackupPage> {
           (e is OxWaifuBackupChanged ||
            e is OxWorkspaceBackupChanged ||
            e is OxBackupChatSourcesChanged ||
+           e is OxBackupChatChanged ||
            e is OxBackupMemoryDeletionChanged ||
            e is OxBackupPreferencesChanged)) {
         setState(() => _importing = false);
@@ -994,6 +1000,8 @@ class _BackupPageState extends State<BackupPage> {
                                   Text(_preflight!.workflowSummary, style: t.typography.body),
                                 if (_preflight!.terminalHistorySummary.isNotEmpty)
                                   Text(_preflight!.terminalHistorySummary, style: t.typography.body),
+                                if (_preflight!.chatChanges.entries > 0)
+                                  Text(_preflight!.chatChanges.summary(), style: t.typography.body),
                                 if (_preflight!.chatSourceSummary.isNotEmpty)
                                   Text(_preflight!.chatSourceSummary, style: t.typography.body),
                                 for (final summary in _preflight!.memoryDeletion.summary)

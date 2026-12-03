@@ -5059,6 +5059,7 @@ class OxAppProviders extends ChangeNotifier {
     OxWorkspaceBackupCounts? reviewedWorkspace,
     OxWaifuBackupReview? reviewedWaifu,
     Map<String, String>? reviewedChatSources,
+    OxBackupChatChanges? reviewedChatChanges,
     OxBackupMemoryDeletionImpact? reviewedMemoryDeletion,
   }) {
     Future<OxVaultImportResult> commitBackup() =>
@@ -5067,6 +5068,9 @@ class OxAppProviders extends ChangeNotifier {
         rawJson,
         stagedBackup: stagedBackup,
       );
+      if (reviewedChatChanges != null && !reviewedChatChanges.matches(plan.chatChanges)) {
+        throw const OxBackupChatChanged();
+      }
       if (reviewedChatSources != null && !mapEquals(reviewedChatSources, plan.chatSourceCopies)) {
         throw const OxBackupChatSourcesChanged();
       }
