@@ -289,23 +289,20 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
     if (ref == null || !mounted || !current()) return;
     final saved = readRecords();
     if (saved == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('无法读取记忆库')));
+      OxToast.show(context, '无法读取记忆库', tone: OxToastTone.error);
       return;
     }
     final (:record, :version) = locate(ref, saved);
     if (record == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('这条记忆已不在原层级')));
+        OxToast.show(context, '这条记忆已不在原层级');
       }
       return;
     }
     final source = sources.versionOf(ref);
     if (source != null) {
       if (version == null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(unverified)));
+        OxToast.show(context, unverified);
         return;
       }
       if (version.number != record.version || record.layer != source.layer) {
