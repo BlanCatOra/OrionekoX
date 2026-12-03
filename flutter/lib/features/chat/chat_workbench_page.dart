@@ -1813,17 +1813,25 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       ),
                     ),
                   Positioned.fill(
-                    child: _buildComposerOverlay(t, readingWidth),
+                    child: _buildComposerOverlay(t, readingWidth, topReserve),
                   ),
                   if (pinNavigation && navigation != null)
                     Positioned.fill(
                       key: const ValueKey('chat-navigation'),
-                      child: _buildPinnedNavigation(
-                        navigation,
-                        heading: heading,
-                        compactLeft: sp.pageHorizontal + leadingWidth + 4,
-                        compactWidth: titleWidth - 8,
-                        inset: inset,
+                      child: LayoutBuilder(
+                        builder: (context, area) {
+                          final composerSpace = _composerSpace(
+                            context, t, area, topReserve,
+                          );
+                          return _buildPinnedNavigation(
+                            navigation,
+                            heading: heading,
+                            compactLeft: sp.pageHorizontal + leadingWidth + 4,
+                            compactWidth: titleWidth - 8,
+                            inset: inset,
+                            compactAttachments: composerSpace.compactAttachments,
+                          );
+                        },
                       ),
                     ),
                 ],
@@ -1919,12 +1927,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     required double compactLeft,
     required double compactWidth,
     required double inset,
+    required bool compactAttachments,
   }) {
     final surfaceSize = SizedBox(
       height: inset + ChatWorkbenchPage.navigationHeight,
     );
-    final topBar = OxToolbarSurface(scrolledUnder: false, child: surfaceSize);
-    final glassBar = OxToolbarSurface(scrolledUnder: true, child: surfaceSize);
+    final surface = compactAttachments
+        ? AbsorbPointer(child: surfaceSize)
+        : surfaceSize;
+    final topBar = OxToolbarSurface(scrolledUnder: false, child: surface);
+    final glassBar = OxToolbarSurface(scrolledUnder: true, child: surface);
     final collapseExtent = (heading?.height ?? 0) + 18;
 
     // 玻璃背景留在标题下方，顶栏控件保持最前层。
@@ -1954,6 +1966,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ? position!.extentBefore
             : _laidOutScrollOffset.value;
         if (heading == null) return offset > 2 ? compact : expanded;
+        if (compactAttachments) {
+          return layout(offset > 2 ? glassBar : topBar, collapseExtent);
+        }
         if (offset >= collapseExtent) return compact;
         if (offset <= 0) return expanded;
         return layout(offset > 2 ? glassBar : topBar, offset);
@@ -4165,14 +4180,47 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
-  Widget _buildComposerOverlay(OxThemeTokens t, double readingWidth) {
+  ({double height, bool compactAttachments}) _composerSpace(
+    BuildContext context,
+    OxThemeTokens t,
+    BoxConstraints area,
+    double topReserve,
+  ) {
+    final readingSpace = math.min(72.0, area.maxHeight / 3);
+    final height = area.maxHeight - readingSpace;
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        MediaQuery.orientationOf(context) == Orientation.landscape &&
+        MediaQuery.viewInsetsOf(context).bottom > 0 &&
+        _runtime.draftAttachmentCount(_runtime.activeSessionId) > 0) {
+      final belowToolbar = math.max(0.0, area.maxHeight - topReserve);
+      final normalHeight = math.min(height, belowToolbar);
+      final body = t.typography.body;
+      final lineHeight = MediaQuery.textScalerOf(context).scale(
+            body.fontSize ?? 15,
+          ) *
+          (body.height ?? 1.4);
+      // 独立附件行、两行输入与间距一起放不下时，将附件并到输入行。
+      final compactAttachments =
+          normalHeight < 114.0 + t.spacing.sm + 2 * lineHeight;
+      return (
+        height: compactAttachments ? belowToolbar : normalHeight,
+        compactAttachments: compactAttachments,
+      );
+    }
+    return (height: height, compactAttachments: false);
+  }
+
+  Widget _buildComposerOverlay(
+    OxThemeTokens t,
+    double readingWidth,
+    double topReserve,
+  ) {
     final question = widget.chatVisible && !_runtime.multiSelect
         ? _runtime.pendingUserQuestion
         : null;
     return LayoutBuilder(
       builder: (context, area) {
-        final readingSpace = math.min(72.0, area.maxHeight / 3);
-        final available = area.maxHeight - readingSpace;
+        final space = _composerSpace(context, t, area, topReserve);
         final composerWidth = math.min(
           readingWidth,
           math.max(0.0, area.maxWidth - 2 * t.spacing.pageHorizontal),
@@ -4189,7 +4237,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               child: RepaintBoundary(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxHeight: available,
+                    maxHeight: space.height,
                   ),
                   child: SingleChildScrollView(
                     key: ValueKey(question),
@@ -4202,7 +4250,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                 _buildFloatingComposerWrap(
                                   t,
                                   composerWidth,
-                                  maxLines: available < 160 ? 2 : 5,
+                                  maxLines: space.height < 160 ? 2 : 5,
+                                  compactAttachments: space.compactAttachments,
                                 ),
                           )
                         : _buildUserQuestionWrap(t, readingWidth, question),
@@ -4397,6 +4446,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     OxThemeTokens t,
     double readingWidth, {
     required int maxLines,
+    required bool compactAttachments,
   }) {
     final c = t.colors;
     final sp = t.spacing;
@@ -4407,6 +4457,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final preparingLocally = preparing || reply?.memoryRecallProgress != null;
     final assistantBlock = _assistantInputBlockReason;
     final attachmentIssues = _runtime.pendingApiAttachmentIssues;
+    final draftAttachments = _runtime.pendingAttachments;
+    final hasDraftItems =
+        draftAttachments.isNotEmpty || _draftInvitations.isNotEmpty;
+    final inlineWidth = math.min(280.0, readingWidth * 0.40);
     const hint = '输入消息…';
 
     final liveGlass = _usesComposerGlass(t);
@@ -4427,10 +4481,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       duration: OxMotionScope.of(context)
           .scale(const Duration(milliseconds: 180)),
       curve: Curves.easeOutCubic,
-      constraints: const BoxConstraints(minHeight: 54),
-      padding: const EdgeInsets.symmetric(
+      constraints: BoxConstraints(minHeight: compactAttachments ? 48 : 54),
+      padding: EdgeInsets.symmetric(
         horizontal: _composerSidePadding,
-        vertical: _composerVerticalPadding,
+        vertical: compactAttachments ? 2 : _composerVerticalPadding,
       ),
       decoration: BoxDecoration(
         color: capsuleBg,
@@ -4522,11 +4576,30 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                         ? c.contentSecondary
                         : c.contentPrimary.withValues(alpha: 0.58),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                  constraints: compactAttachments
+                      ? const BoxConstraints(maxHeight: 46)
+                      : null,
+                  contentPadding: EdgeInsets.symmetric(
+                    vertical: compactAttachments ? 6 : 11,
+                  ),
                 ),
               ),
             ),
           ),
+          if (compactAttachments && hasDraftItems) ...[
+            SizedBox(width: sp.xs),
+            TextFieldTapRegion(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: inlineWidth),
+                child: _buildDraftItems(
+                  t,
+                  draftAttachments,
+                  inlineWidth,
+                  compact: true,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(width: 4),
           Builder(
             builder: (_) {
@@ -4785,27 +4858,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           ),
         for (final issue in attachmentIssues)
           _buildAttachmentDraftIssue(t, issue),
-        if (_runtime.pendingAttachments.isNotEmpty ||
-            _draftInvitations.isNotEmpty)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              spacing: sp.sm,
-              children: [
-                for (final att in _runtime.pendingAttachments)
-                  _buildPendingAttachmentChip(t, att, chipWidth),
-                for (final invitation in _draftInvitations)
-                  _buildDraftItemChip(
-                    t,
-                    title: OxMusicInvitation.title,
-                    detail: OxMusicInvitation.source,
-                    maxWidth: chipWidth,
-                    leading: _buildDraftItemIcon(t, Icons.headphones_rounded),
-                    onRemove: () => _removeDraftInvitation(invitation),
-                  ),
-              ],
-            ),
-          ),
+        if (!compactAttachments && hasDraftItems)
+          _buildDraftItems(t, draftAttachments, chipWidth),
         if (_attachmentPickOwner != null &&
             (_pickingThisSession || _attachmentTrayOpen))
           OxChatTurnStatus(
@@ -4822,9 +4876,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     return Padding(
       padding: EdgeInsets.fromLTRB(
         t.spacing.pageHorizontal,
-        10,
+        compactAttachments ? 0 : 10,
         t.spacing.pageHorizontal,
-        14,
+        compactAttachments ? 4 : 14,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -5483,21 +5537,48 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _inputFocusNode.requestFocus();
   }
 
+  Widget _buildDraftItems(
+    OxThemeTokens t,
+    List<OxChatAttachment> attachments,
+    double chipWidth, {
+    bool compact = false,
+  }) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      spacing: t.spacing.sm,
+      children: [
+        for (final attachment in attachments)
+          _buildPendingAttachmentChip(t, attachment, chipWidth, compact: compact),
+        for (final invitation in _draftInvitations)
+          _buildDraftItemChip(
+            t,
+            title: OxMusicInvitation.title,
+            detail: compact ? '' : OxMusicInvitation.source,
+            maxWidth: chipWidth,
+            leading: compact ? null : _buildDraftItemIcon(t, Icons.headphones_rounded),
+            onRemove: () => _removeDraftInvitation(invitation),
+          ),
+      ],
+    ),
+  );
+
   Widget _buildPendingAttachmentChip(
     OxThemeTokens t,
     OxChatAttachment att,
-    double maxWidth,
-  ) {
+    double maxWidth, {
+    required bool compact,
+  }) {
     final path = att.path.trim();
-    final placeholder = _buildDraftItemIcon(
-      t,
-      switch (att.kind) {
-        OxAttachmentKind.image => Icons.image_outlined,
-        OxAttachmentKind.audio => Icons.audiotrack_outlined,
-        _ => Icons.description_outlined,
-      },
-    );
-    final leading = att.kind == OxAttachmentKind.image && path.isNotEmpty
+    final placeholder = compact
+        ? null
+        : _buildDraftItemIcon(t, switch (att.kind) {
+            OxAttachmentKind.image => Icons.image_outlined,
+            OxAttachmentKind.audio => Icons.audiotrack_outlined,
+            _ => Icons.description_outlined,
+          });
+    final leading = placeholder != null &&
+            att.kind == OxAttachmentKind.image &&
+            path.isNotEmpty
         ? ClipRRect(
             borderRadius: BorderRadius.circular(7),
             child: Image.file(
@@ -5519,7 +5600,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         child: _buildDraftItemChip(
           t,
           title: att.name,
-          detail: att.sizeLabel,
+          detail: compact ? '' : att.sizeLabel,
           maxWidth: maxWidth,
           leading: leading,
           onRemove: () => _runtime.removePendingAttachment(att.id),
@@ -5544,13 +5625,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     required String title,
     required String detail,
     required double maxWidth,
-    required Widget leading,
+    required Widget? leading,
     required VoidCallback onRemove,
   }) {
     final c = t.colors;
     return Container(
       constraints: BoxConstraints(maxWidth: maxWidth),
-      padding: const EdgeInsets.fromLTRB(6, 5, 4, 5),
+      padding: leading == null
+          ? const EdgeInsets.only(left: 8, right: 2)
+          : const EdgeInsets.fromLTRB(6, 5, 4, 5),
       decoration: BoxDecoration(
         color: c.surfaceElevated,
         borderRadius: t.radius.controlBorderRadius,
@@ -5559,8 +5642,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          leading,
-          const SizedBox(width: 8),
+          if (leading != null) ...[leading, const SizedBox(width: 8)],
           Flexible(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
