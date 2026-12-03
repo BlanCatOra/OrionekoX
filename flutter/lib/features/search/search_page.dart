@@ -105,6 +105,7 @@ class _SearchPageState extends State<SearchPage> {
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _queryFocus = FocusNode(debugLabel: '全局搜索输入框');
   final FocusNode _resultsFocus = FocusNode(debugLabel: '搜索结果');
+  final ScrollController _scrollController = ScrollController();
   late final bool _focusOnOpen;
   SearchScope _scope = SearchScope.all;
   String _query = '';
@@ -118,6 +119,8 @@ class _SearchPageState extends State<SearchPage> {
   BuildContext? _selectedRow;
   bool _resultsChanged = true;
   bool _revealSelection = false;
+  bool _selectPageStart = false;
+  _SearchHitKey? _documentReturnSelection;
 
   bool get _desktop => !kIsWeb &&
       switch (defaultTargetPlatform) {
@@ -206,13 +209,27 @@ class _SearchPageState extends State<SearchPage> {
     }
     final resume = widget.inputResume;
     if (resume != null && !identical(oldWidget.inputResume, resume)) {
+      final document = _documentReturnSelection;
+      _documentReturnSelection = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            identical(widget.inputResume, resume) &&
-            ModalRoute.isCurrentOf(context) == true &&
-            widget.autofocusBlocked?.value != true &&
-            _reference == null &&
-            _queryFocus.canRequestFocus) {
+        if (!mounted ||
+            !identical(widget.inputResume, resume) ||
+            ModalRoute.isCurrentOf(context) != true ||
+            widget.autofocusBlocked?.value == true ||
+            _reference != null) {
+          return;
+        }
+        final index = document == null
+            ? -1
+            : _visibleHits.indexWhere((hit) => _hitKey(hit) == document);
+        if (index >= 0) {
+          // 固定工具栏的输入框重新获焦时会滚到页首。
+          setState(() {
+            _selectedIndex = index;
+            _selection = document;
+          });
+          _resultsFocus.requestFocus();
+        } else if (_queryFocus.canRequestFocus) {
           _queryFocus.requestFocus();
         }
       });
@@ -226,6 +243,7 @@ class _SearchPageState extends State<SearchPage> {
     _workspace.dispose();
     _queryFocus.dispose();
     _resultsFocus.dispose();
+    _scrollController.dispose();
     _queryController.dispose();
     super.dispose();
   }
@@ -420,11 +438,16 @@ class _SearchPageState extends State<SearchPage> {
     _selectedRow = null;
     final oldIndex = _selectedIndex;
     final oldSelection = _selection;
+    final atPageStart = _selectPageStart;
+    _selectPageStart = false;
     if (_keyboardSelection && hits.isNotEmpty) {
-      final index = hits.indexWhere((hit) => _hitKey(hit) == _selection);
+      final index = atPageStart
+          ? 0
+          : hits.indexWhere((hit) => _hitKey(hit) == _selection);
       _selectedIndex = index < 0 && _desktop ? 0 : index;
       _selection = _selectedIndex < 0 ? null : _hitKey(hits[_selectedIndex]);
-      if (_selectedIndex >= 0 &&
+      if (!atPageStart &&
+          _selectedIndex >= 0 &&
           (_revealSelection ||
               oldIndex != _selectedIndex ||
               oldSelection != _selection)) {
@@ -475,6 +498,22 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  Future<void> _moveDocumentPage(int direction) async {
+    if (!await _workspace.moveDocumentPage(direction) ||
+        !mounted ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    _selectPageStart = true;
+    _queryFocus.unfocus();
+    if (_keyboardSelection) _resultsFocus.requestFocus();
+    // 新结果绘制前归位，避免用旧页的滚动位置显示新页。
+    if (_scrollController.hasClients) {
+      final position = _scrollController.position;
+      position.jumpTo(position.minScrollExtent);
+    }
+  }
+
   void _openHit(SearchResultHit hit) {
     final file = hit.workspace?.file;
     if (file != null) {
@@ -505,6 +544,12 @@ class _SearchPageState extends State<SearchPage> {
         identifier: (#searchResultSelection, owner),
       );
     }
+    _documentReturnSelection =
+        _desktop &&
+            hit.workspace?.documentSection != null &&
+            (_workspace.documentPage > 0 || _workspace.hasNextDocumentPage)
+        ? _hitKey(hit)
+        : null;
     widget.onNavigateHit?.call(hit);
   }
 
@@ -918,13 +963,37 @@ class _SearchPageState extends State<SearchPage> {
         ],
       ],
     );
-    return OxCard(
+    final results = OxCard(
       padding: EdgeInsets.zero,
-      child: _android
+      child: _keyboardSelection
           ? Focus(focusNode: _resultsFocus, skipTraversal: true, child: list)
           : list,
     );
+    if (!_workspace.hasNextDocumentPage) return results;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        results,
+        SizedBox(height: t.spacing.sm),
+        if (_workspace.documentPageError case final error?)
+          Text(
+            error,
+            style: t.typography.bodyMuted.copyWith(color: t.colors.danger),
+          ),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: _buildNextDocumentPageButton(),
+        ),
+      ],
+    );
   }
+
+  Widget _buildNextDocumentPageButton() => OxButton(
+    label: '查看更多',
+    tone: OxButtonTone.secondary,
+    size: OxButtonSize.compact,
+    onPressed: _workspace.documentPaging ? null : () => _moveDocumentPage(1),
+  );
 
   Widget _buildDocumentPager(OxThemeTokens t, int count) {
     final page = _workspace.documentPage;
@@ -952,15 +1021,9 @@ class _SearchPageState extends State<SearchPage> {
                 label: '上一页',
                 tone: OxButtonTone.ghost,
                 size: OxButtonSize.compact,
-                onPressed: busy ? null : () => _workspace.moveDocumentPage(-1),
+                onPressed: busy ? null : () => _moveDocumentPage(-1),
               ),
-            if (_workspace.hasNextDocumentPage)
-              OxButton(
-                label: '查看更多',
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: busy ? null : () => _workspace.moveDocumentPage(1),
-              ),
+            if (_workspace.hasNextDocumentPage) _buildNextDocumentPageButton(),
           ],
         ),
       ],
@@ -1091,6 +1154,7 @@ class _SearchPageState extends State<SearchPage> {
     ];
     final page = OxPageScaffold(
       title: '全局搜索',
+      scrollController: _scrollController,
       contentTransition: widget.origin != null && motion.physicsEnabled
           ? widget.transition
           : null,

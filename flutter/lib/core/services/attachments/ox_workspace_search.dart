@@ -353,18 +353,19 @@ class OxWorkspaceSearch extends ChangeNotifier {
     _hasNextDocumentPage = result.hasMore;
   }
 
-  Future<void> moveDocumentPage(int direction) async {
+  Future<bool> moveDocumentPage(int direction) async {
     if (_disposed || _pending || _documentPaging || _documentIndex == null ||
         (direction != -1 && direction != 1) ||
         (direction < 0 ? _documentPage == 0 : !_hasNextDocumentPage)) {
-      return;
+      return false;
     }
     final generation = _generation;
+    final nextPage = _documentPage + direction;
     _documentPaging = true;
     _documentPageError = null;
     notifyListeners();
     try {
-      await _loadDocumentPage(_documentPage + direction, generation);
+      await _loadDocumentPage(nextPage, generation);
     } catch (_) {
       if (!_disposed && generation == _generation) {
         _documentPageError = '无法加载这一页正文，请重试。';
@@ -375,6 +376,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
         notifyListeners();
       }
     }
+    return !_disposed && generation == _generation && _documentPage == nextPage;
   }
 
   List<OxWorkspaceFile> get _files {
