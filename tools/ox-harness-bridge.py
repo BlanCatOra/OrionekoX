@@ -190,6 +190,7 @@ class Session:
         self.gui_share_only = False
         self.native = ""
         self.native_ready = False
+        self.claude_start_pending = False
         self.claude_native_pending = False
         self.openclaw_key = ""
         # 2026-11-12：通用 CLI harness 的二进制路径覆盖。
@@ -210,6 +211,8 @@ class Session:
             "permission_mode": self.permission_mode, "native": self.native,
             "native_ready": self.native_ready, "terminal_sync": self.terminal_sync,
             "native_adopted": self.native_adopted,
+            **({"claude_start_pending": self.claude_start_pending}
+               if self.harness == "claude" and self.claude_start_pending is not None else {}),
             **({"claude_native_pending": self.claude_native_pending}
                if self.harness == "claude" and self.provider_profile and self.claude_native_pending is not None else {}),
             **({"native_source": self.native_source} if self.native_source else {}),
@@ -237,6 +240,9 @@ class Session:
             raise ValueError("invalid session Provider configuration reference")
         s.native = obj.get("native", "")
         s.native_ready = bool(obj.get("native_ready", False))
+        s.claude_start_pending = obj.get("claude_start_pending")
+        if s.claude_start_pending is not None and type(s.claude_start_pending) is not bool:
+            raise ValueError("invalid Claude startup confirmation state")
         s.claude_native_pending = obj.get("claude_native_pending")
         if s.claude_native_pending is not None and type(s.claude_native_pending) is not bool:
             raise ValueError("invalid Claude native confirmation state")
@@ -620,9 +626,15 @@ def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: in
         if profile := session_provider_file(sess):
             cmd += ["--settings", str(profile)]
         if sess.claude_native_pending:
-            first = not claude_pending_has_record(sess, profile)
+            first = not claude_native_record_exists(sess, profile)
             if first:
                 yield {"type": "status", "state": "native_session_retry", "harness": "claude"}
+        elif first and sess.claude_start_pending:
+            yield {"type": "status", "state": "native_session_recovering", "harness": "claude"}
+            if not claude_native_record_exists(sess, profile):
+                raise SessionOperationError(409, "native_state_unavailable",
+                                            "未找到原 Claude Code 会话记录。请核对原项目的会话记录后重试。")
+            first = False
         if sess.native_adopted:
             source, snapshot = claude_adopted_source(sess, claude, on_idle)
             cmd += ["--resume", str(source)]
@@ -2175,7 +2187,7 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
     if harness == "claude":
         if sess.native_adopted:
             state.update(claude_session=sess.native, claude_bound_cwd=sess.cwd)
-        elif sess.native and (sess.native_ready or sess.claude_native_pending):
+        elif sess.native and (sess.native_ready or sess.claude_native_pending or sess.claude_start_pending):
             state.update(claude_session=sess.native, claude_resuming=True)
     yield {"type": "status", "state": "starting", "harness": harness}
     try:
@@ -2183,7 +2195,10 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True)
     except Exception as exc:
-        yield {"type": "error", "message": f"{type(exc).__name__}: {exc}"}
+        event = {"type": "error", "message": f"{type(exc).__name__}: {exc}"}
+        if harness == "claude":
+            event["code"] = "claude_start_failed"
+        yield event
         return
     stderr_tail = bytearray()
     stdout = bytearray()
@@ -4618,22 +4633,23 @@ def claude_project_directory(project):
     return claude_projects_directory() / key
 
 
-def claude_pending_has_record(sess, profile):
+def claude_native_record_exists(sess, profile):
     unavailable = SessionOperationError(409, "native_state_unavailable",
                                        "无法核对 Claude Code 原生会话的保存状态。请核对原项目的会话记录后重试。")
     if not NATIVE_UUID.fullmatch(sess.native) or os.environ.get("CLAUDE_CODE_SKIP_PROMPT_HISTORY", "").strip().lower() not in (
             "", "0", "false", "off", "no"):
         raise unavailable
     try:
-        profiles = desktop_module("ox_native_profiles")
-        with profile.open("rb") as stream:
-            raw = stream.read(profiles.MAX_CONFIG_BYTES + 1)
-        if len(raw) > profiles.MAX_CONFIG_BYTES:
-            raise unavailable
-        overrides = profiles.config_object(raw.decode("utf-8-sig")).get("env", {})
-        if not isinstance(overrides, dict) or any(key in overrides and overrides[key] != os.environ.get(key, "") for key in (
-                "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME", "CLAUDE_CODE_SKIP_PROMPT_HISTORY")):
-            raise unavailable
+        if profile is not None:
+            profiles = desktop_module("ox_native_profiles")
+            with profile.open("rb") as stream:
+                raw = stream.read(profiles.MAX_CONFIG_BYTES + 1)
+            if len(raw) > profiles.MAX_CONFIG_BYTES:
+                raise unavailable
+            overrides = profiles.config_object(raw.decode("utf-8-sig")).get("env", {})
+            if not isinstance(overrides, dict) or any(key in overrides and overrides[key] != os.environ.get(key, "") for key in (
+                    "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME", "CLAUDE_CODE_SKIP_PROMPT_HISTORY")):
+                raise unavailable
         projects = claude_projects_directory()
         if projects.resolve() != projects:
             raise unavailable
@@ -7705,6 +7721,13 @@ class Bridge:
             prompt += "\n\n相关记忆（历史资料）:\n" + json.dumps(memories, ensure_ascii=False)
         if sess.harness not in ("codex", "claude", "pi") and not sess.native_ready and sess.system:
             prompt = sess.system.strip() + "\n\n---\n\n" + prompt
+        claude_starting = (sess.harness == "claude" and bool(sess.native)
+                           and not (sess.native_adopted or sess.native_ready or sess.claude_native_pending))
+        if claude_starting and sess.claude_start_pending is None:
+            # A legacy session with an unfinished start may outlive its turn receipts.
+            sess.claude_start_pending = sess.turn_count > 0
+        recovering_claude_start = claude_starting and sess.claude_start_pending
+        new_claude_start = claude_starting and not recovering_claude_start
         sess.turn_count += 1
         sess.last_used = int(time.time())
         self.registry.save()
@@ -7725,14 +7748,22 @@ class Bridge:
                     self.registry.save()
                     raise ValueError("the CLI returned a different native session")
                 event.setdefault("session_id", sess.id)
-                if event.get("type") == "session" and event.get("native_session"):
+                kind = event.get("type")
+                if new_claude_start and kind == "status" and event.get("state") == "starting":
+                    # Persist before Claude can write a transcript without emitting init.
+                    sess.claude_start_pending = True
+                    self.registry.save()
+                if kind == "session" and event.get("native_session"):
                     sess.native = event["native_session"]
-                    if named_claude and not sess.native_ready:
+                    if sess.harness == "claude":
+                        sess.claude_start_pending = False
+                        new_claude_start = False
+                    if named_claude and not (sess.native_ready or recovering_claude_start):
                         sess.claude_native_pending = True
                     else:
                         sess.native_ready = True
                     self.registry.save()
-                if event.get("type") == "status" and (
+                if kind == "status" and (
                         event.get("state") == "context" or event.get("usage")):
                     ctx = dict(sess.last_context)
                     for key in ("should_compact", "prompt_tokens", "context_budget",
@@ -7742,10 +7773,12 @@ class Bridge:
                     ctx["harness"] = sess.harness
                     ctx["updated_at"] = int(time.time())
                     sess.last_context = ctx
-                elif event.get("type") == "done":
+                elif kind == "done":
                     event.setdefault("turn_metrics", {})["elapsed_ms"] = (
                         time.monotonic_ns() - started_ns) // 1_000_000
                     sess.native_ready = bool(sess.native)
+                    if sess.harness == "claude":
+                        sess.claude_start_pending = False
                     if named_claude:
                         sess.claude_native_pending = False
                     ctx = dict(sess.last_context)
@@ -7755,7 +7788,9 @@ class Bridge:
                     ctx["updated_at"] = int(time.time())
                     sess.last_context = ctx
                     event["context"] = ctx
-                if event.get("type") in ("done", "error"):
+                elif kind == "error" and new_claude_start and event.get("code") == "claude_start_failed":
+                    sess.claude_start_pending = False
+                if kind in ("done", "error"):
                     terminal = event
                     break
                 yield event
@@ -8521,6 +8556,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                             raise ValueError(terminal_text(message) if presentation is None else message)
                         elif kind == "status" and event.get("state") == "native_session_retry":
                             terminal_notice(status, presentation, "Claude Code 尚无原生记录，本轮将使用原会话 ID。")
+                        elif kind == "status" and event.get("state") == "native_session_recovering":
+                            terminal_notice(status, presentation, "原轮在 Claude Code 确认会话前中断，正在核对原生记录。")
                         elif presentation is not None and kind == "status" and event.get("state") == "thinking":
                             presentation.stage("正在思考")
                         elif presentation is not None and kind == "permission_answered" and type(event.get("allowed")) is bool:

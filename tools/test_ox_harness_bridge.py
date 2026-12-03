@@ -5022,6 +5022,98 @@ send(type='result', subtype='success', session_id=native, result='Fixture answer
             ])
 
     @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_claude_unconfirmed_start_recovers_only_the_verified_native_record(self):
+        fixture = """
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+flag = '--resume' if '--resume' in args else '--session-id'
+native = args[args.index(flag) + 1]
+prompt = args[-1]
+with Path('claude-calls.jsonl').open('a') as log:
+    print(json.dumps([flag, native, prompt]), file=log)
+if prompt == 'Unexpected confirmation':
+    native = 'e0a56448-a24e-4335-98f1-7ca61e6ba42a'
+print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': native}), flush=True)
+print(json.dumps({'type': 'result', 'session_id': native, 'result': 'Resumed'}), flush=True)
+"""
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as directory, \
+                self.executable_fixture("claude-unconfirmed-start", fixture), \
+                mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": directory,
+                                             "CLAUDE_CODE_PROJECT_DIR_NAME": "fixture-project",
+                                             "CLAUDE_CODE_SKIP_PROMPT_HISTORY": ""}):
+            root = Path(directory)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            saved = root / "projects" / "fixture-project"
+            saved.mkdir(parents=True)
+            created = self.create(harness="claude", cwd=str(workspace), terminal_sync=True)
+            sid, native = created["session_id"], created["native_session"]
+            session = self.bridge.registry.get(sid)
+            session.turn_count = 1
+            session.claude_start_pending = None
+            self.bridge.registry.save()
+            original = bridge.uuid.uuid4().hex
+            continuations = self.bridge.continuations
+            continuations.reserve(sid, 0, original, "fixture", "Original question")
+            continuations.finish(sid, original, "interrupted")
+
+            transcript = saved / (native + ".jsonl")
+            calls = workspace / "claude-calls.jsonl"
+            record = {"type": "user", "sessionId": native, "cwd": str(root),
+                      "uuid": str(bridge.uuid.uuid4()), "parentUuid": None,
+                      "message": {"role": "user", "content": "Original question"}}
+            for source_present in (False, True):
+                with self.subTest(source_present=source_present):
+                    if source_present:
+                        transcript.write_text(json.dumps(record) + "\n")
+                    rejected = self.turn(sid, "Continue the saved conversation")
+                    self.assertIn("native_session_recovering", [e.get("state") for e in rejected])
+                    self.assertEqual(rejected[-1]["code"], "native_state_unavailable")
+                    self.assertFalse(calls.exists())
+                    persisted = bridge.Registry(self.bridge.registry.path).get(sid)
+                    self.assertTrue(persisted.claude_start_pending)
+                    self.assertFalse(persisted.native_ready)
+                    self.assertEqual(persisted.native, native)
+
+            record["cwd"] = str(workspace)
+            transcript.write_text(json.dumps(record) + "\n")
+            events = self.turn(sid, "Unexpected confirmation")
+            self.assertEqual(events[-1]["code"], "native_selection_changed")
+            self.assertTrue(session.claude_start_pending)
+            accepted = self.turn(sid, "Continue the saved conversation")[-1]
+            self.assertEqual((accepted["type"], accepted["native_session"], accepted["text"]),
+                             ("done", native, "Resumed"))
+            persisted = bridge.Registry(self.bridge.registry.path).get(sid)
+            self.assertTrue(persisted.native_ready)
+            self.assertFalse(persisted.claude_start_pending)
+            self.assertEqual(persisted.native, native)
+            row, = continuations.page(session, 0)["continuations"]
+            self.assertEqual((row["turn_id"], row["status"], row["user_text"]),
+                             (original, "interrupted", "Original question"))
+
+            created = self.create(harness="claude", cwd=str(workspace), terminal_sync=True)
+            old_sid, old_native = created["session_id"], created["native_session"]
+            old_session = self.bridge.registry.get(old_sid)
+            old_session.turn_count = 1
+            old_session.claude_start_pending = None
+            self.bridge.registry.save()
+            self.assertEqual(continuations.page(old_session, 0)["continuations"], [])
+            blocked = self.turn(old_sid, "Continue without a saved receipt")[-1]
+            self.assertEqual(blocked["code"], "native_state_unavailable")
+            record.update(sessionId=old_native, uuid=str(bridge.uuid.uuid4()))
+            (saved / (old_native + ".jsonl")).write_text(json.dumps(record) + "\n")
+            resumed = self.turn(old_sid, "Continue a conversation with expired receipts")[-1]
+            self.assertEqual((resumed["type"], resumed["native_session"]), ("done", old_native))
+            self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()], [
+                ["--resume", native, "Unexpected confirmation"],
+                ["--resume", native, "Continue the saved conversation"],
+                ["--resume", old_native, "Continue a conversation with expired receipts"],
+            ])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
     def test_claude_provider_retry_checks_for_a_saved_or_late_native_record(self):
         fixture = r"""
 import json, os, sys, uuid
