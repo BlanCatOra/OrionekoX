@@ -662,7 +662,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       if (run.trigger == 'idle' && store.contactMode(run.rule) != OxContactMode.interval) {
         await _checkIntention(run);
       } else {
-        await chat.sendWorkflowMessage(run.message!, task);
+        await chat.sendWorkflowMessage(run.message!, task, contact: run.trigger == 'idle');
       }
     } catch (failure) {
       error = failure;

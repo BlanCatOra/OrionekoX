@@ -1147,6 +1147,8 @@ class OxChatMessage {
   (String, String)? _dreamingRegistration;
   bool? _suppliedAttachmentCaption;
   bool _boundToVoice = false;
+  bool _contactReply = false;
+  bool get isContactReply => !isUser && _contactReply;
   OxHarnessAttachmentProgress? _harnessAttachmentProgress;
   ({int sentBytes, int totalBytes})? _providerAttachmentProgress;
   ({int indexed, int total})? _memoryRecallProgress;
@@ -1436,6 +1438,7 @@ class OxChatMessage {
     if (_desktopSource case final source?)
       'desktopSource': [source.owner, source.binding, source.bridge, source.digest],
     'attachmentCaption': ?_suppliedAttachmentCaption,
+    if (isContactReply) 'contactReply': true,
     if (_dreamingCompletion case (final agent, final epoch)) 'dreamingCompletion': [agent, epoch],
     if (_dreamingRegistration case (final agent, final epoch) when _dreamingCompletion == null)
       'dreamingRegistration': [agent, epoch],
@@ -1611,6 +1614,7 @@ class OxChatMessage {
         when message.isUser && feedback.length <= 8192) {
       message._deliveredChatFeedback = feedback;
     }
+    message._contactReply = !message.isUser && json['contactReply'] == true;
     if (json['segmentReactions'] case final List rows when !message.isUser) {
       for (final row in rows.take(message.replySegments.length)) {
         if (row case {'part': int part, 'emoji': String emoji, 'digest': String digest}
@@ -4232,12 +4236,18 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   /// 工作流沿用所属会话的服务商、模型与工具审批，不改变当前显示的会话。
-  Future<bool> sendWorkflowMessage(String prompt, OxChatTaskRef task) {
+  Future<bool> sendWorkflowMessage(String prompt, OxChatTaskRef task, {bool contact = false}) {
     final session = sessions.where((s) => s.id == task.session && s.agentId == task.agent).firstOrNull;
     if (session == null || messagesOf(task.session).any((row) => row.id == task.turn || row.id == task.message)) {
       return Future.value(false);
     }
-    return _sendConfiguredMessage(prompt, source: OxChatInputSource.workflow, target: session, backgroundTask: task);
+    return _sendConfiguredMessage(
+      prompt,
+      source: OxChatInputSource.workflow,
+      target: session,
+      backgroundTask: task,
+      onReplyBound: contact ? (reply, _) { reply._contactReply = true; } : null,
+    );
   }
 
   /// 保存跟进回执。调用者确认后再提交工作流的观察结果。

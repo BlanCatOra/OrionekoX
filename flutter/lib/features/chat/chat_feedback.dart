@@ -574,6 +574,7 @@ extension OxChatContactDecision on OxChatRuntimeController {
     final rows = _sessionMessages.putIfAbsent(session.id, () => []);
     if (rows.any((r) => r.id == task.turn || r.id == task.message))
       throw StateError('这次联系已有会话记录。');
+    reply._contactReply = true;
     record(feeling, topic, true, pace, false);
     _completeReplyBody(reply);
     final before = session.updatedAt;

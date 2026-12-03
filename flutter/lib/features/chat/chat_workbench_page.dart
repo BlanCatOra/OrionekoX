@@ -2791,6 +2791,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         );
       }
       final message = messages[index - 1];
+      // Keep the original index for history and search. The scheduling
+      // instruction is visible only when the user explicitly locates it.
+      if (message.isUser && message.inputSource == OxChatInputSource.workflow &&
+          index < messages.length && messages[index].isContactReply &&
+          messages[index].turnId == message.id &&
+          !_runtime.multiSelect && message.id != _runtime.highlightedMessageId &&
+          message.id != anchor?.message) {
+        return SizedBox.shrink(key: _ChatRowKey(message.id, index - 1));
+      }
       final previous = index > 1 ? messages[index - 2] : null;
       final sameSender = previous?.isUser == message.isUser &&
           previous?.inputSource != OxChatInputSource.workflow &&
@@ -7160,13 +7169,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (m.isCardGreeting ||
+                        if (m.isCardGreeting || m.isContactReply ||
                             m.modelLabel.isNotEmpty ||
                             m.backend.isNotEmpty ||
                             m.timestampLabel.isNotEmpty)
                           Text(
                             [
                               if (m.isCardGreeting) '角色卡开场白',
+                              if (m.isContactReply) '主动联系',
                               if (m.modelLabel.isNotEmpty)
                                 m.modelLabel
                               else if (m.backend.isNotEmpty)

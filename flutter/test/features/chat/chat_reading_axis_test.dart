@@ -226,6 +226,26 @@ void main() {
     expect(find.text('引用回复'), findsOneWidget);
   });
 
+  testWidgets('主动联系直接展示角色消息，其他工作流保留任务入口', (tester) async {
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    final chat = _session(providers);
+    for (final name in ['routine', 'contact']) {
+      chat.messages.add(OxChatMessage(
+        id: name, text: '执行计划', isUser: true, inputSource: OxChatInputSource.workflow,
+      ));
+      final reply = OxChatMessage.fromJson({
+        ..._assistant('reply_$name', 'Hello $name').toJson(),
+        'turnId': name,
+        'contactReply': name == 'contact',
+      });
+      chat.messages.add(OxChatMessage.fromJson(reply.toJson()));
+    }
+    await _openChat(tester, chat, providers, size: const Size(390, 844));
+    expect(_reply('Hello contact'), findsOneWidget);
+    expect(find.text('工作流任务'), findsOneWidget);
+  });
+
   testWidgets('切句表情跟随长按的那一句，可分别恢复和撤回', (tester) async {
     final providers = OxAppProviders();
     addTearDown(providers.dispose);
