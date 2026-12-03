@@ -432,7 +432,7 @@ extension OxChatContactDecision on OxChatRuntimeController {
           !identical(providers.activeAgentById(task.agent), agent) ||
           _resolveConfiguredApiChatModel(providers, agent, session) !=
               destination ||
-          inputBusyReason(session.id) != null ||
+          _inputBusyReason(session.id, independentContact: true) != null ||
           _captureChatFeedback(session).json != captured.json) {
         throw StateError('会话或授权已变更，停止主动联系。');
       }

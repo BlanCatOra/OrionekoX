@@ -140,22 +140,25 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     }
   });
 
-  /// A new message to the Agent starts a new period of inactivity.
-  void humanTurn(String agent, {DateTime? time}) => _write(() {
+  /// A reply restarts contact in its inbox. Other workflows keep their
+  /// Agent-wide unanswered limit.
+  void humanTurn(String agent, {String? session, DateTime? time}) => _write(() {
     final ms = time?.millisecondsSinceEpoch ?? _now;
+    final target = session == null ? 'agent=?' : 'agent=? AND session=?';
+    final owner = [agent, if (session != null) session];
     _db.execute(
-      "DELETE FROM workflow_schedule_meta WHERE key IN (SELECT 'contact-count:'||id FROM workflow_rule WHERE trigger='idle' AND agent=?)",
-      [agent],
+      "DELETE FROM workflow_schedule_meta WHERE key IN (SELECT 'contact-count:'||id FROM workflow_rule WHERE trigger='idle' AND $target)",
+      owner,
     );
     for (final row in _db.select(
-      "SELECT * FROM workflow_rule WHERE $_enabledBound AND agent=? AND trigger='idle'",
-      [agent],
+      "SELECT * FROM workflow_rule WHERE $_enabledBound AND $target AND trigger='idle'",
+      owner,
     )) {
       _resetIntent(OxWorkflowRule._(row), ms);
     }
     _db.execute(
-      "UPDATE workflow_run SET status='skipped', ended_ms=?,detail='已继续聊天，重新计时。' WHERE trigger='idle' AND agent=? AND status='queued'",
-      [ms, agent],
+      "UPDATE workflow_run SET status='skipped', ended_ms=?,detail='已继续聊天，重新计时。' WHERE trigger='idle' AND $target AND status='queued'",
+      [ms, ...owner],
     );
     _db.execute(
       'UPDATE workflow_unanswered SET count=0 WHERE agent=? AND count<>0',
@@ -274,7 +277,8 @@ extension OxWorkflowScheduling on OxWorkflowStore {
         ownedContact(run.agent, run.session ?? '')?.id != run.rule) {
       return '自主联系的授权已关闭。';
     }
-    if (run.trigger == 'idle' && contactCount(run.rule) >= contactLimit(run.rule)) {
+    if (run.trigger == 'idle' &&
+        contactCount(run.rule) >= min(contactLimit(run.rule), p.unansweredLimit)) {
       return '已达到该轮主动联系上限。';
     }
     final r = rule(run.rule);

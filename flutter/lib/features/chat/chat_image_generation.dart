@@ -199,7 +199,9 @@ extension on OxChatRuntimeController {
       return reject('本地聊天记录保存失败，图片生成未提交。');
     }
     _sessionErrors.remove(sessionId);
-    if (retry == null) onHumanTurnAccepted?.call(owner);
+    if (retry == null) {
+      onHumanTurnAccepted?.call((agent: owner, session: sessionId));
+    }
     _notifySafely();
     unawaited(
       _runImageGeneration(

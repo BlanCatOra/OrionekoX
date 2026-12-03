@@ -1812,7 +1812,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _syncAgentTaskActivity();
   }
 
-  void Function(String agent)? onHumanTurnAccepted;
+  void Function(({String agent, String session}) owner)? onHumanTurnAccepted;
   bool get hasSavedHarnessTurn =>
       _harnessReplay != null ||
       _deferredNamedHarnessReplays.isNotEmpty ||
@@ -4320,7 +4320,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         (_pendingApprovals.containsKey(row.id) || identical(_harnessReply, row)),
   );
 
-  String? inputBusyReason(String session) {
+  String? inputBusyReason(String session) => _inputBusyReason(session);
+
+  String? _inputBusyReason(String session, {bool independentContact = false}) {
     if (_pendingUserQuestion?.sessionId == session ||
         _pendingMcpElicitation?.sessionId == session) {
       return '此会话正在等待答复。';
@@ -4337,6 +4339,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (isCompacting) return '正在压缩上下文。';
     if (_activeOperationToken != null ||
         phase == OxStreamPhase.streaming || phase == OxStreamPhase.reconnecting) {
+      // 主动联系的意愿判断使用独立的请求，不占用另一会话的流式回复。
+      final origin = streamingSessionId ?? preparingSendSession;
+      if (independentContact && origin != null && origin != session) return null;
       return streamingSessionId != null && streamingSessionId != session
           ? '其他会话有任务正在执行。'
           : '有一轮回复正在进行。';
@@ -4950,7 +4955,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
     composer?.onAccepted();
-    if (retry == null) onHumanTurnAccepted?.call(originAgentId);
+    if (retry == null) {
+      onHumanTurnAccepted?.call((agent: originAgentId, session: originSessionId));
+    }
     notifyListeners();
 
     // 输入快照：后续所有异步步骤只读这份副本。准备期间用户继续编辑、
@@ -6942,7 +6949,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     if (!consumePending) composer?.onAccepted();
     if (retryUser == null && !inputSource.isBackground && planClarification == null) {
-      onHumanTurnAccepted?.call(originSession.agentId);
+      onHumanTurnAccepted?.call((agent: originSession.agentId, session: originSessionId));
     }
     _expirePendingApprovalsForSession(originSessionId);
     _notifySafely();
@@ -7841,7 +7848,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                       : profile?.withoutVerifiedPlacements();
                   if (clarification != null) {
                     clarification.send._markWritten();
-                    onHumanTurnAccepted?.call(toolContext.agentId);
+                    onHumanTurnAccepted?.call((agent: toolContext.agentId, session: sessionId));
                   }
                   _persistSafely();
                   _notifySafely();

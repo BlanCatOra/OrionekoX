@@ -33,13 +33,15 @@ class OxWorkflowAutomation {
       return;
     }
     _attached = true;
-    runtime.chat.onHumanTurnAccepted = (agent) {
+    runtime.chat.onHumanTurnAccepted = (owner) {
       try {
         final current = runtime._current;
-        if (current?.trigger == 'idle' && current!.agent == agent) {
+        if (current?.trigger == 'idle' &&
+            current!.agent == owner.agent &&
+            current.session == owner.session) {
           runtime.cancel(current.id);
         }
-        store.humanTurn(agent);
+        store.humanTurn(owner.agent, session: owner.session);
         runtime._scheduleChanged();
         runtime._wake();
         unawaited(rearm());
