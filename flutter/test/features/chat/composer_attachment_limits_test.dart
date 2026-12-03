@@ -437,6 +437,7 @@ void main() {
 
   testWidgets('同名视觉模型仍向选中的服务商发送图片', (tester) async {
     final fixture = await _Fixture.open(tester);
+    final sibling = fixture.runtime.createSession('另一条观测记录', agentId: 'reader', select: false);
     fixture.providers.upsertProvider(
       OxProviderConfig(
         id: 'alternate',
@@ -465,9 +466,11 @@ void main() {
       find.descendant(of: otherChoices, matching: find.text(_textModel)),
     );
     expect(fixture.runtime.activeEffectiveModel, _textModel);
+    expect(fixture.runtime.apiProviderOf(fixture.runtime.activeSession)?.id, 'alternate');
+    expect(fixture.runtime.apiProviderOf(sibling)?.id, 'local');
     expect(
       fixture.providers.activeAgentById('reader')!.providerId,
-      'alternate',
+      'local',
     );
     await fixture.send(tester);
     final request = fixture.requests.single;

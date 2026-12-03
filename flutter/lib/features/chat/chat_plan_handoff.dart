@@ -30,9 +30,7 @@ class _PlanReplyTarget {
     final agent = providers?.activeAgentById(_agent);
     return providers != null &&
         agent != null &&
-        _provider.hasSameChatDestination(
-          providers.resolveProviderForAgent(agent),
-        ) &&
+        _provider.hasSameChatDestination(chat.apiProviderOf(chat.activeSession)) &&
         chat.activeEffectiveModel == _model;
   }
 }
@@ -130,10 +128,9 @@ extension OxChatPlanHandoff on OxChatRuntimeController {
     final providers = appProviders;
     final agent = providers?.activeAgentById(session.agentId);
     if (providers == null || agent == null) return null;
-    final provider = providers.resolveProviderForAgent(agent);
-    final model = activeEffectiveModel;
-    if (provider == null || !provider.isConfigured || model.isEmpty)
-      return null;
+    final destination = _resolveConfiguredApiChatModel(providers, agent, session);
+    if (destination == null) return null;
+    final (:provider, :model) = destination;
     try {
       final plan = providers.operitPromptPipeline
           ?.captureAuthorization(agent.id, session.id)

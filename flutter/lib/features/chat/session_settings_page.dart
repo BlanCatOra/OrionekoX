@@ -2,6 +2,7 @@ import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart' show oxHarnessLabel;
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -29,7 +30,6 @@ class SessionSettingsPage extends StatefulWidget {
 
 class _SessionSettingsPageState extends State<SessionSettingsPage> {
   late final TextEditingController _titleCtrl;
-  String _model = '';
   String _agentId = 'ox';
   String? _sessionId;
 
@@ -92,7 +92,6 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     _titleCtrl = TextEditingController(text: rt?.activeSession.title ?? '新会话');
     if (rt != null) {
       _sessionId = rt.activeSessionId;
-      _model = rt.activeSession.modelOverride;
       _agentId = rt.activeSession.agentId;
     } else if (pv != null) {
       _agentId = pv.currentAgentId;
@@ -105,32 +104,95 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     super.dispose();
   }
 
-  List<String> _resolveAvailableModels() {
-    final pv = widget.providers;
-    if (pv == null) return const <String>[];
-    final agent = pv.resolveAgent(_agentId);
-    final configuredProviders = pv.providers.where(
-      (p) =>
-          p.isConfigured &&
-          (p.id != 'ollama_local' || pv.activeProviderId == 'ollama_local'),
-    );
-    final models = <String>{
-      if (agent.model.trim().isNotEmpty) agent.model.trim(),
-      for (final p in configuredProviders) ...p.models,
-      if (_model.trim().isNotEmpty) _model.trim(),
-    };
-    return models.where((m) => m.trim().isNotEmpty).toList();
-  }
-
-  void _applyModelOverride(String nextModel) {
-    setState(() => _model = nextModel);
-    widget.runtime?.updateActiveSessionBinding(modelOverride: nextModel);
+  void _applyModelOverride(
+    OxChatRuntimeController runtime,
+    OxChatSessionMeta session, {
+    OxProviderConfig? provider,
+    String model = '',
+  }) {
+    final error = session.agentId == _agentId
+        ? runtime.setSessionApiModel(
+            session,
+            providerId: provider?.id ?? '',
+            model: model,
+          )
+        : '会话的 Agent 已更改，请重新打开会话设置。';
     OxToast.show(
       context,
-      nextModel.isEmpty ? '已恢复跟随默认模型' : '已切换为 $nextModel',
-      tone: OxToastTone.info,
+      error ?? (provider == null
+          ? '已恢复跟随默认模型'
+          : '此会话已切换为 ${provider.name} · $model'),
+      tone: error == null ? OxToastTone.info : OxToastTone.error,
     );
   }
+
+  Widget _buildSessionModels(
+    OxThemeTokens theme,
+    OxAppProviders providers,
+    OxChatRuntimeController runtime,
+    OxChatSessionMeta session,
+  ) => ListenableBuilder(
+    listenable: Listenable.merge([providers, runtime.layoutChanges]),
+    builder: (context, _) {
+      final current = runtime.apiProviderOf(session);
+      final model = runtime.effectiveModelOf(session);
+      final options = {
+        for (final provider in providers.providers)
+          if (provider.isConfigured &&
+              (provider.id != 'ollama_local' ||
+                  provider.id == providers.activeProviderId ||
+                  provider.id == current?.id))
+            provider: runtime.sessionModelsOf(session, provider),
+      }..removeWhere((_, models) => models.isEmpty);
+      final spacing = theme.spacing;
+      return OxCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('会话模型', style: theme.typography.sectionTitle)),
+                if (widget.onOpenProviders != null)
+                  OxButton(
+                    label: '推理参数',
+                    tone: OxButtonTone.ghost,
+                    size: OxButtonSize.compact,
+                    onPressed: widget.onOpenProviders,
+                  ),
+              ],
+            ),
+            SizedBox(height: spacing.sm),
+            if (runtime.sessionApiModelNeedsSelection(session))
+              Text('此会话所选服务商或模型不可用，请重新选择。', style: theme.typography.bodyMuted)
+            else if (current?.isConfigured == true && model.isNotEmpty)
+              Text('${current!.name} · $model', style: theme.typography.bodyMuted),
+            OxChoiceChipGroup<String>(
+              compact: true,
+              items: const [OxSegmentItem(value: '', label: '跟随默认')],
+              selectedValue: session.modelOverride,
+              onChanged: (_) => _applyModelOverride(runtime, session),
+            ),
+            for (final MapEntry(:key, :value) in options.entries) ...[
+              SizedBox(height: spacing.sm),
+              Text(key.name, style: theme.typography.label),
+              OxChoiceChipGroup<String>(
+                key: ValueKey('session-model-${key.id}'),
+                compact: true,
+                items: [for (final name in value) OxSegmentItem(value: name, label: name)],
+                selectedValue: key.id == current?.id ? session.modelOverride : '',
+                onChanged: (name) => _applyModelOverride(
+                  runtime,
+                  session,
+                  provider: key,
+                  model: name,
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
 
   Future<void> _openCustomPermissionSheet(
     OxAppProviders pv, {
@@ -322,8 +384,6 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     final sp = t.spacing;
     final pv = widget.providers;
     final rt = widget.runtime;
-    final providerModels = _resolveAvailableModels();
-    final modelChoices = <String>['', ...providerModels];
     final memorySession = rt?.sessions
         .where((session) => session.id == _sessionId)
         .firstOrNull;
@@ -412,43 +472,9 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
               ],
             ),
           ),
-        if (!terminal && route == null)
-        OxCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('会话模型', style: t.typography.sectionTitle),
-                  ),
-                  if (widget.onOpenProviders != null)
-                    OxButton(
-                      label: '推理参数',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: widget.onOpenProviders,
-                    ),
-                ],
-              ),
-              SizedBox(height: sp.sm),
-              OxChoiceChipGroup<String>(
-                scrollable: false,
-                compact: true,
-                items: modelChoices
-                    .map(
-                      (m) => OxSegmentItem<String>(
-                        value: m,
-                        label: m.isEmpty ? '跟随默认' : m,
-                      ),
-                    )
-                    .toList(),
-                selectedValue: _model,
-                onChanged: _applyModelOverride,
-              ),
-            ],
-          ),
-        ),
+        if (!terminal && route == null && harness == null &&
+            pv != null && rt != null && memorySession != null)
+          _buildSessionModels(t, pv, rt, memorySession),
         if (!terminal) SizedBox(height: sp.md),
         if (!terminal)
         OxCard(

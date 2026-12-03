@@ -291,11 +291,11 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
       final run = OxOperitSummaryRun.start(pipeline, session.agentId);
       if (run == null) return _compactRows(session, plan);
       final agent = providers!.activeAgentById(session.agentId);
-      final provider = agent == null ? null : providers.resolveProviderForAgent(agent);
-      final model = activeEffectiveModel;
-      if (provider == null || !provider.isConfigured || model.isEmpty) {
+      final destination = agent == null ? null : _resolveConfiguredApiChatModel(providers, agent, session);
+      if (destination == null) {
         throw const FormatException('请在「模型与服务商」中配置用于生成摘要的模型。');
       }
+      final (:provider, :model) = destination;
       return await _runLocalSummary(
         run,
         pipeline!.grants,
@@ -357,7 +357,7 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
       final currentAgent = providers.activeAgentById(agent.id);
       if (currentAgent == null ||
           providers.agentUsesHarness(currentAgent) ||
-          !provider.hasSameChatDestination(providers.resolveProviderForAgent(currentAgent)) ||
+          !provider.hasSameChatDestination(_resolveApiProvider(providers, currentAgent, session)) ||
           activeEffectiveModel != model) {
         throw const FormatException('会话模型已更改，摘要未保存。');
       }

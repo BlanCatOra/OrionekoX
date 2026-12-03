@@ -3048,12 +3048,15 @@ class OxAppProviders extends ChangeNotifier {
     bool desktopPet = false,
     bool groupConversation = false,
     List<String>? characterBookConversation,
+    OxProviderConfig? Function(OxAgentSummary)? resolveTurnProvider,
   }) {
     final usesLocalTools = !agentUsesHarness(agent);
     final book = agent.activeBookEnabled && !desktopPet && !workflowTools
         ? agent.characterBook
         : null;
-    final startContext = promptProfileContext(agent, model: model);
+    final resolveProvider = resolveTurnProvider ?? resolveProviderForAgent;
+    final initialProvider = resolveProvider(agent);
+    final startContext = promptProfileContext(agent, model: model, apiProvider: initialProvider);
     final activeProfiles = agent.promptProfiles;
     final variables = promptVariablesForAgent(agent);
     variables.addAll({
@@ -3110,12 +3113,11 @@ class OxAppProviders extends ChangeNotifier {
           ? OxPromptSyntax.roleCard
           : OxPromptSyntax.persona,
     );
-    final initialProvider = resolveProviderForAgent(agent);
     final includeCore =
         !desktopPet && !groupConversation && canReadCoreMemory(agent);
 
     bool sameDestination(OxAgentSummary current) {
-      final destination = resolveProviderForAgent(current);
+      final destination = resolveProvider(current);
       return initialProvider?.hasSameChatDestination(destination) ??
           destination == null;
     }
@@ -3320,7 +3322,7 @@ class OxAppProviders extends ChangeNotifier {
       bool modelAllowsTools(OxProviderConfig? provider) =>
           provider?.capabilitiesForModel(startContext.model).supportsTools ?? true;
       final supportsTools = match == null ||
-          (modelAllowsTools(initialProvider) && modelAllowsTools(resolveProviderForAgent(current)));
+          (modelAllowsTools(initialProvider) && modelAllowsTools(resolveProvider(current)));
       return OxProfileDelivery.compose(
         match: match,
         protocol: usesLocalTools
@@ -5899,6 +5901,7 @@ class OxAppProviders extends ChangeNotifier {
     OxAgentSummary agent, {
     String source = 'chat',
     String? model,
+    OxProviderConfig? apiProvider,
   }) {
     if (agentUsesHarness(agent)) {
       final config = resolveHarnessConfig(agent);
@@ -5909,7 +5912,7 @@ class OxAppProviders extends ChangeNotifier {
         source: source,
       );
     }
-    final provider = resolveProviderForAgent(agent);
+    final provider = apiProvider ?? resolveProviderForAgent(agent);
     return (
       provider: provider?.id ?? '',
       model:

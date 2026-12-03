@@ -164,15 +164,11 @@ extension OxChatUserQuestion on OxChatRuntimeController {
         .firstOrNull;
     if (agent == null ||
         session == null ||
-        harnessConfigForSession(session) != null ||
-        !recipient.hasSameChatDestination(
-          providers.resolveProviderForAgent(agent),
-        ) ||
-        providers.resolveEffectiveModel(
-              agentId: owner.agentId,
-              modelOverride: session.modelOverride,
-            ) !=
-            model) {
+        harnessConfigForSession(session) != null) {
+      throw const FormatException('答复对应的会话、Agent 或模型设置已更改。');
+    }
+    final destination = _resolveConfiguredApiChatModel(providers, agent, session);
+    if (!recipient.hasSameChatDestination(destination?.provider) || destination?.model != model) {
       throw const FormatException('答复对应的会话、Agent 或模型设置已更改。');
     }
   }

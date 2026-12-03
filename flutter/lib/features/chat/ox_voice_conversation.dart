@@ -175,11 +175,13 @@ class OxVoiceConversation extends OxVoiceChainService {
 
   String? get chatUnavailable {
     if (!ownsSession) return '原会话已关闭或切换，请返回聊天。';
-    final current = providers.resolveAgent(agent);
     if (chat.harnessConfigForSession(_owner) case final config?) {
       return config.isConfigured ? null : '请先为当前 Agent 配置 Harness 地址。';
     }
-    return providers.resolveProviderForAgent(current)?.isConfigured == true &&
+    if (chat.sessionApiModelNeedsSelection(_owner)) {
+      return '此会话所选服务商或模型不可用，请在会话设置中重新选择。';
+    }
+    return chat.apiProviderOf(_owner)?.isConfigured == true &&
             chat.effectiveModelOf(_owner).isNotEmpty
         ? null
         : '请先为当前 Agent 选择可用的聊天服务商和模型。';
@@ -229,12 +231,11 @@ class OxVoiceConversation extends OxVoiceChainService {
 
   ({String model, String harness, OxProviderConfig? provider})
   _currentChatDestination() {
-    final current = providers.resolveAgent(agent);
     final harness = chat.harnessConfigForSession(_owner);
     return (
       model: chat.effectiveModelOf(_owner),
       harness: harness?.memoryBinding ?? '',
-      provider: harness == null ? providers.resolveProviderForAgent(current) : null,
+      provider: harness == null ? chat.apiProviderOf(_owner) : null,
     );
   }
 

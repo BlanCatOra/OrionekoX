@@ -2301,6 +2301,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     OxThemeTokens t,
     String errorText, {
     required bool showProviderAction,
+    bool showSessionModelAction = false,
   }) {
     final sp = t.spacing;
     final canResend = !_requestInFlight &&
@@ -2343,7 +2344,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   size: OxButtonSize.compact,
                   onPressed: _runtime.resendFailedMessage,
                 ),
-              if (showProviderAction && widget.onOpenProviders != null)
+              if (showSessionModelAction)
+                OxButton(
+                  label: '会话设置',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: widget.onOpenSessionSettings ?? _openSessionSheet,
+                )
+              else if (showProviderAction && widget.onOpenProviders != null)
                 OxButton(
                   label: '配置模型',
                   tone: OxButtonTone.secondary,
@@ -4541,7 +4549,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         if (_runtime.composerModelSetupError case final String error)
           Semantics(
             liveRegion: true,
-            child: _buildErrorBanner(t, error, showProviderAction: true),
+            child: _buildErrorBanner(
+              t,
+              error,
+              showProviderAction: true,
+              showSessionModelAction: owner.providerOverride.isNotEmpty,
+            ),
           ),
         if (_attachmentError case final String error when _attachmentTrayOpen)
           Semantics(
@@ -5457,19 +5470,21 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           final sp = t.spacing;
           final agents =
               widget.providers.agents.where((a) => !a.archived).toList();
-          final availableModels = {
-            for (final provider in widget.providers.providers)
-              if (provider.isConfigured && provider.models.isNotEmpty)
-                provider: visionOnly
-                    ? provider.models.where((model) =>
-                        provider.capabilitiesForModel(model).supportsVision).toList()
-                    : provider.models,
-          }..removeWhere((_, models) => models.isEmpty);
+          final session = _runtime.activeSession;
+          final availableModels = <OxProviderConfig, List<String>>{};
+          if (!session.usesDesktopSettings && !_runtime.activeAgentUsesHarness) {
+            for (final provider in widget.providers.providers.where((p) => p.isConfigured)) {
+              final offered = _runtime.sessionModelsOf(session, provider);
+              final models = visionOnly
+                  ? offered.where((model) => provider.capabilitiesForModel(model).supportsVision).toList()
+                  : offered;
+              if (models.isNotEmpty) availableModels[provider] = models;
+            }
+          }
           final activeAgent = widget.providers.resolveAgent(
-            _runtime.activeSession.agentId,
+            session.agentId,
           );
-          final boundProvider =
-              widget.providers.resolveProviderForAgent(activeAgent);
+          final boundProvider = _runtime.apiProviderOf(session);
           final effectiveModel = _runtime.activeEffectiveModel;
           return ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 540),
@@ -5637,17 +5652,21 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                         items: availableModels[p]!
                             .map((m) => OxSegmentItem(value: m, label: m))
                             .toList(),
-                        selectedValue: effectiveModel,
+                        selectedValue: boundProvider?.id == p.id ? effectiveModel : '',
                         onChanged: (m) {
-                          widget.providers.upsertAgent(
-                            activeAgent.copyWith(providerId: p.id, model: m),
+                          final error = _runtime.setSessionApiModel(
+                            session,
+                            providerId: p.id,
+                            model: m,
                           );
-                          _runtime.updateActiveSessionBinding(modelOverride: m);
-                          setSheetState(() {});
+                          if (error != null) {
+                            OxToast.show(ctx, error, tone: OxToastTone.error);
+                            return;
+                          }
                           Navigator.of(ctx).pop();
                           OxToast.show(
                             context,
-                            '已切换至 ${p.name} · $m',
+                            '此会话已切换至 ${p.name} · $m',
                             tone: OxToastTone.success,
                           );
                         },
@@ -5982,11 +6001,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               final t = OxThemeScope.of(ctx);
               final c = t.colors;
               final agents = widget.providers.agents;
+              final session = _runtime.activeSession;
               final activeAgent =
-                  widget.providers.resolveAgent(_runtime.activeSession.agentId);
+                  widget.providers.resolveAgent(session.agentId);
               final boundProvider =
-                  widget.providers.resolveProviderForAgent(activeAgent);
-              final availableModels = boundProvider?.models ?? const <String>[];
+                  _runtime.apiProviderOf(session) ?? widget.providers.resolveProviderForAgent(activeAgent);
+              final availableModels = boundProvider?.isConfigured == true
+                  ? _runtime.sessionModelsOf(session, boundProvider!)
+                  : const <String>[];
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6024,8 +6046,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       setSheetState(() {});
                     },
                   ),
-                  if (availableModels.isNotEmpty &&
-                      _runtime.activeSession.desktopProjectRoute == null) ...[
+                  if (!_runtime.activeAgentUsesHarness &&
+                      !session.usesDesktopSettings &&
+                      (availableModels.isNotEmpty || session.modelOverride.isNotEmpty)) ...[
                     const SizedBox(height: 14),
                     Row(
                       children: [
@@ -6051,15 +6074,23 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             ),
                           )
                           .toList(),
-                      selectedValue: _runtime.activeSession.modelOverride,
+                      selectedValue: session.modelOverride,
                       onChanged: (m) {
-                        _runtime.updateActiveSessionBinding(modelOverride: m);
+                        final error = _runtime.setSessionApiModel(
+                          session,
+                          providerId: m.isEmpty ? '' : boundProvider!.id,
+                          model: m,
+                        );
+                        if (error != null) {
+                          OxToast.show(ctx, error, tone: OxToastTone.error);
+                          return;
+                        }
                         setSheetState(() {});
                         OxToast.show(
                           context,
                           m.isEmpty
                               ? '已恢复跟随默认模型，下一条消息起生效'
-                              : '已切换为 $m，下一条消息起生效',
+                              : '已切换为 ${boundProvider!.name} · $m，下一条消息起生效',
                           tone: OxToastTone.info,
                         );
                       },

@@ -175,12 +175,9 @@ extension OxChatFeedback on OxChatRuntimeController {
         harnessConfigForSession(session) != null) {
       return;
     }
-    final provider = providers.resolveProviderForAgent(agent);
-    final model = providers.resolveEffectiveModel(
-      agentId: agent.id,
-      modelOverride: session.modelOverride,
-    );
-    if (provider == null || !provider.isConfigured || model.isEmpty) return;
+    final destination = _resolveConfiguredApiChatModel(providers, agent, session);
+    if (destination == null) return;
+    final (:provider, :model) = destination;
     _cancelChatFeedbackProbe();
     final revision = sessionSelectionRevision;
     _chatFeedbackTimer = Timer(const Duration(milliseconds: 750), () {
@@ -208,18 +205,15 @@ extension OxChatFeedback on OxChatRuntimeController {
   ) async {
     bool ownsConversation() {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
+      final destination = _resolveConfiguredApiChatModel(providers, agent, session);
       return !_disposed &&
           (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
           identical(activeSession, session) &&
           sessionSelectionRevision == revision &&
           session.agentId == agent.id &&
           identical(providers.activeAgentById(agent.id), agent) &&
-          identical(providers.resolveProviderForAgent(agent), provider) &&
-          providers.resolveEffectiveModel(
-                agentId: agent.id,
-                modelOverride: session.modelOverride,
-              ) ==
-              model &&
+          identical(destination?.provider, provider) &&
+          destination?.model == model &&
           inputBusyReason(session.id) == null;
     }
 

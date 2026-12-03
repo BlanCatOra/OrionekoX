@@ -842,6 +842,7 @@ class OxChatSessionMeta {
     required this.agentId,
     required this.updatedAt,
     this.modelOverride = '',
+    this.providerOverride = '',
     this.memoryScope = OxHarnessMemoryScope.off,
     this.memoryBinding = '',
     this.desktopPetId = '',
@@ -854,6 +855,7 @@ class OxChatSessionMeta {
   String agentId;
   String updatedAt;
   String modelOverride;
+  String providerOverride;
   OxHarnessMemoryScope memoryScope;
   String memoryBinding;
   String desktopPetId;
@@ -890,6 +892,7 @@ class OxChatSessionMeta {
     'agentId': agentId,
     'updatedAt': updatedAt,
     'modelOverride': modelOverride,
+    if (providerOverride.isNotEmpty) 'providerOverride': providerOverride,
     if (memoryScope != OxHarnessMemoryScope.off) 'memoryScope': memoryScope.name,
     if (memoryBinding.isNotEmpty) 'memoryBinding': memoryBinding,
     if (desktopPetId.isNotEmpty) 'desktopPetId': desktopPetId,
@@ -923,6 +926,10 @@ class OxChatSessionMeta {
       agentId: json['agentId'] as String? ?? 'ox',
       updatedAt: json['updatedAt'] as String? ?? '刚刚',
       modelOverride: json['modelOverride'] as String? ?? '',
+      providerOverride: switch (json['providerOverride']) {
+        final String id => id.trim(),
+        _ => '',
+      },
       transcriptDigest: json['transcriptDigest'] is String ? json['transcriptDigest'] as String : '',
       transcriptRevision: transcriptRevision,
       desktopPetId: json['desktopPetId'] is String ? json['desktopPetId'] as String : '',
@@ -3058,6 +3065,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _verifyTurnMemories({
     required OxAppProviders providers,
     required String owner,
+    required String sessionId,
     required OxProviderConfig? recipient,
     required List<OxMemoryRecord> selected,
     required bool hasRecall,
@@ -3068,7 +3076,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       throw const FormatException('记忆授权已更改，请重新发送。');
     }
     if (recipient == null ||
-        !recipient.hasSameChatDestination(providers.resolveProviderForAgent(agent))) {
+        !recipient.hasSameChatDestination(_apiProviderForOwner(providers, agent, sessionId))) {
       throw const FormatException('记忆接收的服务商已更改，请重新发送。');
     }
     if (hasRecall && recallAuthorized?.call(agent) != true) {
@@ -3121,7 +3129,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         providers.toolRegistry.denyReason(name) != null ||
         (recipient != null &&
             !recipient.hasSameChatDestination(
-              providers.resolveProviderForAgent(agent),
+              _apiProviderForOwner(providers, agent, owner.sessionId),
             ))) {
       return reads;
     }
@@ -3156,7 +3164,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         providers.agentUsesHarness(agent) ||
         (recipient != null &&
             !recipient.hasSameChatDestination(
-              providers.resolveProviderForAgent(agent),
+              _apiProviderForOwner(providers, agent, owner.sessionId),
             ))) {
       return reads;
     }
@@ -3194,6 +3202,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _verifyMemoryToolResults({
     required OxAppProviders providers,
     required String owner,
+    required String sessionId,
     required OxProviderConfig? recipient,
     required List<_MemoryToolResult> results,
   }) {
@@ -3218,7 +3227,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     if (recipient != null &&
         !recipient.hasSameChatDestination(
-          providers.resolveProviderForAgent(agent),
+          _apiProviderForOwner(providers, agent, sessionId),
         )) {
       throw const FormatException('记忆工具接收的服务商已更改，请重新发送。');
     }
@@ -3335,10 +3344,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       return (model: config.model.trim(), harness: config.harness);
     }
     return (
-      model: providers.resolveEffectiveModel(
-        agentId: session.agentId,
-        modelOverride: session.modelOverride,
-      ),
+      model: _resolveApiModel(providers, agent, session),
       harness: '',
     );
   }
@@ -3349,12 +3355,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _executionIdentityOf(session).model;
 
   int? get activeContextCapacity {
-    if (activeSession.usesDesktopSettings || activeAgentUsesHarness) return null;
-    final providers = _appProviders;
-    if (providers == null) return null;
-    final agent = providers.activeAgentById(activeSession.agentId);
-    if (agent == null) return null;
-    final provider = providers.resolveProviderForAgent(agent);
+    final provider = apiProviderOf(activeSession);
     final model = activeEffectiveModel;
     return provider?.modelSettings[model]?.contextTokens ??
         provider?.modelCatalog[model]?.contextTokens;
@@ -3625,10 +3626,15 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (session.usesDesktopSettings) return;
     if (modelOverride != null) {
       session.modelOverride = modelOverride.trim();
+      if (session.modelOverride.isEmpty) session.providerOverride = '';
     }
     final nextAgent = agentId?.trim();
     if (nextAgent != null && nextAgent.isNotEmpty) {
       if (session.agentId != nextAgent) {
+        if (session.providerOverride.isNotEmpty) {
+          session.providerOverride = '';
+          if (modelOverride == null) session.modelOverride = '';
+        }
         _expirePendingApprovalsForSession(session.id);
         session._namedDesktopProfileHistory = session._protectsNamedDesktopHistory;
         session._projectBinding = null;
@@ -4269,7 +4275,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (destination == null) {
       _setSessionError(
         session.id,
-        '尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。',
+        session.providerOverride.isEmpty
+            ? '尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。'
+            : '此会话所选服务商或模型不可用，请在「会话设置」重新选择服务商和模型。',
         needsModelSetup: composer != null && !session.usesDesktopSettings,
       );
       notifyListeners();
@@ -4365,6 +4373,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       turnPrompt: providersState.captureTurnPrompt(
         agent,
         model: model,
+        resolveTurnProvider: (current) =>
+            _apiProviderForOwner(providersState, current, session.id),
         recallQuery: trimmed,
         recallSessionId: session.id,
         characterBookConversation: _bookConversation(
@@ -6831,7 +6841,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       final providers = _appProviders;
       final recipient = conversation.imageRecipient;
       final owner = providers?.activeAgentById(toolContext.agentId);
-      final current = owner == null ? null : providers?.resolveProviderForAgent(owner);
+      final current = owner == null || providers == null
+          ? null
+          : _apiProviderForOwner(providers, owner, sessionId);
       if (recipient == null || owner == null || !owner.allowsAppToolCalls ||
           !recipient.hasSameChatDestination(current) ||
           current?.capabilitiesForModel(model).supportsTools != true ||
@@ -7075,7 +7087,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         var placedMessages = originalMessages;
         final memoryRecipient = agent == null
             ? null
-            : conversation.imageRecipient ?? providers?.resolveProviderForAgent(agent);
+            : conversation.imageRecipient ??
+                (providers == null ? null : _apiProviderForOwner(providers, agent, sessionId));
         final declarations = _toolDeclarations(registeredTools.values);
         bool ownsTurn() =>
             _ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply) &&
@@ -7137,7 +7150,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           final recipient = conversation.imageRecipient;
           if (recipient != null) {
             final currentAgent = providers!.activeAgentById(toolContext.agentId)!;
-            final current = providers.resolveProviderForAgent(currentAgent);
+            final current = _apiProviderForOwner(providers, currentAgent, sessionId);
             final live = current == null
                 ? null
                 : OxAnthropicToolSearch.plan(
@@ -7167,6 +7180,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           _verifyTurnMemories(
             providers: providers,
             owner: toolContext.agentId,
+            sessionId: sessionId,
             recipient: memoryRecipient,
             selected: memoryRecords,
             hasRecall: recallPlacement != null,
@@ -7328,7 +7342,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                     final current = providers?.activeAgentById(toolContext.agentId);
                     if (!allowed || !ownsTurn() || providers == null || current == null ||
                         conversation.imageRecipient?.hasSameChatDestination(
-                          providers.resolveProviderForAgent(current),
+                          _apiProviderForOwner(providers, current, sessionId),
                         ) != true ||
                         !providers.toolsForAgent(current, sessionId: toolContext.sessionId).any((tool) =>
                           tool.source == OxToolSource.builtin && tool.name == OxPhoneDisplayTools.spec.name,
@@ -7350,7 +7364,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         !current.allowsAppToolCalls ||
                         providers.agentUsesHarness(current) ||
                         conversation.imageRecipient?.hasSameChatDestination(
-                          providers.resolveProviderForAgent(current),
+                          _apiProviderForOwner(providers, current, sessionId),
                         ) != true ||
                         !providers.toolsForAgent(current, sessionId: toolContext.sessionId).any((tool) =>
                           tool.source == OxToolSource.builtin && tool.name == oxDeviceUsageToolName,
@@ -7379,6 +7393,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                     _verifyMemoryToolResults(
                       providers: providers,
                       owner: toolContext.agentId,
+                      sessionId: sessionId,
                       recipient: conversation.imageRecipient,
                       results: conversation.memoryToolResults,
                     );
@@ -7414,7 +7429,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         !current.allowsAppToolCalls ||
                         providers.agentUsesHarness(current) ||
                         conversation.imageRecipient?.hasSameChatDestination(
-                          providers.resolveProviderForAgent(current),
+                          _apiProviderForOwner(providers, current, sessionId),
                         ) != true) {
                       throw changed;
                     }
@@ -7459,7 +7474,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         !current.allowsAppToolCalls ||
                         providers.agentUsesHarness(current) ||
                         conversation.imageRecipient?.hasSameChatDestination(
-                          providers.resolveProviderForAgent(current),
+                          _apiProviderForOwner(providers, current, sessionId),
                         ) != true ||
                         !providers.toolsForAgent(current, sessionId: toolContext.sessionId).any((tool) =>
                           tool.source == OxToolSource.builtin && tool.name == OxAgentReadingTool.name)) {
@@ -9709,6 +9724,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             ),
             agentId: source.agentId,
             modelOverride: source.modelOverride,
+            providerOverride: source.providerOverride,
             updatedAt: '刚刚',
           )
           .._projectBinding = source._projectBinding
