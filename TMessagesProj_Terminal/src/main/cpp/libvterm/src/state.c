@@ -338,8 +338,13 @@ static int on_text(const char bytes[], size_t len, void *user)
   /* This is a combining char. that needs to be merged with the previous
    * glyph output */
   if(vterm_unicode_is_combining(codepoints[i])) {
-    /* See if the cursor has moved since */
-    if(state->pos.row == state->combine_pos.row && state->pos.col == state->combine_pos.col + state->combine_width) {
+    int combine_end = state->combine_pos.col + state->combine_width;
+    /* At the right margin, the cursor stays on the glyph until the next wrap. */
+    bool on_margin = (state->at_phantom || !state->mode.autowrap) &&
+        state->pos.col == state->combine_pos.col &&
+        combine_end >= THISROWWIDTH(state);
+    if(state->pos.row == state->combine_pos.row &&
+        (state->pos.col == combine_end || on_margin)) {
 #ifdef DEBUG_GLYPH_COMBINE
       int printpos;
       printf("DEBUG: COMBINING SPLIT GLYPH of chars {");
@@ -355,12 +360,10 @@ static int on_text(const char bytes[], size_t len, void *user)
 
       /* Add extra ones */
       while(i < npoints && vterm_unicode_is_combining(codepoints[i])) {
-        if(saved_i >= state->combine_chars_size)
-          grow_combine_buffer(state);
-        state->combine_chars[saved_i++] = codepoints[i++];
+        if(saved_i < VTERM_MAX_CHARS_PER_CELL)
+          state->combine_chars[saved_i++] = codepoints[i];
+        i++;
       }
-      if(saved_i >= state->combine_chars_size)
-        grow_combine_buffer(state);
       state->combine_chars[saved_i] = 0;
 
 #ifdef DEBUG_GLYPH_COMBINE
@@ -417,7 +420,8 @@ static int on_text(const char bytes[], size_t len, void *user)
     printf("}, onscreen width %d\n", width);
 #endif
 
-    if(state->at_phantom || state->pos.col + width > THISROWWIDTH(state)) {
+    if(state->at_phantom ||
+        (state->pos.col + width > THISROWWIDTH(state) && state->pos.col)) {
       linefeed(state);
       state->pos.col = 0;
       state->at_phantom = 0;
@@ -2020,6 +2024,7 @@ static int on_resize(int rows, int cols, void *user)
   VTermStateFields fields = {
     .pos       = state->pos,
     .lineinfos = { [0] = state->lineinfos[0], [1] = state->lineinfos[1] },
+    .wrap_pending = -1,
   };
 
   if(state->callbacks && state->callbacks->resize) {
@@ -2057,7 +2062,9 @@ static int on_resize(int rows, int cols, void *user)
 
   state->lineinfo = state->lineinfos[state->mode.alt_screen ? BUFIDX_ALTSCREEN : BUFIDX_PRIMARY];
 
-  if(state->at_phantom && state->pos.col < cols-1) {
+  if(fields.wrap_pending >= 0)
+    state->at_phantom = fields.wrap_pending;
+  else if(state->at_phantom && state->pos.col < cols-1) {
     state->at_phantom = 0;
     state->pos.col++;
   }
@@ -2071,7 +2078,7 @@ static int on_resize(int rows, int cols, void *user)
   if(state->pos.col >= cols)
     state->pos.col = cols - 1;
 
-  updatecursor(state, &oldpos, 1);
+  updatecursor(state, &oldpos, fields.wrap_pending < 0);
 
   return 1;
 }

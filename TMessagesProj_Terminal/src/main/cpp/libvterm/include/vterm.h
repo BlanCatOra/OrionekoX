@@ -311,6 +311,7 @@ typedef struct {
 typedef struct {
   VTermPos pos;                /* current cursor position */
   VTermLineInfo *lineinfos[2]; /* [1] may be NULL */
+  int wrap_pending;            /* -1 keeps the previous resize behavior */
 } VTermStateFields;
 
 typedef struct {
@@ -555,6 +556,12 @@ void  vterm_screen_set_callbacks(VTermScreen *screen, const VTermScreenCallbacks
 void *vterm_screen_get_cbdata(VTermScreen *screen);
 
 void vterm_screen_callbacks_has_pushline4(VTermScreen *screen);
+
+/* Backfill a row laid out for cols, including its wrap relationship.
+ * With cells == NULL, report whether a row is available without removing it. */
+typedef int (*VTermScrollbackPop)(int cols, VTermScreenCell *cells,
+                                 bool *continuation, void *user);
+void vterm_screen_set_scrollback_pop(VTermScreen *screen, VTermScrollbackPop pop);
 
 void  vterm_screen_set_unrecognised_fallbacks(VTermScreen *screen, const VTermStateFallbacks *fallbacks, void *user);
 void *vterm_screen_get_unrecognised_fbdata(VTermScreen *screen);

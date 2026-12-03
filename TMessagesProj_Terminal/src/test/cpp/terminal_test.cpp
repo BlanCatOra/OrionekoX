@@ -48,11 +48,128 @@ static void testBoundedHistory() {
     assert(terminal.historyText(5) == u8"树");
 }
 
+static void testCombiningAtRightMargin() {
+    for (const std::string base : {"12345e", u8"1234界"}) {
+        const std::string bytes = base + u8"\u0301X\r\n";
+        Terminal whole(4, 6, 20);
+        feed(whole, bytes);
+        for (size_t split = 0; split <= bytes.size(); ++split) {
+            Terminal terminal(4, 6, 20);
+            feed(terminal, bytes.substr(0, split));
+            feed(terminal, bytes.substr(split));
+            assert(terminal.transcript() == whole.transcript());
+            assert(terminal.cell(1, 0).chars[0] == 'X');
+        }
+    }
+
+    Terminal terminal(2, 6, 20);
+    feed(terminal, "\033[?7l12345e");
+    for (int i = 0; i < 12; i++) feed(terminal, u8"\u0301");
+    const auto cell = terminal.cell(0, 5);
+    assert(cell.chars[0] == 'e');
+    for (int i = 1; i < VTERM_MAX_CHARS_PER_CELL; i++)
+        assert(cell.chars[i] == 0x301);
+    feed(terminal, "X");
+    assert(terminal.cell(0, 5).chars[0] == 'X');
+}
+
+static void assertWideCells(Terminal &terminal) {
+    int rows, cols;
+    vterm_get_size(terminal.vt, &rows, &cols);
+    for (int row = 0; row < rows + static_cast<int>(terminal.history.size()); row++) {
+        for (int col = 0; col < cols; col++) {
+            const auto cell = terminal.cell(row, col);
+            if (cell.chars[0] == 0xffffffff)
+                assert(col > 0 && terminal.cell(row, col - 1).width == 2);
+            if (cell.width == 2 && cols > 1)
+                assert(col + 1 < cols && terminal.cell(row, col + 1).chars[0] == 0xffffffff);
+        }
+    }
+}
+
+static void testWideReflow() {
+    Terminal history(24, 80, 100);
+    const std::string line = std::string(39, 'a') + u8"界-END";
+    feed(history, std::string(39, 'a') + u8"\033[1m界\033[22m-END\r\n");
+    for (int i = 0; i < 30; i++) feed(history, "next\r\n");
+    const auto before = history.historyText(24000);
+    history.resize(24, 40);
+    assertWideCells(history);
+    assert(history.cell(1, 0).chars[0] == U'界' && history.cell(1, 0).attrs.bold);
+    history.resize(24, 80);
+    assertWideCells(history);
+    assert(history.lineText(0, 80) == line);
+    assert(history.cell(0, 39).width == 2 && history.cell(0, 39).attrs.bold);
+    assert(history.historyText(24000) == before);
+
+    Terminal mixed(4, 8, 100);
+    for (int i = 0; i < 5; i++) feed(mixed, u8"AB界CD界EF\r\n");
+    const auto rows = mixed.transcript();
+    const auto archive = mixed.historyText(24000);
+    const auto scrollTotal = mixed.scrollTotal;
+    mixed.resize(4, 3);
+    assertWideCells(mixed);
+    mixed.resize(4, 8);
+    assertWideCells(mixed);
+    assert(mixed.transcript() == rows && mixed.historyText(24000) == archive);
+    assert(mixed.scrollTotal == scrollTotal);
+
+    feed(mixed, "\033[?1049hTEMP");
+    mixed.resize(4, 3);
+    mixed.resize(4, 8);
+    feed(mixed, "\033[?1049l");
+    assert(mixed.transcript() == rows && mixed.historyText(24000) == archive);
+}
+
+static void testSingleColumnReflowAndLogicalArchive() {
+    Terminal terminal(4, 1, 10);
+    feed(terminal, u8"界");
+    feed(terminal, u8"\u0301X\r\n");
+    assert(terminal.cell(0, 0).chars[1] == 0x0301);
+    assert(terminal.historyText(24000) == u8"界\u0301X");
+    terminal.resize(4, 8);
+    assertWideCells(terminal);
+    assert(terminal.lineText(0, 8) == u8"界\u0301X");
+
+    Terminal archive(4, 8, 20);
+    feed(archive, u8"KEY-0123456789-END\r\nHARD\r\n\r\nABCD   界-END\r\nLINE\r\n");
+    const auto saved = u8"KEY-0123456789-END\nHARD\n\nABCD   界-END\nLINE";
+    assert(archive.historyText(24000) == saved);
+    archive.resize(4, 1);
+    assertWideCells(archive);
+    assert(static_cast<int>(archive.history.size()) <= 20);
+    archive.resize(4, 8);
+    assertWideCells(archive);
+    assert(archive.historyText(24000).find(u8"ABCD   界-END\nLINE") != std::string::npos);
+}
+
+static void testCursorAfterColumnChanges() {
+    for (int count = 0; count <= 43; count++) {
+        for (const std::string suffix : {"END", u8"界"}) {
+            Terminal terminal(4, 8, 100);
+            const auto line = std::string(count, 'a') + suffix;
+            feed(terminal, line);
+            terminal.resize(4, 3);
+            feed(terminal, "Z");
+            assertWideCells(terminal);
+            assert(terminal.historyText(24000) == line + "Z");
+        }
+    }
+}
+
 int main(){
     testMixedUtf8ReadBoundaries();
     std::cout << "PASS mixed UTF-8 at every read boundary, independent decoders and reset\n";
     testBoundedHistory();
     std::cout << "PASS bounded normal-screen history and Unicode tail\n";
+    testCombiningAtRightMargin();
+    std::cout << "PASS combining marks at the right margin across read boundaries\n";
+    testWideReflow();
+    std::cout << "PASS wide-cell reflow in scrollback, viewport and alternate-screen resize\n";
+    testSingleColumnReflowAndLogicalArchive();
+    std::cout << "PASS single-column wide glyphs and logical lines in the archive\n";
+    testCursorAfterColumnChanges();
+    std::cout << "PASS resize retains the logical end and deferred wrap for later output\n";
     {Terminal t(6,20,20);std::string bytes="中文🐈";feed(t,bytes.substr(0,2));feed(t,bytes.substr(2));assert(t.cell(0,0).chars[0]==0x4e2d);assert(t.cell(0,2).chars[0]==0x6587);assert(t.cell(0,4).chars[0]==0x1f408);}std::cout<<"PASS split UTF-8 and wide glyphs\n";
     {Terminal t(6,20,20);feed(t,"hello\rbye\033[K");assert(t.cell(0,0).chars[0]=='b');assert(t.cell(0,3).chars[0]==0);}std::cout<<"PASS carriage return and erase\n";
     {Terminal t(6,20,20);feed(t,"\033[1;38;2;32;64;128mX");auto cell=t.cell(0,0);vterm_screen_convert_color_to_rgb(t.screen,&cell.fg);assert(cell.attrs.bold&&cell.fg.rgb.red==32&&cell.fg.rgb.green==64&&cell.fg.rgb.blue==128);}std::cout<<"PASS true color and bold\n";

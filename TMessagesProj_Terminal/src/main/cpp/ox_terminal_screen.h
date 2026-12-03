@@ -40,6 +40,7 @@ struct Terminal {
   VTermPos cursor{};
   bool visible = true, alternate = false;
   int historyLimit, scrollTotal = 0;
+  int resizingRows = 0;
   std::deque<HistoryRow> history;
   std::string output;
   Terminal(int rows, int cols, int limit) : historyLimit(limit) {
@@ -71,56 +72,42 @@ struct Terminal {
         },
         nullptr,
         nullptr,
-        [](int cols, const VTermScreenCell *cells, void *u) {
-          auto t = static_cast<Terminal *>(u);
-          if (!t->alternate) {
-            t->history.push_back(HistoryRow{
-                std::vector<VTermScreenCell>(cells, cells + cols), false});
-            t->scrollTotal++;
-            int cap = std::min(t->historyLimit,
-                               std::max(1, 250000 / std::max(cols, 1)));
-            while (static_cast<int>(t->history.size()) > cap)
-              t->history.pop_front();
-          }
-          return 1;
-        },
-        [](int cols, VTermScreenCell *cells, void *u) {
-          auto t = static_cast<Terminal *>(u);
-          if (t->history.empty())
-            return 0;
-          auto row = std::move(t->history.back());
-          t->history.pop_back();
-          memset(cells, 0, cols * sizeof(*cells));
-          for (int i = 0; i < cols; i++) {
-            cells[i].width = 1;
-            vterm_state_get_default_colors(vterm_obtain_state(t->vt),
-                                           &cells[i].fg, &cells[i].bg);
-          }
-          std::copy_n(row.cells.begin(),
-                      std::min(cols, static_cast<int>(row.cells.size())),
-                      cells);
-          return 1;
-        },
+        nullptr,
+        nullptr,
         [](void *u) {
           static_cast<Terminal *>(u)->history.clear();
           return 1;
         },
         [](int cols, const VTermScreenCell *cells, bool continuation, void *u) {
           auto t = static_cast<Terminal *>(u);
-          if (!t->alternate) {
-            t->history.push_back(
-                HistoryRow{std::vector<VTermScreenCell>(cells, cells + cols),
-                           continuation});
+          t->history.push_back(
+              HistoryRow{std::vector<VTermScreenCell>(cells, cells + cols),
+                         continuation});
+          if (!t->resizingRows) {
             t->scrollTotal++;
-            int cap = std::min(t->historyLimit,
-                               std::max(1, 250000 / std::max(cols, 1)));
-            while (static_cast<int>(t->history.size()) > cap)
-              t->history.pop_front();
+            t->trimHistory(cols);
           }
           return 1;
         }};
     vterm_screen_set_callbacks(screen, &callbacks, this);
     vterm_screen_callbacks_has_pushline4(screen);
+    vterm_screen_set_scrollback_pop(
+        screen, [](int cols, VTermScreenCell *cells, bool *continuation, void *u) {
+          auto t = static_cast<Terminal *>(u);
+          if (!cells)
+            return t->history.empty() ? 0 : 1;
+          if (t->history.empty())
+            return 0;
+          if (static_cast<int>(t->history.back().cells.size()) != cols)
+            t->reflowHistory(cols);
+          if (t->history.empty())
+            return 0;
+          const auto &row = t->history.back();
+          std::copy(row.cells.begin(), row.cells.end(), cells);
+          *continuation = row.continuation;
+          t->history.pop_back();
+          return 1;
+        });
     vterm_screen_enable_altscreen(screen, 1);
     vterm_screen_enable_reflow(screen, true);
     VTermColor fg, bg;
@@ -144,65 +131,78 @@ struct Terminal {
       cols = 1;
     if (cols > 1000)
       cols = 1000;
-    int oldRows, oldCols;
-    vterm_get_size(vt, &oldRows, &oldCols);
-    if (oldCols != cols) {
-      std::deque<HistoryRow> reflowed;
-      VTermScreenCell blank{};
-      blank.width = 1;
-      vterm_state_get_default_colors(vterm_obtain_state(vt), &blank.fg,
-                                     &blank.bg);
-      size_t idx = 0;
-      while (idx < history.size()) {
-        std::vector<VTermScreenCell> logical;
-        bool startCont = history[idx].continuation;
-        do {
-          const auto &seg = history[idx].cells;
-          bool nextContinues =
-              (idx + 1 < history.size() && history[idx + 1].continuation);
-          size_t end = seg.size();
-          if (!nextContinues) {
-            while (end && seg[end - 1].chars[0] == 0)
-              end--;
-          }
-          for (size_t i = 0; i < end; i++)
-            logical.push_back(seg[i]);
-          idx++;
-        } while (idx < history.size() && history[idx].continuation);
-        std::vector<VTermScreenCell> current(cols, blank);
-        int col = 0;
-        bool cont = startCont;
-        for (size_t i = 0; i < logical.size(); i++) {
-          if (logical[i].chars[0] == 0xffffffff)
-            continue;
-          int width = logical[i].width == 2 ? 2 : 1;
-          if (col + width > cols) {
-            reflowed.push_back(HistoryRow{std::move(current), cont});
-            current.assign(cols, blank);
-            col = 0;
-            cont = true;
-          }
-          current[col] = logical[i];
-          col++;
-          if (width == 2) {
-            current[col] = i + 1 < logical.size() ? logical[i + 1] : blank;
-            current[col].chars[0] = 0xffffffff;
-            current[col].width = 0;
-            col++;
-          }
-        }
-        reflowed.push_back(HistoryRow{std::move(current), cont});
-      }
-      history.swap(reflowed);
-      int cap = std::min(historyLimit, std::max(1, 250000 / cols));
-      while (static_cast<int>(history.size()) > cap)
-        history.pop_front();
-    }
+    resizingRows = rows;
     vterm_set_size(vt, rows, cols);
+    // A shrinking viewport can add rows in the previous width.
+    if (!history.empty() && static_cast<int>(history.back().cells.size()) != cols)
+      reflowHistory(cols);
+    resizingRows = 0;
+    trimHistory(cols);
     vterm_screen_flush_damage(screen);
   }
-  std::string lineText(int row, int width, bool maskConcealed = false) {
+
+  int historyCapacity(int cols) const {
+    return std::min(historyLimit, std::max(1, 250000 / cols));
+  }
+
+  void trimHistory(int cols) {
+    const int capacity = historyCapacity(cols);
+    while (static_cast<int>(history.size()) > capacity)
+      history.pop_front();
+  }
+
+  void reflowHistory(int cols) {
+    std::deque<HistoryRow> reflowed;
+    const int capacity = historyCapacity(cols) + resizingRows;
+    const auto append = [&](std::vector<VTermScreenCell> row, bool continuation) {
+      reflowed.push_back(HistoryRow{std::move(row), continuation});
+      if (static_cast<int>(reflowed.size()) > capacity)
+        reflowed.pop_front();
+    };
+    VTermScreenCell blank{};
+    blank.width = 1;
+    vterm_state_get_default_colors(vterm_obtain_state(vt), &blank.fg, &blank.bg);
+    size_t index = 0;
+    while (index < history.size()) {
+      bool continuation = history[index].continuation;
+      std::vector<VTermScreenCell> row(cols, blank);
+      int column = 0;
+      do {
+        const auto &source = history[index++].cells;
+        size_t used = source.size();
+        // Padding has no code point. An explicitly written space does.
+        while (used && !source[used - 1].chars[0])
+          used--;
+        for (size_t i = 0; i < used; i++) {
+          const auto &glyph = source[i];
+          if (glyph.chars[0] == 0xffffffff)
+            continue;
+          const int width = glyph.width == 2 && cols > 1 ? 2 : 1;
+          if (column + width > cols) {
+            append(std::move(row), continuation);
+            row.assign(cols, blank);
+            column = 0;
+            continuation = true;
+          }
+          row[column++] = glyph;
+          if (width == 2) {
+            row[column].chars[0] = 0xffffffff;
+            row[column++].width = 0;
+          }
+        }
+      } while (index < history.size() && history[index].continuation);
+      append(std::move(row), continuation);
+    }
+    history.swap(reflowed);
+  }
+
+  std::string lineText(int row, int width, bool maskConcealed = false,
+                       bool preserveSpaces = false) {
     std::string line;
+    if (preserveSpaces) {
+      while (width > 0 && cell(row, width - 1).chars[0] == 0)
+        width--;
+    }
     for (int col = 0; col < width; col++) {
       auto value = cell(row, col);
       if (value.chars[0] == 0xffffffff)
@@ -221,7 +221,7 @@ struct Terminal {
         utf8(line, cp);
       }
     }
-    while (!line.empty() && line.back() == ' ')
+    while (!preserveSpaces && !line.empty() && line.back() == ' ')
       line.pop_back();
     return line;
   }
@@ -246,22 +246,30 @@ struct Terminal {
     vterm_get_size(vt, &rows, &cols);
     const int scrolled = static_cast<int>(history.size());
     const int end = scrolled + (alternate ? 0 : rows);
-    std::vector<std::string> lines;
+    struct Line {
+      std::string text;
+      bool joinNext;
+    };
+    std::vector<Line> lines;
     size_t size = 0;
     for (int r = end - 1; r >= 0 && size < maxBytes; r--) {
       const auto width = r < scrolled ? static_cast<int>(history[r].cells.size()) : cols;
-      auto line = lineText(r, width, true);
-      if (line.empty() && lines.empty())
+      const int next = r + 1;
+      const bool joinNext = !lines.empty() && (next < scrolled
+          ? history[next].continuation
+          : vterm_state_get_lineinfo(vterm_obtain_state(vt), next - scrolled)->continuation);
+      auto line = lineText(r, width, true, joinNext);
+      if (line.empty() && (lines.empty() || joinNext))
         continue;
-      size += line.size() + (lines.empty() ? 0 : 1);
-      lines.push_back(std::move(line));
+      size += line.size() + (!lines.empty() && !joinNext ? 1 : 0);
+      lines.push_back({std::move(line), joinNext});
     }
     std::string out;
     out.reserve(size);
     for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
-      if (it != lines.rbegin())
+      out += it->text;
+      if (!it->joinNext && it + 1 != lines.rend())
         out += '\n';
-      out += *it;
     }
     if (out.size() > maxBytes) {
       size_t start = out.size() - maxBytes;
