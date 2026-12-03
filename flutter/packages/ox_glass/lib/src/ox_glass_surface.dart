@@ -132,35 +132,22 @@ class OxGlassSurface extends StatelessWidget {
       decoration: BoxDecoration(
         color: blur ? tintColor : OxGlassScope.fallbackColor(context, fallbackColor),
         borderRadius: borderRadius,
-        border: Border.all(color: borderColor, width: borderWidth),
+        border: borderWidth == 0
+            ? null
+            : Border.all(color: borderColor, width: borderWidth),
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: Stack(
-          children: <Widget>[
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              height: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: <Color>[
-                      innerHighlightColor,
-                      innerHighlightColor.withValues(
-                        alpha: (innerHighlightColor.a * 0.45).clamp(0.0, 1.0),
-                      ),
-                    ],
-                  ),
-                  borderRadius: BorderRadius.vertical(
-                    top: borderRadius.topLeft,
-                  ),
-                ),
-              ),
-            ),
-            Padding(padding: padding, child: child),
-          ],
+        child: CustomPaint(
+          painter: innerHighlightColor.a == 0
+              ? null
+              : _InnerRimPainter(borderRadius, borderWidth, innerHighlightColor),
+          child: Align(
+            alignment: AlignmentDirectional.topStart,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Padding(padding: padding, child: child),
+          ),
         ),
       ),
     );
@@ -177,4 +164,38 @@ class OxGlassSurface extends StatelessWidget {
       ),
     );
   }
+}
+
+class _InnerRimPainter extends CustomPainter {
+  const _InnerRimPainter(this.radius, this.borderWidth, this.color);
+
+  final BorderRadius radius;
+  final double borderWidth;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const rimWidth = 1.0;
+    if (size.shortestSide <= 2 * (borderWidth + rimWidth)) return;
+
+    // 从描边内沿起绘，保留各个圆角的形状，高光向两侧渐隐。
+    final edge = radius.toRRect(Offset.zero & size).deflate(borderWidth).scaleRadii();
+    final depth = edge.tlRadiusY > edge.trRadiusY ? edge.tlRadiusY : edge.trRadiusY;
+    final paint = Paint()
+      ..shader = ui.Gradient.linear(
+        Offset(0, edge.top),
+        Offset(0, edge.top + depth.clamp(rimWidth, edge.height / 2)),
+        [color.withValues(alpha: color.a * 0.6), color.withValues(alpha: 0)],
+      );
+    canvas.drawDRRect(edge, edge.deflate(rimWidth), paint);
+  }
+
+  @override
+  bool hitTest(Offset position) => false;
+
+  @override
+  bool shouldRepaint(_InnerRimPainter oldDelegate) =>
+      oldDelegate.radius != radius ||
+      oldDelegate.borderWidth != borderWidth ||
+      oldDelegate.color != color;
 }
