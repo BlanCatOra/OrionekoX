@@ -790,20 +790,27 @@ def parse_claude_event(obj: dict, state: dict):
         check_claude_resume_frame(obj, state)
     t = obj.get("type")
     sid = obj.get("session_id")
-    if t == "system" and obj.get("subtype") == "init" and state.get("conversation_reset"):
+    child = obj.get("parent_tool_use_id")
+    initialized = t == "system" and obj.get("subtype") == "init"
+    if initialized and sid and not child and state.pop("claude_reset_pending", False):
         state["claude_session"] = sid
     if sid and state.setdefault("claude_session", sid) != sid:
+        if (state.get("claude_resuming") and not child and
+                (initialized or t == "conversation_reset" or
+                 (not state["result_seen"] and t in ("stream_event", "assistant", "user", "result")))):
+            raise SessionOperationError(409, "native_selection_changed",
+                                        "Claude Code 返回的会话与当前接续的会话不一致。请核对原会话后重试。")
         return
     if t == "conversation_reset":
-        # The following init carries the resumable session ID. new_conversation_id is distinct.
-        state["conversation_reset"] = True
-        state.pop("claude_visible", None)
+        if not child:
+            # The next init carries the resumable session ID. new_conversation_id is distinct.
+            state["claude_reset_pending"] = state["conversation_reset"] = True
+            state.pop("claude_visible", None)
         return
-    if obj.get("parent_tool_use_id"):
+    if child:
         state["ran_subagent"] = True
     if t == "system":
-        if obj.get("subtype") == "init":
-            sid = obj.get("session_id")
+        if initialized:
             if sid:
                 state["native"] = sid
                 yield {"type": "session", "session_id": state["session"], "native_session": sid}
@@ -2155,8 +2162,11 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
              "tools_seen": set(), "tool_names": {}}
     if harness == "opencode" and sess.native and sess.native_ready:
         state["opencode_session"] = sess.native
-    if harness == "claude" and sess.native_adopted:
-        state.update(claude_session=sess.native, claude_bound_cwd=sess.cwd)
+    if harness == "claude":
+        if sess.native_adopted:
+            state.update(claude_session=sess.native, claude_bound_cwd=sess.cwd)
+        elif sess.native and sess.native_ready:
+            state.update(claude_session=sess.native, claude_resuming=True)
     yield {"type": "status", "state": "starting", "harness": harness}
     try:
         p = cli_popen(cmd, cwd=sess.cwd, env=env, stdin=subprocess.DEVNULL,

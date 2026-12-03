@@ -4962,6 +4962,65 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
             self.assertTrue(result["ok"])
             self.assertFalse(Path(marker.read_text()).exists())
 
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_claude_resume_rejects_another_session_and_keeps_the_original_binding(self):
+        fixture = """
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+flag = '--resume' if '--resume' in args else '--session-id'
+native = args[args.index(flag) + 1]
+prompt = args[-1]
+
+def send(**event):
+    print(json.dumps(event), flush=True)
+
+with Path('claude-arguments.jsonl').open('a') as log:
+    print(json.dumps([flag, native]), file=log)
+if prompt == 'Start another conversation':
+    Path('other-conversation').write_text(native)
+if prompt == 'Unexpected init':
+    native = Path('other-conversation').read_text()
+send(type='system', subtype='init', session_id=native)
+if prompt == 'Unexpected result':
+    native = Path('other-conversation').read_text()
+send(type='result', subtype='success', session_id=native, result='Fixture answer', is_error=False)
+"""
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as cwd, \
+                self.executable_fixture("claude-resume-fixture", fixture):
+            original = self.create(harness="claude", cwd=cwd)
+            sid, native = original["session_id"], original["native_session"]
+            for prompt in ("Start a conversation", "Continue the conversation"):
+                done = self.turn(sid, prompt)[-1]
+                self.assertEqual((done["type"], done["native_session"]), ("done", native))
+            other = self.create(harness="claude", cwd=cwd)
+            other_sid, other_native = other["session_id"], other["native_session"]
+            self.assertNotEqual(other_native, native)
+            self.assertEqual(self.turn(other_sid, "Start another conversation")[-1]["native_session"], other_native)
+
+            for prompt in ("Unexpected init", "Unexpected result"):
+                with self.subTest(prompt=prompt):
+                    events = self.turn(sid, prompt)
+                    self.assertEqual(events[-1]["type"], "error")
+                    self.assertEqual(events[-1]["code"], "native_selection_changed")
+                    self.assertFalse(any(event["type"] in ("text", "done") or
+                                         event.get("native_session") == other_native for event in events))
+                    registry = bridge.Registry(self.bridge.registry.path)
+                    self.assertEqual(registry.get(sid).native, native)
+                    self.assertTrue(registry.get(sid).native_ready)
+                    self.assertEqual(registry.get(other_sid).native, other_native)
+
+            recovered = self.turn(sid, "Continue after the rejection")[-1]
+            self.assertEqual((recovered["type"], recovered["native_session"], recovered["text"]),
+                             ("done", native, "Fixture answer"))
+            calls = [json.loads(line) for line in (Path(cwd) / "claude-arguments.jsonl").read_text().splitlines()]
+            self.assertEqual(calls, [
+                ["--session-id", native], ["--resume", native], ["--session-id", other_native],
+                ["--resume", native], ["--resume", native], ["--resume", native],
+            ])
+
     def test_codex_system_instructions_are_outside_user_message(self):
         fixture = CODEX_FIXTURE.replace(
             'assert params["sandbox"] == "workspace-write"',
@@ -7849,6 +7908,27 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(state["native"], "new-session")
         self.assertEqual(state["final"], "reset")
         self.assertEqual(state["turn_metrics"], {})
+
+    def test_claude_resume_reset_authorizes_only_the_next_top_level_init(self):
+        state = self.state(native="original")
+        state.update(claude_session="original", claude_resuming=True)
+        reset = {"type": "conversation_reset", "session_id": "original"}
+        init = {"type": "system", "subtype": "init"}
+        list(bridge.parse_claude_event({**reset, "parent_tool_use_id": "agent"}, state))
+        with self.assertRaises(bridge.SessionOperationError) as error:
+            list(bridge.parse_claude_event({**init, "session_id": "another"}, state))
+        self.assertEqual(error.exception.code, "native_selection_changed")
+        self.assertEqual(state["native"], "original")
+
+        list(bridge.parse_claude_event(reset, state))
+        self.assertEqual(list(bridge.parse_claude_event(
+            {**init, "session_id": "child", "parent_tool_use_id": "agent"}, state)), [])
+        events = list(bridge.parse_claude_event({**init, "session_id": "reset-session"}, state))
+        self.assertEqual(events[0]["native_session"], "reset-session")
+        with self.assertRaises(bridge.SessionOperationError) as error:
+            list(bridge.parse_claude_event({**init, "session_id": "another"}, state))
+        self.assertEqual(error.exception.code, "native_selection_changed")
+        self.assertEqual(state["native"], "reset-session")
 
     def test_commandcode_error_result(self):
         st = self.state()
