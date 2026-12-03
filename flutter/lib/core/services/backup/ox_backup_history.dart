@@ -7,9 +7,10 @@ typedef OxBackupReceipt = ({
   String scope,
   int bytes,
   DateTime savedAt,
+  String? destination,
 });
 
-/// 本机成功导出的文件记录。存档正文和系统文件位置由文件选择器管理。
+/// 本机成功导出的文件记录。桌面保存位置随记录留在本机。
 class OxBackupHistory {
   OxBackupHistory(String statePath)
     : _file = File('$statePath.backups.sqlite3');
@@ -18,23 +19,28 @@ class OxBackupHistory {
   static const limit = 5;
   static const _schema = 'CREATE TABLE IF NOT EXISTS exports ('
       'id INTEGER PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL, '
-      'bytes INTEGER NOT NULL, saved_at INTEGER NOT NULL)';
+      'bytes INTEGER NOT NULL, saved_at INTEGER NOT NULL, destination TEXT)';
 
   static bool isDamaged(Object error) => error is SqliteException &&
       const {SqlError.SQLITE_CORRUPT, SqlError.SQLITE_NOTADB}.contains(error.resultCode);
+
+  bool _hasDestination(Database db) => db.select('PRAGMA table_info(exports)')
+      .any((row) => row['name'] == 'destination');
 
   List<OxBackupReceipt> recent() {
     if (!_file.existsSync()) return const [];
     final db = sqlite3.open(_file.path, mode: OpenMode.readOnly);
     try {
+      final destination = _hasDestination(db) ? 'destination' : 'NULL AS destination';
       return [
         for (final row in db.select(
-          'SELECT name, scope, bytes, saved_at FROM exports ORDER BY id DESC LIMIT ?',
+          'SELECT name, scope, bytes, saved_at, $destination FROM exports ORDER BY id DESC LIMIT ?',
           [limit],
         ))
           (
             name: row['name'] as String,
             scope: row['scope'] as String,
+            destination: row['destination'] as String?,
             bytes: row['bytes'] as int,
             savedAt: DateTime.fromMillisecondsSinceEpoch(
               row['saved_at'] as int,
@@ -50,15 +56,17 @@ class OxBackupHistory {
     required String name,
     required String scope,
     required int bytes,
+    String? destination,
   }) => _withWriteLock(() {
     final db = sqlite3.open(_file.path);
     try {
       db.execute('PRAGMA busy_timeout = 1500');
       db.execute('BEGIN IMMEDIATE');
       db.execute(_schema);
+      if (!_hasDestination(db)) db.execute('ALTER TABLE exports ADD COLUMN destination TEXT');
       db.execute(
-        'INSERT INTO exports(name, scope, bytes, saved_at) VALUES (?, ?, ?, ?)',
-        [name, scope, bytes, DateTime.now().millisecondsSinceEpoch],
+        'INSERT INTO exports(name, scope, bytes, saved_at, destination) VALUES (?, ?, ?, ?, ?)',
+        [name, scope, bytes, DateTime.now().millisecondsSinceEpoch, destination],
       );
       db.execute(
         'DELETE FROM exports WHERE id NOT IN '

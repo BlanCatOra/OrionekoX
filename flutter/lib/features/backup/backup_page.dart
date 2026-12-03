@@ -455,11 +455,11 @@ class _BackupPageState extends State<BackupPage> {
     setState(() => _choosingDocument = true);
     try {
       if (save) {
-        final name = await OxBackupDocuments.saveNamed(snapshot!.json);
-        if (name == null) return;
+        final saved = await OxBackupDocuments.saveWithLocation(snapshot!.json);
+        if (saved == null) return;
         var feedback = '已保存备份文件';
         try {
-          history?.record(name: name, scope: scope, bytes: snapshot.size);
+          history?.record(name: saved.name, scope: scope, bytes: snapshot.size, destination: saved.path);
         } catch (_) {
           feedback = '已保存备份文件，导出记录写入失败';
         }
@@ -1159,6 +1159,34 @@ class _BackupPageState extends State<BackupPage> {
     );
   }
 
+  String? _exportFolder(OxBackupReceipt receipt) {
+    final path = receipt.destination;
+    if (path == null) return null;
+    final parent = File(path).parent.path;
+    final separator = Platform.pathSeparator;
+    final parts = parent.split(separator).where((s) => s.isNotEmpty).toList();
+    if (parts.isEmpty) return parent;
+    final peers = {
+      for (final other in _receipts)
+        if (other.name == receipt.name && other.destination != null)
+          File(other.destination!).parent.path,
+    }..remove(parent);
+    for (var depth = 1; depth < parts.length; depth++) {
+      final suffix = parts.skip(parts.length - depth).join(separator);
+      if (!peers.any((folder) => folder == suffix || folder.endsWith('$separator$suffix'))) return suffix;
+    }
+    return parent;
+  }
+
+  Future<void> _showExportLocation(OxBackupReceipt receipt) => OxSheet.show<void>(
+    context,
+    title: '保存位置',
+    child: Builder(builder: (sheet) {
+      final t = OxThemeScope.of(sheet);
+      return SelectableText(receipt.destination!, style: t.typography.body);
+    }),
+  );
+
   List<Widget> _exportHistory(OxThemeTokens t) {
     final iconColor = t.colors.inkMuted;
     final preview = widget.providers == null;
@@ -1208,11 +1236,14 @@ class _BackupPageState extends State<BackupPage> {
       for (final receipt in _receipts) {
         final time = dates.formatTimeOfDay(TimeOfDay.fromDateTime(receipt.savedAt),
             alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
+        final folder = _exportFolder(receipt);
         children.add(OxListTile(
           leading: Icon(Icons.archive_outlined, size: 19, color: iconColor),
           title: receipt.name.isEmpty ? '备份文件' : receipt.name,
-          subtitle: [receipt.scope, formatBytes(receipt.bytes),
+          subtitle: [if (folder != null) folder, receipt.scope, formatBytes(receipt.bytes),
             receipt.savedAt.toIso8601String().split('T').first, time].join(' · '),
+          showChevron: folder != null,
+          onTap: folder == null ? null : () => _showExportLocation(receipt),
           showDivider: receipt != _receipts.last,
         ));
       }

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/ox_linux_document_writer.dart';
 
+typedef OxSavedBackup = ({String name, String? path});
+
 /// 通过系统选择器交接完整的 .oxbak 文件。
 abstract final class OxBackupDocuments {
   static const _channel = MethodChannel('orionekox/file_picker');
@@ -24,14 +26,16 @@ abstract final class OxBackupDocuments {
 
   static Future<bool> save(String raw) async => (await saveNamed(raw)) != null;
 
-  static Future<String?> saveNamed(String raw) async {
+  static Future<String?> saveNamed(String raw) async => (await saveWithLocation(raw))?.name;
+
+  static Future<OxSavedBackup?> saveWithLocation(String raw) async {
     if (Platform.isAndroid) {
       final result = await _channel.invokeMethod<Object?>('saveOxBackup', {
         'contents': raw,
         'returnDisplayName': true,
       });
-      if (result is String) return result;
-      return result == true ? '' : null;
+      if (result is String) return (name: result, path: null);
+      return result == true ? (name: '', path: null) : null;
     }
     if (!Platform.isLinux && !Platform.isWindows) {
       throw const FileSystemException('当前平台无法打开文件选择器');
@@ -44,7 +48,7 @@ abstract final class OxBackupDocuments {
       final prepared = File('${staging.path}/snapshot');
       await prepared.writeAsString(raw, flush: true);
       await OxLinuxDocumentWriter.commitPrepared(target.path, prepared.path);
-      return target.uri.pathSegments.last;
+      return (name: target.uri.pathSegments.last, path: target.absolute.path);
     } finally {
       await staging.delete(recursive: true);
     }
