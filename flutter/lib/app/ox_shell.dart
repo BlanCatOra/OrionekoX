@@ -208,7 +208,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   bool _cachedSearchExpansion = false;
   (OxRouteEntry, OxSearchOrigin)? _searchExpansion;
   OxRouteEntry? _searchKeyboardEntry;
-  (String, String)? _conversationSearchQuery;
   final _searchHistory = Expando<PageStorageBucket>();
   final _searchRestoresReading = Expando<bool>();
   final _toolLogFocus = Expando<OxToolLogTarget>();
@@ -4710,13 +4709,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             key: ValueKey(entry),
             runtime: _chatRuntime,
             session: session,
-            initialQuery: _conversationSearchQuery?.$1 == session
-                ? _conversationSearchQuery!.$2
-                : '',
+            initialQuery: _chatRuntime.conversationSearchQuery(session),
             authorOf: (message) =>
                 _chatPageKey.currentState?.conversationSearchAuthor(message) ??
                 message.sourceAuthorLabel ?? '',
-            onQuery: (query) => _conversationSearchQuery = (session, query),
+            onQuery: (query) {
+              if (identical(widget.router.activeSubEntry, entry)) {
+                _chatRuntime.updateConversationSearchQuery(session, query);
+              }
+            },
             origin: origin,
             transition: origin == null ? null : _subRouteCtrl,
             focusOnOpen: focusOnOpen,

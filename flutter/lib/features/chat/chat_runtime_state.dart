@@ -856,6 +856,7 @@ class OxChatSessionMeta {
   String desktopPetId;
   final String transcriptDigest;
   final ({String digest, int rowCount})? transcriptRevision;
+  String _conversationSearchQuery = '';
   _ReplyFork? _fork;
   _DesktopProjectChatBinding? _projectBinding;
   bool _namedDesktopProfileHistory = false;
@@ -2536,6 +2537,14 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 读取指定会话的消息，用于晚回结果与跨会话核对。
   List<OxChatMessage> messagesOf(String sessionId) =>
       _sessionMessages[sessionId] ?? <OxChatMessage>[];
+
+  String conversationSearchQuery(String session) =>
+      activeSessionId == session ? activeSession._conversationSearchQuery : '';
+
+  void updateConversationSearchQuery(String session, String query) {
+    if (_disposed || activeSessionId != session) return;
+    activeSession._conversationSearchQuery = query;
+  }
 
   /// 旧对话从本机已保存的桥接回执找回来源。回执对应同一连接、轮次和回复正文。
   /// 接入的电脑会话可跨地址续收，来源由回复流记录。

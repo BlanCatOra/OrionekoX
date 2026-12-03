@@ -308,7 +308,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   final Set<String> _expandedThinking = <String>{};
   final Set<String> _expandedToolCards = <String>{};
   final Set<String> _initialMessageIds = <String>{};
-  String _searchQuery = '';
   bool _composerFocused = false;
   OxChatSessionMeta? _attachmentPickOwner;
   String? _attachmentError;
@@ -1010,7 +1009,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
     if (_assistantInputSession != _boundSessionId) _assistantInputSession = null;
-    _searchQuery = '';
     if (_searchAnchor?.session != _boundSessionId) _searchAnchor = null;
     _scrollMode = _searchAnchor == null
         ? _ChatScrollMode.following
@@ -1068,14 +1066,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final id = await Navigator.of(context).push(
       ChatFindRoute(
         motion: OxMotionScope.of(context),
-        builder: (_) => ChatFindPage(
+        builder: (routeContext) => ChatFindPage(
           runtime: _runtime,
           session: session,
-          initialQuery: _searchQuery,
+          initialQuery: _runtime.conversationSearchQuery(session),
           origin: origin,
           onQuery: (query) {
-            if (mounted && _runtime.activeSessionId == session) {
-              _searchQuery = query;
+            if (mounted && ModalRoute.isCurrentOf(routeContext) != false) {
+              _runtime.updateConversationSearchQuery(session, query);
             }
           },
           authorOf: conversationSearchAuthor,

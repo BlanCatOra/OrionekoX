@@ -365,6 +365,95 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    testWidgets('切换会话后各自恢复查询、命中及草稿', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 820);
+      addTearDown(tester.view.reset);
+      final disk = OxPersistenceService(filePath: stateFilePath);
+      final providers = OxAppProviders(persistence: disk);
+      addTearDown(providers.dispose);
+      const atlas = 'atlas';
+      const clock = 'clock';
+      disk.saveSync({
+        'onboardingCompleted': true,
+        'sessionId': atlas,
+        'chatSessions': [
+          for (final (id, title) in [(atlas, '地图档案'), (clock, '仪表记录')])
+            OxChatSessionMeta(
+              id: id, title: title, agentId: providers.currentAgentId, updatedAt: '',
+            ).toJson(),
+        ],
+        'chatMessages': {
+          atlas: [OxChatMessage(id: 'map', isUser: true, text: '地质图谱的页码').toJson()],
+          clock: [OxChatMessage(id: 'time', isUser: true, text: '石英钟在走时').toJson()],
+        },
+        'chatDrafts': {atlas: '地图草稿', clock: '仪表草稿'},
+      });
+      await tester.pumpWidget(OxApp(persistence: disk, providers: providers));
+      await tester.pumpAndSettle();
+      final runtime = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+      final page = find.byType(ChatFindPage);
+      final input = find.descendant(of: page, matching: find.byType(TextField));
+
+      Future<void> open() async {
+        await tester.tap(find.bySemanticsLabel('更多操作'));
+        await tester.pumpAndSettle();
+        final action = find.text('查找聊天记录');
+        await tester.ensureVisible(action);
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> close() async {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(page, findsNothing);
+      }
+
+      Future<void> type(String query) async {
+        await tester.enterText(input, query);
+        await tester.pump(const Duration(milliseconds: 180));
+        await tester.pumpAndSettle();
+      }
+
+      void hasQuery(String query, String source) {
+        expect(tester.widget<TextField>(input).controller!.text, query);
+        expect(find.text('1 条消息'), findsOneWidget);
+        expect(find.descendant(of: page, matching: find.text(source, findRichText: true)),
+            findsOneWidget);
+      }
+
+      await open();
+      await type('图谱');
+      hasQuery('图谱', '地质图谱的页码');
+      await close();
+      runtime.switchSession(clock);
+      await tester.pumpAndSettle();
+      await open();
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      await type('石英');
+      hasQuery('石英', '石英钟在走时');
+      await close();
+      expect(runtime.currentDraft, '仪表草稿');
+      runtime.switchSession(atlas);
+      await tester.pumpAndSettle();
+      await open();
+      hasQuery('图谱', '地质图谱的页码');
+      await type('');
+      await close();
+      expect(runtime.currentDraft, '地图草稿');
+      runtime.switchSession(clock);
+      await tester.pumpAndSettle();
+      await open();
+      hasQuery('石英', '石英钟在走时');
+      await close();
+      runtime.switchSession(atlas);
+      await tester.pumpAndSettle();
+      await open();
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     testWidgets('首装空态渲染、未配置单处错误反馈保留草稿、会话设置绑定真实已配置模型并落盘', (WidgetTester tester) async {
       final persistence = OxPersistenceService(filePath: stateFilePath);
       final providers = OxAppProviders(persistence: persistence);
