@@ -1,6 +1,8 @@
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:characters/characters.dart';
+
 /// 在原文匹配并返回 UTF-16 偏移，供 Flutter 文本选区和高亮共同使用。
 abstract final class OxSearchText {
   // 沿用原生搜索对 I、i 与 İ 的等价处理，位置仍取自原文。
@@ -27,14 +29,20 @@ abstract final class OxSearchText {
     int after = 50,
     int maxMatch = 160,
   }) {
-    var left = codePointBoundary(text, math.max(0, start - before));
-    final leading = text.substring(left, start);
+    final matchStart = CharacterRange.at(text, start).stringBeforeLength;
+    final leadingRange = CharacterRange.at(text, math.max(0, start - before));
+    var left = math.min(
+      matchStart,
+      text.length - leadingRange.stringAfterLength,
+    );
+    final leading = text.substring(left, matchStart);
     left += math.max(leading.lastIndexOf('\r'), leading.lastIndexOf('\n')) + 1;
-    final shownEnd = math.min(start + maxMatch, end);
-    var right = codePointBoundary(
+    final matchRange = CharacterRange.at(text, math.min(start + maxMatch, end));
+    final shownEnd = text.length - matchRange.stringAfterLength;
+    var right = CharacterRange.at(
       text,
       math.min(text.length, shownEnd + after),
-    );
+    ).stringBeforeLength;
     var lines = 0;
     for (var i = shownEnd; i < right; i++) {
       final c = text.codeUnitAt(i);

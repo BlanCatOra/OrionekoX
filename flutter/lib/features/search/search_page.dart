@@ -748,6 +748,7 @@ class _SearchPageState extends State<SearchPage> {
                       query: _query,
                       baseStyle: t.typography.bodyMuted,
                       maxLines: 2,
+                      keepFirstMatchVisible: true,
                     ),
                   ],
                 ],
