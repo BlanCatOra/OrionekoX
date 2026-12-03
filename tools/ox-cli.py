@@ -554,7 +554,11 @@ def read_choice(readline, input_adapter, view, prompt, options, *, case_insensit
         readline.set_completer_delims(delimiters)
 
 
-def select_model(bridge, uri, token, name, cwd, view=None, *, readline=None, input_adapter=None):
+_BACK_TO_BACKENDS = object()
+
+
+def select_model(bridge, uri, token, name, cwd, view=None, *, readline=None, input_adapter=None,
+                 allow_back=False):
     if name not in bridge.MODEL_CATALOGS:
         return ""
     if view is not None:
@@ -568,19 +572,28 @@ def select_model(bridge, uri, token, name, cwd, view=None, *, readline=None, inp
             print(f"  {index}. {model}", file=sys.stderr)
         else:
             view.option(f"{index}.", model)
-    if view is not None:
-        view.notice("输入编号或模型 ID。回车使用 CLI 默认模型。" if models else "输入模型 ID。回车使用 CLI 默认模型。")
+    hint = "回车使用 CLI 默认模型。"
+    if allow_back:
+        hint += " :back 返回后端。"
+    hint += " :exit 退出。" if os.name == "nt" else " Ctrl+D 退出。"
+    instruction = ("输入编号或模型 ID。" if models else "输入模型 ID。") + hint
+    if view is None:
+        print(instruction, file=sys.stderr)
+    else:
+        view.notice(instruction)
     while True:
-        if view is None:
-            label = "模型编号或 ID" if models else "模型 ID"
-            prompt = f"{label}（回车使用 CLI 默认模型） › "
-        else:
-            prompt = "  模型 ❯ "
+        prompt = "模型 › " if view is None else "  模型 ❯ "
         try:
             response = read_choice(readline, input_adapter, view, prompt, models).strip()
         except EOFError:
-            return ""
-        if response and not response.isprintable():
+            return None
+        if response == ":exit":
+            return None
+        if response == ":back":
+            if allow_back:
+                return _BACK_TO_BACKENDS
+            error = "后端已由当前命令指定。"
+        elif response and not response.isprintable():
             error = "请输入一行模型 ID。"
         elif models and response.isascii() and response.isdecimal():
             if len(response) <= 2 and 1 <= (index := int(response)) <= len(models):
@@ -1017,14 +1030,24 @@ def main(argv=None):
             if args.harness and args.harness not in bridge.terminal_backends(uri, token):
                 raise ValueError("项目 Host 找不到所选 CLI。请运行 ox doctor 检查安装和 PATH。")
             if interactive and not args.resume:
-                args.harness = args.harness or bridge.select_terminal_backend(
-                    uri, token, sys.stdin, sys.stderr, presentation=view,
-                    read_choice=partial(read_choice, readline, input_adapter, view, case_insensitive=True))
-                if not args.harness:
-                    return 0
-                if args.model is None and args.profile in (None, "official"):
-                    args.model = select_model(bridge, uri, token, args.harness, cwd, view,
-                                              readline=readline, input_adapter=input_adapter)
+                choose_backend = args.harness is None
+                while True:
+                    args.harness = args.harness or bridge.select_terminal_backend(
+                        uri, token, sys.stdin, sys.stderr, presentation=view,
+                        read_choice=partial(read_choice, readline, input_adapter, view, case_insensitive=True))
+                    if not args.harness:
+                        return 0
+                    if args.model is None and args.profile in (None, "official"):
+                        model = select_model(bridge, uri, token, args.harness, cwd, view,
+                                             readline=readline, input_adapter=input_adapter,
+                                             allow_back=choose_backend)
+                        if model is None:
+                            return 0
+                        if model is _BACK_TO_BACKENDS:
+                            args.harness = None
+                            continue
+                        args.model = model
+                    break
             if args.profile not in (None, "official") and args.harness:
                 profiles = request_route(bridge, uri, token, lease, {
                     "action": "route.profiles", "backend": args.harness,
