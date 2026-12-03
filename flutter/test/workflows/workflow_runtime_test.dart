@@ -231,6 +231,11 @@ void main() {
     final plan=store.changeContact('desk',owner,request.version,'plan',
       at:request.at,feeling:request.feeling,topic:request.topic);
     expect(plan['earliest'],plan['next']);
+    final scheduled = store.rule(rule.id)!.nextMs!;
+    final local = DateTime.fromMillisecondsSinceEpoch(scheduled);
+    expect(plan['next'], startsWith(local.toIso8601String()));
+    expect(plan['next'], matches(RegExp(r'[+-]\d{2}:\d{2}$')));
+    expect(DateTime.parse(plan['next'] as String).millisecondsSinceEpoch, scheduled);
     final otherStore=OxWorkflowStore.open('${dir.path}/state.json');
     expect(otherStore.viewContact(otherStore.ownedContact('desk',owner)!),plan);
     otherStore.close();

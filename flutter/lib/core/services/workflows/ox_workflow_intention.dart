@@ -100,12 +100,16 @@ extension OxContactIntention on OxWorkflowStore {
   }
 
   Map<String, dynamic> viewContact(OxWorkflowRule r) {
-    String? time(int? ms) => ms == null
-        ? null
-        : DateTime.fromMillisecondsSinceEpoch(
-            ms,
-            isUtc: true,
-          ).toIso8601String();
+    // Use the recipient's clock and the offset in effect on the scheduled day.
+    String? time(int? ms) {
+      if (ms == null) return null;
+      final local = DateTime.fromMillisecondsSinceEpoch(ms);
+      final offset = local.timeZoneOffset.inMinutes;
+      final sign = offset < 0 ? '-' : '+';
+      final hours = (offset.abs() ~/ 60).toString().padLeft(2, '0');
+      final minutes = (offset.abs() % 60).toString().padLeft(2, '0');
+      return '${local.toIso8601String()}$sign$hours:$minutes';
+    }
     final p = policy;
     final at = DateTime.now();
     final next = r.nextMs;
