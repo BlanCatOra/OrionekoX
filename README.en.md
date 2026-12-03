@@ -8,13 +8,13 @@
 
 ## Download
 
-[Android 5.1.1](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.1) · [Desktop 0.9.1](https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.1) · [Changelog](CHANGELOG.md)
+[Android 5.1.2](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.2) · [Desktop 1.3.0](https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v1.3.0) · [Changelog](CHANGELOG.md)
 
 | Platform | Installer or archive |
 | --- | --- |
-| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a_x86_64.apk) |
-| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-arm64.zip) |
-| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-arm64.tar.gz) |
+| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.2/OrionekoX-5.1.2-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.2/OrionekoX-5.1.2-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-windows-arm64.zip) |
+| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-linux-arm64.tar.gz) |
 
 **We recommend against installing any Android release older than 5.1.0.**
 

@@ -8,13 +8,13 @@
 
 ## 下载
 
-[Android 5.1.1](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.1) · [桌面 0.9.1](https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v0.9.1) · [版本记录](CHANGELOG.md)
+[Android 5.1.2](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.2) · [桌面 1.3.0](https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v1.3.0) · [版本记录](CHANGELOG.md)
 
 | 平台 | 安装包 |
 | --- | --- |
-| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.1/OrionekoX-5.1.1-arm64-v8a_x86_64.apk) |
-| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-windows-arm64.zip) |
-| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v0.9.1/OrionekoX-Desktop-0.9.1-linux-arm64.tar.gz) |
+| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.2/OrionekoX-5.1.2-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.2/OrionekoX-5.1.2-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-windows-arm64.zip) |
+| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-linux-arm64.tar.gz) |
 
 **不建议安装 Android 5.1.0 以前的任何版本。**
 
@@ -24,7 +24,7 @@ Windows 完整解压后打开 `orionekox.exe`。使用终端前需要安装 Powe
 
 - **模型 API**。在「Provider」填写地址和密钥，测试连接并选择模型。支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 接口，可逐模型设置输入能力、Thinking Effort 和输出限制。 [首次配置](docs/getting-started.md#3-连接模型)
 - **CLI Agent**。连接电脑、Android 上的 Ubuntu 或已配对主机上的 Codex、Claude Code、OpenCode 等 CLI，在对话里跟进回复与工具事件。 [CLI 与设备配置](docs/HARNESS.md)
-- **Agent 配置**。为每个 Agent 设置人设、提示词模块、技能和 MCP 授权，在聊天里处理工具请求、问卷和作品。打开 Agent 的「今天」可查看它正在处理的事项。 [提示词模块](docs/prompt-profiles.md) · [MCP](docs/MCP.md) · [测评](docs/assessments.md)
+- **Agent 配置**。统一管理提示词插件并选择适用的 Agent，单独设置人设、技能和 MCP 授权，在聊天里处理工具请求、问卷和作品。打开 Agent 的「今天」可查看它正在处理的事项。 [提示词模块](docs/prompt-profiles.md) · [MCP](docs/MCP.md) · [测评](docs/assessments.md)
 
 ### 在终端开始，在手机接续
 
