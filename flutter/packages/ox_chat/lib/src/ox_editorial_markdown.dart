@@ -76,6 +76,8 @@ class OxEditorialMarkdown extends StatelessWidget {
     this.onOpenMarkdown,
     this.wrapPlanBlock,
     this.buildPlanQuestionnaire,
+    this.lazyReading = false,
+    this.onReadingPageChanged,
   });
 
   final String text;
@@ -98,6 +100,10 @@ class OxEditorialMarkdown extends StatelessWidget {
 
   /// 闭合且符合 Operit 问答格式的独立块交由调用方展示。
   final Widget Function(OxPlanQuestionnaire questions)? buildPlanQuestionnaire;
+
+  /// 在有界阅读区按需构建正文，特长段落按排版后的文字分段。
+  final bool lazyReading;
+  final VoidCallback? onReadingPageChanged;
 
   /// 从整条回复验证问答来源，忽略围栏代码和实施计划中的样例。
   static bool hasSinglePlanQuestionnaire(String source, String questionSource) {
@@ -1047,7 +1053,10 @@ class OxEditorialMarkdown extends StatelessWidget {
     bool attachCaret = false,
   }) {
     final lang = block.language;
-    final diff = lang.trim().toLowerCase() == 'diff' ? block.code : null;
+    final showCodePreview = lazyReading && block.hasMore && onOpenCode != null;
+    final diff = !showCodePreview && lang.trim().toLowerCase() == 'diff'
+        ? block.code
+        : null;
     if (diff != null && diff.trim().isNotEmpty) {
       final diffView = OxCodeDiffView.fromUnified(
         diff,
@@ -1066,7 +1075,8 @@ class OxEditorialMarkdown extends StatelessWidget {
       );
     }
 
-    if (block.isHtml &&
+    if (!showCodePreview &&
+        block.isHtml &&
         block.closed &&
         block.end - block.start <= _HtmlFencePreview.maxSourceUnits) {
       return _HtmlFencePreview(
@@ -1318,6 +1328,14 @@ class OxEditorialMarkdown extends StatelessWidget {
     bool attachCaret = false,
   }) {
     final children = _parseInline(line, style);
+    if (lazyReading && !attachCaret && line.length > _OxPagedInline.pageSize) {
+      return _OxPagedInline(
+        source: line,
+        spans: children,
+        style: style,
+        onPageChanged: onReadingPageChanged,
+      );
+    }
     if (attachCaret) {
       children.add(
         WidgetSpan(
@@ -1542,6 +1560,7 @@ class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
   var _resume = (offset: 0, line: 0, fenceOrdinal: 0);
   _MarkdownLines? _tailLines;
   late List<_MdBlock> _blocks;
+  List<({_MdBlock block, double gap})>? _readingRows;
 
   static Object _paragraphStyle(OxEditorialMarkdownTheme theme) => (
     theme.bodyStyle,
@@ -1583,6 +1602,7 @@ class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
   }
 
   void _parseDocument() {
+    _readingRows = null;
     final markdown = widget.markdown;
     final tail = markdown.text.substring(_resume.offset);
     if (_finishedBlocks.isNotEmpty && tail.trim().isEmpty) {
@@ -1621,6 +1641,26 @@ class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
   @override
   Widget build(BuildContext context) {
     final markdown = widget.markdown;
+    if (markdown.lazyReading) {
+      final rows = _readingRows ??= _buildReadingRows();
+      return ListView.builder(
+        primary: false,
+        padding: EdgeInsets.zero,
+        addAutomaticKeepAlives: false,
+        itemCount: rows.length,
+        itemBuilder: (context, index) {
+          final row = rows[index];
+          return Padding(
+            padding: EdgeInsets.only(top: row.gap),
+            child: markdown._buildBlockWidget(
+              context,
+              row.block,
+              attachCaret: markdown.streaming && index == rows.length - 1,
+            ),
+          );
+        },
+      );
+    }
     return markdown._buildBlocks(
       context,
       _blocks,
@@ -1635,6 +1675,164 @@ class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
           return markdown._buildBlockWidget(context, block, attachCaret: false);
         });
       },
+    );
+  }
+
+  List<({_MdBlock block, double gap})> _buildReadingRows() {
+    final rows = <({_MdBlock block, double gap})>[];
+    for (final block in _blocks) {
+      var gap = rows.isEmpty ? 0.0 : block.topSpacing;
+      void add(_MdBlock part, double nextGap) {
+        rows.add((block: part, gap: gap));
+        gap = nextGap;
+      }
+
+      switch (block) {
+        case _MdParagraphBlock(:final lines):
+          for (final line in lines) {
+            add(_MdParagraphBlock([line]), 4);
+          }
+        case _MdListBlock(:final items):
+          for (final item in items) {
+            add(_MdListBlock([item]), 5);
+          }
+        case _MdTableBlock(:final headers, rows: final cells)
+            when cells.length > 12:
+          for (var i = 0; i < cells.length; i += 12) {
+            add(
+              _MdTableBlock(headers: headers, rows: cells.skip(i).take(12).toList()),
+              4,
+            );
+          }
+        case _MdQuoteBlock(:final lines) when lines.length > 12:
+          for (var i = 0; i < lines.length; i += 12) {
+            add(_MdQuoteBlock(lines.skip(i).take(12).toList()), 4);
+          }
+        default:
+          add(block, 0);
+      }
+    }
+    return rows;
+  }
+}
+
+class _OxPagedInline extends StatefulWidget {
+  const _OxPagedInline({
+    required this.source,
+    required this.spans,
+    required this.style,
+    this.onPageChanged,
+  });
+
+  static const pageSize = 4096;
+
+  final String source;
+  final List<InlineSpan> spans;
+  final TextStyle style;
+  final VoidCallback? onPageChanged;
+
+  @override
+  State<_OxPagedInline> createState() => _OxPagedInlineState();
+}
+
+class _OxPagedInlineState extends State<_OxPagedInline> {
+  late var _pages = _splitPages();
+  int _page = 0;
+
+  @override
+  void didUpdateWidget(covariant _OxPagedInline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.source != oldWidget.source || widget.style != oldWidget.style) {
+      _pages = _splitPages();
+      _page = _page.clamp(0, _pages.length - 1);
+    }
+  }
+
+  List<List<InlineSpan>> _splitPages() {
+    final pages = <List<InlineSpan>>[[]];
+    var available = _OxPagedInline.pageSize;
+    void nextPage() {
+      pages.add([]);
+      available = _OxPagedInline.pageSize;
+    }
+
+    // 先解析完整行，再切分渲染后的文字，强调和内联代码的边界仍来自原解析器。
+    void add(InlineSpan span, TextStyle? parentStyle) {
+      if (span is! TextSpan) {
+        if (available <= 0) nextPage();
+        pages.last.add(span);
+        available--;
+        return;
+      }
+      final style = parentStyle?.merge(span.style) ?? span.style;
+      final text = span.text ?? '';
+      if (text.length <= available) {
+        if (text.isNotEmpty) pages.last.add(TextSpan(text: text, style: style));
+        available -= text.length;
+      } else {
+        final piece = StringBuffer();
+        void flush() {
+          if (piece.isEmpty) return;
+          pages.last.add(TextSpan(text: piece.toString(), style: style));
+          piece.clear();
+        }
+
+        for (final grapheme in text.characters) {
+          if (grapheme.length > available && available < _OxPagedInline.pageSize) {
+            flush();
+            nextPage();
+          }
+          piece.write(grapheme);
+          available -= grapheme.length;
+        }
+        flush();
+      }
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        add(child, style);
+      }
+    }
+
+    for (final span in widget.spans) {
+      add(span, null);
+    }
+    return pages;
+  }
+
+  void _changePage(int page) {
+    widget.onPageChanged?.call();
+    setState(() => _page = page);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Text.rich(
+      TextSpan(style: widget.style, children: _pages[_page]),
+      key: ValueKey(_page),
+    );
+    if (_pages.length == 1) return text;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            IconButton(
+              tooltip: '上一段排版',
+              icon: const Icon(Icons.chevron_left),
+              onPressed: _page > 0 ? () => _changePage(_page - 1) : null,
+            ),
+            Text('${_page + 1} / ${_pages.length}', style: widget.style),
+            IconButton(
+              tooltip: '下一段排版',
+              icon: const Icon(Icons.chevron_right),
+              onPressed: _page + 1 < _pages.length
+                  ? () => _changePage(_page + 1)
+                  : null,
+            ),
+          ],
+        ),
+        text,
+      ],
     );
   }
 }

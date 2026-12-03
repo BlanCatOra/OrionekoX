@@ -450,7 +450,7 @@ void main() {
     final select = find.bySemanticsLabel('选择文本');
     await tester.tap(select);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('复制全文'));
+    await tester.tap(find.text('复制原文'));
     await tester.pumpAndSettle();
     expect(clipboard, [shown]);
     await tester.tap(find.bySemanticsLabel('关闭面板'));
@@ -484,7 +484,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(select);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('复制全文'));
+    await tester.tap(find.text('复制原文'));
     await tester.pumpAndSettle();
     expect(clipboard.last, whole);
     expect(record.content, shown);

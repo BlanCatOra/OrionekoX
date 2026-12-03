@@ -253,7 +253,7 @@ void main() {
       expect(find.text('思考过程 · 展开'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('选择文本'));
       await tester.pumpAndSettle();
-      expect(find.text('复制全文'), findsOneWidget);
+      expect(find.text('复制原文'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('关闭面板'));
       await tester.pumpAndSettle();
 

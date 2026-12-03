@@ -56,6 +56,7 @@ import 'package:orionekox/features/chat/widgets/ox_music_invitation_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_music_playback_panel.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
+import 'package:orionekox/features/chat/widgets/ox_reply_selection.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
@@ -1145,61 +1146,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final content = message.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
     if (content.trim().isEmpty) return;
     _inputFocusNode.unfocus();
-    final t = OxThemeScope.of(context);
-    String? excerpt;
     final quote = await OxSheet.show<String>(
       context,
       title: '选择文本',
       bodyHandlesScroll: true,
-      child: StatefulBuilder(builder: (sheet, update) {
-        void choose(String? value) {
-          if (excerpt != value) update(() => excerpt = value);
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: content.length > OxTextPassage.pageLength
-                  ? OxExcerptReader(
-                      text: content,
-                      style: t.typography.resolvedBodyReading,
-                      searchLabel: '查找正文',
-                      onSelection: choose,
-                    )
-                  : SelectionArea(
-                      onSelectionChanged: (selection) => choose(selection?.plainText),
-                      child: SingleChildScrollView(
-                        primary: false,
-                        child: OxEditorialMarkdown(
-                          text: content,
-                          theme: buildOxReplyMarkdownTheme(t, bodyColor: t.colors.contentPrimary),
-                        ),
-                      ),
-                    ),
-            ),
-            SizedBox(height: t.spacing.md),
-            Row(
-              children: [
-                Expanded(child: OxButton(
-                  label: excerpt == null ? '复制全文' : '复制选区',
-                  tone: OxButtonTone.secondary,
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: excerpt ?? content));
-                    if (sheet.mounted) OxToast.show(sheet, '已复制');
-                  },
-                )),
-                SizedBox(width: t.spacing.sm),
-                Expanded(child: OxButton(
-                  label: '引用选区',
-                  onPressed: excerpt?.trim().isNotEmpty == true
-                      ? () => Navigator.of(sheet).pop(excerpt)
-                      : null,
-                )),
-              ],
-            ),
-          ],
-        );
-      }),
+      child: OxReplySelection(text: content),
     );
     if (!mounted || quote == null || !widget.chatVisible || _runtime.multiSelect ||
         revision != _runtime.sessionSelectionRevision || message.text != original) {

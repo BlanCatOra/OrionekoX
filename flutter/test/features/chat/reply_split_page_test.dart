@@ -224,7 +224,7 @@ void main() {
     expect(visible(), ['第一句。']);
     await tester.tap(find.bySemanticsLabel('选择文本').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('复制全文'));
+    await tester.tap(find.text('复制原文'));
     await tester.pumpAndSettle();
     expect(copied, '第一句。');
     await tester.binding.handlePopRoute();
@@ -237,7 +237,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('选择文本').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('复制全文'));
+    await tester.tap(find.text('复制原文'));
     await tester.pumpAndSettle();
     expect(copied, original);
     await tester.binding.handlePopRoute();
