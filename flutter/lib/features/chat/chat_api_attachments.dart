@@ -1,12 +1,65 @@
 part of 'chat_runtime_state.dart';
 
+enum OxChatAttachmentIssueKind { textLimit, vision }
+
+typedef OxChatAttachmentIssue = ({
+  OxChatAttachment attachment,
+  OxChatAttachmentIssueKind kind,
+  String message,
+});
+
+({OxProviderConfig provider, String model})? _resolveConfiguredApiChatModel(
+  OxAppProviders providers,
+  OxAgentSummary agent,
+  OxChatSessionMeta session,
+) {
+  final provider = providers.resolveProviderForAgent(agent);
+  if (provider == null || !provider.isConfigured) return null;
+  final model = providers.resolveEffectiveModel(
+    agentId: session.agentId,
+    modelOverride: session.modelOverride,
+  );
+  return model.isEmpty ? null : (provider: provider, model: model);
+}
+
+extension OxChatApiAttachmentDraft on OxChatRuntimeController {
+  /// 已知的发送限制。实际发送仍读取原件并校验大小、格式和摘要。
+  List<OxChatAttachmentIssue> get pendingApiAttachmentIssues {
+    final pending = _pendingAttachments[activeSessionId];
+    final providers = _appProviders;
+    if (pending == null || pending.isEmpty || providers == null) {
+      return const [];
+    }
+    final session = activeSession;
+    final agent = providers.activeAgentById(session.agentId);
+    if (agent == null ||
+        session.usesDesktopSettings ||
+        harnessConfigForSession(session) != null) {
+      return const [];
+    }
+    final destination = _resolveConfiguredApiChatModel(providers, agent, session);
+    if (destination == null) return const [];
+    final (:provider, :model) = destination;
+    final supportsImages = provider.capabilitiesForModel(model).supportsVision;
+    final issues = <OxChatAttachmentIssueKind, OxChatAttachmentIssue>{};
+    for (final attachment in pending) {
+      final issue = _ApiAttachments._draftIssue(attachment, supportsImages);
+      if (issue != null) issues.putIfAbsent(issue.kind, () => issue);
+    }
+    return issues.values.toList(growable: false);
+  }
+}
+
 class _ApiAttachments {
   _ApiAttachments(this.vision, this.protocol);
   final bool vision;
   final String protocol;
   int remaining = OxFilePickerService.maxAttachmentBytes;
-  static const textLimit = 64 * 1024;
+  static const _textLimitKiB = 64;
+  static const textLimit = _textLimitKiB * 1024;
   static const imageLimit = 12 * 1024 * 1024;
+  static const _textLimitMessage = '每份 UTF-8 文本最多 $_textLimitKiB KiB。';
+  static const _visionMessage = '当前模型未启用视觉输入，请更换模型或移除图片。';
   static final _binaryName = RegExp(
     r'\.(?:pdf|zip|gz|7z|rar|bin|exe|docx?|xlsx?|pptx?|mp[34]|wav|ogg)$',
     caseSensitive: false,
@@ -15,6 +68,35 @@ class _ApiAttachments {
     r'^(?:audio/|video/|application/(?:pdf|zip|gzip|x-7z-compressed|x-rar-compressed|vnd\.openxmlformats))',
     caseSensitive: false,
   );
+
+  static bool _isImage(OxChatAttachment file) =>
+      file.kind == OxAttachmentKind.image || file.mime.startsWith('image/');
+
+  static bool _isNonTextFile(OxChatAttachment file) =>
+      file.kind == OxAttachmentKind.audio ||
+      _binaryMime.hasMatch(file.mime) ||
+      _binaryName.hasMatch(file.name);
+
+  static OxChatAttachmentIssue? _draftIssue(
+    OxChatAttachment attachment,
+    bool supportsImages,
+  ) {
+    if (_isImage(attachment)) {
+      return supportsImages
+          ? null
+          : (
+              attachment: attachment,
+              kind: OxChatAttachmentIssueKind.vision,
+              message: _visionMessage,
+            );
+    }
+    if (attachment.bytes <= textLimit || _isNonTextFile(attachment)) return null;
+    return (
+      attachment: attachment,
+      kind: OxChatAttachmentIssueKind.textLimit,
+      message: _textLimitMessage,
+    );
+  }
 
   Future<
     ({
@@ -87,16 +169,11 @@ class _ApiAttachments {
         if (requireFingerprint && file.sha256.isEmpty) {
           throw const FormatException('旧记录缺少原件校验信息，请重新选择。');
         }
-        final image =
-            file.kind == OxAttachmentKind.image ||
-            file.mime.startsWith('image/');
+        final image = _isImage(file);
         if (image && !vision) {
-          throw const FormatException('当前模型未启用视觉输入，请更换模型或移除图片。');
+          throw const FormatException(_visionMessage);
         }
-        if (!image &&
-            (file.kind == OxAttachmentKind.audio ||
-                _binaryMime.hasMatch(file.mime) ||
-                _binaryName.hasMatch(file.name))) {
+        if (!image && _isNonTextFile(file)) {
           throw const FormatException('此类文件无法直接发送，请选择 UTF-8 文本或图片。');
         }
         final content = BytesBuilder(copy: false);
@@ -111,7 +188,7 @@ class _ApiAttachments {
               throw const FormatException('每张图片最多 12 MiB。');
             }
             if (!image && size > textLimit) {
-              throw const FormatException('每份 UTF-8 文本最多 64 KiB。打开附件预览可将选区加入草稿。');
+              throw const FormatException('${_textLimitMessage}打开附件预览可将选区加入草稿。');
             }
             if (size > remaining) {
               throw const FormatException('本轮附件合计最多 16 MiB，请分次发送。');

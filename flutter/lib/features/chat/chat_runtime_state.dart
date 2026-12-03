@@ -4104,17 +4104,13 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
     }
 
-    final provider = providersState.resolveProviderForAgent(agent);
-    final model = providersState.resolveEffectiveModel(
-      agentId: session.agentId,
-      modelOverride: session.modelOverride,
-    );
-
-    if (provider == null || !provider.isConfigured || model.isEmpty) {
+    final destination = _resolveConfiguredApiChatModel(providersState, agent, session);
+    if (destination == null) {
       _setSessionError(session.id,'尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。');
       notifyListeners();
       return false;
     }
+    final (:provider, :model) = destination;
 
     if (inputIsCurrent == null) _sessionErrors.remove(session.id);
     final protocol = OxProviderRegistry.resolve(provider.protocol);

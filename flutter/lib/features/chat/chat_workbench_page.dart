@@ -374,7 +374,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       !_runtime.hasParkedTerminalReply &&
       (_inputCtrl.text.trim().isNotEmpty ||
           _draftInvitations.isNotEmpty ||
-          _runtime.pendingAttachments.isNotEmpty);
+          _runtime.pendingAttachments.isNotEmpty) &&
+      _runtime.pendingApiAttachmentIssues.isEmpty;
 
   String? get _sendShortcut => switch (defaultTargetPlatform) {
     TargetPlatform.linux || TargetPlatform.windows => 'Ctrl+Enter',
@@ -1228,10 +1229,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   Future<void> _handleSend() async {
     _pasteEpoch++;
     final session = _runtime.activeSessionId;
-    if (_boundSessionId != session ||
-        _requestInFlight ||
-        _assistantInputBlockReason != null ||
-        _runtime.hasParkedTerminalReply) {
+    if (_boundSessionId != session || !_canSendComposer) {
       return;
     }
     final raw = _draftText;
@@ -4178,6 +4176,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final reply = _runtime.activeStreamingReply;
     final preparingLocally = preparing || reply?.memoryRecallProgress != null;
     final assistantBlock = _assistantInputBlockReason;
+    final attachmentIssues = _runtime.pendingApiAttachmentIssues;
     const hint = '输入消息…';
 
     final liveGlass = _usesComposerGlass(t);
@@ -4509,6 +4508,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             alignment: AlignmentDirectional.centerEnd,
             child: _buildFollowUpActionPill(t, followUpAction),
           ),
+        for (final issue in attachmentIssues)
+          _buildAttachmentDraftIssue(t, issue),
         if (_runtime.pendingAttachments.isNotEmpty ||
             _draftInvitations.isNotEmpty)
           SingleChildScrollView(
@@ -5123,6 +5124,46 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
+  Widget _buildAttachmentDraftIssue(
+    OxThemeTokens t,
+    OxChatAttachmentIssue issue,
+  ) {
+    final isTextLimit = issue.kind == OxChatAttachmentIssueKind.textLimit;
+    return Semantics(
+      liveRegion: true,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: t.spacing.sm,
+        children: [
+          Text(
+            '${issue.attachment.name}：${issue.message}',
+            style: t.typography.bodyMuted.copyWith(color: t.colors.statusError),
+          ),
+          OxButton(
+            label: isTextLimit ? '预览并摘录' : '切换模型',
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.secondary,
+            onPressed: isTextLimit
+                ? () => _previewPendingAttachment(issue.attachment)
+                : () => _openQuickModelSwitcherSheet(visionOnly: true),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _previewPendingAttachment(OxChatAttachment attachment) {
+    if (!_runtime.pendingAttachments.contains(attachment)) return;
+    _inputFocusNode.unfocus();
+    unawaited(showChatAttachmentPreview(
+      context,
+      attachment,
+      runtime: _runtime,
+      editorDraft: visibleDraft,
+      onDraftChanged: refreshSharedDraft,
+    ));
+  }
+
   Widget _buildPendingAttachmentChip(
     OxThemeTokens t,
     OxChatAttachment att,
@@ -5155,13 +5196,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       label: '预览附件 ${att.name}',
       child: InkWell(
         borderRadius: t.radius.controlBorderRadius,
-        onTap: () {
-          _inputFocusNode.unfocus();
-          showChatAttachmentPreview(
-            context, att, runtime: _runtime,
-            editorDraft: visibleDraft, onDraftChanged: refreshSharedDraft,
-          );
-        },
+        onTap: () => _previewPendingAttachment(att),
         child: _buildDraftItemChip(
           t,
           title: att.name,
@@ -5267,10 +5302,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         trigger: trigger,
       );
 
-  Future<void> _openQuickModelSwitcherSheet() async {
+  Future<void> _openQuickModelSwitcherSheet({bool visionOnly = false}) async {
     await OxSheet.show<void>(
       context,
-      title: '快速切换模型与推理参数',
+      title: visionOnly ? '切换到支持图片的模型' : '快速切换模型与推理参数',
       child: StatefulBuilder(
         builder: (ctx, setSheetState) {
           final t = OxThemeScope.of(ctx);
@@ -5278,9 +5313,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           final sp = t.spacing;
           final agents =
               widget.providers.agents.where((a) => !a.archived).toList();
-          final configuredProviders = widget.providers.providers
-              .where((p) => p.isConfigured && p.models.isNotEmpty)
-              .toList();
+          final availableModels = {
+            for (final provider in widget.providers.providers)
+              if (provider.isConfigured && provider.models.isNotEmpty)
+                provider: visionOnly
+                    ? provider.models.where((model) =>
+                        provider.capabilitiesForModel(model).supportsVision).toList()
+                    : provider.models,
+          }..removeWhere((_, models) => models.isEmpty);
           final activeAgent = widget.providers.resolveAgent(
             _runtime.activeSession.agentId,
           );
@@ -5410,10 +5450,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ],
                   ],
                   SizedBox(height: sp.md),
-                  if (configuredProviders.isNotEmpty && _runtime.activeSession.desktopProjectRoute == null) ...[
-                    Text('可用模型（点击立即切换）', style: t.typography.label),
+                  if (visionOnly && availableModels.isEmpty)
+                    Text('暂无支持图片的模型。', style: t.typography.bodyMuted),
+                  if (availableModels.isNotEmpty && _runtime.activeSession.desktopProjectRoute == null) ...[
+                    if (!visionOnly)
+                      Text('可用模型（点击立即切换）', style: t.typography.label),
                     SizedBox(height: sp.xs + 2),
-                    for (final p in configuredProviders) ...[
+                    for (final p in availableModels.keys) ...[
                       Padding(
                         padding: const EdgeInsets.only(top: 4, bottom: 6),
                         child: Row(
@@ -5429,9 +5472,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                 ),
                               ),
                             ),
-                            if (p.supportsThinking ||
-                                p.supportsVision ||
-                                p.supportsTools)
+                            if (!visionOnly &&
+                                (p.supportsThinking ||
+                                    p.supportsVision ||
+                                    p.supportsTools))
                               Text(
                                 [
                                   if (p.supportsThinking) '思考',
@@ -5446,7 +5490,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                         ),
                       ),
                       OxChoiceChipGroup<String>(
-                        items: p.models
+                        items: availableModels[p]!
                             .map((m) => OxSegmentItem(value: m, label: m))
                             .toList(),
                         selectedValue: effectiveModel,
@@ -5485,7 +5529,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                         ),
                       if (widget.onOpenProviders != null)
                         OxButton(
-                          label: '完整推理参数',
+                          label: visionOnly ? '模型与服务商' : '完整推理参数',
                           icon: Icons.settings_input_component_rounded,
                           tone: OxButtonTone.secondary,
                           size: OxButtonSize.compact,
