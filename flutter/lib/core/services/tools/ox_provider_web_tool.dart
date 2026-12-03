@@ -67,6 +67,12 @@ abstract final class OxProviderWebTool {
     ),
   ];
 
+  // Brave 普通订阅的原始结果只在本轮使用。
+  static String? savedSummary(String tool, String output) =>
+      tool == search && output.startsWith('{"engine":"Brave Search",')
+      ? '已通过 Brave Search 检索网页'
+      : null;
+
   static bool available(String tool, OxProviderConfig? provider) {
     if (provider == null) return false;
     final web = provider.web;
@@ -78,16 +84,22 @@ abstract final class OxProviderWebTool {
       search =>
         web.search != OxWebEngine.off &&
             web.search != OxWebEngine.direct &&
+            (web.search != OxWebEngine.brave ||
+                oxBraveKeyValid(provider.braveSearchKey) &&
+                    provider.braveSearchKey != provider.apiKey.trim()) &&
             (web.search != OxWebEngine.searxng ||
                 oxSearxEndpoint(web.instance) != null),
-      fetch => web.fetch != OxWebEngine.off && web.fetch != OxWebEngine.searxng,
+      fetch =>
+        web.fetch != OxWebEngine.off &&
+            web.fetch != OxWebEngine.searxng &&
+            web.fetch != OxWebEngine.brave,
       _ => false,
     };
   }
 
   static void bind(
     OxToolExecutor executor,
-    OxProviderConfig? Function(String agentId) findProvider,
+    OxProviderConfig? Function(String agentId, String? providerId) findProvider,
   ) {
     for (final tool in names) {
       executor.registerCancellableLocalHandler(tool, (
@@ -102,15 +114,19 @@ abstract final class OxProviderWebTool {
             invocation?.workflow == true) {
           throw const OxToolExecutionError('此会话没有启用联网服务。');
         }
-        final provider = findProvider(owner.agentId);
+        final provider = findProvider(owner.agentId, invocation?.webProviderId);
         if (provider == null || !available(tool, provider)) {
           throw const OxToolExecutionError('此会话没有启用对应的联网服务。');
         }
         void checkDestination() {
           checkCurrent();
-          final current = findProvider(owner.agentId);
+          final current = findProvider(
+            owner.agentId,
+            invocation?.webProviderId,
+          );
           if (!provider.hasSameChatDestination(current) ||
               provider.web != current?.web ||
+              provider.braveSearchKey != current?.braveSearchKey ||
               !available(tool, current)) {
             throw const OxToolExecutionError('联网设置已更改，请重新请求。');
           }
@@ -137,7 +153,10 @@ abstract final class OxProviderWebTool {
           _ => engine.label,
         };
         final text = raw.trim();
-        if (provider.apiKey.isNotEmpty && text.contains(provider.apiKey)) {
+        if ([
+          provider.apiKey,
+          provider.braveSearchKey,
+        ].any((key) => key.isNotEmpty && text.contains(key))) {
           throw const OxToolExecutionError('请求含有连接凭据，已停止发送。');
         }
         final timeout = Duration(seconds: provider.timeoutSec.clamp(5, 45));
@@ -204,6 +223,7 @@ abstract final class OxProviderWebTool {
   ) async {
     final searx = engine == OxWebEngine.searxng;
     final any = engine == OxWebEngine.anySearch;
+    final brave = engine == OxWebEngine.brave;
     final target = switch (engine) {
       OxWebEngine.provider when oxOfficialWebBase(provider.endpoint) =>
         OxDeepSeekAppApi.endpoint(provider, search ? 'search' : 'fetch'),
@@ -211,6 +231,11 @@ abstract final class OxProviderWebTool {
         'api.anysearch.com',
         search ? '/v1/search' : '/v1/extract',
       ),
+      OxWebEngine.brave
+          when search &&
+              oxBraveKeyValid(provider.braveSearchKey) &&
+              provider.braveSearchKey != provider.apiKey.trim() =>
+        Uri.https('api.search.brave.com', '/res/v1/llm/context'),
       OxWebEngine.searxng => oxSearxEndpoint(provider.web.instance)!,
       _ => throw const FormatException('请检查联网服务设置。'),
     };
@@ -220,6 +245,9 @@ abstract final class OxProviderWebTool {
     if (engine == OxWebEngine.provider) {
       OxDeepSeekAppApi.headers(provider).forEach(request.headers.set);
     }
+    if (brave) {
+      request.headers.set('X-Subscription-Token', provider.braveSearchKey);
+    }
     request.headers.contentType = searx
         ? ContentType('application', 'x-www-form-urlencoded')
         : ContentType.json;
@@ -227,7 +255,9 @@ abstract final class OxProviderWebTool {
       searx
           ? Uri(queryParameters: {'q': value, 'format': 'json'}).query
           : jsonEncode(
-              search
+              brave
+                  ? {'q': value, 'maximum_number_of_tokens': 4096}
+                  : search
                   ? {'query': value, any ? 'max_results' : 'count': 8}
                   : {'url': value},
             ),
@@ -241,6 +271,7 @@ abstract final class OxProviderWebTool {
       final reason = switch (code) {
         404 || 405 || 501 => '服务未提供该接口，请更换联网服务',
         429 => '请求已达限额，请稍后重试或更换服务',
+        401 || 402 || 403 || 422 when brave => '请检查 Brave 密钥和订阅权限',
         403 when searx => '请检查实例是否允许 JSON 搜索',
         401 || 403 => '请求未获授权，请检查设置或更换服务',
         _ => '请求失败，请重试或更换服务',
@@ -259,6 +290,22 @@ abstract final class OxProviderWebTool {
     if (decoded is! Map ||
         any && (decoded['code'] != 0 || decoded['data'] is! Map)) {
       throw const FormatException('服务没有返回可用的结果，请重试或更换服务。');
+    }
+    if (brave) {
+      final grounding = decoded['grounding'];
+      final rows = grounding is Map ? grounding['generic'] : null;
+      if (rows is! List) throw const FormatException('未收到 Brave 网页搜索结果。');
+      return {
+        'results': [
+          for (final row in rows.whereType<Map>().take(8))
+            {
+              'url': row['url'],
+              'title': row['title'],
+              if (row['snippets'] case final List snippets)
+                'snippet': snippets.whereType<String>().join('\n'),
+            },
+        ],
+      };
     }
     return any ? decoded['data'] as Map : decoded;
   }

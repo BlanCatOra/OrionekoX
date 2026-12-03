@@ -338,6 +338,7 @@ class OxStateSecretCodec {
     'harnessKeyPool',
   ];
 
+  static String providerBraveSlot(String id) => 'provider:$id:braveSearchKey';
   static String providerHeadersSlot(String id) => 'provider:$id:customHeaders';
 
   static String providerApiKeySlot(String id) => 'provider:$id:apiKey';
@@ -356,6 +357,7 @@ class OxStateSecretCodec {
 
   static Set<String> slotsForProvider(String id) => <String>{
     providerApiKeySlot(id),
+    providerBraveSlot(id),
     providerHeadersSlot(id),
   };
 
@@ -423,6 +425,9 @@ class OxStateSecretCodec {
         final id = _entityId(item, i);
         final apiKey = _str(item['apiKey']);
         out[providerApiKeySlot(id)] = apiKey;
+        if (item.containsKey('braveSearchKey')) {
+          out[providerBraveSlot(id)] = _str(item['braveSearchKey']);
+        }
         out[providerHeadersSlot(id)] = _encodeMapOrRawSecret(
           item['customHeaders'] ?? item['headers'],
         );
@@ -499,6 +504,11 @@ class OxStateSecretCodec {
         if (hadApiKey || resolved.isNotEmpty) {
           item['apiKey'] = resolved;
         }
+        final braveSlot = providerBraveSlot(id);
+        final brave = _checkedDiskSecret(braveSlot,
+          resolveDiskValue(braveSlot, _str(item.remove('braveSearchKey'))),
+        );
+        if (brave.isNotEmpty) item['braveSearchKey'] = brave;
         final rawHeaders = _encodeMapOrRawSecret(item.remove('headers'));
         final headers = _encodeMapOrRawSecret(item.remove('customHeaders'));
         final headersSlot = providerHeadersSlot(id);
@@ -619,6 +629,10 @@ class OxStateSecretCodec {
         if (hadApiKey || resolved.isNotEmpty) {
           item['apiKey'] = resolved;
         }
+        final brave = resolveMemoryValue(
+          providerBraveSlot(id), _str(item.remove('braveSearchKey')),
+        );
+        if (brave.isNotEmpty) item['braveSearchKey'] = brave;
         final rawHeaders = _encodeMapOrRawSecret(item.remove('headers'));
         final headers = _encodeMapOrRawSecret(item.remove('customHeaders'));
         final decoded = decodeSecretMap(

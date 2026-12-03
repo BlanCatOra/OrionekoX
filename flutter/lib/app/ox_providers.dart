@@ -192,6 +192,7 @@ class OxProviderConfig {
     this.responsesToolSearch = false,
     this.deepSeekWebServices = false,
     this.webSettings,
+    this.braveSearchKey = '',
     this.extraBody = '',
     this.timeoutSec = 30,
     this.maxRetries = 2,
@@ -282,6 +283,7 @@ class OxProviderConfig {
   final bool responsesToolSearch;
   final bool deepSeekWebServices;
   final OxWebSettings? webSettings;
+  final String braveSearchKey;
   OxWebSettings get webPreference => webSettings ?? oxAutoWeb;
   OxWebSettings get web => oxEffectiveWeb(webPreference, endpoint);
   final String extraBody;
@@ -494,6 +496,7 @@ class OxProviderConfig {
     bool? responsesToolSearch,
     bool? deepSeekWebServices,
     OxWebSettings? webSettings,
+    String? braveSearchKey,
     String? extraBody,
     int? timeoutSec,
     int? maxRetries,
@@ -535,6 +538,7 @@ class OxProviderConfig {
       responsesToolSearch: responsesToolSearch ?? this.responsesToolSearch,
       deepSeekWebServices: webSettings == null &&
           (deepSeekWebServices ?? this.deepSeekWebServices),
+      braveSearchKey: braveSearchKey ?? this.braveSearchKey,
       webSettings: webSettings ?? (deepSeekWebServices == null ? this.webSettings : null),
       extraBody: extraBody ?? this.extraBody,
       timeoutSec: timeoutSec ?? this.timeoutSec,
@@ -702,6 +706,7 @@ class OxProviderConfig {
       parallelToolCalls: rawParallel is bool ? rawParallel : true,
       nativeToolSearch: json['nativeToolSearch'] == true,
       responsesToolSearch: json['responsesToolSearch'] == true,
+      braveSearchKey: json['braveSearchKey'] is String ? json['braveSearchKey'] as String : '',
       webSettings: oxReadWebSettings(json['webSettings']) ??
           (json['deepSeekWebServices'] == false ? oxDefaultWeb : null),
       extraBody: parsedExtraBody,
@@ -1987,17 +1992,23 @@ class OxAppProviders extends ChangeNotifier {
     _builtinToolsEnabled = true;
   }
 
-  OxProviderConfig? _providerWebServices(String agentId) {
+  OxProviderConfig? _providerWebServices(String agentId, String? providerId) {
+    if (!permNetAccess) return null;
     final agent = activeAgentById(agentId);
     if (agent == null || agentUsesHarness(agent) ||
         agent.disabledTools.contains(OxProviderWebTool.name) ||
         toolRegistry.denyReason(OxProviderWebTool.name) != null) return null;
-    final provider = resolveProviderForAgent(agent);
-    return provider != null &&
-            provider.web != oxNoWeb &&
-            provider.hasConfiguredEndpoint
-        ? provider
-        : null;
+    final provider = providerId == null ? resolveProviderForAgent(agent)
+        : _providers.where((p) => p.id == providerId).firstOrNull;
+    if (provider == null || !provider.hasConfiguredEndpoint || provider.web == oxNoWeb) {
+      return null;
+    }
+    if (provider.web.search == OxWebEngine.brave &&
+        provider.braveSearchKey.isNotEmpty &&
+        _providers.any((p) => p.apiKey.trim() == provider.braveSearchKey)) {
+      return provider.copyWith(braveSearchKey: '');
+    }
+    return provider;
   }
 
   late final OxToolExecutor toolExecutor = OxToolExecutor(
@@ -2022,8 +2033,8 @@ class OxAppProviders extends ChangeNotifier {
       if (!agent.allowsAppToolCalls) return '此 Agent 的工具策略为「从不调用」';
       if (OxProviderWebTool.names.contains(name) &&
           toolRegistry.byName(name)?.source == OxToolSource.builtin &&
-          !OxProviderWebTool.available(name, _providerWebServices(id))) {
-        return '此会话没有启用对应的联网服务。';
+          !permNetAccess) {
+        return '网络访问已关闭。';
       }
       if (name == oxDeviceUsageToolName &&
           toolRegistry.byName(name)?.source == OxToolSource.builtin &&
@@ -2123,7 +2134,9 @@ class OxAppProviders extends ChangeNotifier {
     }),
   );
 
-  Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent, {String? sessionId}) {
+  Iterable<OxToolSpec> toolsForAgent(
+    OxAgentSummary agent, {String? sessionId, String? webProviderId}
+  ) {
     final tools = toolRegistry.availableTo(agent.disabledTools).where((t) =>
         mcpChatTools.available(t, agent.id) &&
         (t.name != oxDeviceUsageToolName || t.source != OxToolSource.builtin ||
@@ -2134,7 +2147,7 @@ class OxAppProviders extends ChangeNotifier {
             t.source != OxToolSource.builtin || onScheduleFollowUp != null) &&
         (!OxProviderWebTool.names.contains(t.name) ||
             t.source != OxToolSource.builtin ||
-            OxProviderWebTool.available(t.name, _providerWebServices(agent.id))) &&
+            OxProviderWebTool.available(t.name, _providerWebServices(agent.id, webProviderId))) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid) &&
         (t.name != OxDesktopWindowTool.name || t.source != OxToolSource.builtin ||
             _desktopWindowControl?.availableTo(agent.id, sessionId) == true) &&
@@ -3298,7 +3311,7 @@ class OxAppProviders extends ChangeNotifier {
 
       final tools =
           _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
-          ? toolsForAgent(current, sessionId: recallSessionId).where(
+          ? toolsForAgent(current, sessionId: recallSessionId, webProviderId: resolveProvider(current)?.id).where(
                 (tool) => excludedTools?.contains(tool.name) != true && (desktopPet
                     ? tool.availableToDesktopPet
                     : groupConversation
@@ -4563,6 +4576,8 @@ class OxAppProviders extends ChangeNotifier {
           raw['customHeaders'],
         );
         _providers[idx] = current.copyWith(
+          braveSearchKey: current.braveSearchKey.isEmpty
+              ? raw['braveSearchKey'] as String? : null,
           apiKey: current.apiKey.isEmpty && unlockedKey.isNotEmpty
               ? unlockedKey
               : null,
@@ -5074,7 +5089,14 @@ class OxAppProviders extends ChangeNotifier {
       'theme': themeController.value.name,
       'defaultStartupRoot': _defaultStartupRoot,
       'activeProviderId': activeProviderOverride ?? _activeProviderId,
-      'providers': effectiveProviders.map((p) => p.toJson()).toList(),
+      'providers': [
+        for (final provider in effectiveProviders)
+          {
+            ...provider.toJson(),
+            if (provider.braveSearchKey.isNotEmpty)
+              'braveSearchKey': provider.braveSearchKey,
+          },
+      ],
       'agents': effectiveAgents.map((a) => a.toJson()).toList(),
       'agentId': currentAgentOverride ?? _currentAgentId,
       'sessionId': _currentSessionId,
@@ -5555,12 +5577,16 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   Future<bool> setProviderWebSettings(
-    OxProviderConfig before, OxWebSettings settings,
+    OxProviderConfig before, OxWebSettings settings, {String? braveSearchKey}
   ) => _enqueueConfirmedMutation<bool>(() async {
     final current = _providers.where((entry) => entry.id == before.id).firstOrNull;
     if (current == null || !before.hasSameChatDestination(current) ||
-        current.web != before.web) return false;
-    return _saveProviderLocked(current.copyWith(webSettings: settings), activate: false);
+        current.webPreference != before.webPreference ||
+        current.braveSearchKey != before.braveSearchKey) return false;
+    return _saveProviderLocked(
+      current.copyWith(webSettings: settings, braveSearchKey: braveSearchKey),
+      activate: false,
+    );
   });
 
   Future<bool> setProviderToolSearch(String id, bool enabled) {
@@ -5579,6 +5605,14 @@ class OxAppProviders extends ChangeNotifier {
     OxProviderConfig config, {
     bool activate = true,
   }) async {
+    final brave = config.braveSearchKey;
+    if (brave.isNotEmpty && (!oxBraveKeyValid(brave) ||
+        brave == config.apiKey.trim() ||
+        _providers.any((p) => p.apiKey.trim() == brave))) {
+      _lastCredentialError = '请填写独立的 Brave 搜索密钥。';
+      if (!_disposed) notifyListeners();
+      return false;
+    }
     final idx = _providers.indexWhere((p) => p.id == config.id);
     final old = idx >= 0 ? _providers[idx] : null;
     final deleted = _deletedProviderSlots(old, config);
@@ -6284,6 +6318,8 @@ class OxAppProviders extends ChangeNotifier {
   ) {
     final slot = OxStateSecretCodec.providerApiKeySlot(next.id);
     return <String>{
+      if (next.braveSearchKey.isEmpty && old?.braveSearchKey.isNotEmpty == true)
+        OxStateSecretCodec.providerBraveSlot(next.id),
       if (next.apiKey.isEmpty &&
           ((old != null && old.apiKey.isNotEmpty) ||
               corruptedCredentialSlots.containsKey(slot)))

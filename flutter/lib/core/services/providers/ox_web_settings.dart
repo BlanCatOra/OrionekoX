@@ -4,6 +4,7 @@ enum OxWebEngine {
   provider('DeepSeek 官方'),
   anySearch('AnySearch · 免密钥'),
   searxng('SearXNG · 自托管'),
+  brave('Brave Search'),
   direct('本机直连');
 
   const OxWebEngine(this.label);
@@ -81,7 +82,9 @@ OxWebSettings? oxReadWebSettings(Object? value) {
   final instance = value['instance'];
   return (
     search: search == OxWebEngine.direct ? OxWebEngine.off : search,
-    fetch: fetch == OxWebEngine.searxng ? OxWebEngine.off : fetch,
+    fetch: fetch == OxWebEngine.searxng || fetch == OxWebEngine.brave
+        ? OxWebEngine.off
+        : fetch,
     instance: instance is String && oxSearxEndpoint(instance) != null
         ? instance
         : '',
@@ -106,3 +109,8 @@ Uri? oxSearxEndpoint(String value) {
   final path = uri.path.replaceFirst(RegExp(r'/+$'), '');
   return uri.replace(path: path.endsWith('/search') ? path : '$path/search');
 }
+
+bool oxBraveKeyValid(String value) =>
+    value.isNotEmpty &&
+    value.length <= 512 &&
+    !value.contains(RegExp(r'[:\x00-\x20\x7f-\uffff]'));

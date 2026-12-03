@@ -1487,7 +1487,7 @@ class OxBackupService {
       }
     }
     final secretKeys = switch (collection) {
-      'providers' => const <String>['apiKey', 'customHeaders'],
+      'providers' => const <String>['apiKey', 'customHeaders', 'braveSearchKey'],
       'agents' => const <String>[
           'harnessToken',
           'harnessCustomHeaders',

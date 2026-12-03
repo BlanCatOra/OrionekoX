@@ -695,7 +695,7 @@ class OxToolCallTrace {
     if (operitHooks.isNotEmpty)
       'localOperitToolHooks': [for (final hook in operitHooks) hook.toJson()],
     'argsSummary': argsSummary,
-    'outputSummary': outputSummary,
+    'outputSummary': OxProviderWebTool.savedSummary(toolName, outputSummary) ?? outputSummary,
     'durationMs': durationMs,
     'success': success,
     if (callId.isNotEmpty) 'callId': callId,
@@ -7261,7 +7261,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         final supportsToolCalls = prepared?.supportsToolCalls ?? true;
         final registeredTools = <String, OxToolSpec>{
           if (supportsToolCalls && agent != null && agent.allowsAppToolCalls)
-            for (final tool in providers!.toolsForAgent(agent, sessionId: toolContext.sessionId))
+            for (final tool in providers!.toolsForAgent(agent, sessionId: toolContext.sessionId,
+                webProviderId: conversation.imageRecipient?.id))
               if ((!workflow || tool.availableToWorkflow) &&
                   (conversation.pet == null || tool.availableToDesktopPet) &&
                   (!group || tool.availableToGroupChat) &&
@@ -7338,7 +7339,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         void checkOfferedTools() {
           final currentAgent = providers!.activeAgentById(toolContext.agentId)!;
           final currentTools = currentAgent.allowsAppToolCalls
-              ? providers.toolsForAgent(currentAgent, sessionId: toolContext.sessionId)
+              ? providers.toolsForAgent(currentAgent, sessionId: toolContext.sessionId,
+                  webProviderId: conversation.imageRecipient?.id)
               : const <OxToolSpec>[];
           final active = {for (final tool in currentTools) tool.name: tool};
           if (offeredTools.entries.any(
@@ -8018,15 +8020,18 @@ class OxChatRuntimeController extends ChangeNotifier {
           context: toolContext,
           reply: reply,
           sourceMessageDigest: conversation.sourceMessageDigest,
+          webProviderId: conversation.imageRecipient?.id,
           ownsExecution: () {
             if (!ownsExecution()) return false;
             if (entry.registration?.source == OxToolSource.builtin.name &&
                 OxProviderWebTool.names.contains(entry.trace.toolName)) {
               final owner = providers.activeAgentById(toolContext.agentId);
               final before = conversation.imageRecipient;
-              final now = owner == null ? null : providers.resolveProviderForAgent(owner);
+              final now = owner == null ? null : _apiProviderForOwner(
+                providers, owner, toolContext.sessionId,
+              );
               if (before == null || !before.hasSameChatDestination(now) ||
-                  before.web != now?.web) return false;
+                  before.web != now?.web || before.braveSearchKey != now?.braveSearchKey) return false;
             }
             if (!conversation.mcpElicitationCatalogs.containsKey(entry.registration)) {
               return true;
@@ -8261,7 +8266,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 OxWorkspaceDocumentTools.readNames.contains(result.toolName) ||
                 _agentActivityTools.contains(result.toolName)
             ? result.traceOutput
-            : result.output;
+            : OxProviderWebTool.savedSummary(result.toolName, result.output) ?? result.output;
         entry.lifecycle?.finish(
           success: result.ok,
           output: result.ok
@@ -8314,6 +8319,8 @@ class OxChatRuntimeController extends ChangeNotifier {
             OxOperitPromptHistory.privateToolResultSummaryKey: r.userQuestionOutcome!.label
           else if (r.toolName == OxCredentialRequestTool.name)
             OxOperitPromptHistory.privateToolResultSummaryKey: '已处理凭据请求'
+          else if (OxProviderWebTool.savedSummary(r.toolName, r.output) case final summary?)
+            OxOperitPromptHistory.privateToolResultSummaryKey: summary
           else if ((r.toolName == OxAgentAccountsTool.name ||
                   r.toolName == oxDeviceUsageToolName ||
                   r.toolName == OxScheduleReminderTool.name ||
@@ -9008,6 +9015,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxToolContext context,
     required OxChatMessage reply,
     required String sourceMessageDigest,
+    String? webProviderId,
     required bool Function() ownsExecution,
     bool confirmed = false,
     required bool workflow,
@@ -9254,7 +9262,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
-        chatInvocation: usesIdentity || memoryWrite || publishesArtifact || writesDiary ||
+        chatInvocation: OxProviderWebTool.names.contains(spec.name) || usesIdentity || memoryWrite || publishesArtifact || writesDiary ||
                 readsDiary || usesReading || readsSkill || readsWorkspace || usesAccount || readsDeviceUsage ||
                 schedulesReminder || schedulesFollowUp || usesAgentActivity ||
                 usesMcpConnection || needsCredential || usesChatEffect || usesDesktopControl ||
@@ -9269,6 +9277,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 workflow: workflow,
                 assistantRequestId: assistantRequestId,
                 identityImages: identityImages,
+                webProviderId: webProviderId,
                 onDeviceUsageRead: readsDeviceUsage ? onDeviceUsageRead : null,
                 sharedDiary: readsDiary ? sharedDiary : null,
                 onReadingPage: usesReading ? onReadingPage : null,

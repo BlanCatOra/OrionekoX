@@ -180,6 +180,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late int _maxRetries;
   bool _advancedOpen = false;
   OxWebSettings _web = oxAutoWeb;
+  String _braveKey = '';
   String? _endpointErrorText;
   OxModelCapabilities _modelCaps = const OxModelCapabilities();
 
@@ -286,6 +287,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         _draftApiKey.trim() != base.apiKey.trim() ||
         _draftModel != base.selectedModel ||
         _web != base.webPreference ||
+        _braveKey != base.braveSearchKey ||
         _timeoutSec != base.timeoutSec ||
         _maxRetries != base.maxRetries ||
         _fetchedModels != null ||
@@ -334,6 +336,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _draftApiKey = base.apiKey;
     _draftModel = base.selectedModel;
     _web = base.webPreference;
+    _braveKey = base.braveSearchKey;
     _clearCatalog();
     _modelCatalog = base.modelCatalog;
     _capabilityDraft
@@ -411,6 +414,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       supportsLongContext: _modelCaps.supportsLongContext,
       modelCatalog: _modelCatalog,
       webSettings: _web,
+      braveSearchKey: _braveKey,
       modelCapabilities: Map.of(_capabilityDraft),
       modelSettings: {
         ..._modelSettingsDraft,
@@ -1392,7 +1396,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
             SizedBox(height: sp.lg),
             OxListTile(
               title: '联网服务',
-              subtitle: describeWebSettings(_web, _draftEndpoint),
+              subtitle: describeWebSettings(
+                _web, _draftEndpoint, hasBraveKey: oxBraveKeyValid(_braveKey),
+              ),
               subtitleMaxLines: null,
               horizontalPadding: 0,
               showDivider: false,
@@ -1400,10 +1406,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
               onTap: _saving ? null : () async {
                 final provider = _draftProviderId;
                 final endpoint = _draftEndpoint;
-                final choice = await pickWebSettings(context, _web, endpoint);
+                final choice = await pickWebSettings(
+                  context, _web, endpoint, braveKey: _braveKey, chatKey: _draftApiKey,
+                );
                 if (!mounted || choice == null || _saving ||
                     provider != _draftProviderId || endpoint != _draftEndpoint) return;
-                setState(() => _web = choice);
+                setState(() {
+                  _web = choice.settings;
+                  _braveKey = choice.braveKey;
+                });
               },
             ),
           ],

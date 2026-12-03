@@ -4419,16 +4419,21 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final providers = widget.providers;
     final agent = providers.activeAgentById(agentId);
     if (agent == null || providers.agentUsesHarness(agent)) return;
-    final before = providers.resolveProviderForAgent(agent);
+    final before = _runtime.apiProviderOf(_runtime.activeSession);
     if (before == null) return;
     final revision = _runtime.sessionSelectionRevision;
-    final choice = await pickWebSettings(context, before.webPreference, before.endpoint);
+    final choice = await pickWebSettings(
+      context, before.webPreference, before.endpoint,
+      braveKey: before.braveSearchKey, chatKey: before.apiKey,
+    );
     if (!mounted || choice == null || revision != _runtime.sessionSelectionRevision ||
         !widget.chatVisible || _runtime.multiSelect) return;
     final current = providers.activeAgentById(agentId);
     if (current == null || providers.agentUsesHarness(current) ||
-        providers.resolveProviderForAgent(current)?.id != before.id) return;
-    final saved = await providers.setProviderWebSettings(before, choice);
+        _runtime.apiProviderOf(_runtime.activeSession)?.id != before.id) return;
+    final saved = await providers.setProviderWebSettings(
+      before, choice.settings, braveSearchKey: choice.braveKey,
+    );
     if (mounted && revision == _runtime.sessionSelectionRevision) {
       OxToast.show(context, saved ? '联网服务已更新' : '设置未保存，请重新选择');
     }
