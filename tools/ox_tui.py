@@ -822,9 +822,17 @@ class TerminalView:
         for block in (title, detail):
             if block:
                 self.write("".join("  " + line + "\n" for line in wrapped(display_text(block), self.width - 2)))
-        self.write("  " + styled("[y]", "1") + " 允许本次    " + styled("[Enter]", "1") + " 拒绝  ❯ ")
+        options = (("[y]", "允许本次"), ("[n] [Enter]", "默认拒绝"))
+        inline = "  " + "    ".join(styled(key, "1") + " " + action for key, action in options) + "  ❯ "
+        if columns(display_text(inline)) <= self.width:
+            self.write(inline)
+            prompt = ""
+        else:
+            for key, action in options:
+                self.option(key, action)
+            prompt = "  选择 ❯ "
         try:
-            return self.prompt("").strip().lower() == "y"
+            return self.prompt(prompt).strip().lower() == "y"
         except EOFError:
             self.write("\n")
             return False
