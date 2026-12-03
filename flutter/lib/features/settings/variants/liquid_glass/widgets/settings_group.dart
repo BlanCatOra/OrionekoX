@@ -60,7 +60,7 @@ class GlassSettingsGroup extends StatelessWidget {
                 : const Color(0xFFEAF0F6),
             borderColor: fg.withValues(alpha: 0.16),
             borderWidth: 1,
-            innerHighlightColor: Colors.white.withValues(alpha: 0.28),
+            innerHighlightColor: Colors.transparent,
             tier: OxGlassBlurTier.staticBlur,
             child: Column(
               children: [

@@ -352,7 +352,7 @@ class _ObsidianGlassOnboardingPageState
       fallbackColor: c.glassFallback,
       borderColor: c.glassBorder,
       borderWidth: t.glass.borderWidth,
-      innerHighlightColor: c.glassHighlight,
+      innerHighlightColor: Colors.transparent,
       tier: tier,
       padding: EdgeInsets.all(t.spacing.cardPadding),
       child: Column(
@@ -384,7 +384,7 @@ class _ObsidianGlassOnboardingPageState
         fallbackColor: c.glassFallback,
         borderColor: checked ? c.accent : c.glassBorder,
         borderWidth: t.glass.borderWidth,
-        innerHighlightColor: c.glassHighlight,
+        innerHighlightColor: Colors.transparent,
         tier: OxGlassBlurTier.staticBlur,
         padding: EdgeInsets.all(t.spacing.cardPadding),
         child: Row(
@@ -422,7 +422,7 @@ class _ObsidianGlassOnboardingPageState
         fallbackColor: c.glassFallback,
         borderColor: selected ? c.accent : c.glassBorder,
         borderWidth: t.glass.borderWidth,
-        innerHighlightColor: c.glassHighlight,
+        innerHighlightColor: Colors.transparent,
         tier: OxGlassBlurTier.staticBlur,
         padding: EdgeInsets.all(t.spacing.cardPadding),
         child: Row(

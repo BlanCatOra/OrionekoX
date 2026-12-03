@@ -98,7 +98,7 @@ class _GlassToolCardState extends State<GlassToolCard> {
       fallbackColor: const Color(0xFF172030).withValues(alpha: 0.90),
       borderColor: Colors.white.withValues(alpha: 0.14),
       borderWidth: 0.8,
-      innerHighlightColor: Colors.white.withValues(alpha: 0.10),
+      innerHighlightColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
@@ -157,7 +157,7 @@ class _GlassToolCardState extends State<GlassToolCard> {
       fallbackColor: const Color(0xFF141C2B).withValues(alpha: 0.88),
       borderColor: Colors.white.withValues(alpha: 0.12),
       borderWidth: 0.8,
-      innerHighlightColor: Colors.white.withValues(alpha: 0.08),
+      innerHighlightColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Column(
@@ -244,7 +244,7 @@ class _GlassToolCardState extends State<GlassToolCard> {
           ? _coralRed.withValues(alpha: 0.65)
           : Colors.white.withValues(alpha: 0.14),
       borderWidth: isPending ? 1.1 : 0.8,
-      innerHighlightColor: Colors.white.withValues(alpha: 0.10),
+      innerHighlightColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(

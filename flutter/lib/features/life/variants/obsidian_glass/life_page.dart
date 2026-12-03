@@ -163,7 +163,7 @@ class _ObsidianGlassLifePageState extends State<ObsidianGlassLifePage> {
       fallbackColor: c.glassFallback,
       borderColor: c.glassBorder,
       borderWidth: t.glass.borderWidth,
-      innerHighlightColor: c.glassHighlight,
+      innerHighlightColor: Colors.transparent,
       tier: OxGlassBlurTier.live,
       padding: EdgeInsets.all(sp.cardPadding),
       child: SizedBox(
@@ -220,7 +220,7 @@ class _ObsidianGlassLifePageState extends State<ObsidianGlassLifePage> {
       fallbackColor: c.glassFallback,
       borderColor: c.glassBorder,
       borderWidth: t.glass.borderWidth,
-      innerHighlightColor: c.glassHighlight,
+      innerHighlightColor: Colors.transparent,
       tier: OxGlassBlurTier.staticBlur,
       padding: EdgeInsets.all(sp.cardPadding),
       child: SizedBox(
@@ -269,7 +269,7 @@ class _ObsidianGlassLifePageState extends State<ObsidianGlassLifePage> {
       fallbackColor: c.glassFallback,
       borderColor: c.glassBorder,
       borderWidth: t.glass.borderWidth,
-      innerHighlightColor: c.glassHighlight,
+      innerHighlightColor: Colors.transparent,
       tier: OxGlassBlurTier.staticBlur,
       padding: EdgeInsets.all(sp.cardPadding),
       child: Column(
@@ -401,7 +401,7 @@ class _ObsidianGlassLifePageState extends State<ObsidianGlassLifePage> {
         fallbackColor: c.glassFallback,
         borderColor: c.borderStrong,
         borderWidth: t.glass.borderWidth,
-        innerHighlightColor: c.glassHighlight,
+        innerHighlightColor: Colors.transparent,
         tier: OxGlassBlurTier.live,
         padding: EdgeInsets.all(sp.lg),
         child: Column(
@@ -469,7 +469,7 @@ class _ObsidianGlassLifePageState extends State<ObsidianGlassLifePage> {
               fallbackColor: c.glassFallback,
               borderColor: c.glassBorder,
               borderWidth: t.glass.borderWidth,
-              innerHighlightColor: c.glassHighlight,
+              innerHighlightColor: Colors.transparent,
               tier: OxGlassBlurTier.none,
               padding: EdgeInsets.symmetric(
                 horizontal: sp.md,

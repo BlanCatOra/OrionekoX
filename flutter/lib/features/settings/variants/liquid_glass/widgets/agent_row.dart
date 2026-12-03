@@ -51,7 +51,7 @@ class GlassAgentRow extends StatelessWidget {
             isDark ? const Color(0xFF1E2430) : const Color(0xFFEAF0F6),
         borderColor: fg.withValues(alpha: 0.18),
         borderWidth: 1,
-        innerHighlightColor: Colors.white.withValues(alpha: 0.3),
+        innerHighlightColor: Colors.transparent,
         tier: OxGlassBlurTier.staticBlur,
         child: InkWell(
           borderRadius: BorderRadius.circular(18),

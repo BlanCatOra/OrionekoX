@@ -235,6 +235,7 @@ class _LiquidGlassTerminalViewState extends State<LiquidGlassTerminalView> {
                     // 2. 中部主玻璃终端视口
                     Expanded(
                       child: OxGlassSurface(
+                        innerHighlightColor: Colors.transparent,
                         borderRadius: BorderRadius.circular(20),
                         padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                         child: Column(

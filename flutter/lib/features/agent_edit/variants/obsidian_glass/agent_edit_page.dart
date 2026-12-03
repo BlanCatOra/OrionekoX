@@ -354,7 +354,7 @@ class _ObsidianGlassAgentEditPageState
       fallbackColor: c.glassFallback,
       borderColor: c.glassBorder,
       borderWidth: t.glass.borderWidth,
-      innerHighlightColor: c.glassHighlight,
+      innerHighlightColor: Colors.transparent,
       tier: tier,
       padding: EdgeInsets.all(sp.cardPadding),
       child: Column(

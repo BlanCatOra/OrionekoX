@@ -5,7 +5,7 @@ import 'package:orionekox/core/widgets/ox_chamfer.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:ox_glass/ox_glass.dart';
 
-/// 统一卡片容器：完全由语义令牌驱动表面色、边线、内顶高光与阴影，按压使用物理弹簧回弹。
+/// 统一卡片容器：完全由语义令牌驱动表面色、边线与阴影，按压使用物理弹簧回弹。
 class OxCard extends StatefulWidget {
   const OxCard({
     super.key,
@@ -86,8 +86,7 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
     final Color borderColor = widget.highlighted
         ? c.brandPrimary.withValues(alpha: isLight ? 0.48 : 0.62)
         : c.borderDefault;
-    final resolvedLeftAccent =
-        widget.leftAccentColor;
+    final resolvedLeftAccent = widget.leftAccentColor;
 
     Widget surface;
     if (useChamfer) {
@@ -117,44 +116,15 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
               borderRadius: t.radius.cardBorderRadius,
               boxShadow: t.resolvedCardShadows,
             ),
-            child: ClipRRect(
+            child: OxGlassSurface(
               borderRadius: t.radius.cardBorderRadius,
-              child: CustomPaint(
-                foregroundPainter: _OxArchivalInnerRimPainter(
-                  radius: t.radius.cardBorderRadius.topLeft.x,
-                  borderWidth: t.components.borderThin,
-                  topRimColor: c.glassHighlight,
-                  leftAccentColor: resolvedLeftAccent,
-                ),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: <Color>[
-                        const Color(0x12FFFFFF),
-                        const Color(0x03FFFFFF),
-                        const Color(0x00000000),
-                      ],
-                      stops: const <double>[0.0, 0.35, 1.0],
-                    ),
-                  ),
-                  child: OxGlassSurface(
-                    blurSigma: t.glass.blurSigma,
-                    saturation: t.glass.saturation,
-                    borderRadius: t.radius.cardBorderRadius,
-                    tintColor: c.glassTint,
-                    fallbackColor: cardBg,
-                    borderColor: borderColor,
-                    borderWidth: t.components.borderThin,
-                    // 卡片的内缘高光由前景画笔统一绘制。
-                    innerHighlightColor: Colors.transparent,
-                    tier: OxGlassBlurTier.none,
-                    padding: effectivePadding,
-                    child: widget.child,
-                  ),
-                ),
-              ),
+              fallbackColor: cardBg,
+              borderColor: borderColor,
+              borderWidth: t.components.borderThin,
+              innerHighlightColor: Colors.transparent,
+              tier: OxGlassBlurTier.none,
+              padding: effectivePadding,
+              child: widget.child,
             ),
           );
           if (!constraints.hasBoundedWidth) return glassBox;
@@ -162,34 +132,31 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
         },
       );
     } else {
+      surface = AnimatedContainer(
+        duration: motion.microDuration,
+        curve: OxMotionSpec.microCurve,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: t.radius.cardBorderRadius,
+          border: t.components.borderThin == 0
+              ? null
+              : Border.all(color: borderColor, width: t.components.borderThin),
+          boxShadow: t.resolvedCardShadows,
+        ),
+        child: ClipRRect(
+          borderRadius: t.radius.cardBorderRadius,
+          child: Padding(padding: effectivePadding, child: widget.child),
+        ),
+      );
+    }
+
+    if (!useChamfer) {
       surface = CustomPaint(
-        foregroundPainter: _OxArchivalInnerRimPainter(
-          radius: t.radius.cardBorderRadius.topLeft.x,
-          borderWidth: t.components.borderThin,
-          topRimColor: c.rimHighlight,
-          leftAccentColor: resolvedLeftAccent,
-        ),
-        child: AnimatedContainer(
-          duration: motion.microDuration,
-          curve: OxMotionSpec.microCurve,
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: t.radius.cardBorderRadius,
-            border: Border.all(
-              color: borderColor,
-              width: t.components.borderThin,
-            ),
-            boxShadow: t.resolvedCardShadows,
-          ),
-          child: ClipRRect(
-            borderRadius: t.radius.cardBorderRadius,
-            child: Padding(
-              padding: effectivePadding,
-              child: widget.child,
-            ),
-          ),
-        ),
+        foregroundPainter: resolvedLeftAccent == null
+            ? null
+            : _CardAccentPainter(t.radius.lg, resolvedLeftAccent),
+        child: surface,
       );
     }
 
@@ -237,67 +204,30 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
   }
 }
 
-class _OxArchivalInnerRimPainter extends CustomPainter {
-  const _OxArchivalInnerRimPainter({
-    required this.radius,
-    required this.borderWidth,
-    required this.topRimColor,
-    required this.leftAccentColor,
-  });
+class _CardAccentPainter extends CustomPainter {
+  const _CardAccentPainter(this.radius, this.color);
 
   final double radius;
-  final double borderWidth;
-  final Color topRimColor;
-  final Color? leftAccentColor;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width <= radius * 2 || size.height <= 4) return;
-    // 沿外框内侧绘制完整圆角，高光在两侧随高度渐隐。
-    const rimWidth = 0.8;
-    final outer = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    ).scaleRadii();
-    final rim = outer.deflate(borderWidth + rimWidth / 2);
-    if (!rim.isEmpty) {
-      final fadeHeight = rim.tlRadiusY.clamp(rimWidth, size.height / 2);
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = rimWidth
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            topRimColor.withValues(alpha: topRimColor.a * 0.46),
-            topRimColor.withValues(alpha: 0),
-          ],
-        ).createShader(Rect.fromLTWH(0, rim.top, size.width, fadeHeight));
-      canvas.drawRRect(rim, paint);
+    final inset = radius > 14.0 ? radius : 14.0;
+    if (size.width <= radius * 2 ||
+        size.height <= radius * 2.1 + 8 ||
+        size.height <= inset * 2) {
+      return;
     }
-
-    if (leftAccentColor != null && size.height > radius * 2.1 + 8) {
-      final accentPaint = Paint()
-        ..color = leftAccentColor!.withValues(alpha: 0.78)
-        ..style = PaintingStyle.fill;
-      final insetY = radius > 14.0 ? radius : 14.0;
-      final barRect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(
-          2.0,
-          insetY,
-          2.6,
-          size.height - insetY * 2,
-        ),
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(2, inset, 2.6, size.height - inset * 2),
         const Radius.circular(1.5),
-      );
-      canvas.drawRRect(barRect, accentPaint);
-    }
+      ),
+      Paint()..color = color.withValues(alpha: 0.78),
+    );
   }
 
   @override
-  bool shouldRepaint(_OxArchivalInnerRimPainter oldDelegate) =>
-      oldDelegate.radius != radius ||
-      oldDelegate.borderWidth != borderWidth ||
-      oldDelegate.topRimColor != topRimColor ||
-      oldDelegate.leftAccentColor != leftAccentColor;
+  bool shouldRepaint(_CardAccentPainter oldDelegate) =>
+      oldDelegate.radius != radius || oldDelegate.color != color;
 }

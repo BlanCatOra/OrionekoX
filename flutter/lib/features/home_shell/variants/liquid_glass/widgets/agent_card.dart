@@ -59,7 +59,7 @@ class _LiquidGlassAgentCardState extends State<LiquidGlassAgentCard> {
             fallbackColor: const Color(0xFF1A242D),
             borderColor: const Color(0x3DFFFFFF),
             borderWidth: 1.0,
-            innerHighlightColor: const Color(0x24FFFFFF),
+            innerHighlightColor: Colors.transparent,
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
