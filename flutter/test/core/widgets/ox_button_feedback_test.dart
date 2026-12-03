@@ -6,6 +6,53 @@ import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
 void main() {
+  testWidgets('action surface fills its assigned width', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: Center(
+          child: SizedBox(
+            width: 292,
+            child: OxButton(label: '保存', onPressed: () {}),
+          ),
+        ),
+      ),
+    ));
+    final surface = find.descendant(
+      of: find.byType(OxButton), matching: find.byType(AnimatedContainer),
+    );
+    expect(tester.getSize(surface).width, 292);
+  });
+
+  testWidgets('action rows stack when labels need more space', (tester) async {
+    for (final width in [240.0, 480.0]) {
+      await tester.pumpWidget(MaterialApp(
+        home: OxThemeScope(
+          tokens: OxThemes.paperInk,
+          child: Center(
+            child: SizedBox(
+              width: width,
+              child: const OxActionBar(children: [
+                OxButton(label: '从相册选择图片'),
+                OxButton(label: '恢复默认'),
+              ]),
+            ),
+          ),
+        ),
+      ));
+      final a = tester.getRect(find.byType(OxButton).first);
+      final b = tester.getRect(find.byType(OxButton).last);
+      expect(a.width, b.width);
+      if (width < 300) {
+        expect(a.width, width);
+        expect(a.bottom, lessThanOrEqualTo(b.top));
+      } else {
+        expect(a.right, lessThanOrEqualTo(b.left));
+        expect(b.right - a.left, width);
+      }
+    }
+  });
+
   Widget button({
     required VoidCallback? action,
     bool busy = false,

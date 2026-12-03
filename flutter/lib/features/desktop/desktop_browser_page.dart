@@ -511,7 +511,7 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                     textAlign: TextAlign.center,
                   ),
                   SizedBox(height: t.spacing.md),
-                  OxButton(label: '打开浏览器', onPressed: _open),
+                  OxButton(label: '打开浏览器', expanded: true, onPressed: _open),
                 ],
               ),
       ),

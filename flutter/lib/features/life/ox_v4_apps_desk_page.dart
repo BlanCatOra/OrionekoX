@@ -1610,11 +1610,12 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                 ),
         ),
         if (selectedPlans.isNotEmpty)
-          OxButton(
-            label: '${selectedPlans.length} 项安排',
-            size: OxButtonSize.compact,
-            tone: OxButtonTone.ghost,
-            onPressed: _store.isEditing ? null : () => OxSheet.show<void>(
+          OxListTile(
+            title: '${selectedPlans.length} 项安排',
+            horizontalPadding: 4,
+            showChevron: true,
+            showDivider: false,
+            onTap: _store.isEditing ? null : () => OxSheet.show<void>(
               context,
               title: '${_selectedDate.month}月${_selectedDate.day}日的安排',
               bodyHandlesScroll: true,

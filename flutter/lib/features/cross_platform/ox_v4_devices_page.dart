@@ -661,8 +661,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
         onPressed: _verifying ? null : _submitVerification,
       ),
       const SizedBox(height: 12),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      OxActionBar(
         children: [
           OxButton(
             label: '从剪贴板粘贴',
@@ -670,7 +669,6 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
             size: OxButtonSize.compact,
             onPressed: _verifying ? null : _pasteFromClipboard,
           ),
-          const SizedBox(width: 10),
           OxButton(
             label: '清空重填',
             tone: OxButtonTone.ghost,

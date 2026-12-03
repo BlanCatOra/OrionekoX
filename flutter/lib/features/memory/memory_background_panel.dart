@@ -454,9 +454,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
                     ),
                   ],
                   SizedBox(height: t.spacing.xs),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: t.spacing.sm,
+                  OxActionBar(
                     children: [
                       OxButton(
                         label: '编辑草稿',

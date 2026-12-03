@@ -389,11 +389,8 @@ abstract final class OxAvatarPickerSheet {
                 ),
               ),
               SizedBox(height: sp.md),
-              Wrap(
-                spacing: sp.sm,
-                runSpacing: sp.sm,
-                alignment: WrapAlignment.center,
-                children: <Widget>[
+              OxActionBar(
+                children: [
                   OxButton(
                     label: '从相册选择图片',
                     icon: Icons.photo_library_outlined,

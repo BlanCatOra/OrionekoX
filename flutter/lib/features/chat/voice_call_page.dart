@@ -522,10 +522,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                       ),
                     if (canReturnToCaller) ...[
                       SizedBox(height: space.md),
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        spacing: space.sm,
-                        runSpacing: space.sm,
+                      OxActionBar(
                         children: [
                           OxButton(
                             label: '收起助手',

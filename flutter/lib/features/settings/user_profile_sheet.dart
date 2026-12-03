@@ -88,9 +88,7 @@ abstract final class OxUserProfileSheet {
                     ),
                   ),
                   SizedBox(height: t.spacing.sm),
-                  Wrap(
-                    spacing: t.spacing.sm,
-                    alignment: WrapAlignment.center,
+                  OxActionBar(
                     children: [
                       OxButton(
                         label: '从相册选择图片',

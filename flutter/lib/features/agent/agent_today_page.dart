@@ -655,16 +655,14 @@ class _AgentTodayPageState extends State<AgentTodayPage>
                     : null,
               ),
               Expanded(
-                child: Center(
-                  child: _day == _today
-                      ? null
-                      : OxButton(
-                          label: '回到今天',
-                          tone: OxButtonTone.secondary,
-                          size: OxButtonSize.compact,
-                          onPressed: () => _goTo(_today),
-                        ),
-                ),
+                child: _day == _today
+                    ? const SizedBox.shrink()
+                    : OxButton(
+                        label: '回到今天',
+                        tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
+                        onPressed: () => _goTo(_today),
+                      ),
               ),
               OxIconButton(
                 icon: Icons.chevron_right_rounded,

@@ -65,6 +65,9 @@ class _OxButtonState extends State<OxButton>
   late final AnimationController _scaleCtrl;
   bool _pressed = false;
 
+  static BoxConstraints _visualConstraints(BoxConstraints touch) =>
+      touch.copyWith(minHeight: 0);
+
   @override
   void initState() {
     super.initState();
@@ -319,9 +322,9 @@ class _OxButtonState extends State<OxButton>
 
     final Widget hitZone = ConstrainedBox(
       constraints: BoxConstraints(minHeight: minTouchHeight),
-      child: Center(
-        widthFactor: widget.expanded ? null : 1.0,
-        heightFactor: 1.0,
+      child: ConstraintsTransformBox(
+        // Keep the width assigned by a sheet, list, or action bar.
+        constraintsTransform: _visualConstraints,
         child: AnimatedBuilder(
           animation: _scaleCtrl,
           builder: (context, child) {
@@ -365,6 +368,45 @@ class _OxButtonState extends State<OxButton>
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Fills the available action area. Large labels stack in reading order.
+class OxActionBar extends StatelessWidget {
+  const OxActionBar({super.key, required this.children});
+
+  final List<OxButton> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    final gap = OxThemeScope.of(context).spacing.sm;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        if (!bounds.hasBoundedWidth) {
+          return Row(mainAxisSize: MainAxisSize.min, spacing: gap, children: children);
+        }
+        final width = (bounds.maxWidth - gap * (children.length - 1)) / children.length;
+        final scaler = MediaQuery.textScalerOf(context);
+        final stack = children.length > 1 && children.any((action) {
+          final iconSpace = action.icon == null ? 0 : 26;
+          final size = scaler.scale(action.size == OxButtonSize.compact ? 14 : 16);
+          return action.label.runes.length * size + 36 + iconSpace > width;
+        });
+        if (stack) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: gap,
+            children: children,
+          );
+        }
+        return Row(
+          spacing: gap,
+          children: [for (final action in children) Expanded(child: action)],
+        );
+      },
     );
   }
 }
