@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -25,6 +24,7 @@ import 'package:orionekox/core/services/tools/ox_device_usage_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_contact_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
+import 'package:orionekox/core/services/tools/ox_shell_tool.dart';
 import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
@@ -284,8 +284,8 @@ abstract final class OxBuiltinTools {
       },
     ),
     OxToolSpec(
-      name: 'shell_exec',
-      description: '在本机沙箱环境执行单条 Shell 命令并返回退出码与输出（默认需用户审批）。',
+      name: OxShellTool.name,
+      description: '在本机执行 Shell 命令。Windows 使用 PowerShell 7，Android 和 Linux 使用 sh。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.ask,
       inputSchema: <String, dynamic>{
@@ -293,7 +293,8 @@ abstract final class OxBuiltinTools {
         'properties': <String, dynamic>{
           'command': <String, dynamic>{
             'type': 'string',
-            'description': '要执行的 Shell 命令',
+            'description': '按当前系统语法编写的命令',
+            'maxLength': 16384,
           },
         },
         'required': <String>['command'],
@@ -303,7 +304,10 @@ abstract final class OxBuiltinTools {
 
   /// 补齐未登记的内置工具（不覆盖用户已自定义的策略或停用状态）。
   static void registerMissingSpecs(OxToolRegistry registry) {
-    for (final spec in specs) {
+    for (final registered in specs) {
+      final spec = registered.name == OxShellTool.name
+          ? registered.copyWith(description: OxShellTool.description(Platform.operatingSystem))
+          : registered;
       final saved = registry.byName(spec.name);
       if (saved == null) {
         registry.upsert(spec);
@@ -318,6 +322,7 @@ abstract final class OxBuiltinTools {
             OxWorkspaceDocumentTools.searchName,
             'workspace_read',
             'workspace_write',
+            OxShellTool.name,
           }.contains(saved.name) &&
           !identical(saved.inputSchema, spec.inputSchema)) {
         registry.upsert(saved.copyWith(
@@ -880,32 +885,17 @@ abstract final class OxBuiltinTools {
       return _workspaceOutput('已写入工作区文件 $path（${content.length} 字符）。');
     });
 
-    executor.registerHandler('shell_exec', (args) async {
-      final cmd = (args['command']?.toString() ?? '').trim();
-      if (cmd.isEmpty) throw const OxToolExecutionError('command 不能为空。');
-      final shell = File('/system/bin/sh').existsSync()
-          ? '/system/bin/sh'
-          : '/bin/sh';
-      try {
-        final proc = await Process.run(
-          shell,
-          <String>['-c', cmd],
-        ).timeout(const Duration(seconds: 10));
-        final out = proc.stdout.toString().trim();
-        final err = proc.stderr.toString().trim();
-        final result = jsonEncode(<String, dynamic>{
-          'exitCode': proc.exitCode,
-          if (out.isNotEmpty) 'stdout': out,
-          if (err.isNotEmpty) 'stderr': err,
-        });
-        if (proc.exitCode != 0) throw OxToolExecutionError(result);
-        return result;
-      } on TimeoutException {
-        throw const OxToolExecutionError('命令执行超时（10 秒）。');
-      } on ProcessException catch (e) {
-        throw OxToolExecutionError('命令执行失败：${e.message}');
-      }
-    });
+    executor.registerCancellableLocalHandler(OxShellTool.name,
+      (args, _, cancellation, checkCurrent, _) async {
+        final command = args['command'];
+        if (command is! String) throw const OxToolExecutionError('请输入有效的命令。');
+        return (
+          text: await OxShellTool.run(command, cancellation, checkCurrent),
+          memorySources: null,
+          image: null,
+        );
+      },
+    );
   }
 
   static List<String> _workspaceOwners(

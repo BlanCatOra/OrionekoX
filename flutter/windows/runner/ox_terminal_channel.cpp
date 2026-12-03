@@ -159,6 +159,10 @@ struct TerminalChannel::State {
       result.Error("UNSUPPORTED_OWNER", u8"请选择本机终端。");
       return;
     }
+    if (method == "resolvePowerShell") {
+      result.Success(Value(Utf8(FindPowerShell())));
+      return;
+    }
     if (method == "runningSessions" || method == "readHistory") {
       List rows;
       for (const auto &item : sessions) {

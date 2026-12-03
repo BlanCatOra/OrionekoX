@@ -1,3 +1,4 @@
+import 'package:orionekox/core/services/tools/ox_shell_tool.dart';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -1020,6 +1021,17 @@ class OxToolCallCard extends StatelessWidget {
                   )
                 : null,
           ),
+          if (onWebLink != null && steps.any((step) =>
+              step.mcpLabel.isEmpty && step.toolName == OxShellTool.name &&
+              !step.success && step.outputSummary == OxShellTool.missingPowerShell))
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OxButton(
+                label: '安装 PowerShell 7', tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () => onWebLink!(OxShellTool.installUrl),
+              ),
+            ),
           if (onConfigureWeb != null && steps.any((step) =>
               _isWeb(step) && (step.resolvedOutcome == OxToolCallOutcome.failed ||
                   step.resolvedOutcome == OxToolCallOutcome.timeout)))

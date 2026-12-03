@@ -9301,7 +9301,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final usesDesktopControl = spec.source == OxToolSource.builtin &&
         const {OxBrowserTool.name, OxDesktopWindowTool.name}.contains(spec.name);
     final canCancel = usesDesktopControl || spec.source == OxToolSource.mcp ||
-        (spec.source == OxToolSource.builtin && spec.name == OxPhoneDisplayTools.spec.name);
+        (spec.source == OxToolSource.builtin &&
+            (spec.name == OxPhoneDisplayTools.spec.name ||
+                spec.name == 'shell_exec' || OxProviderWebTool.names.contains(spec.name)));
     final toolCancellation = canCancel ? OxToolCancellation() : null;
     if (toolCancellation != null) {
       _activeCancellableToolCall = (reply: reply, cancellation: toolCancellation);
