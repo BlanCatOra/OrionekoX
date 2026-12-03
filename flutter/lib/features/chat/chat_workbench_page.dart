@@ -3139,51 +3139,49 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               badgeTextColor: c.surface,
               labelStyle: t.typography.label,
               monoStyle: t.typography.mono,
-              actions: <OxMessageQuickAction>[
-                OxMessageQuickAction(
-                  icon: Icons.select_all_rounded,
-                  label: '选择文本',
-                  onTap: _runtime.multiSelect
-                      ? null
-                      : () => _openReplySelection(m),
-                  iconOnly: true,
-                ),
-                if (m.isModelHistory && parkedTerminalReply == null)
-                  OxMessageQuickAction(
-                    icon: Icons.refresh_rounded,
-                    label: resendImplementation
-                        ? '重新发送'
-                        : _regenerateLabel(m, compact: true),
-                    iconOnly: true,
-                    onTap: _requestInFlight
-                        ? null
-                        : resendImplementation
-                        ? _runtime.resendFailedMessage
-                        : () => _runtime.regenerateMessage(m.id),
-                  ),
-                OxMessageQuickAction(
-                  icon: Icons.format_quote_rounded,
-                  label: '引用',
-                  onTap: _runtime.multiSelect
-                      ? null
-                      : () => _setPendingQuote(m),
-                  iconOnly: true,
-                ),
-                if (versions.length > 1)
-                  OxMessageQuickAction(
-                    icon: Icons.compare_arrows_rounded,
-                    label:
-                        '分支 ${versions.indexWhere((v) => v.selected) + 1}/${versions.length}',
-                    onTap: () => _openBranchesSheet(m),
-                    iconOnly: true,
-                  ),
-                OxMessageQuickAction(
-                  icon: Icons.more_horiz_rounded,
-                  label: '更多',
-                  onTap: () => _openMessageActionsSheet(m),
-                  iconOnly: true,
-                ),
-              ],
+              actions: _runtime.multiSelect
+                  ? const []
+                  : <OxMessageQuickAction>[
+                    OxMessageQuickAction(
+                      icon: Icons.select_all_rounded,
+                      label: '选择文本',
+                      onTap: () => _openReplySelection(m),
+                      iconOnly: true,
+                    ),
+                    if (m.isModelHistory && parkedTerminalReply == null)
+                      OxMessageQuickAction(
+                        icon: Icons.refresh_rounded,
+                        label: resendImplementation
+                            ? '重新发送'
+                            : _regenerateLabel(m, compact: true),
+                        iconOnly: true,
+                        onTap: _requestInFlight
+                            ? null
+                            : resendImplementation
+                            ? _runtime.resendFailedMessage
+                            : () => _runtime.regenerateMessage(m.id),
+                      ),
+                    OxMessageQuickAction(
+                      icon: Icons.format_quote_rounded,
+                      label: '引用',
+                      onTap: () => _setPendingQuote(m),
+                      iconOnly: true,
+                    ),
+                    if (versions.length > 1)
+                      OxMessageQuickAction(
+                        icon: Icons.compare_arrows_rounded,
+                        label:
+                            '分支 ${versions.indexWhere((v) => v.selected) + 1}/${versions.length}',
+                        onTap: () => _openBranchesSheet(m),
+                        iconOnly: true,
+                      ),
+                    OxMessageQuickAction(
+                      icon: Icons.more_horiz_rounded,
+                      label: '更多',
+                      onTap: () => _openMessageActionsSheet(m),
+                      iconOnly: true,
+                    ),
+                  ],
             ),
         ],
       ),
@@ -5660,6 +5658,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   Future<void> _openMessageActionsSheet(OxChatMessage m) async {
+    if (_runtime.multiSelect) return;
     final origin = (
       agentId: _runtime.activeSession.agentId,
       sessionId: _runtime.activeSessionId,
@@ -6027,6 +6026,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   Future<void> _openBranchesSheet(OxChatMessage m) async {
+    if (_runtime.multiSelect) return;
     final owner = _runtime.activeSessionId;
     final versions = _runtime.replyVersions(m.id);
     if (versions.length < 2) return;

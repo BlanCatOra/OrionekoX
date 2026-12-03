@@ -9454,6 +9454,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       reply.terminalStopLabel == null;
 
   Future<bool> regenerateMessage(String msgId) async {
+    if (multiSelect) return false;
     final idx = messages.indexWhere(
       (m) => m.id == msgId && !m.isUser && m.isModelHistory,
     );

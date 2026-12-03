@@ -1837,17 +1837,22 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     _navOverlayVisible,
                     _chatAttachmentTrayOpen,
                     _runningFromRoot,
+                    _chatRuntime.layoutChanges,
                   ]),
                   builder: (context, child) {
                     final overlayVisible = _navOverlayVisible.value;
                     final trayVisible =
                         _isChatRoot && _chatAttachmentTrayOpen.value;
-                    final backgroundTurn = !kIsWeb &&
-                        defaultTargetPlatform == TargetPlatform.android &&
+                    final isAndroid = !kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android;
+                    final selectingMessages = isAndroid &&
+                        _isChatRoot && _chatRuntime.multiSelect;
+                    final backgroundTurn = isAndroid &&
                         _runningFromRoot.value && !shellCanPop;
                     return PopScope<Object?>(
                       canPop: !overlayVisible &&
                           !trayVisible &&
+                          !selectingMessages &&
                           !shellCanPop &&
                           !backgroundTurn,
                       onPopInvokedWithResult: (didPop, _) {
@@ -1866,6 +1871,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           } else {
                             _chatAttachmentTrayOpen.value = false;
                           }
+                          return;
+                        }
+                        if (isAndroid && _isChatRoot && _chatRuntime.multiSelect) {
+                          _chatRuntime.clearMultiSelect();
                           return;
                         }
                         if (backgroundTurn) {
