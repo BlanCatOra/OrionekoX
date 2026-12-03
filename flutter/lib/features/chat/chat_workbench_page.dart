@@ -101,7 +101,9 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onPairDevice,
     this.showTopBar = true,
     this.buildNavigation,
+    this.navigationActivityChanges,
     this.navigationLeadingWidth = 104,
+    this.navigationMinLeadingWidth = 44,
     this.chatVisible = true,
     this.focusInputEpoch = 0,
   });
@@ -130,13 +132,14 @@ class ChatWorkbenchPage extends StatefulWidget {
   final VoidCallback? onOpenDevices;
   final ValueChanged<String>? onPairDevice;
   final bool showTopBar;
-  final Widget Function(
-    BuildContext context, {
-    required double width,
-    required double leadingWidth,
-    required double titleWidth,
-  })? buildNavigation;
+  final ({
+    bool hasActivity,
+    Widget Function({required double leadingWidth, required double titleWidth})
+    build,
+  }) Function(BuildContext context, {required double width})? buildNavigation;
+  final Listenable? navigationActivityChanges;
   final double navigationLeadingWidth;
+  final double navigationMinLeadingWidth;
   final bool chatVisible;
   final int focusInputEpoch;
 
@@ -1669,38 +1672,65 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         final pinNavigation = hasNavigation && !isSelecting;
         final inset = MediaQuery.paddingOf(context).top;
         const navHeight = ChatWorkbenchPage.navigationHeight;
+        const controlWidth = 44.0;
         final topReserve = pinNavigation ? inset + navHeight : 0.0;
         final rightPad = math.max(4.0, sp.pageHorizontal - 13);
         final room = math.max(
           0.0,
-          viewport.maxWidth - sp.pageHorizontal - rightPad - 88,
+          viewport.maxWidth - sp.pageHorizontal - rightPad - 2 * controlWidth,
         );
-        final leadingWidth = math.min(
-          widget.navigationLeadingWidth,
-          math.max(44.0, room - 55),
-        );
-        final titleRoom = math.max(0.0, room - leadingWidth);
-        // 窄窗先给收起后的会话名留一行，状态图标保留完整点击区域。
-        final activityRoom = (titleRoom - 108).clamp(44.0, 76.0);
-        final canCollapse =
-            pinNavigation && msgs.isNotEmpty && titleRoom - activityRoom >= 55;
-        final titleWidth = canCollapse
-            ? math.min(200.0, titleRoom - activityRoom)
-            : 0.0;
-        final heading = canCollapse
+        final heading = pinNavigation &&
+                msgs.isNotEmpty &&
+                room >= widget.navigationMinLeadingWidth + 2 * controlWidth
             ? _measureScrollHeading(context, t, viewport.maxWidth, readingWidth)
             : null;
-        final navigation = buildNavigation?.call(
-          context,
-          width: viewport.maxWidth,
-          leadingWidth: leadingWidth,
-          titleWidth: titleWidth,
-        );
+
+        Widget navigation(
+          Widget Function(Widget bar, double leading, double title) wrap,
+        ) {
+          Widget buildChrome(BuildContext context) {
+            final bar = buildNavigation!(context, width: viewport.maxWidth);
+            // 只有显示活动时才为它预留触区，空闲时留给会话名。
+            final activityMinimum = heading != null && bar.hasActivity
+                ? controlWidth
+                : 0.0;
+            final titleMinimum = heading == null ? 55.0 : 64.0;
+            final leading = math.min(
+              math.min(room, widget.navigationLeadingWidth),
+              math.max(
+                widget.navigationMinLeadingWidth,
+                room - activityMinimum - titleMinimum,
+              ),
+            );
+            final available = room - leading;
+            final activity = bar.hasActivity
+                ? (available - 108).clamp(controlWidth, 76.0)
+                : 0.0;
+            final title = heading == null
+                ? 0.0
+                : math.min(200.0, available - activity);
+            return wrap(
+              bar.build(leadingWidth: leading, titleWidth: title),
+              leading,
+              title,
+            );
+          }
+
+          final changes = widget.navigationActivityChanges;
+          if (changes == null) return buildChrome(context);
+          return ListenableBuilder(
+            listenable: changes,
+            builder: (context, _) => buildChrome(context),
+          );
+        }
+
         final body = Column(
           children: [
             if (widget.showTopBar) _buildTopBar(t),
-            if (isSelecting && navigation != null)
-              OxToolbarSurface(scrolledUnder: false, child: navigation),
+            if (isSelecting && hasNavigation)
+              navigation(
+                (bar, _, _) => OxToolbarSurface(scrolledUnder: false, child: bar),
+              ),
             if (isSelecting) _buildBatchBar(t),
             Expanded(
               child: Stack(
@@ -1835,7 +1865,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   Positioned.fill(
                     child: _buildComposerOverlay(t, readingWidth, topReserve),
                   ),
-                  if (pinNavigation && navigation != null)
+                  if (pinNavigation)
                     Positioned.fill(
                       key: const ValueKey('chat-navigation'),
                       child: LayoutBuilder(
@@ -1843,13 +1873,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                           final composerSpace = _composerSpace(
                             context, t, area, topReserve,
                           );
-                          return _buildPinnedNavigation(
-                            navigation,
-                            heading: heading,
-                            compactLeft: sp.pageHorizontal + leadingWidth + 4,
-                            compactWidth: titleWidth - 8,
-                            inset: inset,
-                            compactAttachments: composerSpace.compactAttachments,
+                          return navigation(
+                            (bar, leading, title) => _buildPinnedNavigation(
+                              bar,
+                              heading: heading,
+                              compactLeft: sp.pageHorizontal + leading + 4,
+                              compactWidth: title - 8,
+                              inset: inset,
+                              compactAttachments: composerSpace.compactAttachments,
+                            ),
                           );
                         },
                       ),
