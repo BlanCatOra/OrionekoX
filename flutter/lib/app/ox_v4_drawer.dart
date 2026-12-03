@@ -377,7 +377,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final now = DateTime.now().millisecondsSinceEpoch;
     final activeAgentId =
         providers?.currentAgentId ?? widget.chatRuntime.activeSession.agentId;
-    final chats = widget.chatRuntime.sessions.where((session) {
+    final chats = widget.chatRuntime.recentSessions.where((session) {
       if (pattern == null) {
         return providers == null || session.agentId == activeAgentId;
       }
@@ -584,7 +584,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             return _DrawerSessionItem(
               key: ValueKey(session.id),
               title: session.title,
-              meta: session.updatedAt,
+              meta: widget.chatRuntime.sessionTimeLabel(session),
               selected:
                   widget.activeDestination == OxV4NavDestination.chat &&
                   session.id == widget.chatRuntime.activeSessionId,

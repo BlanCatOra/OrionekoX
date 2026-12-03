@@ -295,7 +295,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
                   ? '${oxBrowsableNativeClis[cfg.harness]} 会话'
                   : title,
               agentId: agentId,
-              updatedAt: '刚刚',
+              updatedAt: DateTime.now().toUtc().toIso8601String(),
             )
             .._nativeHistoryPrefix = (
               length: messages.length,

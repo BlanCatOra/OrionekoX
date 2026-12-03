@@ -171,7 +171,7 @@ extension on OxChatRuntimeController {
       rows.add(reply);
       _maybeAutoTitleSession(session, request.prompt);
     }
-    session.updatedAt = '刚刚';
+    session.updatedAt = DateTime.now().toUtc().toIso8601String();
     reply.deliveryState = 'streaming';
     reply._imageGenerationError = '';
     final reqToken = ++_streamTokenCounter;

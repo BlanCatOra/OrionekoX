@@ -9,10 +9,11 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 void main() {
-  for (final scenario in ['multiple rounds', 'cancel during tool']) {
+  for (final scenario in ['multiple rounds', 'long run', 'cancel during tool']) {
     test('chat tool sequence contract: $scenario', () async {
       final dir = await Directory.systemTemp.createTemp('tool_lifecycle_');
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final rounds = scenario == 'long run' ? 15 : 3;
       var requests = 0;
       final payloads = <Map>[];
       var invocations = 0;
@@ -28,7 +29,7 @@ void main() {
           'event-stream',
         );
         final toolRound =
-            requests == 1 || (scenario == 'multiple rounds' && requests <= 3);
+            requests == 1 || (scenario != 'cancel during tool' && requests <= rounds);
         final delta = toolRound
             ? {
                 'tool_calls': [
@@ -114,13 +115,13 @@ void main() {
         release.complete();
       }
       await sending;
-      if (scenario == 'multiple rounds') {
+      if (scenario != 'cancel during tool') {
         expect(
           invocations,
-          3,
-          reason: 'all three model tool rounds must execute',
+          rounds,
+          reason: 'all model tool rounds must execute',
         );
-        expect(requests, 4);
+        expect(requests, rounds + 1);
         for (var n = 1; n < payloads.length; n++) {
           final messages = payloads[n]['messages'] as List;
           expect(

@@ -141,7 +141,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                         ),
                         if (msg != null)
                           Text(
-                            '${msg.timestampLabel.isEmpty ? '刚刚' : msg.timestampLabel} · ${msg.id}',
+                            [msg.timestampDetail, msg.id].where((s) => s.isNotEmpty).join(' · '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.mono.copyWith(

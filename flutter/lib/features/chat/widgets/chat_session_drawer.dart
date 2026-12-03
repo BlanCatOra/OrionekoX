@@ -25,10 +25,10 @@ class ChatSessionSheetContent extends StatelessWidget {
       children: [
         OxButton(label: '新建会话', expanded: true, onPressed: onCreate),
         SizedBox(height: t.spacing.sm),
-        ...runtime.sessions.map(
+        ...runtime.recentSessions.map(
           (s) => OxListTile(
             title: s.title,
-            subtitle: '${s.agentId} · ${s.updatedAt}',
+            subtitle: [s.agentId, runtime.sessionTimeLabel(s)].where((v) => v.isNotEmpty).join(' · '),
             trailing: s.id == runtime.activeSessionId
                 ? const OxBadge(label: '当前', tone: OxBadgeTone.accent)
                 : OxButton(

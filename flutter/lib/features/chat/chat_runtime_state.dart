@@ -836,6 +836,32 @@ typedef OxTranscriptImportMatch = ({
   int? previousSourceCount,
 });
 
+String oxChatTime(
+  int milliseconds, {
+  DateTime? now,
+  bool detailed = false,
+  String fallback = '',
+}) {
+  if (milliseconds <= 0 || milliseconds > 253402300799999) {
+    return switch (fallback.trim()) {
+      '刚刚' || '昨天' || '今天' => '',
+      final label => label,
+    };
+  }
+  final at = DateTime.fromMillisecondsSinceEpoch(milliseconds);
+  String pad(int n) => n.toString().padLeft(2, '0');
+  final time = '${pad(at.hour)}:${pad(at.minute)}';
+  final md = '${pad(at.month)}-${pad(at.day)}';
+  if (detailed) {
+    return '${at.year}-$md $time:${pad(at.second)}.'
+        '${at.millisecond.toString().padLeft(3, '0')}';
+  }
+  final today = now?.toLocal() ?? DateTime.now();
+  if (today.year != at.year) return '${at.year}-$md $time';
+  if (today.month != at.month || today.day != at.day) return '$md $time';
+  return time;
+}
+
 class OxChatSessionMeta {
   OxChatSessionMeta({
     required this.id,
@@ -925,7 +951,7 @@ class OxChatSessionMeta {
       id: json['id'] as String? ?? 's_main',
       title: json['title'] as String? ?? '新会话',
       agentId: json['agentId'] as String? ?? 'ox',
-      updatedAt: json['updatedAt'] as String? ?? '刚刚',
+      updatedAt: json['updatedAt'] as String? ?? '',
       modelOverride: json['modelOverride'] as String? ?? '',
       providerOverride: switch (json['providerOverride']) {
         final String id => id.trim(),
@@ -1036,7 +1062,7 @@ class OxChatMessage {
     this.inputTokens = 0,
     this.outputTokens = 0,
     this.latencyMs = 0,
-    this.timestampLabel = '刚刚',
+    String timestampLabel = '',
     int? createdAtMs,
     this.deliveryState = 'sent',
     this.turnId = '',
@@ -1062,7 +1088,11 @@ class OxChatMessage {
        replayContentBlocks = replayContentBlocks == null
            ? <Map<String, dynamic>>[]
            : List<Map<String, dynamic>>.of(replayContentBlocks),
-       createdAtMs = createdAtMs ?? DateTime.now().millisecondsSinceEpoch;
+       _timestampLabel = timestampLabel,
+       createdAtMs = createdAtMs ??
+           (timestampLabel.isEmpty || timestampLabel == '刚刚'
+               ? DateTime.now().millisecondsSinceEpoch
+               : 0);
 
   final String id;
   final OxChatSentQuote? _sentQuote;
@@ -1292,7 +1322,10 @@ class OxChatMessage {
     _requestTimer = null;
   }
 
-  final String timestampLabel;
+  final String _timestampLabel;
+  String get timestampLabel => oxChatTime(createdAtMs, fallback: _timestampLabel);
+  String get timestampDetail =>
+      oxChatTime(createdAtMs, fallback: _timestampLabel, detailed: true);
 
   /// 消息产生的毫秒时间戳，用于统计与排序。
   ///
@@ -1390,7 +1423,7 @@ class OxChatMessage {
     if (_reportedOutput && outputTokens == 0) 'reportedOutput': true,
     if (_reportedLatency && latencyMs == 0) 'reportedLatency': true,
     'latencyMs': latencyMs,
-    'timestampLabel': timestampLabel,
+    'timestampLabel': _timestampLabel,
     if (createdAtMs != 0) 'createdAtMs': createdAtMs,
     'deliveryState': deliveryState,
     if (turnId.isNotEmpty) 'turnId': turnId,
@@ -1490,7 +1523,7 @@ class OxChatMessage {
       inputTokens: (json['inputTokens'] as num?)?.toInt() ?? 0,
       outputTokens: (json['outputTokens'] as num?)?.toInt() ?? 0,
       latencyMs: (json['latencyMs'] as num?)?.toInt() ?? 0,
-      timestampLabel: json['timestampLabel'] as String? ?? '刚刚',
+      timestampLabel: json['timestampLabel'] as String? ?? '',
       createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
       deliveryState: rawDelivery == 'streaming' ? 'interrupted' : rawDelivery,
       turnId: json['turnId'] as String? ?? '',
@@ -1650,7 +1683,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           id: task.session,
           title: dispatch.title,
           agentId: task.agent,
-          updatedAt: '刚刚',
+          updatedAt: DateTime.now().toUtc().toIso8601String(),
         ),
       );
       activeSessionId = task.session;
@@ -1668,7 +1701,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           id: defaultId,
           title: '新对话',
           agentId: _appProviders?.currentAgentId ?? 'ox',
-          updatedAt: '刚刚',
+          updatedAt: DateTime.now().toUtc().toIso8601String(),
         ).._initialProjectRoutePending = _appProviders?.desktopHarnessHost != null,
       );
       activeSessionId = defaultId;
@@ -1707,9 +1740,6 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
   // 外部内容直接合入草稿时沿用原有的 UTF-16 长度限制。
   static const int maxDraftChars = 8000;
-
-  /// 单轮对话中允许连续执行工具调用的最大轮次（与原生 OxAgentRuntime 对齐）。
-  static const int _maxToolRounds = 6;
 
   final OxAppProviders? _appProviders;
   final OxGroupMemberDispatch? _groupDispatch;
@@ -2284,6 +2314,35 @@ class OxChatRuntimeController extends ChangeNotifier {
   final Map<String, List<OxChatMessage>> _sessionMessages =
       <String, List<OxChatMessage>>{};
   final List<OxChatSessionMeta> sessions = <OxChatSessionMeta>[];
+
+  int _sessionTime(OxChatSessionMeta session) {
+    final stored = DateTime.tryParse(session.updatedAt)?.millisecondsSinceEpoch ?? 0;
+    final rows = _sessionMessages[session.id];
+    if (rows != null) {
+      for (final message in rows.reversed) {
+        final stamp = message.createdAtMs;
+        if (stamp > 0 && stamp <= 253402300799999) {
+          return stamp > stored ? stamp : stored;
+        }
+      }
+    }
+    return stored;
+  }
+
+  String sessionTimeLabel(OxChatSessionMeta session) =>
+      oxChatTime(_sessionTime(session), fallback: session.updatedAt);
+
+  List<OxChatSessionMeta> get recentSessions {
+    final ordered = [
+      for (final (index, session) in sessions.indexed)
+        (index: index, session: session, at: _sessionTime(session)),
+    ]..sort((a, b) {
+      final time = b.at.compareTo(a.at);
+      return time != 0 ? time : a.index.compareTo(b.index);
+    });
+    return [for (final row in ordered) row.session];
+  }
+
   bool _hasProjectRouteSnapshots = false;
 
   Timer? _streamTimer;
@@ -3592,7 +3651,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       id: id,
       agentId: agentId,
       title: _deduplicateSessionTitle(title.trim().isEmpty ? '导入的对话' : title.trim()),
-      updatedAt: '刚刚',
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
       transcriptDigest: document.digest,
       transcriptRevision: document.revision.isEmpty
           ? null
@@ -3651,7 +3710,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       id: id,
       title: uniqueTitle,
       agentId: agentId,
-      updatedAt: '刚刚',
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
       modelOverride: modelOverride,
     ).._projectBinding = projectBinding;
     sessions.insert(0, session);
@@ -4716,7 +4775,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
-      sessions[originIdx].updatedAt = '刚刚';
+      sessions[originIdx].updatedAt = DateTime.now().toUtc().toIso8601String();
       _maybeAutoTitleSession(sessions[originIdx], prompt);
     }
 
@@ -5854,7 +5913,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       nativeSession: prior.nativeSession,
       model: prior.model,
       characterBookSources: prior.characterBookSources,
-      timestampLabel: prior.timestampLabel,
+      timestampLabel: prior._timestampLabel,
       createdAtMs: prior.createdAtMs,
       deliveryState: 'streaming',
     );
@@ -6689,7 +6748,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (!consumePending && onReplyBound == null && inputSource == OxChatInputSource.chat) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
-      sessions[originIdx].updatedAt = '刚刚';
+      sessions[originIdx].updatedAt = DateTime.now().toUtc().toIso8601String();
       _maybeAutoTitleSession(sessions[originIdx], trimmed);
     }
     _activeStreamToken = reqToken;
@@ -7001,17 +7060,6 @@ class OxChatRuntimeController extends ChangeNotifier {
           resumedContentBlocks ?? const <Map<String, dynamic>>[],
         );
       } else {
-        if (depth >= _maxToolRounds) {
-          _finishSseError(
-            operation: operation,
-            reqToken: reqToken,
-            sessionId: sessionId,
-            reply: reply,
-            error: '工具调用轮数达到上限（$_maxToolRounds），已停止。',
-          );
-          return;
-        }
-
         if (reply._markAgentTaskStage(null)) _notifySafely();
         _clearContentBlockBuffers();
         final roundStartTraceIndex = reply.toolChain.length;
@@ -9869,7 +9917,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             agentId: source.agentId,
             modelOverride: source.modelOverride,
             providerOverride: source.providerOverride,
-            updatedAt: '刚刚',
+            updatedAt: DateTime.now().toUtc().toIso8601String(),
           )
           .._projectBinding = source._projectBinding
           .._namedDesktopProfileHistory = source._protectsNamedDesktopHistory

@@ -75,7 +75,7 @@ extension OxDesktopPetChat on OxChatRuntimeController {
           title: _deduplicateSessionTitle(name == '陪伴' ? name : '陪伴 · $name'),
           agentId: binding.agentId,
           desktopPetId: app.id,
-          updatedAt: '刚刚',
+          updatedAt: DateTime.now().toUtc().toIso8601String(),
         );
     if (existing == null) sessions.insert(0, session);
     final OxChatTaskRef task = (

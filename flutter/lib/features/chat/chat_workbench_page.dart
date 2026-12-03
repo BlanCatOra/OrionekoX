@@ -6846,15 +6846,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ),
                     child: Column(
                       children: [
-                        for (var i = 0; i < _runtime.sessions.length; i++) ...[
+                        for (final (i, session) in _runtime.recentSessions.indexed) ...[
                           OxListTile(
-                            title: _runtime.sessions[i].title,
+                            title: session.title,
                             subtitle:
-                                '${widget.providers.resolveAgent(_runtime.sessions[i].agentId).name} · ${_runtime.sessions[i].updatedAt}',
-                            selected: _runtime.sessions[i].id ==
+                                [widget.providers.resolveAgent(session.agentId).name, _runtime.sessionTimeLabel(session)].where((s) => s.isNotEmpty).join(' · '),
+                            selected: session.id ==
                                 _runtime.activeSessionId,
                             showDivider: i < _runtime.sessions.length - 1,
-                            trailing: _runtime.sessions[i].id ==
+                            trailing: session.id ==
                                     _runtime.activeSessionId
                                 ? const OxBadge(
                                     label: '当前',
@@ -6865,7 +6865,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                     tone: OxButtonTone.ghost,
                                     size: OxButtonSize.compact,
                                     onPressed: () async {
-                                      final targetSession = _runtime.sessions[i];
+                                      final targetSession = session;
                                       final confirmed = await OxDialog.confirm(
                                         ctx,
                                         title: '删除对话',
@@ -6888,7 +6888,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                     },
                                   ),
                             onTap: () {
-                              _runtime.switchSession(_runtime.sessions[i].id);
+                              _runtime.switchSession(session.id);
                               _syncDraftInputOnSessionChange();
                               Navigator.of(ctx).pop();
                             },

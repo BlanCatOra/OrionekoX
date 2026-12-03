@@ -193,7 +193,7 @@ class _SessionListPageState extends State<SessionListPage> {
     final pattern = query.isEmpty ? null : OxSearchText.literal(query);
     final now = DateTime.now().millisecondsSinceEpoch;
     final rows = <_SessionRow>[];
-    for (final (order, session) in runtime.sessions.indexed) {
+    for (final (order, session) in runtime.recentSessions.indexed) {
       final messages = runtime.messagesOf(session.id);
       final agent = widget.providers?.activeAgentById(session.agentId);
       final name = sessionHistoryAgentName(
@@ -217,7 +217,7 @@ class _SessionListPageState extends State<SessionListPage> {
           agentId: session.agentId,
           agentName: name,
           avatarSpec: agent?.avatar ?? '',
-          time: session.updatedAt,
+          time: runtime.sessionTimeLabel(session),
           count: messages.length,
           preview: preview,
           isActive: session.id == runtime.activeSessionId,
