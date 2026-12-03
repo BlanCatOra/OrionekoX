@@ -298,9 +298,11 @@ def show_input_history(history, args, view, bridge):
     if not matches:
         say("没有匹配的输入。" if needle else "本项目暂无输入记录。")
         return
+    module = bridge.desktop_module("ox_tui") if view is None else None
     for ident, excerpt, count in reversed(matches[(page - 1) * 10:page * 10]):
         if view is None:
-            print(f"{ident:4}  {bridge.terminal_text(excerpt[:96])}", file=sys.stderr)
+            text = bridge.terminal_text(excerpt)
+            print(f"{ident:4}  {module.fit(text, 96) if module else text[:96]}", file=sys.stderr)
         else:
             view.history_item(ident, excerpt, count)
     if page < pages:

@@ -8109,7 +8109,8 @@ TERMINAL_RETRYABLE_HTTP_STATUSES = frozenset((408, 502, 503, 504))
 
 
 def terminal_text(value):
-    return "".join(char for char in value if char in "\n\t" or char.isprintable())
+    # Join controls are text shaping characters. They cannot initiate terminal escapes.
+    return "".join(char for char in value if char in "\n\t\u200c\u200d" or char.isprintable())
 
 
 def terminal_notice(status, presentation, text, *, mark="·"):

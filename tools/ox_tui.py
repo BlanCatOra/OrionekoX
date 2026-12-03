@@ -90,6 +90,7 @@ _HEADING = re.compile(r" {0,3}#{1,6} ")
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*\n?")
 _TOOL_NOTICE_LIMIT = 12
+_JOIN_CONTROLS = "\u200c\u200d"
 
 
 class ReadlineInput:
@@ -230,7 +231,7 @@ class DisplayText:
             return ""
 
         text = _ESCAPES.sub(remove, text)
-        return "".join(char for char in text if char in "\n\t" or char.isprintable())
+        return "".join(char for char in text if char in "\n\t" or char in _JOIN_CONTROLS or char.isprintable())
 
 
 def display_text(value):
@@ -242,13 +243,42 @@ def tool_name(value):
 
 
 def cell_width(char):
-    if unicodedata.category(char) in ("Mn", "Me"):
+    if char in _JOIN_CONTROLS or unicodedata.category(char) in ("Mn", "Me"):
         return 0
     return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
 
 
+def text_spans(text):
+    """Keep combining marks, joined symbols and flag pairs with their base characters."""
+    if text.isascii():
+        yield from text
+        return
+    start = 0
+    for index in range(1, len(text)):
+        char = text[index]
+        flags = (index == start + 1 and "\U0001f1e6" <= text[start] <= "\U0001f1ff"
+                 and "\U0001f1e6" <= char <= "\U0001f1ff")
+        if (char in _JOIN_CONTROLS or text[index - 1] == "\u200d" or flags
+                or unicodedata.category(char).startswith("M") or "\U0001f3fb" <= char <= "\U0001f3ff"):
+            continue
+        yield text[start:index]
+        start = index
+    if text:
+        yield text[start:]
+
+
+def span_width(span, measure):
+    if len(span) == 1:
+        return measure(span)
+    cells = [measure(char) for char in span]
+    if ("\u200d" in span or "\U0001f3fb" <= span[-1] <= "\U0001f3ff") and all(
+            unicodedata.category(char) in ("So", "Sk") for char, size in zip(span, cells) if size):
+        return max(cells)
+    return sum(cells)
+
+
 def columns(text):
-    return sum(map(cell_width, text))
+    return sum(span_width(span, cell_width) for span in text_spans(text))
 
 
 def conservative_cell_width(char):
@@ -261,28 +291,29 @@ def conservative_cell_width(char):
 
 
 def fit(text, width, *, measure=cell_width):
-    if sum(map(measure, text)) <= width:
+    if sum(span_width(span, measure) for span in text_spans(text)) <= width:
         return text
     end = 0
     remaining = width - measure("…")
-    for char in text:
-        remaining -= measure(char)
+    for span in text_spans(text):
+        remaining -= span_width(span, measure)
         if remaining < 0:
             break
-        end += 1
+        end += len(span)
     return text[:end] + "…"
 
 
 def wrapped(text, width):
     """按终端列数换行，保留审批详情中的空格、换行及完整内容。"""
     for line in text.expandtabs(4).split("\n"):
-        start = size = 0
-        for i, char in enumerate(line):
-            span = cell_width(char)
-            if size + span > width:
-                yield line[start:i]
-                start, size = i, 0
-            size += span
+        start = offset = size = 0
+        for span in text_spans(line):
+            cells = span_width(span, cell_width)
+            if offset > start and size + cells > width:
+                yield line[start:offset]
+                start, size = offset, 0
+            size += cells
+            offset += len(span)
         yield line[start:]
 
 
