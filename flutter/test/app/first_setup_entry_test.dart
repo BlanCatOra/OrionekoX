@@ -574,6 +574,89 @@ void main() {
     expect(find.byType(AgentWorkspacePage), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  for (final useDevice in [true, false]) {
+    testWidgets('保留已配置的 Responses 模型 · ${useDevice ? '设备' : '稍后安装'}', (tester) async {
+      await launch(tester);
+      await toConnection(tester);
+      providers.upsertProvider(const OxProviderConfig(
+        id: 'local', name: '书架', protocol: 'openai-responses',
+        endpoint: 'http://127.0.0.1:1234/v1', models: ['reader'],
+        selectedModel: 'reader', userAdded: true,
+      ));
+      await tapText(tester, useDevice ? '设备' : 'Ox Linux');
+      await tapText(tester, '继续');
+      if (useDevice) {
+        await tapText(tester, '模型 API');
+        await tapText(tester, '继续');
+      } else {
+        await tapText(tester, '稍后到设置安装');
+      }
+      await tapText(tester, '继续');
+      expect(find.text('从这里开始'), findsOneWidget);
+      expect(find.textContaining('书架 · reader'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('本机 CLI 配置保留并显示 Ubuntu 的安装状态', (tester) async {
+    await launch(tester);
+    await toConnection(tester);
+    providers.upsertAgent(providers.currentAgent.copyWith(
+      harness: 'codex', harnessEndpoint: oxContainerHarnessEndpoint,
+    ));
+    await tapText(tester, 'Ox Linux');
+    await tapText(tester, '继续');
+    expect(find.text('codex · Ubuntu 待安装'), findsOneWidget);
+    final next = find.byWidgetPredicate((w) => w is OxButton && w.label == '继续');
+    expect(tester.widget<OxButton>(next).onPressed, isNull);
+    await tapText(tester, '稍后到设置安装');
+    await tapText(tester, '继续');
+    expect(find.textContaining('codex · Ubuntu 待安装'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('重开原 Host 可以核对参数，更换 Host 从空表单开始', (tester) async {
+    await launch(tester);
+    await toConnection(tester);
+    const address = 'https://reader.example.org/bridge';
+    providers.upsertAgent(providers.currentAgent.copyWith(
+      harness: 'codex', harnessEndpoint: address, harnessCwd: '/books',
+      harnessModel: 'reader',
+    ));
+    await tapText(tester, '设备');
+    await tapText(tester, '继续');
+    await tapText(tester, '配置 Host 连接');
+    List<String> fields() => tester.widgetList<EditableText>(
+      find.byType(EditableText),
+    ).map((w) => w.controller.text).toList();
+    expect(fields(), contains(address));
+    Future<void> showDirectory() async {
+      final directory = find.byWidgetPredicate(
+        (w) => w is OxTextField && w.label == '工作目录',
+      );
+      if (directory.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          directory, 280,
+          scrollable: find.descendant(
+            of: find.byType(CustomScrollView), matching: find.byType(Scrollable),
+          ).first,
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(directory, findsOneWidget);
+    }
+    await showDirectory();
+    expect(fields(), contains('/books'));
+    expect(fields(), contains('reader'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tapText(tester, '更换 Host');
+    expect(fields(), isNot(contains(address)));
+    await showDirectory();
+    expect(fields(), isNot(contains('/books')));
+    expect(fields(), isNot(contains('reader')));
+    expect(providers.currentAgent.harnessEndpoint, address);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('容器选择复用安装页，返回后稍后安装不重复触发平台安装', (tester) async {
     const channel = MethodChannel('orionekox/container');
     final messenger =

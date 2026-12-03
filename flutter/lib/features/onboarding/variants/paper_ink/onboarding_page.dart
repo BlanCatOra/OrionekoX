@@ -4,7 +4,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart'
-    show oxContainerHarnessEndpoint, oxDesktopHarnessEndpoint;
+    show OxHarnessAuthentication, OxHarnessCapabilityState,
+        oxContainerHarnessEndpoint, oxDesktopHarnessEndpoint;
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
@@ -279,24 +280,13 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
       case OnboardingStep.ready:
         if (widget.providers case final providers?) {
           final agent = providers.currentAgent;
-          final model = providers.resolveEffectiveModel(agentId: agent.id);
-          final harness = providers.agentUsesHarness(agent);
-          final configured = _connectionReady(providers, draft);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('从这里开始', style: t.typography.display),
               SizedBox(height: t.spacing.md),
               Text(
-                configured
-                    ? [
-                        agent.name,
-                        if (harness)
-                          agent.harness
-                        else if (model.isNotEmpty)
-                          model,
-                      ].join(' · ')
-                    : '${agent.name} · 模型待配置',
+                '${agent.name} · ${_currentConnection(providers)}',
                 style: t.typography.body,
               ),
               SizedBox(height: t.spacing.md),
@@ -319,7 +309,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                   ],
                 ),
               ),
-              if (!configured)
+              if (!_connectionReady(providers, draft))
                 OxButton(
                   label: '返回连接设置',
                   tone: OxButtonTone.ghost,
@@ -695,7 +685,11 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     OxAppProviders providers,
   ) {
     final sp = t.spacing;
-    final current = providers.activeProvider;
+    final agent = providers.currentAgent;
+    final current = providers.resolveProviderForAgent(agent);
+    final host = agent.harnessEndpoint.trim();
+    final hasHost = providers.agentUsesHarness(agent) &&
+        OxAppProviders.harnessCredentialTarget(host) != null;
     final preferCustomEndpoint = draft.connectionMode == ConnectionMode.lanService;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -706,7 +700,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             child: OxListTile(
               title: 'Provider',
               subtitle: providers.hasConfiguredProvider && current != null
-                  ? '${current.name} · ${current.selectedModel}'
+                  ? '${current.name} · ${providers.resolveEffectiveModel(agentId: agent.id)}'
                   : '添加服务地址并选择模型',
               showChevron: true,
               showDivider: false,
@@ -736,6 +730,11 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             ),
           ],
         ] else if (draft.connectionMode == ConnectionMode.localContainer) ...[
+          if (providers.agentUsesHarness(agent) &&
+              providers.resolveHarnessConfig(agent).endpoint == oxAvailableLocalHarness) ...[
+            Text(_currentConnection(providers), style: t.typography.body),
+            SizedBox(height: sp.sm),
+          ],
           if (oxAvailableLocalHarness == oxContainerHarnessEndpoint) ...[
             OxButton(
               label: providers.containerService.state.usable
@@ -769,7 +768,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             tone: OxButtonTone.secondary,
             onPressed: () => _controller.jumpTo(OnboardingStep.firstAgent),
           ),
-        ] else
+        ] else ...[
           OxButton(
             label: '配置 Host 连接',
             icon: Icons.devices_rounded,
@@ -777,10 +776,23 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
               HarnessConnectionPage(
                 providers: providers,
                 agentId: providers.currentAgentId,
-                remoteEndpointDraft: '',
+                remoteEndpointDraft: hasHost ? host : '',
               ),
             ),
           ),
+          if (hasHost) ...[
+            SizedBox(height: sp.sm),
+            OxButton(
+              label: '更换 Host',
+              tone: OxButtonTone.secondary,
+              onPressed: () => _openSettings(HarnessConnectionPage(
+                providers: providers,
+                agentId: agent.id,
+                remoteEndpointDraft: '',
+              )),
+            ),
+          ],
+        ],
       ],
     );
   }
@@ -1134,6 +1146,35 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     );
   }
 
+  // The selected setup path can be skipped without changing the active model.
+  String _currentConnection(OxAppProviders providers) {
+    final agent = providers.currentAgent;
+    if (!providers.agentUsesHarness(agent)) {
+      final provider = providers.resolveProviderForAgent(agent);
+      final model = providers.resolveEffectiveModel(agentId: agent.id);
+      return provider?.isConfigured == true && model.isNotEmpty
+          ? '${provider!.name} · $model'
+          : '模型待配置';
+    }
+    final config = providers.resolveHarnessConfig(agent);
+    if (!config.isConfigured) return 'Host 待配置';
+    if (config.endpoint == oxContainerHarnessEndpoint &&
+        !providers.containerService.state.usable) {
+      return '${agent.harness} · Ubuntu 待安装';
+    }
+    final probe = providers.harnessService.capabilityOf(config);
+    final status = probe.authentication == OxHarnessAuthentication.signedOut
+        ? 'CLI 待登录'
+        : switch (probe.state) {
+            OxHarnessCapabilityState.unconfigured => '连接待配置',
+            OxHarnessCapabilityState.unprobed => 'CLI 未测试',
+            OxHarnessCapabilityState.discovered => 'CLI 已发现',
+            OxHarnessCapabilityState.ready => '已就绪',
+            OxHarnessCapabilityState.failed => '连接失败',
+          };
+    return '${agent.harness} · $status';
+  }
+
   bool _connectionReady(OxAppProviders providers, OnboardingDraft draft) {
     final mode = draft.connectionMode;
     final agent = providers.currentAgent;
@@ -1144,15 +1185,15 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           providers.hasConfiguredProvider &&
           provider != null &&
           provider.isConfigured &&
-          (mode != ConnectionMode.lanService ||
-              provider.protocol == 'openai') &&
           providers.resolveEffectiveModel(agentId: agent.id).isNotEmpty;
     }
     final config = providers.resolveHarnessConfig(agent);
     return harness &&
         config.isConfigured &&
         (mode == ConnectionMode.localContainer
-            ? config.endpoint == oxAvailableLocalHarness
+            ? config.endpoint == oxAvailableLocalHarness &&
+                (config.endpoint != oxContainerHarnessEndpoint ||
+                    providers.containerService.state.usable)
             : OxAppProviders.harnessCredentialTarget(config.endpoint) != null);
   }
 
