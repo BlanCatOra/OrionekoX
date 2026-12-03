@@ -2861,8 +2861,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     }
     final avatarsEnabled = widget.providers.showChatAvatars;
     final showAvatars = avatarsEnabled && showSenderHeader;
-    final timestamp = widget.providers.showChatTimestamps ? m.timestampLabel : '';
-    final showTimeOnly = !avatarsEnabled && timestamp.isNotEmpty;
+    final timestamp = widget.providers.showChatTimestamps
+        ? m.timestampLabel
+        : '';
+    final recordedSource =
+        !avatarsEnabled &&
+            m.fromTranscript &&
+            m.transcriptAuthor?.trim().isNotEmpty == true
+        ? m.sourceAuthorLabel
+        : null;
     final bubbleStyle = widget.providers.chatBubbleStyle;
     final activeAgent = _messageAgent(m);
     final userNick = m.sourceAuthorLabel ?? widget.providers.userNickname;
@@ -2882,6 +2889,49 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         color: c.contentSecondary,
       ),
     );
+    Widget? compactMetadata;
+    if (!avatarsEnabled) {
+      if (showSenderHeader && recordedSource != null) {
+        compactMetadata = ExcludeSemantics(
+          child: Wrap(
+            alignment: m.isUser ? WrapAlignment.end : WrapAlignment.start,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: sp.xs,
+            runSpacing: sp.xs,
+            children: [
+              if (m.isUser && timestamp.isNotEmpty) messageTime(),
+              Text(
+                recordedSource,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.label.copyWith(
+                  fontSize: metaSize,
+                  color: c.contentSecondary,
+                ),
+              ),
+              if (!m.isUser && timestamp.isNotEmpty) messageTime(),
+            ],
+          ),
+        );
+      } else if (timestamp.isNotEmpty) {
+        final time = messageTime();
+        compactMetadata = recordedSource == null
+            ? time
+            : ExcludeSemantics(child: time);
+      }
+    }
+
+    Widget withRecordedSource(Widget body) => recordedSource == null
+        ? body
+        : Semantics(
+            container: true,
+            explicitChildNodes: true,
+            label: timestamp.isEmpty
+                ? recordedSource
+                : '$recordedSource，$timestamp',
+            child: body,
+          );
+
     final controller = widget.providers.themeController;
     final themeAppearance = controller.appearanceFor(t.brightness);
     final themeBubble = OxSkinProjection.chatBubble(
@@ -2975,7 +3025,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       final content = OxMusicInvitation.splitMessage(
         quote?.bodyOf(m.text) ?? m.text,
       );
-      return GestureDetector(
+      final messageBody = GestureDetector(
         onLongPress: () => _openMessageActionsSheet(m),
         onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
         child: Column(
@@ -3012,8 +3062,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   ),
                 ],
               )
-            else if (showTimeOnly)
-              messageTime(),
+            else if (compactMetadata != null)
+              compactMetadata,
             Align(
               alignment: Alignment.centerRight,
               child: ConstrainedBox(
@@ -3086,6 +3136,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           ],
         ),
       );
+      return withRecordedSource(messageBody);
     }
 
     final thinkingOpen = _expandedThinking.contains(m.id);
@@ -3201,7 +3252,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ? _buildReplyStatus(t, m, parkedTerminalReply)
         : null;
 
-    return GestureDetector(
+    final messageBody = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onLongPress: () => _openMessageActionsSheet(m),
       onTap: _runtime.multiSelect ? () => _runtime.toggleSelect(m.id) : null,
@@ -3271,8 +3322,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 ),
               ],
             )
-          else if (showTimeOnly)
-            messageTime(),
+          else if (compactMetadata != null)
+            compactMetadata,
           if (hasThinking)
             OxThinkingCard(
               key: const ValueKey('reasoning'),
@@ -3493,6 +3544,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ],
       ),
     );
+    return withRecordedSource(messageBody);
   }
 
   VoidCallback? _quoteAction(String sourceMessageId) {

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -140,6 +141,146 @@ void main() {
       for (final initial in ['👩🏽‍💻', '🇫🇷', 'E\u0301', 'A', '我', 'O']) {
         expect(find.text(initial), findsOneWidget, reason: initial);
       }
+    });
+
+    testWidgets('隐藏头像时保留每组外部来源及逐条作者和时间语义', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 1180);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final providers = OxAppProviders()
+        ..updateUserNickname('本机用户')
+        ..updateShowChatAvatars(true)
+        ..updateShowChatTimestamps(true);
+      addTearDown(providers.dispose);
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        seedInitialDemo: false,
+      );
+      addTearDown(runtime.dispose);
+      OxChatMessage message(
+        String id,
+        String text,
+        String time, {
+        String? source,
+        bool user = true,
+      }) => OxChatMessage(
+        id: id,
+        isUser: user,
+        text: text,
+        timestampLabel: time,
+        fromTranscript: source != null,
+        transcriptAuthor: source,
+      );
+      const terminal = '电脑终端';
+      const phone = '手机续聊';
+      final first = message(
+        'terminal-first',
+        '终端首条',
+        '09:41',
+        source: terminal,
+      );
+      final next = message('terminal-next', '终端次条', '09:42', source: terminal);
+      final phoneUser = message('phone-user', '手机问答', '09:43', source: phone);
+      final phoneReply = message(
+        'phone-reply',
+        '手机回复',
+        '09:44',
+        source: phone,
+        user: false,
+      );
+      final local = message('local-user', '本机消息', '09:45');
+      final messages = [first, next, phoneUser, phoneReply, local];
+      runtime.messages.addAll(messages);
+      await tester.pumpWidget(
+        _host(
+          ChatWorkbenchPage(
+            providers: providers,
+            runtime: runtime,
+            showTopBar: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Finder row(OxChatMessage message) => find.byWidgetPredicate((widget) {
+        final key = widget.key;
+        return widget is RepaintBoundary &&
+            key is ValueKey<String> &&
+            key.value == message.id;
+      });
+      Finder inRow(OxChatMessage message, Finder finder) =>
+          find.descendant(of: row(message), matching: finder);
+
+      expect(inRow(first, find.text(terminal)), findsOneWidget);
+      expect(inRow(first, find.byType(OxAvatar)), findsOneWidget);
+      expect(inRow(next, find.text(terminal)), findsNothing);
+      expect(inRow(local, find.text('本机用户')), findsOneWidget);
+
+      providers.updateShowChatAvatars(false);
+      await tester.pumpAndSettle();
+
+      void expectSource(
+        OxChatMessage message,
+        String source, {
+        required bool times,
+      }) {
+        final label = times ? '$source，${message.timestampLabel}' : source;
+        final entry = inRow(
+          message,
+          find.byWidgetPredicate(
+            (widget) => widget is Semantics && widget.properties.label == label,
+          ),
+        );
+        expect(entry, findsOneWidget);
+        expect(tester.getSemantics(entry).getSemanticsData().label, label);
+        expect(inRow(message, find.byType(OxAvatar)), findsNothing);
+        expect(
+          inRow(message, find.text(source)),
+          identical(message, next) ? findsNothing : findsOneWidget,
+        );
+      }
+
+      void expectMetadata({required bool times}) {
+        expectSource(first, terminal, times: times);
+        expectSource(next, terminal, times: times);
+        expectSource(phoneUser, phone, times: times);
+        expectSource(phoneReply, phone, times: times);
+        for (final message in messages) {
+          expect(
+            inRow(message, find.text(message.timestampLabel)),
+            times ? findsOneWidget : findsNothing,
+          );
+        }
+        expect(inRow(local, find.text('本机用户')), findsNothing);
+        expect(inRow(local, find.byType(OxAvatar)), findsNothing);
+        expect(inRow(local, find.text(terminal)), findsNothing);
+        expect(inRow(local, find.text(phone)), findsNothing);
+      }
+
+      expectMetadata(times: true);
+      final visible = inRow(first, find.text(terminal));
+      expect(visible.hitTestable(), findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(visible).didExceedMaxLines,
+        isFalse,
+      );
+
+      providers.updateShowChatTimestamps(false);
+      await tester.pumpAndSettle();
+      expectMetadata(times: false);
+      expect(find.bySemanticsLabel('电脑终端，09:41'), findsNothing);
+
+      providers.updateShowChatAvatars(true);
+      await tester.pumpAndSettle();
+      expect(inRow(first, find.text(terminal)), findsOneWidget);
+      expect(inRow(first, find.byType(OxAvatar)), findsOneWidget);
+      expect(inRow(local, find.text('本机用户')), findsOneWidget);
+      expect(find.text('09:41'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('OxThinkingCard 展示流式预览、完成折叠、字数计量与一键复制', (tester) async {
