@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -84,6 +85,9 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     );
     widget.navigationOverlayVisible?.addListener(_scheduleEntryFocus);
     widget.keyboardFocusRequests?.addListener(_focusKeyboard);
+    SemanticsBinding.instance.addSemanticsEnabledListener(
+      _handleSemanticsEnabledChanged,
+    );
     _scheduleEntryFocus();
   }
 
@@ -150,8 +154,18 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
       widget.controller.activeSession?.id == _boundSessionId &&
       widget.controller.inputEpoch == _boundEpoch;
 
+  void _handleSemanticsEnabledChanged() {
+    setState(() {
+      _describedFrame = null;
+      _screenDescription = '';
+    });
+  }
+
   @override
   void dispose() {
+    SemanticsBinding.instance.removeSemanticsEnabledListener(
+      _handleSemanticsEnabledChanged,
+    );
     _gridSettlement?.cancel();
     widget.navigationOverlayVisible?.removeListener(_scheduleEntryFocus);
     widget.keyboardFocusRequests?.removeListener(_focusKeyboard);
@@ -464,7 +478,8 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
         _measureCellMetrics(monoStyle);
         final session = widget.controller.activeSession;
         final frame = session?.frame;
-        if (!identical(frame, _describedFrame)) {
+        if (SemanticsBinding.instance.semanticsEnabled &&
+            !identical(frame, _describedFrame)) {
           _describedFrame = frame;
           _screenDescription = frame?.extractPlainText().trimRight() ?? '';
         }

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -167,6 +168,40 @@ class _CtrlCTestBridge extends _WidgetFakeTerminalBridge {
   }
 }
 
+class _DescriptionTrackedFrame extends OxTerminalFrame {
+  _DescriptionTrackedFrame(String text, {int attributes = 0})
+    : super(
+        rows: 24,
+        columns: 80,
+        cursorRow: 0,
+        cursorColumn: text.length,
+        cursorVisible: false,
+        history: 0,
+        scrollTotal: 0,
+        alternate: false,
+        cells: _frameCells(text, attributes),
+      );
+
+  int descriptionReads = 0;
+
+  static Int32List _frameCells(String text, int attributes) {
+    final cells = Int32List(8 + 24 * 80 * 10);
+    for (final (column, glyph) in text.runes.indexed) {
+      final cell = 8 + 10 * column;
+      cells[cell] = glyph;
+      cells[cell + 8] = attributes;
+      cells[cell + 9] = 1;
+    }
+    return cells;
+  }
+
+  @override
+  String extractPlainText() {
+    descriptionReads++;
+    return super.extractPlainText();
+  }
+}
+
 class _ViewportTerminalBridge extends _WidgetFakeTerminalBridge {
   int rows = 24;
   int columns = 80;
@@ -251,6 +286,96 @@ Finder _terminalPaint() => find.descendant(
 );
 
 void main() {
+  testWidgets(
+    '终端在语义启用时描述当前帧，关闭时仅绘制',
+    (tester) async {
+      final keys = <Map<String, Object?>>[];
+      final bridge = _CtrlCTestBridge(keys);
+      final controller = await _mountTerminal(tester, bridge);
+      final session = controller.activeSession!;
+      final semantics = find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == '终端屏幕',
+      );
+
+      Future<void> display(_DescriptionTrackedFrame frame) async {
+        bridge._events.add(OxTerminalFrameEvent(session.id, frame));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(session.frame, same(frame));
+        expect(
+          tester.renderObject(_terminalPaint()),
+          paints..paragraph(offset: Offset.zero),
+        );
+      }
+
+      expect(SemanticsBinding.instance.semanticsEnabled, isFalse);
+      final frames = [
+        _DescriptionTrackedFrame('Indexing'),
+        _DescriptionTrackedFrame('Index ready'),
+        _DescriptionTrackedFrame('Build ready'),
+      ];
+      for (final frame in frames) {
+        await display(frame);
+      }
+      final withoutSemantics = frames
+          .map((frame) => frame.descriptionReads)
+          .toList();
+      final initialReads = frames.last.descriptionReads;
+      final formatted = _DescriptionTrackedFrame(
+        'Build ready',
+        attributes: 1,
+      );
+      final updated = _DescriptionTrackedFrame('Build finished');
+
+      final handle = tester.ensureSemantics();
+      late final int readsOnEnable;
+      try {
+        await tester.pump();
+        expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
+        expect(tester.getSemantics(semantics).value, 'Build ready');
+        readsOnEnable = frames.last.descriptionReads - initialReads;
+
+        await display(formatted);
+        expect(tester.getSemantics(semantics).value, 'Build ready');
+        await display(updated);
+        expect(tester.getSemantics(semantics).value, 'Build finished');
+        await tester.pump();
+      } finally {
+        handle.dispose();
+      }
+
+      expect(SemanticsBinding.instance.semanticsEnabled, isFalse);
+      final resumed = _DescriptionTrackedFrame('Ready for input');
+      await display(resumed);
+      final readsOnDisable = resumed.descriptionReads;
+
+      final secondHandle = tester.ensureSemantics();
+      try {
+        await tester.pump();
+        expect(tester.getSemantics(semantics).value, 'Ready for input');
+        await tester.tap(find.byType(OxTerminalCanvas));
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump();
+        expect(keys.single['sessionId'], session.id);
+        expect(keys.single['key'], OxPtyKeyCode.arrowLeft);
+      } finally {
+        secondHandle.dispose();
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      tester.ensureSemantics().dispose();
+      expect(tester.takeException(), isNull);
+
+      expect(withoutSemantics, [0, 0, 0]);
+      expect(readsOnEnable, 1);
+      expect(formatted.descriptionReads, 1);
+      expect(updated.descriptionReads, 1);
+      expect(readsOnDisable, 0);
+      expect(resumed.descriptionReads, 1);
+    },
+    semanticsEnabled: false,
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
   testWidgets('唯一桌面终端退出后可查看末帧和退出码，并用键盘关闭与新建', (
     tester,
   ) async {
