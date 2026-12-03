@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_chat_style_settings.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
@@ -68,6 +69,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   late OxThemeVariant _draftVariant;
   late OxAppearanceConfig _draftConfig;
   late OxSkinDocument _draftDocument;
+  late OxChatStyleSettings _savedChatStyle;
+  late OxChatStyleSettings _draftChatStyle;
   bool _hasUnsavedDraft = false;
   OxWallpaperPhoto? _pendingWallpaper;
   OxSkinFonts? _pendingFonts;
@@ -127,12 +130,15 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
         ),
         revision: saved.revision,
         isCustomized: saved.isCustomized,
+        chatStyle: saved.chatStyle,
       );
     }
 
     _draftVariant = _savedSnapshot.baseVariant;
     _draftConfig = _savedSnapshot.config;
     _draftDocument = _savedSnapshot.document.copy();
+    _savedChatStyle = widget.providers?.chatStyleSettings ?? const OxChatStyleSettings();
+    _draftChatStyle = _savedChatStyle;
     _hasUnsavedDraft = false;
 
     if (svc.lastRestoreWarning != null &&
@@ -217,6 +223,14 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     });
   }
 
+  void _updateChatStyleDraft(OxChatStyleSettings next) {
+    if (next == _draftChatStyle) return;
+    setState(() {
+      _draftChatStyle = next;
+      _hasUnsavedDraft = true;
+    });
+  }
+
   void _applyCustomPreset(OxAppearancePreset preset) {
     _pendingWallpaper = null;
     _pendingFonts = null;
@@ -254,6 +268,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     final photo = _pendingWallpaper;
     final fonts = _pendingFonts;
     final draft = _draftConfig;
+    final style = _draftChatStyle;
     if (_savingAssets) return;
     if (photo == null && fonts == null) {
       save(draft);
@@ -269,7 +284,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
             mounted &&
             identical(_pendingWallpaper, photo) &&
             identical(_pendingFonts, fonts) &&
-            identical(_draftConfig, draft),
+            identical(_draftConfig, draft) &&
+            identical(_draftChatStyle, style),
         publish: save,
       );
     } catch (_) {
@@ -386,12 +402,14 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
 
   Future<void> _commitSave(BuildContext toastContext) async {
     OxSkinSavedSnapshot? saved;
+    final style = _draftChatStyle;
     await _withAssets((config) {
       final res = _service.saveCommitted(
         variant: _draftVariant,
         config: config,
         document: _draftDocument,
         controller: widget.themeController,
+        chatStyle: style == _savedChatStyle ? null : style,
       );
       if (!res.ok || res.snapshot == null) {
         final err = res.error ?? '保存失败';
@@ -414,6 +432,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       _draftVariant = committed.baseVariant;
       _draftConfig = committed.config;
       _draftDocument = committed.document.copy();
+      _savedChatStyle = style;
+      _draftChatStyle = style;
       _hasUnsavedDraft = false;
     });
     widget.onFontScaleChanged?.call(committed.config.fontScale);
@@ -429,6 +449,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       _draftVariant = _savedSnapshot.baseVariant;
       _draftConfig = _savedSnapshot.config;
       _draftDocument = _savedSnapshot.document.copy();
+      _draftChatStyle = _savedChatStyle;
       _hasUnsavedDraft = false;
       _importNotice = null;
       _importNoticeIsWarning = false;
@@ -466,6 +487,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       _draftVariant = fresh.baseVariant;
       _draftConfig = fresh.config;
       _draftDocument = fresh.document.copy();
+      _draftChatStyle = _savedChatStyle;
       _hasUnsavedDraft = false;
       _importNotice = null;
       _importNoticeIsWarning = false;
@@ -771,6 +793,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                               providers: widget.providers!,
                                               draft: _draftConfig,
                                               document: _draftDocument,
+                                              styleDraft: _draftChatStyle,
+                                              onStyleChanged: _updateChatStyleDraft,
                                             ),
                                           ],
                                           const SizedBox(height: 16),

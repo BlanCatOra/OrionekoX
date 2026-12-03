@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
+import 'package:orionekox/core/design_tokens/ox_chat_style_settings.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
@@ -338,6 +339,7 @@ class OxSkinSavedSnapshot {
     required this.document,
     this.revision = 0,
     this.isCustomized = false,
+    this.chatStyle,
   });
 
   final OxThemeVariant baseVariant;
@@ -345,6 +347,7 @@ class OxSkinSavedSnapshot {
   final OxSkinDocument document;
   final int revision;
   final bool isCustomized;
+  final ({String commit, OxChatStyleSettings settings})? chatStyle;
 }
 
 @immutable
@@ -747,6 +750,7 @@ class OxThemeSkinService extends ChangeNotifier {
     required OxAppearanceConfig config,
     OxSkinDocument? document,
     OxThemeController? controller,
+    OxChatStyleSettings? chatStyle,
   }) {
     final syncedDoc = OxSkinProjection.syncConfigToDocument(
       config,
@@ -754,12 +758,20 @@ class OxThemeSkinService extends ChangeNotifier {
       baseDocument: document,
     );
     final nextRev = _revision + 1;
+    final selectedStyle = chatStyle == null
+        ? _savedSnapshot?.chatStyle
+        : (commit: '${DateTime.now().microsecondsSinceEpoch}-$nextRev', settings: chatStyle);
     final envelope = <String, dynamic>{
       'format': 'oxskin.envelope/1',
       'revision': nextRev,
       'baseVariant': variant.name,
       'config': config.toJson(),
       'document': syncedDoc.toJson(),
+      if (selectedStyle != null)
+        'chatStyle': {
+          'commit': selectedStyle.commit,
+          'settings': selectedStyle.settings.toPreferences(),
+        },
     };
 
     if (!_store.saveCurrent(envelope)) {
@@ -773,6 +785,7 @@ class OxThemeSkinService extends ChangeNotifier {
       document: syncedDoc,
       revision: nextRev,
       isCustomized: true,
+      chatStyle: selectedStyle,
     );
     _savedSnapshot = snap;
     _activateCommittedFonts(snap);
@@ -1069,6 +1082,14 @@ class OxThemeSkinService extends ChangeNotifier {
         baseDocument: doc,
       );
       final rev = (data['revision'] as num?)?.toInt() ?? 1;
+      final chatStyle = switch (data['chatStyle']) {
+        {'commit': final String commit, 'settings': final Map settings}
+            when commit.isNotEmpty => (
+              commit: commit,
+              settings: const OxChatStyleSettings().readPreferences(settings),
+            ),
+        _ => null,
+      };
       return (
         OxSkinSavedSnapshot(
           baseVariant: variant,
@@ -1076,6 +1097,7 @@ class OxThemeSkinService extends ChangeNotifier {
           document: syncedDoc,
           revision: rev,
           isCustomized: true,
+          chatStyle: chatStyle,
         ),
         notices,
       );

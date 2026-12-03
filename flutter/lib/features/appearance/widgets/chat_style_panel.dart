@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
+import 'package:orionekox/core/design_tokens/ox_chat_style_settings.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -13,11 +14,15 @@ class ChatStylePanel extends StatefulWidget {
     required this.providers,
     this.draft,
     this.document,
+    this.styleDraft,
+    this.onStyleChanged,
   });
 
   final OxAppProviders providers;
   final OxAppearanceConfig? draft;
   final OxSkinDocument? document;
+  final OxChatStyleSettings? styleDraft;
+  final ValueChanged<OxChatStyleSettings>? onStyleChanged;
 
   @override
   State<ChatStylePanel> createState() => _ChatStylePanelState();
@@ -35,8 +40,11 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
         final t = OxThemeScope.of(context);
         final c = t.colors;
         final sp = t.spacing;
-        final style = providers.chatBubbleStyle;
-        final density = providers.chatDensity;
+        final settings = widget.styleDraft ?? providers.chatStyleSettings;
+        final changeStyle = widget.onStyleChanged ?? providers.updateChatStyleSettings;
+        final editsDraft = widget.onStyleChanged != null;
+        final style = settings.bubbleStyle;
+        final density = settings.density;
 
         final double gap = switch (density) {
           'compact' => 6.0,
@@ -44,8 +52,8 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
           _ => 10.0,
         };
 
-        final avatarSize = _avatarSize ?? providers.chatAvatarSize.toDouble();
-        final roundness = _roundness ?? providers.chatAvatarRoundness;
+        final avatarSize = _avatarSize ?? settings.avatarSize.toDouble();
+        final roundness = _roundness ?? settings.avatarRoundness;
         final appearance =
             widget.draft ??
             providers.themeController.appearanceFor(t.brightness);
@@ -111,13 +119,13 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: <Widget>[
-                        if (providers.showChatAvatars)
+                        if (settings.showAvatars)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 4),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
-                                if (providers.showChatTimestamps) ...<Widget>[
+                                if (settings.showTimestamps) ...<Widget>[
                                   previewTime('18:30'),
                                   const SizedBox(width: 5),
                                 ],
@@ -145,7 +153,7 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                               ],
                             ),
                           )
-                        else if (providers.showChatTimestamps)
+                        else if (settings.showTimestamps)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 4),
                             child: previewTime('18:30'),
@@ -157,7 +165,7 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        if (providers.showChatAvatars)
+                        if (settings.showAvatars)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 4),
                             child: Row(
@@ -186,20 +194,20 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                                     ),
                                   ),
                                 ),
-                                if (providers.showChatTimestamps) ...<Widget>[
+                                if (settings.showTimestamps) ...<Widget>[
                                   const SizedBox(width: 5),
                                   previewTime('18:31'),
                                 ],
                               ],
                             ),
                           )
-                        else if (providers.showChatTimestamps)
+                        else if (settings.showTimestamps)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 4),
                             child: previewTime('18:31'),
                           ),
                         bubble('下午三点开会，出门前记得带上电脑。', outgoing: false),
-                        if (providers.showChatTokenStats) ...<Widget>[
+                        if (settings.showTokenStats) ...<Widget>[
                           const SizedBox(height: 3),
                           Text(
                             '0.9s · 128 字',
@@ -224,7 +232,7 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                   OxSegmentItem(value: 'bubble', label: '圆角气泡'),
                 ],
                 selectedValue: style,
-                onChanged: providers.updateChatBubbleStyle,
+                onChanged: (value) => changeStyle(settings.copyWith(bubbleStyle: value)),
               ),
               SizedBox(height: sp.md),
               Text('消息排版密度', style: t.typography.label),
@@ -236,19 +244,19 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                   OxSegmentItem(value: 'relaxed', label: '舒展'),
                 ],
                 selectedValue: density,
-                onChanged: providers.updateChatDensity,
+                onChanged: (value) => changeStyle(settings.copyWith(density: value)),
               ),
               SizedBox(height: sp.md),
               OxListTile(
                 title: '显示头像与昵称',
                 horizontalPadding: 0,
                 trailing: OxSwitch(
-                  value: providers.showChatAvatars,
+                  value: settings.showAvatars,
                   semanticLabel: '显示头像与昵称',
-                  onChanged: providers.updateShowChatAvatars,
+                  onChanged: (value) => changeStyle(settings.copyWith(showAvatars: value)),
                 ),
               ),
-              if (providers.showChatAvatars) ...[
+              if (settings.showAvatars) ...[
                 SizedBox(height: sp.sm),
                 OxParameterSlider(
                   label: '头像大小',
@@ -257,9 +265,11 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                   max: 48,
                   divisions: 30,
                   formatValue: (value) => '${value.round()} dp',
-                  onChanged: (value) => setState(() => _avatarSize = value),
-                  onChangeEnd: (value) {
-                    providers.updateChatAvatarSize(value.round());
+                  onChanged: editsDraft
+                      ? (value) => changeStyle(settings.copyWith(avatarSize: value.round()))
+                      : (value) => setState(() => _avatarSize = value),
+                  onChangeEnd: editsDraft ? null : (value) {
+                    changeStyle(settings.copyWith(avatarSize: value.round()));
                     setState(() => _avatarSize = null);
                   },
                 ),
@@ -273,9 +283,11 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                   lowHint: '方形',
                   highHint: '圆形',
                   formatValue: (value) => '${(value * 100).round()}%',
-                  onChanged: (value) => setState(() => _roundness = value),
-                  onChangeEnd: (value) {
-                    providers.updateChatAvatarRoundness(value);
+                  onChanged: editsDraft
+                      ? (value) => changeStyle(settings.copyWith(avatarRoundness: value))
+                      : (value) => setState(() => _roundness = value),
+                  onChangeEnd: editsDraft ? null : (value) {
+                    changeStyle(settings.copyWith(avatarRoundness: value));
                     setState(() => _roundness = null);
                   },
                 ),
@@ -285,27 +297,27 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                 title: '会话标题下显示模型',
                 horizontalPadding: 0,
                 trailing: OxSwitch(
-                  value: providers.showChatHeaderModel,
+                  value: settings.showHeaderModel,
                   semanticLabel: '会话标题下显示模型',
-                  onChanged: providers.updateShowChatHeaderModel,
+                  onChanged: (value) => changeStyle(settings.copyWith(showHeaderModel: value)),
                 ),
               ),
               OxListTile(
                 title: 'Agent 名字旁显示模型',
                 horizontalPadding: 0,
                 trailing: OxSwitch(
-                  value: providers.showChatAgentModel,
+                  value: settings.showAgentModel,
                   semanticLabel: 'Agent 名字旁显示模型',
-                  onChanged: providers.updateShowChatAgentModel,
+                  onChanged: (value) => changeStyle(settings.copyWith(showAgentModel: value)),
                 ),
               ),
               OxListTile(
                 title: '显示消息时间戳',
                 horizontalPadding: 0,
                 trailing: OxSwitch(
-                  value: providers.showChatTimestamps,
+                  value: settings.showTimestamps,
                   semanticLabel: '显示消息时间戳',
-                  onChanged: providers.updateShowChatTimestamps,
+                  onChanged: (value) => changeStyle(settings.copyWith(showTimestamps: value)),
                 ),
               ),
               OxListTile(
@@ -313,9 +325,9 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                 horizontalPadding: 0,
                 showDivider: false,
                 trailing: OxSwitch(
-                  value: providers.showChatTokenStats,
+                  value: settings.showTokenStats,
                   semanticLabel: '显示耗时与 Token 用量',
-                  onChanged: providers.updateShowChatTokenStats,
+                  onChanged: (value) => changeStyle(settings.copyWith(showTokenStats: value)),
                 ),
               ),
             ],

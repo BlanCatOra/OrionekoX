@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_provider_models.dart';
 import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart' show OxAppearanceConfig;
+import 'package:orionekox/core/design_tokens/ox_chat_style_settings.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 
@@ -2779,15 +2780,8 @@ class OxAppProviders extends ChangeNotifier {
   final Map<String, int> _coreMemoryBudgets = {};
   String _userNickname = '我';
   String _userAvatar = '';
-  bool _showChatAvatars = true;
-  int _chatAvatarSize = 26;
-  double _chatAvatarRoundness = 0.6;
-  bool _showChatHeaderModel = true;
-  bool _showChatAgentModel = true;
-  bool _showChatTimestamps = true;
-  bool _showChatTokenStats = true;
-  String _chatBubbleStyle = 'paper';
-  String _chatDensity = 'standard';
+  OxChatStyleSettings _chatStyle = const OxChatStyleSettings();
+  String? _chatStyleCommit;
   final Map<String, double> _pageBackgroundIntensities = <String, double>{
     'chat': 1.0,
     'apps': 1.0,
@@ -3552,27 +3546,29 @@ class OxAppProviders extends ChangeNotifier {
   /// 用户头像规格：空串为自动首字头像，`emoji:<字符>`、`color:#RRGGBB` 或 `image:<本地路径>`。
   String get userAvatar => _userAvatar;
 
+  OxChatStyleSettings get chatStyleSettings => _chatStyle;
+
   /// 对话流中是否显示用户与智能体头像及昵称。
-  bool get showChatAvatars => _showChatAvatars;
+  bool get showChatAvatars => _chatStyle.showAvatars;
 
-  int get chatAvatarSize => _chatAvatarSize;
+  int get chatAvatarSize => _chatStyle.avatarSize;
 
-  bool get chatAvatarsCircular => _chatAvatarRoundness == 1;
-  double get chatAvatarRoundness => _chatAvatarRoundness;
-  bool get showChatHeaderModel => _showChatHeaderModel;
-  bool get showChatAgentModel => _showChatAgentModel;
+  bool get chatAvatarsCircular => _chatStyle.avatarRoundness == 1;
+  double get chatAvatarRoundness => _chatStyle.avatarRoundness;
+  bool get showChatHeaderModel => _chatStyle.showHeaderModel;
+  bool get showChatAgentModel => _chatStyle.showAgentModel;
 
   /// 对话流中是否显示消息时间戳。
-  bool get showChatTimestamps => _showChatTimestamps;
+  bool get showChatTimestamps => _chatStyle.showTimestamps;
 
   /// 助手回复底部是否显示耗时与 Token 用量摘要。
-  bool get showChatTokenStats => _showChatTokenStats;
+  bool get showChatTokenStats => _chatStyle.showTokenStats;
 
   /// 对话气泡风格：`paper`（纸墨卡片）、`minimal`（极简通栏）、`bubble`（圆角气泡）。
-  String get chatBubbleStyle => _chatBubbleStyle;
+  String get chatBubbleStyle => _chatStyle.bubbleStyle;
 
   /// 对话消息排版密度：`compact`（紧凑）、`standard`（标准）、`relaxed`（舒展）。
-  String get chatDensity => _chatDensity;
+  String get chatDensity => _chatStyle.density;
 
   Future<bool> saveUserProfile({String? nickname, String? avatar}) {
     return _enqueueConfirmedMutation(() async {
@@ -3624,79 +3620,53 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateShowChatAvatars(bool visible) {
-    if (_showChatAvatars == visible) return;
-    _showChatAvatars = visible;
+  void updateChatStyleSettings(OxChatStyleSettings next) {
+    if (_chatStyle == next) return;
+    _chatStyle = next;
     persistNow();
     notifyListeners();
   }
 
+  void updateShowChatAvatars(bool visible) =>
+      updateChatStyleSettings(_chatStyle.copyWith(showAvatars: visible));
+
   void updateChatAvatarSize(int size) {
-    if (size < 18 || size > 48 || _chatAvatarSize == size) return;
-    _chatAvatarSize = size;
-    persistNow();
-    notifyListeners();
+    if (size < 18 || size > 48) return;
+    updateChatStyleSettings(_chatStyle.copyWith(avatarSize: size));
   }
 
   void updateChatAvatarsCircular(bool circular) =>
       updateChatAvatarRoundness(circular ? 1 : 0.6);
 
   void updateChatAvatarRoundness(double fraction) {
-    if (!fraction.isFinite || fraction < 0 || fraction > 1 ||
-        _chatAvatarRoundness == fraction) return;
-    _chatAvatarRoundness = fraction;
-    persistNow();
-    notifyListeners();
+    if (!fraction.isFinite || fraction < 0 || fraction > 1) return;
+    updateChatStyleSettings(_chatStyle.copyWith(avatarRoundness: fraction));
   }
 
-  void updateShowChatHeaderModel(bool value) {
-    if (_showChatHeaderModel == value) return;
-    _showChatHeaderModel = value;
-    persistNow();
-    notifyListeners();
-  }
+  void updateShowChatHeaderModel(bool value) =>
+      updateChatStyleSettings(_chatStyle.copyWith(showHeaderModel: value));
 
-  void updateShowChatAgentModel(bool value) {
-    if (_showChatAgentModel == value) return;
-    _showChatAgentModel = value;
-    persistNow();
-    notifyListeners();
-  }
+  void updateShowChatAgentModel(bool value) =>
+      updateChatStyleSettings(_chatStyle.copyWith(showAgentModel: value));
 
-  void updateShowChatTimestamps(bool visible) {
-    if (_showChatTimestamps == visible) return;
-    _showChatTimestamps = visible;
-    persistNow();
-    notifyListeners();
-  }
+  void updateShowChatTimestamps(bool visible) =>
+      updateChatStyleSettings(_chatStyle.copyWith(showTimestamps: visible));
 
-  void updateShowChatTokenStats(bool visible) {
-    if (_showChatTokenStats == visible) return;
-    _showChatTokenStats = visible;
-    persistNow();
-    notifyListeners();
-  }
+  void updateShowChatTokenStats(bool visible) =>
+      updateChatStyleSettings(_chatStyle.copyWith(showTokenStats: visible));
 
   void updateChatBubbleStyle(String style) {
-    final normalized = const <String>{'paper', 'minimal', 'bubble'}
-            .contains(style)
+    final normalized = OxChatStyleSettings.bubbleStyles.contains(style)
         ? style
         : 'paper';
-    if (_chatBubbleStyle == normalized) return;
-    _chatBubbleStyle = normalized;
-    persistNow();
-    notifyListeners();
+    updateChatStyleSettings(_chatStyle.copyWith(bubbleStyle: normalized));
   }
 
   void updateChatDensity(String density) {
-    final normalized = const <String>{'compact', 'standard', 'relaxed'}
-            .contains(density)
+    final normalized = OxChatStyleSettings.densities.contains(density)
         ? density
         : 'standard';
-    if (_chatDensity == normalized) return;
-    _chatDensity = normalized;
-    persistNow();
-    notifyListeners();
+    updateChatStyleSettings(_chatStyle.copyWith(density: normalized));
   }
 
   static bool _skinWallpaperIsChatOnly(String scope) =>
@@ -4333,8 +4303,20 @@ class OxAppProviders extends ChangeNotifier {
       _motion = skin.motionConfig(hapticsEnabled: _motion.hapticsEnabled);
     }
     if (_suppressThemeSave) return;
+    _restoreCommittedChatStyle();
     persistNow();
     notifyListeners();
+  }
+
+  void _restoreCommittedChatStyle() {
+    final snapshot = OxThemeSkinService.ofController(themeController)?.savedSnapshot;
+    if (snapshot == null) return;
+    final selected = snapshot.chatStyle;
+    if (selected == null || selected.commit == _chatStyleCommit) return;
+    // 当前皮肤已写入时，用其中的方案补齐尚未写入的偏好镜像。
+    _fontScale = snapshot.config.fontScale.clamp(0.85, 1.35);
+    _chatStyle = selected.settings;
+    _chatStyleCommit = selected.commit;
   }
 
   void restoreFromDisk() {
@@ -4493,6 +4475,7 @@ class OxAppProviders extends ChangeNotifier {
       );
       final skin = themeController.committedConfig;
       if (!motionOnly && skin != null) {
+        _restoreCommittedChatStyle();
         // 旧存档可能只在皮肤文件中保存壁纸。用户主动清除的空路径仍然有效。
         if (data?['wallpaperPreset'] is! String) {
           _wallpaperPreset = skin.wallpaperPreset;
@@ -4689,41 +4672,9 @@ class OxAppProviders extends ChangeNotifier {
       _userAvatar = (data['userAvatar'] as String).trim();
     }
     _replyMode = OxReplyMode.fromName(data['chatSplitMode']);
-    if (data['showChatAvatars'] is bool) {
-      _showChatAvatars = data['showChatAvatars'] as bool;
-    }
-    if (data['chatAvatarSize'] case final int size when size >= 18 && size <= 48) {
-      _chatAvatarSize = size;
-    }
-    if (data['chatAvatarRoundness'] case final num amount when amount.isFinite) {
-      _chatAvatarRoundness = amount.toDouble().clamp(0.0, 1.0);
-    } else if (data['chatAvatarsCircular'] case final bool circular) {
-      _chatAvatarRoundness = circular ? 1.0 : 0.6;
-    }
-    if (data['showChatHeaderModel'] case final bool show) {
-      _showChatHeaderModel = show;
-    }
-    if (data['showChatAgentModel'] case final bool show) {
-      _showChatAgentModel = show;
-    }
-    if (data['showChatTimestamps'] is bool) {
-      _showChatTimestamps = data['showChatTimestamps'] as bool;
-    }
-    if (data['showChatTokenStats'] is bool) {
-      _showChatTokenStats = data['showChatTokenStats'] as bool;
-    }
-    if (data['chatBubbleStyle'] is String) {
-      final s = (data['chatBubbleStyle'] as String).trim();
-      if (const <String>{'paper', 'minimal', 'bubble'}.contains(s)) {
-        _chatBubbleStyle = s;
-      }
-    }
-    if (data['chatDensity'] is String) {
-      final d = (data['chatDensity'] as String).trim();
-      if (const <String>{'compact', 'standard', 'relaxed'}.contains(d)) {
-        _chatDensity = d;
-      }
-    }
+    _chatStyle = _chatStyle.readPreferences(data);
+    final styleCommit = data['chatStyleCommit'];
+    _chatStyleCommit = styleCommit is String ? styleCommit : null;
     final rawPageBg = data['pageBackgroundIntensities'];
     if (rawPageBg is Map) {
       for (final entry in rawPageBg.entries) {
@@ -4935,16 +4886,8 @@ class OxAppProviders extends ChangeNotifier {
       'userNickname': _userNickname,
       'userAvatar': _userAvatar,
       'chatSplitMode': _replyMode.name,
-      'showChatAvatars': _showChatAvatars,
-      'chatAvatarSize': _chatAvatarSize,
-      'chatAvatarsCircular': chatAvatarsCircular,
-      'chatAvatarRoundness': _chatAvatarRoundness,
-      'showChatHeaderModel': _showChatHeaderModel,
-      'showChatAgentModel': _showChatAgentModel,
-      'showChatTimestamps': _showChatTimestamps,
-      'showChatTokenStats': _showChatTokenStats,
-      'chatBubbleStyle': _chatBubbleStyle,
-      'chatDensity': _chatDensity,
+      ..._chatStyle.toPreferences(),
+      if (_chatStyleCommit != null) 'chatStyleCommit': _chatStyleCommit,
       'pageBackgroundIntensities': Map<String, double>.from(
         _pageBackgroundIntensities,
       ),
