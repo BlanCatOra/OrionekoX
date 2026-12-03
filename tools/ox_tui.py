@@ -1,6 +1,7 @@
 """Inline presentation for the Ox project terminal."""
 
 from contextlib import contextmanager, suppress
+from itertools import zip_longest
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,16 @@ COMMANDS = (
     (":history", "输入历史，可接页码或关键词"),
     (":edit [编号]", "打开编辑器，或编辑指定历史草稿"),
     (":exit", "退出当前对话"),
+)
+
+# 扣尾的单色点阵待机帧，16 列 × 6 行。
+_MASCOT_FRAME = (
+    " " * 16,
+    " ⢰⢶⡄ ⢀⣰⣦⣤⠤⠤⠤⡀   ",
+    " ⢸⠇⣿⣾⣿⣿⣿⣿⣤⣀⡀⠈⠱⣠ ",
+    " ⣾⣏⣹⣿⣉⣿⣿⣿⣿⣿⣿⣤⣤⣿⣧",
+    " ⠘⣻⣿⣾⣿⣿⣿⣿⣿⣿⣿⠿⢫⣿⣿",
+    "  ⠙⠛⠛⠻⢿⣿⣿⣏⣽⣃⠽⠿⠻⠃",
 )
 
 _ESCAPES = re.compile(
@@ -457,26 +468,49 @@ class TerminalView:
             self.meta((provider, *extras), indent="  ")
             return
 
-        self.meta((str(path),))
-        self.meta((backend_model, provider))
-        self.meta(extras)
+        groups = ((str(path),), (backend_model, provider), extras)
+        if not sid and self._mascot_context(groups):
+            return
+        for items in groups:
+            self.meta(items)
 
-    def meta(self, items, *, indent="     "):
-        width = self.width - len(indent)
+    def _mascot_context(self, groups):
+        size = self.terminal_size
+        encoding = (getattr(self.status, "encoding", None) or "").lower().replace("-", "")
+        if (size.columns < 64 or size.lines < 18 or encoding not in ("utf8", "cp65001")
+                or os.environ.get("OX_NO_MASCOT") == "1"):
+            return False
+        indent, gap = "     ", "   "
+        width = min(size.columns - 1, 88) - len(indent) - len(gap) - len(_MASCOT_FRAME[0])
+        rows = [row for items in groups for row in self._meta_rows(items, width)]
+        if len(rows) > len(_MASCOT_FRAME):
+            return False
+        lines = []
+        for row, pixels in zip_longest(rows, _MASCOT_FRAME, fillvalue=""):
+            padding = " " * (width - columns(row))
+            lines.append(indent + row + padding + gap + pixels + "\n")
+        self.write("".join(lines))
+        return True
+
+    @staticmethod
+    def _meta_rows(items, width):
         row = ""
         for value in items:
             value = display_text(value).replace("\n", " ").expandtabs(4)
             combined = row + "   ·   " + value if row else value
             if row and columns(combined) > width:
-                self.write(indent + row + "\n")
+                yield row
                 row = ""
             elif row:
                 row = combined
                 continue
             *extra, row = wrapped(value, width)
-            for line in extra:
-                self.write(indent + line + "\n")
+            yield from extra
         if row:
+            yield row
+
+    def meta(self, items, *, indent="     "):
+        for row in self._meta_rows(items, self.width - len(indent)):
             self.write(indent + row + "\n")
 
     def hints(self, editing):

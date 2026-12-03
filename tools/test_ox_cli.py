@@ -673,6 +673,67 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
                 terminal.send(":exit\r")
                 self.assertEqual(terminal.wait(), 0)
 
+    def test_mascot_fits_a_new_utf8_terminal_and_can_be_hidden(self):
+        self.controller()
+        tui = bridge.desktop_module("ox_tui")
+        cases = [
+            (80, 24, {}, True),
+            (80, 24, {"NO_COLOR": "1"}, True),
+            (64, 18, {}, True),
+            (32, 8, {}, False),
+            (80, 17, {}, False),
+            (80, 24, {"TERM": "dumb"}, False),
+            (80, 24, {"OX_NO_MASCOT": "1"}, False),
+        ]
+        expected = [row for row in tui._MASCOT_FRAME if row.strip()]
+        for cols, rows, env, visible in cases:
+            with self.subTest(cols=cols, rows=rows, env=env):
+                plain = env.get("TERM") == "dumb"
+                terminal = self.terminal_pty("-b", "claude", "--model", "fixture/review", cols=cols, rows=rows,
+                                             env={"OX_NO_MASCOT": "0", **env})
+                terminal.expect("发送 › " if plain else "你 ❯ ")
+                startup = tui.display_text(terminal.transcript[:terminal.cursor].decode())
+                screen = startup.splitlines()
+                art = [line[-16:] for line in screen if re.search(r"[\u2801-\u28ff]", line)]
+                self.assertEqual(art, expected if visible else [], startup)
+                self.assertLessEqual(len(screen), rows, startup)
+                self.assertTrue(all(tui.columns(line) < cols for line in screen), startup)
+                if not plain:
+                    self.assertIn(self.work.name, startup)
+                    self.assertIn("fixture/review", startup)
+                if "NO_COLOR" in env:
+                    self.assertNotRegex(terminal.transcript, rb"\x1b\[[0-9;]*m")
+                terminal.send(":exit\r")
+                self.assertEqual(terminal.wait(), 0)
+
+    def test_mascot_is_only_on_the_interactive_new_session_screen(self):
+        self.controller()
+        braille = r"[\u2801-\u28ff]"
+        piped = self.terminal("Create a session", "-b", "claude", "--model", "fixture/review")
+        answer, status = piped.communicate(timeout=12)
+        self.assertEqual(piped.returncode, 0, status.decode())
+        self.assertEqual(answer.decode(), "工程 文件 --session-id\n")
+        self.assertNotRegex(status.decode(), braille)
+        sid = re.search(r"oxs_[0-9a-f]{16}", status.decode())[0]
+
+        resumed = self.terminal_pty("--resume", sid, cols=80, rows=24, env={"OX_NO_MASCOT": "0"})
+        resumed.expect(sid)
+        resumed.expect("你 ❯ ")
+        self.assertNotRegex(resumed.transcript.decode(), braille)
+        resumed.send(":exit\r")
+        self.assertEqual(resumed.wait(), 0)
+
+        legacy = self.terminal_pty("-b", "claude", "--model", "fixture/review", cols=80, rows=24,
+                                  env={"PYTHONIOENCODING": "gb18030", "OX_NO_MASCOT": "0"},
+                                  command=(sys.executable, "-s", str(ROOT / "ox-cli.py"), "chat"))
+        legacy.expect("fixture/review")
+        legacy.expect(":help")
+        startup = legacy.transcript[:legacy.cursor].decode("gb18030")
+        self.assertIn("项目对话", startup)
+        self.assertNotRegex(startup, braille)
+        legacy.send(":exit\r")
+        self.assertEqual(legacy.wait(), 0)
+
     def test_terminal_presentation_streams_safely_and_retains_command_history(self):
         self.executable("claude", DISPLAY_FIXTURE)
         editor = self.executable("draft-editor", """
