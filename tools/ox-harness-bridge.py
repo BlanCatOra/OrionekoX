@@ -8422,19 +8422,71 @@ def upload_terminal_attachments(uri, token, sid, staged):
     return references
 
 
-def terminal_backends(uri, token):
-    with terminal_request(uri, token, "GET", "/v1/backends") as response:
+def terminal_backend_inventory(uri, token, *, diagnostics=False):
+    headers = {"X-Ox-Backend-Diagnostics": "1"} if diagnostics else None
+    with terminal_request(uri, token, "GET", "/v1/backends", upload_headers=headers) as response:
         if response.status == 404:
             raise ValueError("此主机未提供 CLI 清单，可用 --harness 指定已安装的 CLI")
-        check_chat_response(response, 200)
-        raw = response.read(64 * 1024 + 1)
-        if len(raw) > 64 * 1024:
-            raise ValueError("主机返回的 CLI 清单超过上限")
-        record = json.loads(raw)
+        busy = diagnostics and response.status == 429
+        if not busy:
+            check_chat_response(response, 200)
+            raw = response.read(64 * 1024 + 1)
+            if len(raw) > 64 * 1024:
+                raise ValueError("主机返回的 CLI 清单超过上限")
+            record = json.loads(raw)
+    if busy:
+        backends, _, _ = terminal_backend_inventory(uri, token)
+        return backends, {}, True
     items = record.get("backends") if isinstance(record, dict) else None
     if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
         raise ValueError("主机返回的 CLI 清单格式无效")
-    return [name for name in HARNESSES if name not in ("fake", "generic") and name in items]
+    names = tuple(name for name in HARNESSES if name not in ("fake", "generic"))
+    issues = {}
+    rows = record.get("diagnostics")
+    if diagnostics and isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            name, state = row.get("backend"), row.get("state")
+            if name in names and state in ("unsupported_version", "startup_failed", "login_required"):
+                issues[name] = row
+    return [name for name in names if name in items], issues, False
+
+
+def terminal_backends(uri, token):
+    return terminal_backend_inventory(uri, token)[0]
+
+
+def terminal_backend_issue(name, issue):
+    label = CAPABILITIES[name]["label"]
+    state = issue["state"]
+    if state == "unsupported_version":
+        def version(key, fallback):
+            value = issue.get(key)
+            if isinstance(value, str) and re.fullmatch(r"v?[0-9]{1,9}(?:\.[0-9]{1,9}){2}", value):
+                return value
+            return fallback
+
+        found = version("version", "")
+        label = f"{label} {found}" if found else label
+        minimum = version("minimumVersion", KIRO_MIN_VERSION_TEXT)
+        detail = f"更新至 {minimum} 或更高版本。" if found else f"需要 {minimum} 或更高版本。"
+        return f"{label}\n{detail}"
+    if state == "login_required":
+        return f"{label} · 需要登录\nox backend login {name}"
+    details = {
+        "not_executable": "请检查执行权限。",
+        "shell_launcher": "请将原生可执行文件加入 PATH。",
+        "timeout": "启动探测超时。请在主机检查启动命令。",
+    }
+    reason = issue.get("reason")
+    if isinstance(reason, str) and reason in details:
+        return f"{label} · {details[reason]}"
+    for key, desc in (("exitCode", "退出码"), ("signal", "信号")):
+        code = issue.get(key)
+        if type(code) is int and 0 <= code <= 255:
+            return f"{label} · 启动失败（{desc} {code}）\n请检查安装路径和依赖。"
+    return f"{label} · 无法启动。请检查安装路径和依赖。"
 
 
 def terminal_models(uri, token, harness, cwd):
@@ -8457,23 +8509,62 @@ def terminal_models(uri, token, harness, cwd):
     return ids
 
 
-def select_terminal_backend(uri, token, input_stream, status, *, presentation=None, read_choice=None):
-    options = terminal_backends(uri, token)
-    if not options:
-        raise ValueError("这台主机尚未发现受支持的 CLI，请先在主机安装并登录")
+def select_terminal_backend(uri, token, input_stream, status, *, presentation=None, read_choice=None,
+                            project=False):
     if presentation is not None:
-        presentation.heading("选择后端")
+        presentation.stage("正在检查后端", prefer_tools=False)
+    try:
+        names, issues, busy = terminal_backend_inventory(uri, token, diagnostics=True)
+    finally:
+        if presentation is not None:
+            presentation.clear_stage()
+    blocked = [name for name in HARNESSES if name in issues and issues[name]["state"] != "login_required"]
+    options = [name for name in names if name not in blocked]
+    login = [name for name in options if name in issues]
+
+    def heading(label):
+        if presentation is None:
+            print(label, file=status)
+        else:
+            presentation.heading(label, compact=presentation.short_intro)
+
+    def notice(text, *, mark="·"):
+        terminal_notice(status, presentation, text, mark=mark)
+
+    def show_diagnostics():
+        for title, rows in (("暂不可用", blocked), ("登录提示", login)):
+            if rows:
+                heading(title)
+                for name in rows:
+                    notice(terminal_backend_issue(name, issues[name]), mark="!")
+        if busy:
+            notice("项目 Host 的后端诊断正忙。")
+
+    def show_help():
+        show_diagnostics()
+        if project:
+            notice("ox doctor  诊断环境")
+            notice("ox backend list  查看清单")
+        else:
+            notice("请检查主机上的 CLI 安装与 PATH。")
+
+    if not options:
+        show_help()
+        raise ValueError("当前主机没有可选后端。请检查 CLI 安装与 PATH 后重试。")
+    if presentation is not None:
+        heading("选择后端")
     for n, name in enumerate(options, 1):
         label = f"{CAPABILITIES[name]['label']} ({name})"
         if presentation is None:
             print(f"  {n}. {label}", file=status)
         else:
             presentation.option(f"{n}.", label)
-    if presentation is not None:
-        presentation.notice("输入编号或名称。回车退出。")
+    show_diagnostics()
+    notice("编号或名称 · ? 诊断")
+    notice("回车退出")
     while True:
         if presentation is None:
-            print("选择 CLI（编号或名称，回车退出） › ", end="", file=status, flush=True)
+            print("选择 CLI › ", end="", file=status, flush=True)
             prompt = ""
         else:
             prompt = "  后端 ❯ "
@@ -8489,10 +8580,16 @@ def select_terminal_backend(uri, token, input_stream, status, *, presentation=No
         selection = selection.strip().lower()
         if not selection:
             return None
+        if selection == "?":
+            show_help()
+            continue
+        if selection in blocked:
+            notice(terminal_backend_issue(selection, issues[selection]), mark="!")
+            continue
         for n, name in enumerate(options, 1):
             if selection in (str(n), name):
                 return name
-        terminal_notice(status, presentation, "请输入列表中的编号或名称", mark="!")
+        notice("请输入列表中的编号或名称", mark="!")
 
 
 def terminal_approval(uri, token, sid, event, input_stream, status, *, presentation=None):

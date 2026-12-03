@@ -1472,6 +1472,42 @@ print(pane, terminal, mode if initial != "mismatch" else "0", sep="\\t")
         terminal.send(":exit\r")
         self.assertEqual(terminal.wait(), 0)
 
+    def test_backend_picker_explains_disabled_backends_and_keeps_selection(self):
+        self.executable("kiro-cli", 'print("kiro-cli 2.35.0")\n')
+        self.executable("opencode", "raise SystemExit(127)\n").chmod(0o600)
+        terminal = self.terminal_pty("--model", "fixture/review", cols=32, rows=10,
+                                     env={"NO_COLOR": "1"})
+        terminal.expect("1. +Claude Code")
+        terminal.expect("暂不可用")
+        terminal.expect("Kiro .*2.35.0")
+        terminal.expect("更新至 2.36.0")
+        # Diagnostics are ordered by backend, with OpenCode ahead of Kiro.
+        self.assertIn("请检查执行权限".encode(), terminal.transcript)
+        terminal.expect("后端 ❯ ")
+        terminal.send("kiro\r")
+        terminal.expect("更新至 2.36.0")
+        terminal.expect("后端 ❯ ")
+        terminal.send("?\r")
+        terminal.expect("ox doctor")
+        terminal.expect("ox backend list")
+        terminal.expect("后端 ❯ ")
+        terminal.send("1\r")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        self.assertNotIn(b"\x1b[1m", terminal.transcript)
+
+    def test_empty_backend_picker_prints_diagnostic_commands(self):
+        (self.bin / "claude").unlink()
+        self.executable("kiro-cli", 'print("kiro-cli 2.35.0")\n')
+        terminal = self.terminal_pty(cols=32, rows=10, env={"NO_COLOR": "1"})
+        terminal.expect("Kiro .*2.35.0")
+        terminal.expect("更新至 2.36.0")
+        terminal.expect("ox doctor")
+        terminal.expect("ox backend list")
+        terminal.expect("当前主机没有可选后端")
+        self.assertEqual(terminal.wait(), 2)
+
     def test_model_catalog_failure_can_retry_in_the_same_prompt(self):
         backend = self.bin / "claude"
         source = backend.read_text().replace(

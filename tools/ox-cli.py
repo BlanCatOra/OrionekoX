@@ -1189,7 +1189,8 @@ def main(argv=None):
                 while True:
                     args.harness = args.harness or bridge.select_terminal_backend(
                         uri, token, sys.stdin, sys.stderr, presentation=view,
-                        read_choice=partial(read_choice, readline, input_adapter, view, case_insensitive=True))
+                        read_choice=partial(read_choice, readline, input_adapter, view, case_insensitive=True),
+                        project=True)
                     if not args.harness:
                         return 0
                     if args.model is None and args.profile in (None, "official"):

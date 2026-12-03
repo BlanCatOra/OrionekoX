@@ -698,8 +698,8 @@ class TerminalView:
         text = display_text(first).expandtabs(4)
         self.option(label, fit(text, self.width - max(len(label) + 1, 6) - 2 - columns(suffix)) + suffix, width=6)
 
-    def heading(self, label):
-        self.write("\n  " + self.ink("──") + "  " + styled(label, "1") + "\n")
+    def heading(self, label, *, compact=False):
+        self.write(("" if compact else "\n") + "  " + self.ink("──") + "  " + styled(label, "1") + "\n")
 
     def prompt(self, prefix="  你 ❯ ", *, readline_colors=False):
         if readline_colors and self.color:
