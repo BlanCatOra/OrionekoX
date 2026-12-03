@@ -370,6 +370,14 @@ def doctor(bridge):
             print(f"  项目 Host  {bridge.terminal_text(status)}")
             if status != local:
                 print(f"  当前终端  {bridge.terminal_text(local)}")
+    routes = state / "project-routes.json"
+    try:
+        bridge.ProjectRoutes(routes).command({"action": "route.list"}, "route.list")
+    except bridge.SessionOperationError as exc:
+        print(f"项目路由 [{exc.code}] {bridge.terminal_text(str(exc))}", file=sys.stderr)
+        print(bridge.terminal_text(str(routes)), file=sys.stderr)
+        return 2
+    return 0
 
 
 def select_model(bridge, uri, token, name, cwd, view=None):
@@ -490,8 +498,20 @@ def request_route(bridge, uri, token, lease, fields, *, optional=False):
         if exc.code == "invalid_action":
             if optional:
                 return {"route": None}
-            raise ValueError("当前项目 Host 版本较旧。退出打开此项目的界面和终端后重试。") from None
-        raise ValueError(str(exc)) from None
+            raise bridge.SessionOperationError(exc.status, exc.code,
+                                               "当前项目 Host 版本较旧。退出打开此项目的界面和终端后重试。") from None
+        raise
+
+
+def route_failure(args, message, *, code="route_command_failed", status=None):
+    if getattr(args, "json", False):
+        result = {"ok": False, "code": code, "error": message}
+        if status is not None:
+            result["status"] = status
+        print(json.dumps(result), file=sys.stderr)
+    else:
+        print(message, file=sys.stderr)
+    return 2
 
 
 def route_command(bridge, uri, token, lease, args):
@@ -500,14 +520,17 @@ def route_command(bridge, uri, token, lease, args):
         value = getattr(args, key, None)
         if value is not None:
             fields[key] = value
-    result = request_route(bridge, uri, token, lease, fields)
+    try:
+        result = request_route(bridge, uri, token, lease, fields)
+    except bridge.SessionOperationError as exc:
+        return route_failure(args, str(exc), code=exc.code, status=exc.status)
     if args.action == "profiles":
         if args.json:
             print(json.dumps(result["profiles"], ensure_ascii=False))
         else:
             for profile in result["profiles"]:
                 print(bridge.terminal_text(f'{profile["id"]} · {profile["source"]}'))
-        return
+        return 0
     if getattr(args, "json", False):
         print(json.dumps({"routes": result["routes"], "default": result["default"]}, ensure_ascii=False))
     elif not result["routes"]:
@@ -518,6 +541,7 @@ def route_command(bridge, uri, token, lease, args):
             profile = f' · {route["profile"]}' if route["profile"] != "official" else ""
             print(bridge.terminal_text(
                 f'{route["name"]} · {route["backend"]} · {route["model"] or "CLI 默认模型"}{profile}{status}'))
+    return 0
 
 
 def show_chat_context(bridge, view, uri, token, args, cwd, route):
@@ -627,18 +651,22 @@ def main(argv=None):
             operation.add_argument("--version", dest="backend_version", metavar="版本", help="安装指定的托管版本")
     route = commands.add_parser("route", help="管理当前项目的后端和模型")
     routes = route.add_subparsers(dest="action", required=True)
+    route_json_help = "成功时向标准输出写入 JSON，失败时向标准错误写入 JSON"
     route_list = routes.add_parser("list", help="查看项目路由")
-    route_list.add_argument("--json", action="store_true")
+    route_list.add_argument("--json", action="store_true", help=route_json_help)
     profile_list = routes.add_parser("profiles", help="列出 CLI 可用的 Provider 配置")
     profile_list.add_argument("-b", "--backend", required=True)
-    profile_list.add_argument("--json", action="store_true")
+    profile_list.add_argument("--json", action="store_true", help=route_json_help)
     route_set = routes.add_parser("set", help="保存项目路由")
     route_set.add_argument("name")
     route_set.add_argument("-b", "--backend", required=True)
     route_set.add_argument("--model")
     route_set.add_argument("--profile", help="配置名称，用 ox route profiles 查看")
     route_set.add_argument("--default", dest="make_default", action=argparse.BooleanOptionalAction)
-    routes.add_parser("remove", help="移除项目路由").add_argument("name")
+    route_set.add_argument("--json", action="store_true", help=route_json_help)
+    route_remove = routes.add_parser("remove", help="移除项目路由")
+    route_remove.add_argument("name")
+    route_remove.add_argument("--json", action="store_true", help=route_json_help)
     gateway = commands.add_parser("gateway", help="管理本机模型网关")
     gateway.add_argument("--config", type=Path, metavar="文件")
     gateway_actions = gateway.add_subparsers(dest="action", required=True)
@@ -675,8 +703,7 @@ def main(argv=None):
             print(f"Ox Host {bridge.BRIDGE_VERSION}")
             return 0
         if args.command == "doctor":
-            doctor(bridge)
-            return 0
+            return doctor(bridge)
         if args.command == "backend":
             return backend_command(bridge, args)
         if args.command == "gateway":
@@ -708,8 +735,7 @@ def main(argv=None):
         with bridge.open_local_project(
                 state, state / "token", cwd, search_path=os.environ.get("PATH")) as (uri, token, lease):
             if args.command == "route":
-                route_command(bridge, uri, token, lease, args)
-                return 0
+                return route_command(bridge, uri, token, lease, args)
             route_name = ""
             if not args.resume:
                 fields = {"action": "route.resolve", "provider_profiles": True}
@@ -717,7 +743,10 @@ def main(argv=None):
                                    ("profile", args.profile)):
                     if value is not None:
                         fields[key] = value
-                selected = request_route(bridge, uri, token, lease, fields, optional=args.route is None)["route"]
+                try:
+                    selected = request_route(bridge, uri, token, lease, fields, optional=args.route is None)["route"]
+                except bridge.SessionOperationError as exc:
+                    raise ValueError(str(exc)) from None
                 if selected:
                     args.harness, args.model, args.profile = selected["backend"], selected["model"], selected["profile"]
                     route_name = selected["name"]
@@ -755,6 +784,8 @@ def main(argv=None):
             view.end()
         return 130
     except (OSError, ValueError, sqlite3.Error, http.client.HTTPException) as exc:
+        if args.command == "route":
+            return route_failure(args, str(exc))
         if view is None:
             message = str(exc)
             print(bridge.terminal_text(message) if interactive else message, file=sys.stderr)

@@ -10163,15 +10163,47 @@ class ProjectRoutes:
             raise ValueError("Provider 配置名称无效。")
         return backend, model, profile
 
-    def load(self):
+    @staticmethod
+    def route_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                field = json.dumps(key[:64])
+                raise SessionOperationError(409, "route_config_duplicate_key",
+                                            f"project-routes.json 含重复字段 {field}。请保留所需项或恢复备份后重试。")
+            result[key] = value
+        return result
+
+    def file_entry(self):
         try:
-            with self.path.open("rb") as stream:
-                raw = stream.read(self.max_bytes + 1)
+            return self.path.lstat()
         except FileNotFoundError:
-            return {}, ""
+            return None
+
+    def load(self):
+        entry = self.file_entry()
+        if entry is None:
+            return {}, "", None
+        linked = stat.S_ISLNK(entry.st_mode)
+        if not linked and not stat.S_ISREG(entry.st_mode):
+            raise ValueError("项目路由配置必须是普通文件。")
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+            with os.fdopen(os.open(self.path, flags), "rb") as stream:
+                opened = os.fstat(stream.fileno())
+                if not stat.S_ISREG(opened.st_mode):
+                    raise ValueError("项目路由配置必须是普通文件。")
+                if not linked and native_file_stamp(opened) != native_file_stamp(entry):
+                    raise SessionOperationError(409, "route_storage_changed", "项目路由文件已更改。请重新读取后重试。")
+                raw = stream.read(self.max_bytes + 1)
+        except (FileNotFoundError, NotADirectoryError):
+            if linked:
+                raise SessionOperationError(503, "route_storage_target_missing",
+                                            "项目路由文件的外部链接目标当前不可用。请恢复目标后重试。") from None
+            raise
         if len(raw) > self.max_bytes:
             raise ValueError("项目路由文件过大。")
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=self.route_object)
         if not isinstance(data, dict) or data.get("version") != 1:
             raise ValueError("项目路由文件格式无效。")
         routes = data.get("routes")
@@ -10188,9 +10220,12 @@ class ProjectRoutes:
         default = data.get("default")
         if not isinstance(default, str) or (default and default not in by_name):
             raise ValueError("项目默认路由无效。")
-        return by_name, default
+        return by_name, default, entry
 
-    def save(self, routes, default):
+    def save(self, routes, default, entry):
+        if entry is not None and stat.S_ISLNK(entry.st_mode):
+            raise SessionOperationError(409, "route_storage_linked",
+                                        "项目路由文件链接到外部配置。请编辑目标文件，或将配置迁移为普通文件后重试。")
         fd, filename = tempfile.mkstemp(prefix=".routes-", dir=self.path.parent)
         tmp = Path(filename)
         try:
@@ -10199,6 +10234,11 @@ class ProjectRoutes:
                           stream, ensure_ascii=False)
                 stream.flush()
                 os.fsync(stream.fileno())
+            current = self.file_entry()
+            before = native_file_stamp(entry) if entry is not None else None
+            after = native_file_stamp(current) if current is not None else None
+            if before != after:
+                raise SessionOperationError(409, "route_storage_changed", "项目路由文件已更改。请重新读取后重试。")
             replace_sibling(tmp, self.path)
         finally:
             tmp.unlink(missing_ok=True)
@@ -10234,7 +10274,7 @@ class ProjectRoutes:
 
         with self.lock:
             try:
-                routes, default = self.load()
+                routes, default, entry = self.load()
                 if action == "route.resolve":
                     route = routes.get(name or default)
                     if name and route is None:
@@ -10261,15 +10301,18 @@ class ProjectRoutes:
                         default = name
                     elif make_default is False and default == name:
                         default = ""
-                    self.save(routes, default)
+                    self.save(routes, default, entry)
                 elif action == "route.remove":
                     if name not in routes:
                         raise SessionOperationError(404, "route_not_found", "未找到这个项目路由。")
                     del routes[name]
                     if default == name:
                         default = ""
-                    self.save(routes, default)
+                    self.save(routes, default, entry)
                 return {"routes": list(routes.values()), "default": default}
+            except PermissionError:
+                raise SessionOperationError(503, "route_storage_permission_denied",
+                                            "项目路由配置访问被拒绝。请检查文件及其目录的权限。") from None
             except (OSError, ValueError, RecursionError):
                 raise SessionOperationError(503, "route_storage_unavailable",
                                             "无法读取或保存项目路由。") from None

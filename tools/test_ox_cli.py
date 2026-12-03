@@ -439,6 +439,96 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         self.assertEqual(json.loads(run("route", "list", "--json").stdout)["default"], "")
         self.assertIn("未找到", run("route", "remove", "审阅", success=False).stderr)
 
+    def run_route_cli(self, *arguments, input=""):
+        return subprocess.run([*CLI, *arguments], cwd=self.work, env=self.env, input=input,
+                              timeout=12, capture_output=True, text=True)
+
+    def assert_route_json_error(self, result, status, code):
+        self.assertEqual((result.returncode, result.stdout), (2, ""), result)
+        error = json.loads(result.stderr)
+        self.assertEqual((error["ok"], error["status"], error["code"]), (False, status, code))
+        return error["error"]
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symbolic links")
+    def test_project_route_link_is_readable_and_never_replaced_by_failed_save(self):
+        self.controller()
+        path = self.state / "project-routes.json"
+        fresh = self.run_route_cli("route", "list", "--json")
+        self.assertEqual(fresh.returncode, 0, fresh.stderr)
+        self.assertEqual(json.loads(fresh.stdout), {"routes": [], "default": ""})
+        self.assertFalse(path.exists())
+
+        seed = self.run_route_cli("route", "set", "review", "-b", "claude", "--default")
+        self.assertEqual(seed.returncode, 0, seed.stderr)
+        original = path.read_bytes()
+        exterior = self.root / "external-config"
+        exterior.mkdir()
+        target = exterior / path.name
+        path.rename(target)
+        link = os.path.relpath(target, path.parent)
+        path.symlink_to(link)
+        good = self.run_route_cli("route", "list", "--json")
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertEqual(json.loads(good.stdout)["default"], "review")
+        add = ("route", "set", "fallback", "-b", "claude", "--json")
+
+        missing = exterior.with_name("external-unavailable")
+        exterior.rename(missing)
+        for args in (("route", "list", "--json"), add):
+            self.assert_route_json_error(self.run_route_cli(*args), 503, "route_storage_target_missing")
+        self.assertEqual(os.readlink(path), link)
+        self.assertEqual((missing / path.name).read_bytes(), original)
+        missing.rename(exterior)
+
+        if os.geteuid() != 0:
+            exterior.chmod(0o000)
+            try:
+                for args in (("route", "list", "--json"), add):
+                    self.assert_route_json_error(self.run_route_cli(*args), 503, "route_storage_permission_denied")
+            finally:
+                exterior.chmod(0o700)
+        self.assertEqual(self.run_route_cli("route", "list", "--json").stdout, good.stdout)
+        for args in (add, ("route", "remove", "review", "--json")):
+            self.assert_route_json_error(self.run_route_cli(*args), 409, "route_storage_linked")
+        self.assertEqual(os.readlink(path), link)
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(list(self.state.glob(".routes-*")), [])
+
+    def test_project_route_duplicate_default_is_diagnosed_without_rewriting_the_file(self):
+        self.controller()
+        for name in ("first", "second"):
+            args = ("--default",) if name == "first" else ()
+            result = self.run_route_cli("route", "set", name, "-b", "claude", "--model", name + "-model", *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        path = self.state / "project-routes.json"
+        original = path.read_bytes()
+        self.assertIn(b'"default": "first"', original)
+        for keys in (b'"default": "first", "default": "second"', b'"default": "second", "default": "first"'):
+            with self.subTest(keys=keys):
+                malformed = original.replace(b'"default": "first"', keys, 1)
+                path.write_bytes(malformed)
+                for args in (("route", "list", "--json"), ("route", "set", "third", "-b", "claude", "--json")):
+                    message = self.assert_route_json_error(self.run_route_cli(*args), 409, "route_config_duplicate_key")
+                    self.assertIn('重复字段 "default"', message)
+                doctor = self.run_route_cli("doctor")
+                self.assertEqual(doctor.returncode, 2, doctor.stderr)
+                self.assertIn(str(path), doctor.stderr)
+                self.assertIn("route_config_duplicate_key", doctor.stderr)
+                blocked = self.run_route_cli("chat", input="check defaults")
+                self.assertEqual((blocked.returncode, blocked.stdout), (2, ""), blocked.stderr)
+                self.assertIn('重复字段 "default"', blocked.stderr)
+                self.assertEqual(path.read_bytes(), malformed)
+
+        path.write_bytes(original)
+        saved = self.run_route_cli("route", "set", "third", "-b", "claude", "--json")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        self.assertEqual(json.loads(saved.stdout)["default"], "first")
+        self.assertEqual([row["name"] for row in json.loads(saved.stdout)["routes"]], ["first", "second", "third"])
+        self.assertEqual(path.read_bytes().count(b'"default"'), 1)
+        resumed = self.run_route_cli("chat", input="check repaired route")
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn("项目路由 first · claude · first-model", resumed.stderr)
+
     def test_named_provider_route_reuses_configuration_after_default_changes(self):
         directory = Path(self.env["XDG_CONFIG_HOME"]) / "orionekox" / "harness-profiles" / "claude"
         directory.mkdir(parents=True)
