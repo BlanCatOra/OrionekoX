@@ -224,14 +224,19 @@ void main() {
 
     await tester.pumpWidget(gallery(4));
     await tester.pumpAndSettle();
-    final controller = tester.widget<PageView>(find.byType(PageView)).controller!;
+    final controller = tester
+        .widget<PageView>(find.byType(PageView))
+        .controller!;
     expect(controller.page, 3);
     expect(find.text('3 · 1.00'), findsOneWidget);
     expect(indexes, isEmpty);
 
     await tester.pumpWidget(gallery(1));
     await tester.pumpAndSettle();
-    expect(tester.widget<PageView>(find.byType(PageView)).controller, same(controller));
+    expect(
+      tester.widget<PageView>(find.byType(PageView)).controller,
+      same(controller),
+    );
     expect(controller.page, 0);
     expect(find.text('0 · 1.00'), findsOneWidget);
     expect(indexes, [0]);

@@ -80,7 +80,8 @@ class _OxScrollFocusStripState extends State<OxScrollFocusStrip> {
   @override
   void didUpdateWidget(OxScrollFocusStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final controllerChanged = oldWidget.controller != widget.controller ||
+    final controllerChanged =
+        oldWidget.controller != widget.controller ||
         (widget.controller == null &&
             oldWidget.viewportFraction != widget.viewportFraction);
     if (controllerChanged) {
