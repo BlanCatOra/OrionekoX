@@ -47,6 +47,7 @@ class OxSearchField extends StatefulWidget {
     required this.controller,
     required this.hint,
     required this.onChanged,
+    this.onEditingComplete,
     this.focusNode,
     this.autofocus = false,
     this.autofocusBlocked,
@@ -57,6 +58,7 @@ class OxSearchField extends StatefulWidget {
   final TextEditingController controller;
   final String hint;
   final ValueChanged<String> onChanged;
+  final VoidCallback? onEditingComplete;
   final FocusNode? focusNode;
   final bool autofocus;
   final ValueListenable<bool>? autofocusBlocked;
@@ -167,6 +169,7 @@ class _OxSearchFieldState extends State<OxSearchField> {
                 ),
               ),
               onChanged: widget.onChanged,
+              onEditingComplete: widget.onEditingComplete,
             ),
             builder: (context, field) {
               final p = entrance?.value.clamp(0.0, 1.0) ?? 1.0;

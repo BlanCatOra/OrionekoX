@@ -104,6 +104,7 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _queryFocus = FocusNode(debugLabel: '全局搜索输入框');
+  final FocusNode _resultsFocus = FocusNode(debugLabel: '搜索结果');
   late final bool _focusOnOpen;
   SearchScope _scope = SearchScope.all;
   String _query = '';
@@ -126,6 +127,14 @@ class _SearchPageState extends State<SearchPage> {
         _ => false,
       };
 
+  bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _keyboardSelection => _desktop || _android;
+
+  bool get _composing {
+    final editing = _queryController.value;
+    return editing.isComposingRangeValid && !editing.composing.isCollapsed;
+  }
+
   _SearchHitKey _hitKey(SearchResultHit hit) => (
     hit.scope,
     hit.id,
@@ -141,14 +150,22 @@ class _SearchPageState extends State<SearchPage> {
     if (_focusOnOpen) {
       history?.writeState(context, true, identifier: #searchFocusedOnOpen);
     }
-    final saved = widget.history?.readState(
+    final owner = widget.providers?.currentAgentId ?? '';
+    final saved = history?.readState(
       context,
-      identifier: widget.providers?.currentAgentId ?? '',
+      identifier: owner,
     );
     if (saved is ({String query, SearchScope scope})) {
       _query = saved.query;
       _queryController.text = saved.query;
       _scope = saved.scope;
+    }
+    if (_android) {
+      final selection = history?.readState(
+        context,
+        identifier: (#searchResultSelection, owner),
+      );
+      if (selection is _SearchHitKey) _selection = selection;
     }
     _syncWorkspace();
     _workspace.addListener(_onChanged);
@@ -204,6 +221,7 @@ class _SearchPageState extends State<SearchPage> {
     widget.runtime?.removeListener(_onChanged);
     _workspace.dispose();
     _queryFocus.dispose();
+    _resultsFocus.dispose();
     _queryController.dispose();
     super.dispose();
   }
@@ -317,35 +335,71 @@ class _SearchPageState extends State<SearchPage> {
         keyboard.isMetaPressed) {
       return KeyEventResult.ignored;
     }
-    final editing = _queryController.value;
-    if (_queryFocus.hasFocus &&
-        editing.isComposingRangeValid &&
-        !editing.composing.isCollapsed) {
-      return KeyEventResult.ignored;
-    }
-
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.escape && widget.onExit != null) {
+    final enter = key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
+    final vertical = key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown;
+    if (_queryFocus.hasFocus && _composing) {
+      return _android && (enter || vertical)
+          ? KeyEventResult.skipRemainingHandlers
+          : KeyEventResult.ignored;
+    }
+    if (_desktop && key == LogicalKeyboardKey.escape && widget.onExit != null) {
       if (event is KeyDownEvent) widget.onExit!();
       return KeyEventResult.handled;
     }
-    if (!_queryFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+    final inQuery = _queryFocus.hasPrimaryFocus;
+    if (!inQuery && !_resultsFocus.hasPrimaryFocus) return KeyEventResult.ignored;
     final hasSelection = !_resultsChanged && _selectedIndex >= 0;
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      if (hasSelection && event is KeyDownEvent) {
-        _openHit(_visibleHits[_selectedIndex]);
+    if (enter) {
+      if (event is KeyDownEvent) {
+        if (hasSelection) {
+          _openHit(_visibleHits[_selectedIndex]);
+        } else if (_android && inQuery) {
+          _finishQuery();
+        }
       }
       return KeyEventResult.handled;
     }
-    if (hasSelection &&
-        (key == LogicalKeyboardKey.arrowUp ||
-            key == LogicalKeyboardKey.arrowDown)) {
-      final step = key == LogicalKeyboardKey.arrowUp ? -1 : 1;
-      _selectAt((_selectedIndex + step).clamp(0, _visibleHits.length - 1));
+    if (vertical && !_resultsChanged && _visibleHits.isNotEmpty) {
+      final up = key == LogicalKeyboardKey.arrowUp;
+      final last = _visibleHits.length - 1;
+      final next = hasSelection
+          ? (_selectedIndex + (up ? -1 : 1)).clamp(0, last)
+          : (up ? last : 0);
+      if (next != _selectedIndex) _selectAt(next);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  void _finishQuery() {
+    if (_composing) return;
+
+    void focusResults() {
+      if (!_queryFocus.hasPrimaryFocus || _composing) return;
+      if (_visibleHits.isEmpty) {
+        _queryFocus.unfocus();
+        return;
+      }
+      _selectAt(_selectedIndex < 0 ? 0 : _selectedIndex);
+      _resultsFocus.requestFocus();
+    }
+
+    if (!_resultsChanged) {
+      focusResults();
+      return;
+    }
+
+    final submission = (_query, _scope, widget.providers?.currentAgentId);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _resultsChanged) return;
+      if (submission == (_query, _scope, widget.providers?.currentAgentId)) {
+        focusResults();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _selectAt(int index) {
@@ -362,13 +416,14 @@ class _SearchPageState extends State<SearchPage> {
     _selectedRow = null;
     final oldIndex = _selectedIndex;
     final oldSelection = _selection;
-    if (_desktop && hits.isNotEmpty) {
+    if (_keyboardSelection && hits.isNotEmpty) {
       final index = hits.indexWhere((hit) => _hitKey(hit) == _selection);
-      _selectedIndex = index < 0 ? 0 : index;
-      _selection = _hitKey(hits[_selectedIndex]);
-      if (_revealSelection ||
-          oldIndex != _selectedIndex ||
-          oldSelection != _selection) {
+      _selectedIndex = index < 0 && _desktop ? 0 : index;
+      _selection = _selectedIndex < 0 ? null : _hitKey(hits[_selectedIndex]);
+      if (_selectedIndex >= 0 &&
+          (_revealSelection ||
+              oldIndex != _selectedIndex ||
+              oldSelection != _selection)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _showSelection(motion);
         });
@@ -429,10 +484,18 @@ class _SearchPageState extends State<SearchPage> {
         return;
       }
     }
+    final owner = widget.providers?.currentAgentId ?? '';
     widget.history?.writeState(context, (
       query: _query,
       scope: _scope,
-    ), identifier: widget.providers?.currentAgentId ?? '');
+    ), identifier: owner);
+    if (_android) {
+      widget.history?.writeState(
+        context,
+        _selection == _hitKey(hit) ? _selection : null,
+        identifier: (#searchResultSelection, owner),
+      );
+    }
     widget.onNavigateHit?.call(hit);
   }
 
@@ -701,7 +764,7 @@ class _SearchPageState extends State<SearchPage> {
     );
     final row = InkWell(
       onTap: () => _openHit(hit),
-      onFocusChange: _desktop
+      onFocusChange: _keyboardSelection
           ? (focused) {
               if (!focused || _resultsChanged) return;
               final index = _visibleHits.indexWhere(
@@ -794,7 +857,7 @@ class _SearchPageState extends State<SearchPage> {
         ),
       ),
     );
-    if (!_desktop) return row;
+    if (!_keyboardSelection) return row;
     return Semantics(
       key: ValueKey(key),
       container: true,
@@ -808,9 +871,11 @@ class _SearchPageState extends State<SearchPage> {
             curve: OxMotionSpec.standardCurve,
             decoration: BoxDecoration(
               color: selected ? c.surfaceTinted : Colors.transparent,
+            ),
+            foregroundDecoration: BoxDecoration(
               border: BorderDirectional(
                 start: BorderSide(
-                  color: selected ? c.brandPrimary : Colors.transparent,
+                  color: selected ? c.accentInk : Colors.transparent,
                   width: t.components.borderFocus,
                 ),
               ),
@@ -819,6 +884,32 @@ class _SearchPageState extends State<SearchPage> {
           );
         },
       ),
+    );
+  }
+
+  Widget _buildResultList(
+    List<SearchResultHit> hits,
+    OxThemeTokens t,
+    OxMotionConfig motion,
+  ) {
+    final list = Column(
+      children: [
+        for (var i = 0; i < hits.length; i++) ...[
+          _buildHitRow(t, motion, hits[i]),
+          if (i < hits.length - 1)
+            Divider(
+              height: 1,
+              indent: t.spacing.cardPadding + 46,
+              color: t.colors.borderSubtle,
+            ),
+        ],
+      ],
+    );
+    return OxCard(
+      padding: EdgeInsets.zero,
+      child: _android
+          ? Focus(focusNode: _resultsFocus, skipTraversal: true, child: list)
+          : list,
     );
   }
 
@@ -936,22 +1027,7 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
         SizedBox(height: sp.xs),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (var i = 0; i < hits.length; i++) ...[
-                _buildHitRow(t, motion, hits[i]),
-                if (i < hits.length - 1)
-                  Divider(
-                    height: 1,
-                    indent: sp.cardPadding + 46,
-                    color: c.borderSubtle,
-                  ),
-              ],
-            ],
-          ),
-        ),
+        _buildResultList(hits, t, motion),
       ],
     ];
     final page = OxPageScaffold(
@@ -968,6 +1044,7 @@ class _SearchPageState extends State<SearchPage> {
               autofocusBlocked: widget.autofocusBlocked,
               hint: '搜索本机内容与设置',
               onChanged: _editQuery,
+              onEditingComplete: _android ? _finishQuery : null,
               origin: widget.origin,
               transition: widget.transition,
             ),
@@ -989,7 +1066,7 @@ class _SearchPageState extends State<SearchPage> {
             ]
           : content,
     );
-    return _desktop
+    return _keyboardSelection
         ? Focus(
             canRequestFocus: false,
             skipTraversal: true,
