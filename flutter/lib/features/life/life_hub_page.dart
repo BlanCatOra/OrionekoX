@@ -3,6 +3,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_batch_selection_bar.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -327,7 +328,7 @@ class _LifeHubPageState extends State<LifeHubPage> {
         _buildFilterAndSortRow(t),
         if (_multiSelect) ...[
           SizedBox(height: sp.sm),
-          _buildBatchBar(t),
+          _buildBatchBar(),
         ],
         SizedBox(height: sp.md),
         if (items.isEmpty)
@@ -545,26 +546,17 @@ class _LifeHubPageState extends State<LifeHubPage> {
     );
   }
 
-  Widget _buildBatchBar(OxThemeTokens t) {
-    final sp = t.spacing;
+  Widget _buildBatchBar() {
     return OxCard(
       highlighted: true,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              '多选模式 · 已选 ${_selectedIds.length} 项',
-              style: t.typography.label.copyWith(color: t.colors.accent),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+      child: OxBatchSelectionBar(
+        selectionLabel: '已选 ${_selectedIds.length} 项',
+        actions: [
           OxButton(
             label: '删除所选',
             tone: OxButtonTone.danger,
             onPressed: _selectedIds.isEmpty ? null : _deleteSelected,
           ),
-          SizedBox(width: sp.xs),
           OxButton(
             label: '取消',
             tone: OxButtonTone.ghost,

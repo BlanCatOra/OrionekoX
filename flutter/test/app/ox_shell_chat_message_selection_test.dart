@@ -173,7 +173,7 @@ void main() {
 
     await _openSelection(tester, _action('更多').first);
     expect(runtime.selectedIds, {replies.first.id});
-    expect(find.text('多选模式 · 已选 1 条'), findsOneWidget);
+    expect(find.text('已选 1 条'), findsOneWidget);
     expect(_action('重生成'), findsNothing);
     expect(_action('更多'), findsNothing);
     final secondReply = find

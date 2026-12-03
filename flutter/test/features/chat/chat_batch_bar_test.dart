@@ -25,7 +25,7 @@ const _wallpaperDark = Color(0xFF202035);
 const _wallpaperLight = Color(0xFFF5F6EF);
 final _android = TargetPlatformVariant.only(TargetPlatform.android);
 
-Finder _count(int selection) => find.text('多选模式 · 已选 $selection 条');
+Finder _count(int selection) => find.text('已选 $selection 条');
 
 Finder _action(String label) =>
     find.byWidgetPredicate((widget) => widget is OxButton && widget.label == label);
@@ -303,7 +303,7 @@ void main() {
     expect(_count(0).hitTestable(), findsOneWidget);
     expect(
       tester.getSemantics(_count(0)),
-      matchesSemantics(label: '多选模式 · 已选 0 条', isLiveRegion: true),
+      matchesSemantics(label: '已选 0 条', isLiveRegion: true),
     );
     for (final label in ['导出', '删除']) {
       final action = _action(label);
@@ -318,7 +318,7 @@ void main() {
     expect(_count(3).hitTestable(), findsOneWidget);
     expect(
       tester.getSemantics(_count(3)),
-      matchesSemantics(label: '多选模式 · 已选 3 条', isLiveRegion: true),
+      matchesSemantics(label: '已选 3 条', isLiveRegion: true),
     );
     expect(runtime.selectedIds, {'morning', 'afternoon', 'evening'});
 

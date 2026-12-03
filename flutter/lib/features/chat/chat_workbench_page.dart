@@ -34,6 +34,7 @@ import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
+import 'package:orionekox/core/widgets/ox_batch_selection_bar.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
@@ -2784,72 +2785,53 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       width: double.infinity,
       padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: sp.xs),
       color: Color.alphaBlend(c.accentSoft, c.surfaceElevated.withAlpha(255)),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: sp.sm,
-        runSpacing: sp.xs,
-        children: [
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: sp.md),
-            child: Semantics(
-              container: true,
-              liveRegion: true,
-              child: Text(
-                '多选模式 · 已选 ${_runtime.selectedIds.length} 条',
-                style: t.typography.label.copyWith(color: c.contentPrimary),
-              ),
-            ),
+      child: OxBatchSelectionBar(
+        selectionLabel: '已选 ${_runtime.selectedIds.length} 条',
+        labelPadding: EdgeInsets.symmetric(horizontal: sp.md),
+        actions: [
+          OxButton(
+            label: '全选',
+            tone: OxButtonTone.ghost,
+            size: OxButtonSize.compact,
+            onPressed: _runtime.selectAll,
           ),
-          Wrap(
-            spacing: sp.xs,
-            runSpacing: sp.xs,
-            children: [
-              OxButton(
-                label: '全选',
-                tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed: _runtime.selectAll,
-              ),
-              OxButton(
-                label: '导出',
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: _runtime.selectedIds.isEmpty
-                    ? null
-                    : () => _openExportSheet(selectedOnly: true),
-              ),
-              OxButton(
-                label: '删除',
-                tone: OxButtonTone.danger,
-                size: OxButtonSize.compact,
-                onPressed: _runtime.selectedIds.isEmpty
-                    ? null
-                    : () async {
-                        final count = _runtime.selectedIds.length;
-                        final confirmed = await OxDialog.confirm(
-                          context,
-                          title: '删除已选消息',
-                          message: '将永久删除已选中的 $count 条消息，此操作不可恢复。',
-                          confirmLabel: '确认删除',
-                          destructive: true,
-                        );
-                        if (!confirmed || !mounted) return;
-                        _runtime.deleteSelected();
-                        OxToast.show(
-                          context,
-                          '已删除 $count 条消息',
-                          tone: OxToastTone.success,
-                        );
-                      },
-              ),
-              OxButton(
-                label: '退出',
-                tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed: _runtime.clearMultiSelect,
-              ),
-            ],
+          OxButton(
+            label: '导出',
+            tone: OxButtonTone.secondary,
+            size: OxButtonSize.compact,
+            onPressed: _runtime.selectedIds.isEmpty
+                ? null
+                : () => _openExportSheet(selectedOnly: true),
+          ),
+          OxButton(
+            label: '删除',
+            tone: OxButtonTone.danger,
+            size: OxButtonSize.compact,
+            onPressed: _runtime.selectedIds.isEmpty
+                ? null
+                : () async {
+                    final count = _runtime.selectedIds.length;
+                    final confirmed = await OxDialog.confirm(
+                      context,
+                      title: '删除已选消息',
+                      message: '将永久删除已选中的 $count 条消息，此操作不可恢复。',
+                      confirmLabel: '确认删除',
+                      destructive: true,
+                    );
+                    if (!confirmed || !mounted) return;
+                    _runtime.deleteSelected();
+                    OxToast.show(
+                      context,
+                      '已删除 $count 条消息',
+                      tone: OxToastTone.success,
+                    );
+                  },
+          ),
+          OxButton(
+            label: '退出',
+            tone: OxButtonTone.ghost,
+            size: OxButtonSize.compact,
+            onPressed: _runtime.clearMultiSelect,
           ),
         ],
       ),
