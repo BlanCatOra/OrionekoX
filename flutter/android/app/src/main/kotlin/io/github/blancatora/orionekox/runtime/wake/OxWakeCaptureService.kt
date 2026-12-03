@@ -109,7 +109,7 @@ class OxWakeCaptureService : Service() {
     private fun interrupted(input: AudioRecord? = null): String? {
         if (OxSystemAssistant.isLocked(this)) return "locked"
         if (!OxWakeRuntime.microphoneGranted(this)) return "microphoneDenied"
-        if (!OxWakeNotifications.allowed(this)) return "notificationsDenied"
+        OxWakeNotifications.access(this).reason?.let { return it }
         if (audio.mode != AudioManager.MODE_NORMAL) return "audioModeChanged"
         if (audio.isMicrophoneMute) return "microphoneMuted"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&

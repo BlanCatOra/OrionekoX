@@ -40,6 +40,7 @@ class OxReplyNotifications(
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "permission" -> result.success(permission())
+                "taskChannelBlocked" -> result.success(taskChannelBlocked())
                 "requestPermission" -> requestPermission(result)
                 "liveUpdateStatus" -> onWorker(result) { liveUpdateStatus() }
                 "liveUpdateSettings" -> result.success(openLiveUpdateSettings())
@@ -133,6 +134,13 @@ class OxReplyNotifications(
         return "allowed"
     }
 
+    private fun taskChannelBlocked(): Boolean =
+        Build.VERSION.SDK_INT >= 26 &&
+            (Build.VERSION.SDK_INT < 33 ||
+                activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+            manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
+
     private fun requestPermission(result: MethodChannel.Result) {
         ensureChannel()
         when (permission()) {
@@ -143,7 +151,7 @@ class OxReplyNotifications(
                 activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
             } else result.success(permission())
             "settings" -> {
-                val intent = if (Build.VERSION.SDK_INT >= 26 && manager.areNotificationsEnabled()) {
+                val intent = if (taskChannelBlocked()) {
                     Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
                         .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL)

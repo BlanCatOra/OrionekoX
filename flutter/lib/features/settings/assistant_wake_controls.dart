@@ -78,6 +78,42 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
     await _refresh();
   }
 
+  Widget _notificationWarning(
+    OxWakeNotificationTarget target,
+    TextStyle style,
+  ) {
+    final (message, label) = switch (target) {
+      OxWakeNotificationTarget.app => ('应用通知已关闭。', '打开应用通知设置'),
+      OxWakeNotificationTarget.listening => (
+        '「正在监听唤醒词」通知已关闭。',
+        '打开监听通知设置',
+      ),
+      OxWakeNotificationTarget.detected => (
+        '「检测到唤醒词」通知已关闭。',
+        '打开检测结果通知设置',
+      ),
+    };
+    return Semantics(
+      liveRegion: true,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: OxThemeScope.of(context).spacing.sm,
+        children: [
+          Text(message, style: style),
+          OxButton(
+            label: label,
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.secondary,
+            onPressed: () async {
+              final opened = await OxSystemAssistant.openWakeNotificationSettings(target);
+              if (mounted && !opened) OxToast.show(context, '无法打开系统通知设置。');
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final status = _status;
@@ -92,9 +128,10 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
       OxWakeState.detected => '已听到唤醒词',
       OxWakeState.error => '监听已停止',
     };
+    final access = status.notificationAccess;
     final detail = switch (status.reason) {
       'microphoneDenied' => '请允许使用麦克风',
-      'notificationsDenied' => '请允许显示监听通知',
+      'notificationsDenied' when access == null => '请允许显示应用通知',
       'locked' => '手机已锁屏',
       'microphoneMuted' => '系统麦克风已关闭',
       'microphoneBusy' || 'audioModeChanged' || 'chatAudio' => '麦克风正在使用',
@@ -126,6 +163,15 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
                 style: theme.typography.bodyMuted,
               ),
             ),
+            if (access != null)
+              if (!access.app)
+                _notificationWarning(OxWakeNotificationTarget.app, theme.typography.bodyMuted)
+              else ...[
+                if (!access.listening)
+                  _notificationWarning(OxWakeNotificationTarget.listening, theme.typography.bodyMuted),
+                if (!access.detected)
+                  _notificationWarning(OxWakeNotificationTarget.detected, theme.typography.bodyMuted),
+              ],
             if (_needsRestart)
               Semantics(
                 liveRegion: true,

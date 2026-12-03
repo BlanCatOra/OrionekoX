@@ -41,6 +41,82 @@ class _WaitingStream extends OxChatStreamService {
 }
 
 void main() {
+  for (final (name, hour, quiet, staysBackground, staysRunning, after) in [
+    ('进入安静时段时清除卡片', 22, true, true, true, 'clear'),
+    ('走出安静时段时显示卡片', 6, true, true, true, 'show'),
+    ('关闭安静时段时不更新卡片', 22, false, true, true, null),
+    ('回前台后不在时段边界更新卡片', 22, true, false, true, null),
+    ('原轮提前完成后不在时段边界更新卡片', 6, true, true, false, null),
+  ]) {
+    testWidgets(name, (tester) async {
+      final providers = OxAppProviders()
+        ..upsertAgent(const OxAgentSummary(id: 'weather', name: '天气记录'))
+        ..updateNotificationPrefs(enabled: true, taskComplete: true, quietHours: quiet);
+      final stream = _WaitingStream();
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        streamService: stream,
+        seedInitialDemo: false,
+      )..createSession('气象笔记', agentId: 'weather');
+      final calls = <MethodCall>[];
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = OxChatTaskNotifications.channel;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'show' || call.method == 'clear') calls.add(call);
+        return call.method == 'show' ? true : null;
+      });
+      var now = DateTime(2026, 1, 2, hour, 59, 58);
+      final notices = OxChatTaskNotifications(runtime, providers, (_) {}, now: () => now)
+        ..attach();
+      addTearDown(() {
+        notices.dispose();
+        runtime.dispose();
+        providers.dispose();
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      final turn = runtime.sendLiveSse(
+        endpoint: Uri.parse('http://localhost/chat'),
+        headers: {},
+        prompt: '核对观测数据。',
+      );
+      await tester.pump();
+      notices.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await tester.pump();
+      final task = runtime.runningNotificationTask!;
+      expect(providers.notificationSync.inAppTasks.single.chatTask, task);
+      expect(calls.last.method, isIn(quiet && hour == 6 ? ['clear'] : ['show']));
+      if (!staysBackground) {
+        notices.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        await tester.pump();
+      }
+      if (!staysRunning) {
+        await stream.finish();
+        await turn;
+        await tester.pump();
+      }
+      calls.clear();
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(calls, isEmpty);
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(calls.map((call) => call.method), [if (after != null) after]);
+      if (after == 'show') {
+        expect(calls.single.arguments, {
+          ...task.toFields(),
+          'status': 'running',
+          'promote': true,
+        });
+      }
+      expect(providers.notificationSync.inAppTasks.single.chatTask, task);
+      expect(runtime.runningNotificationTask, staysRunning ? task : isNull);
+      if (staysRunning) {
+        await stream.finish();
+        await turn;
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
   testWidgets('系统拒绝通知时可在应用内查看，关闭通知不影响正在生成的回复', (tester) async {
     final providers = OxAppProviders()
       ..upsertAgent(const OxAgentSummary(id: 'orchard', name: '果园'));

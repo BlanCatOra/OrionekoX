@@ -27,6 +27,7 @@ class NotificationsPage extends StatefulWidget {
 class _NotificationsPageState extends State<NotificationsPage>
     with WidgetsBindingObserver {
   String _permission = 'unavailable';
+  bool _taskChannelBlocked = false;
   String? _liveUpdate;
   int _permissionQuery = 0;
   String _fallbackLanguage = 'system';
@@ -48,10 +49,13 @@ class _NotificationsPageState extends State<NotificationsPage>
     final query = ++_permissionQuery;
     final value = await OxChatTaskNotifications.permission(request: request);
     final live = value == 'allowed' ? await OxChatTaskNotifications.liveUpdateStatus() : null;
-    if (mounted && query == _permissionQuery && (value != _permission || live != _liveUpdate)) {
+    final taskChannelBlocked = value == 'settings' && await OxChatTaskNotifications.taskChannelBlocked();
+    if (mounted && query == _permissionQuery &&
+        (value != _permission || live != _liveUpdate || taskChannelBlocked != _taskChannelBlocked)) {
       setState(() {
         _permission = value;
         _liveUpdate = live;
+        _taskChannelBlocked = taskChannelBlocked;
       });
     }
   }
@@ -217,7 +221,7 @@ class _NotificationsPageState extends State<NotificationsPage>
                   _permission != 'unavailable' &&
                   _permission != 'allowed')
                 OxListTile(
-                  title: '系统通知权限',
+                  title: _taskChannelBlocked ? '对话任务通知' : '系统通知权限',
                   trailing: OxButton(
                     label: _permission == 'ask' ? '允许通知' : '打开系统设置',
                     size: OxButtonSize.compact,

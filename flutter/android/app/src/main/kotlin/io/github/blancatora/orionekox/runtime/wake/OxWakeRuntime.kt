@@ -22,6 +22,7 @@ internal object OxWakeRuntime {
     fun status(context: Context): Map<String, Any?> {
         val available = OxWakeModel.available(context)
         val phrase = if (available) runCatching { phrases(context).read() }.getOrNull() else null
+        val notifications = OxWakeNotifications.access(context)
         return mapOf(
             "available" to (phrase != null),
             "state" to if (phrase != null || state == "error") state else "unavailable",
@@ -29,7 +30,10 @@ internal object OxWakeRuntime {
             "wakePronunciation" to phrase?.pronunciation.orEmpty(),
             "reason" to reason,
             "microphoneGranted" to microphoneGranted(context),
-            "notificationsAllowed" to OxWakeNotifications.allowed(context),
+            "notificationsAllowed" to (notifications.reason == null),
+            "appNotificationsAllowed" to notifications.app,
+            "listeningNotificationsAllowed" to notifications.listening,
+            "detectionNotificationsAllowed" to notifications.detected,
         )
     }
 
@@ -82,8 +86,7 @@ internal object OxWakeRuntime {
 
     fun requestPermission() = update("requestingPermission")
 
-    fun permissionRejected(notifications: Boolean) =
-        update("stopped", if (notifications) "notificationsDenied" else "microphoneDenied")
+    fun permissionRejected(reason: String) = update("stopped", reason)
 
     fun start(activity: Activity): Boolean {
         if (!OxWakeModel.available(activity) || !microphoneGranted(activity)) return false
@@ -91,8 +94,8 @@ internal object OxWakeRuntime {
             update("paused", "locked")
             return false
         }
-        if (!OxWakeNotifications.allowed(activity)) {
-            permissionRejected(true)
+        OxWakeNotifications.access(activity).reason?.let {
+            permissionRejected(it)
             return false
         }
         if (state == "starting" || state == "listening") return true
@@ -189,9 +192,10 @@ internal class OxWakePermissionRequest(
         if (requestCode != PERMISSION) return false
         if (!permissionPending) return true
         permissionPending = false
+        val notificationReason = OxWakeNotifications.access(activity).reason
         when {
-            !OxWakeRuntime.microphoneGranted(activity) -> OxWakeRuntime.permissionRejected(false)
-            !OxWakeNotifications.allowed(activity) -> OxWakeRuntime.permissionRejected(true)
+            !OxWakeRuntime.microphoneGranted(activity) -> OxWakeRuntime.permissionRejected("microphoneDenied")
+            notificationReason != null -> OxWakeRuntime.permissionRejected(notificationReason)
             else -> {
                 startWhenVisible = true
                 onVisible()

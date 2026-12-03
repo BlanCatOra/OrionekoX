@@ -43,11 +43,16 @@ enum OxWakeState {
   error,
 }
 
+enum OxWakeNotificationTarget { app, listening, detected }
+
+typedef OxWakeNotificationAccess = ({bool app, bool listening, bool detected});
+
 typedef OxWakeStatus = ({
   OxWakeState state,
   String? wakePhrase,
   String? wakePronunciation,
   String? reason,
+  OxWakeNotificationAccess? notificationAccess,
 });
 
 typedef OxWakePhrase = ({String phrase, String pronunciation});
@@ -192,8 +197,24 @@ abstract final class OxSystemAssistant {
           ? data['wakePronunciation'] as String
           : null,
       reason: data['reason'] is String ? data['reason'] as String : null,
+      notificationAccess: switch ((
+        data['appNotificationsAllowed'],
+        data['listeningNotificationsAllowed'],
+        data['detectionNotificationsAllowed'],
+      )) {
+        (bool app, bool listening, bool detected) => (
+          app: app,
+          listening: listening,
+          detected: detected,
+        ),
+        _ => null,
+      },
     );
   }
+
+  static Future<bool> openWakeNotificationSettings(
+    OxWakeNotificationTarget target,
+  ) async => await _invoke<bool>('openWakeNotificationSettings', target.name) == true;
 
   static Future<bool> startWakeListening() async =>
       await _invoke<bool>('startWakeListening') == true;

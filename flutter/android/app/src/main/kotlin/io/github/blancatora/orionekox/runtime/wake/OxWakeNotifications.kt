@@ -1,5 +1,6 @@
 package io.github.blancatora.orionekox.runtime.wake
 
+import android.Manifest
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -7,11 +8,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import io.github.blancatora.orionekox.R
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantOverlayActivity
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantSource
@@ -34,11 +38,45 @@ internal object OxWakeNotifications {
 
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
-    fun allowed(context: Context): Boolean {
-        val manager = manager(context) ?: return false
-        if (!manager.areNotificationsEnabled()) return false
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-            listOf(LISTENING, HIT).all { manager.getNotificationChannel(it)?.importance != NotificationManager.IMPORTANCE_NONE }
+    data class Access(val app: Boolean, val listening: Boolean, val detected: Boolean) {
+        val reason: String?
+            get() = when {
+                !app -> "notificationsDenied"
+                !listening -> "listeningNotificationDenied"
+                !detected -> "detectionNotificationDenied"
+                else -> null
+            }
+    }
+
+    fun access(context: Context): Access {
+        val manager = manager(context) ?: return Access(false, true, true)
+        val app = manager.areNotificationsEnabled() &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return Access(app, true, true)
+        return Access(
+            app = app,
+            listening = manager.getNotificationChannel(LISTENING)?.importance != NotificationManager.IMPORTANCE_NONE,
+            detected = manager.getNotificationChannel(HIT)?.importance != NotificationManager.IMPORTANCE_NONE,
+        )
+    }
+
+    fun openSettings(activity: Activity, target: String?): Boolean {
+        val channel = when (target) {
+            "app" -> null
+            "listening" -> LISTENING
+            "detected" -> HIT
+            else -> return false
+        }
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(if (channel == null) Settings.ACTION_APP_NOTIFICATION_SETTINGS else Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                .apply { if (channel != null) putExtra(Settings.EXTRA_CHANNEL_ID, channel) }
+        } else {
+            if (channel != null) return false
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}"))
+        }
+        return OxSystemAssistant.tryStart { activity.startActivity(intent) }
     }
 
     private fun builder(context: Context, id: String, name: Int, importance: Int): Notification.Builder {

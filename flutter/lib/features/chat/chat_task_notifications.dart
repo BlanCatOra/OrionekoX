@@ -12,16 +12,23 @@ typedef _Notice = ({
 });
 
 class OxChatTaskNotifications with WidgetsBindingObserver {
-  OxChatTaskNotifications(this.runtime, this.providers, this.open);
+  OxChatTaskNotifications(
+    this.runtime,
+    this.providers,
+    this.open, {
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   final OxChatRuntimeController runtime;
   final OxAppProviders providers;
   final void Function(OxChatTaskRef) open;
+  final DateTime Function() _now;
   static const channel = MethodChannel('orionekox/chat_notifications');
+  static bool get _android =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   static bool get _desktop =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
-  static bool get supported =>
-      !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || _desktop);
+  static bool get supported => _android || _desktop;
   static bool _isBackground(AppLifecycleState? state) =>
       state == AppLifecycleState.hidden ||
       state == AppLifecycleState.paused ||
@@ -52,6 +59,17 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     }
   }
 
+  static Future<bool> taskChannelBlocked() async {
+    if (!_android) return false;
+    try {
+      return await channel.invokeMethod<bool>('taskChannelBlocked') == true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   static Future<bool> openLiveUpdateSettings() async {
     try {
       return await channel.invokeMethod<bool>('liveUpdateSettings') ?? false;
@@ -77,6 +95,8 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
   bool _handlingAction = false;
   bool _checkAgain = false;
   bool _disposed = false;
+  Timer? _quietBoundaryTimer;
+  DateTime? _quietBoundary;
 
   void attach() {
     if (!supported) return;
@@ -143,6 +163,8 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
 
   void _refresh({bool force = false}) {
     final active = runtime.runningNotificationTask;
+    final now = _now();
+    _scheduleQuietBoundary(now, hasActiveTask: active != null);
     if (active != null && active != _tracked) {
       _tracked = active;
       _trackedPromotable = runtime.canPromoteNotificationTask(active);
@@ -162,7 +184,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
         : message?.providerEndLabel != null
         ? 'failed'
         : message?.deliveryState;
-    final hour = DateTime.now().hour;
+    final hour = now.hour;
     final quiet = providers.notifyQuietHours && (hour >= 23 || hour < 7);
     if (_desktop &&
         status == 'sent' &&
@@ -207,6 +229,32 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     _desired = next;
     _dirty = true;
     if (!_updating) unawaited(_sync());
+  }
+
+  void _scheduleQuietBoundary(DateTime now, {required bool hasActiveTask}) {
+    if (!_android || !_background || !hasActiveTask ||
+        !providers.notificationsEnabled || !providers.notifyQuietHours) {
+      _cancelQuietBoundary();
+      return;
+    }
+    final localDateTime = now.isUtc ? DateTime.utc : DateTime.new;
+    final day = now.hour >= 23 ? now.day + 1 : now.day;
+    final hour = now.hour >= 7 && now.hour < 23 ? 23 : 7;
+    final boundary = localDateTime(now.year, now.month, day, hour);
+    if (_quietBoundary == boundary) return;
+    _cancelQuietBoundary();
+    _quietBoundary = boundary;
+    _quietBoundaryTimer = Timer(boundary.difference(now), () {
+      _quietBoundary = null;
+      _quietBoundaryTimer = null;
+      if (!_disposed) _refresh();
+    });
+  }
+
+  void _cancelQuietBoundary() {
+    _quietBoundaryTimer?.cancel();
+    _quietBoundaryTimer = null;
+    _quietBoundary = null;
   }
 
   Future<void> _clearDesktop() async {
@@ -310,6 +358,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
 
   void dispose() {
     _disposed = true;
+    _cancelQuietBoundary();
     _nativeFocus.dispose();
     if (!supported) return;
     WidgetsBinding.instance.removeObserver(this);

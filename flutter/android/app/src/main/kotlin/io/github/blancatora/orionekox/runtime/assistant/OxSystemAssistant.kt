@@ -17,6 +17,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.blancatora.orionekox.R
+import io.github.blancatora.orionekox.runtime.wake.OxWakeNotifications
 import io.github.blancatora.orionekox.runtime.wake.OxWakePermissionRequest
 import io.github.blancatora.orionekox.runtime.wake.OxWakeRuntime
 
@@ -239,6 +240,9 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
                 activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             })
             "getWakeStatus" -> result.success(OxWakeRuntime.status(activity))
+            "openWakeNotificationSettings" -> result.success(
+                OxWakeNotifications.openSettings(activity, call.arguments as? String),
+            )
             "previewWakePhrase" -> result.success(OxWakeRuntime.editPhrase(activity, call.arguments, save = false))
             "setWakePhrase" -> result.success(wakePermission.setPhrase(call.arguments))
             "resetWakePhrase" -> result.success(wakePermission.resetPhrase())
