@@ -20,6 +20,7 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
   final List<Map<String, String>> writes = <Map<String, String>>[];
   final pastes = <String>[];
   final pasteSessions = <String>[];
+  final closedSessions = <String>[];
   int _seq = 0;
   int historyLines = 0;
   final frameReads = <int>[];
@@ -98,7 +99,10 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
   Future<bool> stopSession(String sessionId) async => true;
 
   @override
-  Future<bool> closeSession(String sessionId) async => true;
+  Future<bool> closeSession(String sessionId) async {
+    closedSessions.add(sessionId);
+    return true;
+  }
 
   @override
   Future<String?> getCwd(String sessionId) async => '/tmp';
@@ -198,19 +202,32 @@ class _ViewportTerminalBridge extends _WidgetFakeTerminalBridge {
 
 Future<OxTerminalController> _mountTerminal(
   WidgetTester tester,
-  _WidgetFakeTerminalBridge bridge,
-) async {
+  _WidgetFakeTerminalBridge bridge, {
+  FocusNode? toolbarFocus,
+}) async {
   final controller = OxTerminalController(bridge: bridge);
   final theme = OxThemeController();
   addTearDown(bridge.dispose);
   addTearDown(controller.dispose);
   addTearDown(theme.dispose);
   await controller.createNewSession();
+  final terminal = TerminalSessionPage(controller: controller, v4ShellMode: true);
   await tester.pumpWidget(
     OxThemeHost(
       controller: theme,
       child: MaterialApp(
-        home: TerminalSessionPage(controller: controller, v4ShellMode: true),
+        home: toolbarFocus == null
+            ? terminal
+            : Column(
+                children: [
+                  TextButton(
+                    focusNode: toolbarFocus,
+                    onPressed: () {},
+                    child: const Text('顶栏操作'),
+                  ),
+                  Expanded(child: terminal),
+                ],
+              ),
       ),
     ),
   );
@@ -226,6 +243,98 @@ Finder _terminalPaint() => find.descendant(
 );
 
 void main() {
+  testWidgets('终端标签可键盘选中和关闭非当前会话，画布继续接收 Tab', (
+    tester,
+  ) async {
+    final toolbarFocus = FocusNode();
+    addTearDown(toolbarFocus.dispose);
+    final keys = <Map<String, Object?>>[];
+    final bridge = _CtrlCTestBridge(keys);
+    final controller = await _mountTerminal(
+      tester,
+      bridge,
+      toolbarFocus: toolbarFocus,
+    );
+    final first = controller.activeSession!;
+    final second = (await controller.createNewSession())!;
+    await tester.pumpAndSettle();
+
+    Future<void> tab() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+    }
+    bool labelHasFocus(String label) =>
+        Focus.of(tester.element(find.text(label))).hasPrimaryFocus;
+
+    toolbarFocus.requestFocus();
+    await tester.pumpAndSettle();
+    await tab();
+    expect(labelHasFocus(first.name), isTrue);
+    expect(controller.activeSession, same(second));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(controller.activeSession, same(first));
+
+    toolbarFocus.requestFocus();
+    await tester.pumpAndSettle();
+    await tab();
+    await tab();
+    await tab();
+    expect(labelHasFocus(second.name), isTrue);
+    await tab();
+    final close = find.bySemanticsLabel('关闭终端 ${second.name}');
+    final closeIcon = find.descendant(of: close, matching: find.byIcon(Icons.close));
+    expect(Focus.of(tester.element(closeIcon)).hasPrimaryFocus, isTrue);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tab();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(labelHasFocus(second.name), isTrue);
+    await tab();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(bridge.closedSessions, [second.id]);
+    expect(controller.sessions.single, same(first));
+    expect(keys, isEmpty);
+
+    await tab();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tab();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(keys.map((key) => [key['sessionId'], key['key'], key['modifiers']]), [
+      [first.id, OxPtyKeyCode.tab, 0],
+      [first.id, OxPtyKeyCode.tab, OxPtyKeyCode.modShift],
+    ]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('鼠标关闭非当前标签后下一次输入到达原终端', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = await _mountTerminal(tester, bridge);
+    final first = controller.activeSession!;
+    final second = (await controller.createNewSession())!;
+    controller.switchSession(0);
+    await tester.pumpAndSettle();
+    final inputEpoch = controller.inputEpoch;
+    final close = find.bySemanticsLabel('关闭终端 ${second.name}');
+
+    await tester.tap(close, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(bridge.closedSessions, [second.id]);
+    expect(controller.activeSession, same(first));
+    expect(controller.inputEpoch, inputEpoch);
+    final input = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byType(OxTerminalCanvas),
+        matching: find.byWidgetPredicate((widget) => widget is EditableText),
+      ),
+    );
+    expect(input.focusNode.hasPrimaryFocus, isTrue);
+    tester.testTextInput.enterText('z');
+    await tester.pump();
+    expect(bridge.writes, [
+      {'sessionId': first.id, 'text': 'z'},
+    ]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('打开终端只接硬件按键，点画布后显示输入法', (tester) async {
     final bridge = _WidgetFakeTerminalBridge();
     addTearDown(bridge.dispose);

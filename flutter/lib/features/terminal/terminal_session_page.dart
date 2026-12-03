@@ -14,6 +14,7 @@ import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_horizontal_scroll_fade.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
@@ -244,16 +245,38 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   String get _imeAction =>
       (_controller.activeSession?.directIme ?? false) ? '切换到候选词输入' : '切换到逐键输入';
 
-  Future<void> _renameSessionDialog(int index, String currentName) async {
+  Future<void> _renameSessionDialog(OxPtySessionEntry session) async {
     final next = await OxDialog.prompt(
       context,
       title: '重命名终端',
       label: '输入终端会话名称',
-      initialValue: currentName,
+      initialValue: session.name,
       confirmLabel: '保存',
     );
     if (!mounted || next == null) return;
-    _controller.renameSession(index, next);
+    _controller.renameSession(_controller.sessions.indexOf(session), next);
+  }
+
+  Future<void> _closeV4Session(OxPtySessionEntry session) async {
+    final active = _controller.activeSession;
+    final inputEpoch = _controller.inputEpoch;
+    if (!await _controller.closeSession(_controller.sessions.indexOf(session)) ||
+        !mounted ||
+        active == null ||
+        identical(active, session) ||
+        !const {TargetPlatform.linux, TargetPlatform.windows}
+            .contains(defaultTargetPlatform)) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !active.alive ||
+          !identical(_controller.activeSession, active) ||
+          _controller.inputEpoch != inputEpoch) {
+        return;
+      }
+      _keyboardFocusRequests.value++;
+    });
   }
 
   Future<void> _handlePasswordShortcut() async {
@@ -454,6 +477,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                   if (sessions.length > 1)
                     _buildV4DarkSessionStrip(t, sessions),
                   Expanded(
+                    key: const ValueKey('terminal-canvas'),
                     child: current == null
                         ? (_controller.needsPowerShell ? _buildPowerShellSetup(t) : _buildV4DarkEmptyState(t))
                         : RepaintBoundary(
@@ -563,16 +587,18 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            for (var i = 0; i < sessions.length; i++) ...[
-              if (i > 0) const SizedBox(width: 6),
+            for (final session in sessions) ...[
+              if (!identical(session, sessions.first)) const SizedBox(width: 6),
               _V4SessionTabChip(
+                key: ValueKey(session.id),
+                name: session.name,
                 label:
-                    '${sessions[i].name}${sessions[i].occupiedByAgentName != null ? ' · ${sessions[i].occupiedByAgentName}' : ''}${sessions[i].alive ? '' : ' · 已退出'}',
-                folder: defaultTargetPlatform == TargetPlatform.linux ? sessions[i].cwd : '',
-                selected: i == _controller.activeIndex,
-                onTap: () => _controller.switchSession(i),
-                onLongPress: () => _renameSessionDialog(i, sessions[i].name),
-                onClose: () => _controller.closeSession(i),
+                    '${session.name}${session.occupiedByAgentName != null ? ' · ${session.occupiedByAgentName}' : ''}${session.alive ? '' : ' · 已退出'}',
+                folder: defaultTargetPlatform == TargetPlatform.linux ? session.cwd : '',
+                selected: identical(session, _controller.activeSession),
+                onTap: () => _controller.switchSession(_controller.sessions.indexOf(session)),
+                onLongPress: () => _renameSessionDialog(session),
+                onClose: () => unawaited(_closeV4Session(session)),
               ),
             ],
           ],
@@ -1438,6 +1464,8 @@ class _V4DarkKeyButton extends StatelessWidget {
 
 class _V4SessionTabChip extends StatelessWidget {
   const _V4SessionTabChip({
+    super.key,
+    required this.name,
     required this.label,
     required this.folder,
     required this.selected,
@@ -1446,7 +1474,7 @@ class _V4SessionTabChip extends StatelessWidget {
     this.onLongPress,
   });
 
-  final String label, folder;
+  final String name, label, folder;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onClose;
@@ -1467,31 +1495,46 @@ class _V4SessionTabChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: Tooltip(
-              message: folder,
-              triggerMode: TooltipTriggerMode.manual,
-              child: Text(
-                label,
-                style: t.typography.mono.copyWith(
-                  fontSize: t.typography.sp(11.5, max: 15.9),
-                  color: selected
-                      ? const Color(0xFFF2E5D5)
-                      : const Color(0xFFB4AEA3),
+          Semantics(
+            button: true,
+            selected: selected,
+            child: OxKeyboardAction(
+              onActivate: onTap,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                onLongPress: onLongPress,
+                child: Tooltip(
+                  message: folder,
+                  excludeFromSemantics: true,
+                  triggerMode: TooltipTriggerMode.manual,
+                  child: Text(
+                    label,
+                    style: t.typography.mono.copyWith(
+                      fontSize: t.typography.sp(11.5, max: 15.9),
+                      color: selected
+                          ? const Color(0xFFF2E5D5)
+                          : const Color(0xFFB4AEA3),
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
           const SizedBox(width: 6),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onClose,
-            child: const Padding(
-              padding: EdgeInsets.all(2),
-              child: Icon(Icons.close, size: 13, color: Color(0xFF9A948A)),
+          Semantics(
+            button: true,
+            label: '关闭终端 $name',
+            child: OxKeyboardAction(
+              onActivate: onClose,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onClose,
+                child: const Padding(
+                  padding: EdgeInsets.all(2),
+                  child: Icon(Icons.close, size: 13, color: Color(0xFF9A948A)),
+                ),
+              ),
             ),
           ),
         ],
