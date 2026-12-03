@@ -4249,6 +4249,8 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
     def test_gui_approval_projection_preserves_order_and_keeps_watch_read_only(self):
         alias = "oxg_" + "a" * 32
         approval = "b" * 32
+        output, status = io.StringIO(), io.StringIO()
+        viewer = bridge.TerminalReply(output, status)
         for sequence, (kind, details, public_kind) in enumerate([
             ("permission_request", {"title": "Read file", "detail": "notes.txt"}, "permission"),
             ("permission_answered", {"allowed": False}, "permission_resolved"),
@@ -4257,13 +4259,17 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
             event = {"type": kind, "event_seq": sequence, "session_id": "private", "internal": "private",
                      "approval_id": approval, **details}
             line = json.dumps(event).encode()
-            self.assertEqual(json.loads(bridge.watch_event(line)), {"seq": sequence, "type": public_kind})
+            public = json.loads(bridge.watch_event(line))
+            self.assertEqual(public, {"seq": sequence, "type": public_kind})
+            viewer.write(public)
             origin = "phone" if kind == "permission_request" else None
             projected = bridge.gui_continuation_event(
                 alias, line, approvals=True, pending_approval_origin=lambda _: origin)
             self.assertEqual(json.loads(projected),
                              {"type": kind, "event_seq": sequence, "session_id": alias,
                               "approval_id": approval, **details})
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(status.getvalue(), "\n[等待审批]\n\n[审批已结束]\n\n[审批已结束]\n")
 
     def test_gui_replay_projects_only_the_current_pending_approval_before_its_result(self):
         self.bridge.set_gui_sharing(True)
@@ -4593,6 +4599,11 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
                     on_idle()
                     time.sleep(.02)
             elif body["text"] == "fail":
+                yield {"type": "tool_result", "id": "current", "is_error": False,
+                       "content": "private result", "session_id": sid}
+                yield {"type": "tool_call", "id": "missing", "name": "unconfirmed", "session_id": sid}
+                yield {"type": "permission_request", "approval_id": "fixture", "session_id": sid}
+                yield {"type": "permission_answered", "approval_id": "fixture", "allowed": False, "session_id": sid}
                 yield {"type": "error", "message": "private diagnostic", "session_id": sid}
             else:
                 yield {"type": "thinking", "text": "private thinking", "session_id": sid}
@@ -4607,7 +4618,9 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         page = self.request("GET", path)[1]
         self.assertEqual([(r["status"], r["assistant_text"]) for r in page["continuations"]],
                          [("stopped", ""), ("failed", ""), ("completed", "partial only")])
-        self.assertTrue(all("activity" not in row for row in page["continuations"][:2]))
+        self.assertNotIn("activity", page["continuations"][0])
+        self.assertEqual(page["continuations"][1]["activity"],
+                         [{"kind": "tool", "name": "read", "status": "completed"}])
         self.assertEqual(page["continuations"][2]["activity"],
                          [{"kind": "tool", "name": "read", "status": "unconfirmed"}])
         self.assertNotIn("private", json.dumps(page))

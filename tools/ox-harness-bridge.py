@@ -5923,7 +5923,7 @@ class Continuations:
                                           row["request_hash"] == terminal_origin):
                         # Keep the sequence while skipping the sender's existing messages.
                         record["user_text"] = record["assistant_text"] = ""
-                    elif share is None and row["status"] == "completed" and activity is not None:
+                    elif share is None and row["status"] in ("completed", "failed") and activity is not None:
                         record["activity"] = json.loads(activity)
                     attachment = self.attachment_receipt(sess, record, local_attachments and share is None)
                     if attachment is not None:
@@ -5993,7 +5993,11 @@ class Continuations:
     def finish(self, sid, turn_id, status, answer="", *, last_activity_ms=0, activity=()):
         if len(answer) > self.text_limit or self.wire_size(answer) > self.text_limit:
             status, answer = "overflow", ""
-        saved_activity = json.dumps(activity, separators=(",", ":")) if status == "completed" and activity else None
+        if status == "failed":
+            activity = [item for item in activity
+                        if item["kind"] == "tool" and item["status"] in ("completed", "failed")]
+        saved_activity = (json.dumps(activity, separators=(",", ":"))
+                          if status in ("completed", "failed") and activity else None)
         size = self.wire_size(answer) + len(saved_activity or "")
         with self.lock:
             ended_ms = max(last_activity_ms, time.time_ns() // 1_000_000)
@@ -8145,8 +8149,9 @@ class TerminalReply:
                 view.tool_call(tool_id, name)
             else:
                 view.tool_result(tool_id, name, failed)
-        elif kind == "permission":
-            print("\n[等待审批]", file=self.status, flush=True)
+        elif kind in ("permission", "permission_resolved"):
+            label = "等待审批" if kind == "permission" else "审批已结束"
+            print(f"\n[{label}]", file=self.status, flush=True)
         elif kind == "error":
             raise ValueError("源端本轮回复失败")
         elif kind == "done":
@@ -8600,11 +8605,13 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                             terminal_notice(status, presentation, "原轮在 Claude Code 确认会话前中断，正在核对原生记录。")
                         elif presentation is not None and kind == "status" and event.get("state") == "thinking":
                             presentation.stage("正在思考")
-                        elif presentation is not None and kind == "permission_answered" and type(event.get("allowed")) is bool:
-                            allowed = event["allowed"]
-                            presentation.notice("已允许本次调用" if allowed else "已拒绝本次调用", mark="✓" if allowed else "·")
-                        elif presentation is not None and kind == "permission_expired":
-                            presentation.notice("本次审批已超时", mark="!")
+                        elif kind == "permission_answered":
+                            if presentation is not None and type(event.get("allowed")) is bool:
+                                allowed = event["allowed"]
+                                presentation.notice("已允许本次调用" if allowed else "已拒绝本次调用", mark="✓" if allowed else "·")
+                        elif kind == "permission_expired":
+                            if presentation is not None:
+                                presentation.notice("本次审批已超时", mark="!")
                         elif reply.write(public_turn_event(event), tool_id=event.get("id")):
                             return
             except BrokenPipeError:
