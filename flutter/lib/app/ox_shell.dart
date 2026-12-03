@@ -1355,7 +1355,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         : null;
     final result = await OxSheet.show<OxShareReview>(
       context,
-      title: share.isAssistantScreen ? '问屏' : '接收系统分享',
+      title: share.isRecoveredAttachment
+          ? '确认所选附件'
+          : share.isAssistantScreen ? '问屏' : '接收系统分享',
       child: OxIncomingShareSheet(
         share: share,
         runtime: _chatRuntime,

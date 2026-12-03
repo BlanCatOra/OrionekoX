@@ -18,6 +18,7 @@ class OxIncomingShare {
       text = data['text'] as String? ?? '',
       error = data['error'] as String?,
       batch = data['batch'] == true,
+      isRecoveredAttachment = data['source'] == 'recoveredAttachment',
       isAssistantScreen = data['source'] == 'assistantScreen',
       isAssistantDraft = data['source'] == 'assistantDraft',
       assistantSessionId = data['sessionId'] as String?,
@@ -60,6 +61,7 @@ class OxIncomingShare {
   final String text;
   final String? error;
   final bool batch;
+  final bool isRecoveredAttachment;
   final bool isAssistantScreen;
   final bool isAssistantDraft;
   final String? assistantSessionId;
@@ -696,7 +698,9 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
         switch (share.isAssistantScreen) {
           true when !content => '截图不可用，请重新问屏。',
           false when share.attachments.isNotEmpty && !_readable =>
-            '文件已更改或无法读取，请重新分享。',
+            share.isRecoveredAttachment
+                ? '所选文件已更改或无法读取，请重新选择。'
+                : '文件已更改或无法读取，请重新分享。',
           _ => null,
         };
     final existing = target == null

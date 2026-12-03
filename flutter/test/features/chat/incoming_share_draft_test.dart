@@ -896,6 +896,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(results.last, ('expiring-batch', false));
     expect(files.every((file) => file.existsSync()), isTrue);
+
+    final recovered = File('${directory.path}/提纲.pdf')..writeAsStringSync('%PDF-1.7');
+    final selection = {
+      ...batch('picked-before-restart', [recovered]),
+      'source': 'recoveredAttachment',
+      'text': '',
+    };
+    await deliver([selection]);
+    expect(find.text('确认所选附件'), findsOneWidget);
+    expect(runtime.pendingAttachments, hasLength(3));
+    await tester.ensureVisible(find.text('追加到草稿'));
+    await tester.tap(find.text('追加到草稿'));
+    await tester.pumpAndSettle();
+    await deliver([selection]);
+    expect(find.text('确认所选附件'), findsNothing);
+    expect(runtime.pendingAttachments.map((file) => file.name), [...names, '提纲.pdf']);
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n截图与说明');
+    expect(runtime.messagesOf('desk'), isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
 
