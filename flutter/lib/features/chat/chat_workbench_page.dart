@@ -25,6 +25,7 @@ import 'package:orionekox/core/services/attachments/ox_music_invitation.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/attachments/ox_attachment_bytes.dart';
 import 'package:orionekox/core/services/attachments/ox_clipboard_image.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
@@ -306,6 +307,7 @@ class _LatestReplyScrollPhysics extends ScrollPhysics {
 }
 
 typedef _PickedAttachmentBatch = ({
+  OxChatAttachment? replace,
   OxFilePickerService picker,
   List<OxChatAttachment> attachments,
 });
@@ -365,7 +367,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   bool _composerFocused = false;
   OxChatSessionMeta? _attachmentPickOwner;
   final _failedAttachmentBatches = <OxChatSessionMeta, _PickedAttachmentBatch>{};
-  String? _attachmentError;
+  ({String message, VoidCallback retry, OxChatAttachment? replace})? _attachmentError;
+  Map<OxChatAttachment, String> _invalidDraftFiles = {};
+  int _draftFileCheck = 0;
   int _pasteEpoch = 0;
   bool _standaloneTrayOpen = false;
   int _trayRevision = 0;
@@ -445,6 +449,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       (_inputCtrl.text.trim().isNotEmpty ||
           _draftInvitations.isNotEmpty ||
           _runtime.pendingAttachments.isNotEmpty) &&
+      (_invalidDraftFiles.isEmpty ||
+          !_runtime.pendingAttachments.any(_invalidDraftFiles.containsKey)) &&
       _runtime.pendingApiAttachmentIssues.isEmpty;
 
   bool get _composerIsComposing {
@@ -480,6 +486,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           seedInitialDemo: false,
         );
     _boundSessionId = _runtime.activeSessionId;
+    _checkRestoredAttachments();
     _lastRevealEpoch = _runtime.messageRevealEpoch;
     _initialMessageIds.addAll(_runtime.messages.map((m) => m.id));
     _inputCtrl = TextEditingController()..addListener(_onComposerEditingChanged);
@@ -490,6 +497,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _chatEffectLifecycle = AppLifecycleListener(onStateChange: (state) {
       if (!mounted) return;
       if (state == AppLifecycleState.resumed) {
+        _checkRestoredAttachments();
         _restoreKeyboardAfterPicker();
       } else {
         setState(_clearChatEffect);
@@ -678,6 +686,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     }
     final sessionId = _runtime.activeSessionId;
     if (sessionId != _boundSessionId) {
+      _attachmentError = null;
       _pasteEpoch++;
       _clearChatEffect();
       _keyboardAfterPicker = null;
@@ -765,7 +774,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         (_) => _restoreToolCardOrigin(oldWidget.toolCardOriginMessageId!),
       );
     }
-    if (!oldWidget.chatVisible && widget.chatVisible) _scheduleFollowLatest();
+    if (!oldWidget.chatVisible && widget.chatVisible) {
+      _checkRestoredAttachments();
+      _scheduleFollowLatest();
+    }
     if (!widget.chatVisible) _keyboardAfterPicker = null;
     if (widget.focusInputEpoch != oldWidget.focusInputEpoch &&
         widget.focusInputEpoch > 0) {
@@ -1163,6 +1175,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   void _syncDraftInputOnSessionChange() {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
+    _checkRestoredAttachments();
     _latestReplyBody = null;
     _readingBody = null;
     if (_assistantInputSession != _boundSessionId) _assistantInputSession = null;
@@ -1564,7 +1577,40 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
-  Future<void> _pickAttachment({bool imagesOnly = false, bool camera = false}) async {
+  // 只在重开或返回会话后探测缓存。完整摘要仍在选择和发送时核验。
+  void _checkRestoredAttachments() {
+    if (!widget.chatVisible) return;
+    final check = ++_draftFileCheck;
+    final owner = _runtime.activeSession;
+    final files = _runtime.pendingAttachments;
+    if (files.isEmpty && _invalidDraftFiles.isEmpty) return;
+    bool current() => mounted && widget.chatVisible &&
+        check == _draftFileCheck && identical(_runtime.activeSession, owner);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final issues = <OxChatAttachment, String>{};
+      for (final item in files) {
+        if (!current()) return;
+        final issue = await checkLocalAttachment(path: item.path, expectedBytes: item.bytes);
+        if (issue != null) issues[item] = issue;
+      }
+      if (!current()) return;
+      final pending = _runtime.pendingAttachments;
+      issues.removeWhere((item, _) => !pending.contains(item));
+      if (issues.isEmpty && _invalidDraftFiles.isEmpty) return;
+      setState(() {
+        _invalidDraftFiles = issues;
+        _draftItemsCache = null;
+      });
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _pickAttachment({
+    bool imagesOnly = false,
+    bool camera = false,
+    OxChatAttachment? replace,
+  }) async {
     final owner = _runtime.activeSession;
     if (_attachmentPickOwner != null || _failedAttachmentBatches.containsKey(owner)) {
       return;
@@ -1572,15 +1618,28 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final selection = _runtime.sessionSelectionRevision;
     final tray = _trayRevision;
     final resumeKeyboard = _resumeKeyboardAfterTray;
-    final picker = widget.filePicker ?? OxFilePickerService();
+    final picker =
+        widget.filePicker ?? OxFilePickerService(chatAttachment: replace == null && !camera);
     bool canUpdateTray() =>
         mounted &&
         widget.chatVisible &&
         identical(owner, _runtime.activeSession) &&
         selection == _runtime.sessionSelectionRevision &&
         tray == _trayRevision &&
-        _attachmentTrayOpen &&
+        (_attachmentTrayOpen || replace != null) &&
         ModalRoute.of(context)?.isCurrent != false;
+    void showError(String message) {
+      if (!canUpdateTray()) return;
+      setState(() => _attachmentError = (
+        message: message,
+        replace: replace,
+        retry: () {
+          if (canUpdateTray()) {
+            unawaited(_pickAttachment(imagesOnly: imagesOnly, camera: camera, replace: replace));
+          }
+        },
+      ));
+    }
 
     setState(() {
       _attachmentPickOwner = owner;
@@ -1590,8 +1649,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     var keepCopies = false;
     try {
       final result = camera ? await picker.capturePhoto() : imagesOnly
-          ? await picker.pickImages(allowMultiple: true)
-          : await picker.pickFiles();
+          ? await picker.pickImages(allowMultiple: replace == null)
+          : await picker.pickFiles(allowMultiple: replace == null);
       copies = result.files;
       if (!mounted) return;
 
@@ -1611,18 +1670,22 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             kind: imagesOnly ? OxAttachmentKind.image : null,
             path: file.path,
             bytes: file.sizeBytes,
+            mime: file.mime,
             sha256: digest,
           ));
         }
-        final batch = (picker: picker, attachments: attachments);
+        final batch = (picker: picker, attachments: attachments, replace: replace);
         final saved = _saveAttachmentBatch(owner, batch);
         keepCopies = saved || _failedAttachmentBatches[owner] == batch;
-        if (!saved) return;
+        if (!saved) {
+          if (!keepCopies && replace != null) showError('请选择一份尚未添加的附件。');
+          return;
+        }
       }
       if (!canUpdateTray()) return;
       if (result.message case final String error) {
-        setState(() => _attachmentError = error);
-      } else if (resumeKeyboard &&
+        showError(error);
+      } else if (_attachmentTrayOpen && resumeKeyboard &&
           (selected || result.outcome == OxPickOutcome.cancelled)) {
         _keyboardAfterPicker = (
           session: owner.id,
@@ -1634,13 +1697,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         dismissAttachmentTray(restoreKeyboard: false);
       }
     } on Exception catch (error) {
-      if (canUpdateTray()) {
-        setState(() {
-          _attachmentError = error is FormatException
-              ? error.message
-              : '无法读取所选附件，请重新选择。';
-        });
-      }
+      showError(error is FormatException ? error.message : '无法读取所选附件，请重新选择。');
     } finally {
       if (!keepCopies) {
         _releasePickedCopies(picker, copies.map((file) => file.path));
@@ -1658,6 +1715,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       saved = _runtime.addPendingAttachments(
         batch.attachments,
         session: owner,
+        replace: batch.replace,
       );
     } catch (_) {
       if (mounted && _runtime.sessions.contains(owner)) {
@@ -1665,8 +1723,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       }
       return false;
     }
-    if (saved && mounted && _failedAttachmentBatches[owner] == batch) {
-      setState(() => _failedAttachmentBatches.remove(owner));
+    if (mounted && _failedAttachmentBatches[owner] == batch) {
+      if (saved) {
+        setState(() => _failedAttachmentBatches.remove(owner));
+      } else {
+        setState(() => _discardAttachmentBatch(owner));
+        if (identical(owner, _runtime.activeSession)) {
+          OxToast.show(context, '草稿附件已更改，请重新选择。');
+        }
+      }
     }
     return saved;
   }
@@ -5067,12 +5132,24 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               showSessionModelAction: owner.providerOverride.isNotEmpty,
             ),
           ),
-        if (_attachmentError case final String error when _attachmentTrayOpen)
+        if (_attachmentError case final error?
+            when error.replace == null ? _attachmentTrayOpen
+                : _runtime.pendingAttachments.contains(error.replace))
           Semantics(
             liveRegion: true,
-            child: Text(
-              error,
-              style: t.typography.bodyMuted.copyWith(color: c.statusError),
+            child: Wrap(
+              spacing: sp.xs,
+              runSpacing: sp.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(error.message, style: t.typography.bodyMuted.copyWith(color: c.statusError)),
+                OxButton(
+                  label: '重新选择',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: _attachmentPickOwner == null ? error.retry : null,
+                ),
+              ],
             ),
           ),
         if (_failedAttachmentBatches[owner] case final batch?) ...[
@@ -5162,7 +5239,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             child: _buildFollowUpActionPill(t, followUpAction),
           ),
         for (final issue in attachmentIssues)
-          _buildAttachmentDraftIssue(t, issue),
+          if (!_invalidDraftFiles.containsKey(issue.attachment))
+            _buildAttachmentDraftIssue(t, issue),
         if (!compactAttachments && draftItems != null) draftItems,
         if (_attachmentPickOwner != null &&
             (_pickingThisSession || _attachmentTrayOpen))
@@ -5859,7 +5937,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final labelScale = textScaler.scale(labelSize) / labelSize;
     final chipWidth = compact
         ? math.min(280.0, readingWidth * 0.40)
-        : math.min(readingWidth, 210 * labelScale);
+        : math.min(readingWidth, (readingWidth >= 600 ? 280 : 210) * labelScale);
     final layout = (
       owner: _runtime.activeSession,
       selection: _runtime.sessionSelectionRevision,
@@ -5877,6 +5955,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       return cached.child;
     }
 
+    // 失效项放在可见端，保持发送时的原始顺序。
+    final shown = _invalidDraftFiles.isEmpty ? attachments : [
+      ...attachments.where(_invalidDraftFiles.containsKey),
+      ...attachments.where((item) => !_invalidDraftFiles.containsKey(item)),
+    ];
     const key = ValueKey('chat_draft_items');
     final strip = SingleChildScrollView(
       key: compact ? null : key,
@@ -5884,7 +5967,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       child: Row(
         spacing: t.spacing.sm,
         children: [
-          for (final attachment in attachments)
+          for (final attachment in shown)
             _buildPendingAttachmentChip(
               t,
               attachment,
@@ -5940,6 +6023,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         runtime.sessionSelectionRevision == revision &&
         runtime.pendingAttachments.contains(att);
     final path = att.path.trim();
+    final issue = _invalidDraftFiles[att];
     final placeholder = compact
         ? null
         : _buildDraftItemIcon(t, switch (att.kind) {
@@ -5947,7 +6031,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             OxAttachmentKind.audio => Icons.audiotrack_outlined,
             _ => Icons.description_outlined,
           });
-    final leading = placeholder != null &&
+    final leading = issue != null && !compact
+        ? Icon(Icons.error_outline, color: t.colors.statusError)
+        : placeholder != null &&
             att.kind == OxAttachmentKind.image &&
             path.isNotEmpty
         ? ClipRRect(
@@ -5964,17 +6050,24 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         : placeholder;
     return Semantics(
       button: true,
-      label: '预览附件 ${att.name}',
+      liveRegion: issue != null,
+      label: issue == null ? '预览附件 ${att.name}' : '重新选择附件 ${att.name}',
       child: InkWell(
         borderRadius: t.radius.controlBorderRadius,
         onTap: () {
-          if (current()) _previewPendingAttachment(att);
+          if (!current()) return;
+          if (issue == null) {
+            _previewPendingAttachment(att);
+          } else {
+            _pickAttachment(imagesOnly: att.kind == OxAttachmentKind.image, replace: att);
+          }
         },
         child: _buildDraftItemChip(
           t,
           title: att.name,
           fileName: true,
-          detail: compact ? '' : att.sizeLabel,
+          invalid: issue != null,
+          detail: issue != null ? '$issue · 重选' : compact ? '' : att.sizeLabel,
           maxWidth: maxWidth,
           leading: leading,
           onRemove: () {
@@ -6004,6 +6097,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     required Widget? leading,
     required VoidCallback onRemove,
     bool fileName = false,
+    bool invalid = false,
   }) {
     final c = t.colors;
     final titleStyle = t.typography.label.copyWith(
@@ -6018,7 +6112,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       decoration: BoxDecoration(
         color: c.surfaceElevated,
         borderRadius: t.radius.controlBorderRadius,
-        border: Border.all(color: c.borderDefault, width: t.components.borderThin),
+        border: Border.all(color: invalid ? c.statusError : c.borderDefault, width: t.components.borderThin),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -6038,10 +6132,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     detail,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: t.typography.mono.copyWith(
-                      fontSize: t.typography.sp(10.5, max: 14.5),
-                      color: c.inkMuted,
-                    ),
+                    style: invalid
+                        ? t.typography.label.copyWith(color: c.statusError)
+                        : t.typography.mono.copyWith(
+                            fontSize: t.typography.sp(10.5, max: 14.5),
+                            color: c.inkMuted,
+                          ),
                   ),
               ],
             ),

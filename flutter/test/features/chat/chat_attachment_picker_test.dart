@@ -78,7 +78,7 @@ void main() {
               body: ChatWorkbenchPage(
                 providers: providers,
                 runtime: runtime,
-                filePicker: OxFilePickerService(useDesktopPicker: false),
+                filePicker: OxFilePickerService(useDesktopPicker: false, chatAttachment: true),
                 showTopBar: false,
               ),
             ),
@@ -108,7 +108,11 @@ void main() {
       final origin = runtime.activeSessionId;
       await pick(tester, label);
       expect(requests.single.call.method, image ? 'pickImages' : 'pickFiles');
-      expect(requests.single.call.arguments, {'allowMultiple': true});
+      expect(requests.single.call.arguments, {
+        'allowMultiple': true,
+        'chatAttachment': true,
+        if (!image) 'includeMime': true,
+      });
 
       runtime.createSession('另一个会话');
       runtime.saveDraft('继续编辑');

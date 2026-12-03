@@ -1809,12 +1809,24 @@ class OxChatRuntimeController extends ChangeNotifier {
   bool addPendingAttachments(
     List<OxChatAttachment> attachments, {
     required OxChatSessionMeta session,
+    OxChatAttachment? replace,
   }) {
     if (_disposed || attachments.isEmpty || !sessions.contains(session)) {
       return false;
     }
     final previous = _pendingAttachments[session.id];
-    final merged = _mergeDraftAttachments(previous, attachments);
+    final List<OxChatAttachment> merged;
+    if (replace == null) {
+      merged = _mergeDraftAttachments(previous, attachments);
+    } else {
+      if (previous == null || attachments.length != 1) return false;
+      final index = previous.indexOf(replace);
+      final next = attachments.single;
+      if (index < 0 || previous.any((item) => item != replace && item.path == next.path)) {
+        return false;
+      }
+      merged = [...previous]..[index] = next;
+    }
     _pendingAttachments[session.id] = merged;
     try {
       _persistNow();

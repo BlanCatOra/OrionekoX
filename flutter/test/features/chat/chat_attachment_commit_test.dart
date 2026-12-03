@@ -73,7 +73,7 @@ class _Room {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(_channel, (call) {
       if (call.method == 'pickFiles') {
-        final result = Completer<List<String>?>();
+        final result = Completer<List<Object>?>();
         selections.add(result);
         return result.future;
       }
@@ -102,9 +102,9 @@ class _Room {
   late final File old, source, selected;
   late final _Storage store;
   late final OxAppProviders providers;
-  late final OxChatRuntimeController runtime;
+  late OxChatRuntimeController runtime;
   late final String owner;
-  final selections = <Completer<List<String>?>>[];
+  final selections = <Completer<List<Object>?>>[];
   final releases = <List<String>>[];
 
   List<String> get livePaths =>
@@ -195,6 +195,127 @@ void main() {
     expect(() => room.runtime.flushDraftNow(bestEffort: true), returnsNormally);
     expect(room.coldPaths(), isEmpty);
   });
+
+  testWidgets('缓存清理后重开，取消或写盘失败保留原附件，重试只替换失效项', (tester) async {
+    final room = _Room();
+    room.runtime.addPendingAttachments([
+      for (final file in [room.old, room.source])
+        OxChatAttachment.local(
+          id: file.path, path: file.path, bytes: file.lengthSync(),
+          name: file.uri.pathSegments.last,
+        ),
+    ], session: room.runtime.activeSession);
+    room.runtime.dispose();
+    room.old.deleteSync();
+    room.runtime = OxChatRuntimeController(
+      appProviders: room.providers,
+      persistence: room.store,
+      seedInitialDemo: false,
+      resumeHarness: false,
+    );
+    await room.mount(tester);
+    final invalid = find.text('原件丢失 · 重选');
+    await _waitFor(tester, () => invalid.evaluate().isNotEmpty);
+    expect(invalid.hitTestable(), findsOneWidget);
+    final send = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == '发送',
+    );
+    expect(tester.widget<Semantics>(send).properties.enabled, isFalse);
+    expect(room.livePaths, [room.old.path, room.source.path]);
+    final retained = room.runtime.pendingAttachments.last;
+    await tester.tap(invalid);
+    await tester.pumpAndSettle();
+    room.selections.last.complete(null);
+    await tester.pumpAndSettle();
+    expect(invalid, findsOneWidget);
+    expect(room.coldPaths(), room.livePaths);
+    room.store.failure = _WriteFailure.rejected;
+    await tester.tap(invalid);
+    await tester.pumpAndSettle();
+    room.selections.last.complete([{'path': room.selected.path, 'mime': 'text/plain'}]);
+    await _waitFor(tester, () => find.text('重试保存').evaluate().isNotEmpty);
+    expect(room.coldPaths(), [room.old.path, room.source.path]);
+    room.store.failure = _WriteFailure.none;
+    await tester.tap(find.text('重试保存'));
+    await _waitFor(tester, () => invalid.evaluate().isEmpty);
+    expect(room.livePaths, [room.selected.path, room.source.path]);
+    expect(room.runtime.pendingAttachments.last, same(retained));
+    expect(tester.widget<Semantics>(send).properties.enabled, isTrue);
+    final changed = room.runtime.pendingAttachments.first;
+    expect(changed.mime, 'text/plain');
+    expect(changed.sha256, sha256.convert(room.selected.readAsBytesSync()).toString());
+    expect(changed.bytes, room.selected.lengthSync());
+    expect(room.coldPaths(), room.livePaths);
+    expect(room.runtime.currentDraft, _draft);
+    expect(room.source.readAsStringSync(), '这次读取的资料');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.linux}));
+
+  testWidgets('选件失败可在原处重选，返回原会话可移除缺失项', (tester) async {
+    final room = _Room();
+    await room.mount(tester);
+    await tester.tap(find.bySemanticsLabel('添加附件'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('文件'));
+    await tester.pumpAndSettle();
+    room.selections.last.completeError(PlatformException(code: 'PERMISSION_DENIED'));
+    final retry = find.text('重新选择');
+    await _waitFor(tester, () => retry.evaluate().isNotEmpty);
+    expect(retry.hitTestable(), findsOneWidget);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    room.selections.last.complete([room.old.path, room.selected.path]);
+    await _waitFor(tester, () => room.livePaths.length == 2);
+    expect(retry, findsNothing);
+    final peer = room.runtime.createSession('其他会话');
+    await tester.pumpAndSettle();
+    room.old.deleteSync();
+    room.runtime.switchSession(room.owner);
+    await tester.pumpAndSettle();
+    final invalid = find.text('原件丢失 · 重选');
+    await _waitFor(tester, () => invalid.evaluate().isNotEmpty);
+    await tester.tap(find.bySemanticsLabel('移除附件 先前资料.txt'));
+    await tester.pumpAndSettle();
+    expect(invalid, findsNothing);
+    expect(room.coldPaths(), [room.selected.path]);
+    expect(room.runtime.currentDraft, _draft);
+    room.runtime.switchSession(peer.id);
+    await tester.pumpAndSettle();
+    expect(room.livePaths, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: _android);
+
+  testWidgets('重选期间切换会话，迟到的结果只更新原草稿', (tester) async {
+    final room = _Room();
+    final attachment = OxChatAttachment.local(
+      id: 'missing', path: room.old.path, bytes: room.old.lengthSync(), name: '先前资料.txt',
+    );
+    room.runtime.addPendingAttachment(attachment);
+    room.old.deleteSync();
+    await room.mount(tester);
+    final invalid = find.text('原件丢失 · 重选');
+    await _waitFor(tester, () => invalid.evaluate().isNotEmpty);
+    await tester.tap(invalid);
+    await tester.pumpAndSettle();
+    final peer = room.runtime.createSession('另一会话');
+    room.runtime.saveDraft('另一份草稿');
+    await tester.pumpAndSettle();
+    expect(invalid, findsNothing);
+    room.selections.last.complete([room.selected.path]);
+    await _waitFor(tester, () {
+      final files = room.store.loadSync()['chatPendingAttachments'] as Map;
+      return (files[room.owner] as List).single['path'] == room.selected.path;
+    });
+    expect(room.runtime.activeSessionId, peer.id);
+    expect(room.runtime.currentDraft, '另一份草稿');
+    expect(room.livePaths, isEmpty);
+    room.runtime.switchSession(room.owner);
+    await tester.pumpAndSettle();
+    expect(room.runtime.currentDraft, _draft);
+    expect(room.coldPaths(), [room.selected.path]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: _android);
+
   testWidgets('文件已读但草稿写入失败时只显示已保存附件，可用同一副本重试', (tester) async {
     final room = _Room();
     await room.mount(tester);
