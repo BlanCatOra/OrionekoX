@@ -691,8 +691,10 @@ class _SearchPageState extends State<SearchPage> {
     final selected = key == _selection;
     final assistantSection = hit.setting?.isAssistantSection == true;
     final metadataStyle = t.typography.label.copyWith(color: c.inkMuted);
+    final group = _scope == SearchScope.settings ? hit.setting?.group : null;
     final location = Text(
-      hit.locationPath,
+      group ?? hit.locationPath,
+      semanticsLabel: group == null ? null : hit.locationPath,
       maxLines: assistantSection ? 2 : (hit.tool == null ? 1 : null),
       overflow: hit.tool == null ? TextOverflow.ellipsis : TextOverflow.visible,
       style: metadataStyle,

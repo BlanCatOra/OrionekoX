@@ -285,7 +285,9 @@ void main() {
           .ancestor(of: title, matching: find.byType(InkWell))
           .first;
       expect(
-        find.descendant(of: row, matching: label('设置 · Android 助手')),
+        find.descendant(of: row, matching: find.byWidgetPredicate(
+          (w) => w is Text && w.data == 'Android 助手' && w.semanticsLabel == '设置 · Android 助手',
+        )),
         findsOneWidget,
       );
       await tapVisible(tester, row);
