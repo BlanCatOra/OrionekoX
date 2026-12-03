@@ -181,6 +181,28 @@ void main() {
     expect(afterCancel, isTrue, reason: '取消后原结果应继续显示应用');
   }, variant: _android);
 
+  testWidgets('已选分类的搜索结果将整行留给标题，混合结果保留分类', (tester) async {
+    _viewport(tester);
+    final (:app, :router) = await _Profile('chat').launch(tester);
+    await _searchFromSettings(tester, router);
+    final badge = find.descendant(of: _result, matching: find.byType(OxBadge));
+    final heading = find.descendant(of: _result, matching: find.text(_title, findRichText: true));
+    final filtered = tester.getSize(heading).width;
+    final filteredBadges = badge.evaluate().length;
+    final strip = _scopeScroll(tester);
+    strip.jumpTo(strip.minScrollExtent);
+    await tester.pumpAndSettle();
+    await _tap(tester, find.descendant(of: _scopes, matching: find.text('全部')));
+    final all = tester.getSize(heading).width;
+    expect(badge, findsOneWidget);
+    expect(tester.widget<OxBadge>(badge).label, '设置');
+    expect(app.defaultStartupRoot, 'chat');
+    debugPrint('320dp / 1.8× 分类结果标题宽度 $filtered，混合结果 $all');
+    expect(filteredBadges, 0);
+    expect(filtered, greaterThan(all + 24));
+    await _close(tester);
+  }, variant: _android);
+
   testWidgets('窄屏大字完整回显旧启动页工作区，选择器和取消后的值一致', (tester) async {
     _viewport(tester);
     final profile = _Profile('workspace');

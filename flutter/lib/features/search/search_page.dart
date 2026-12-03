@@ -734,11 +734,13 @@ class _SearchPageState extends State<SearchPage> {
                               hit.settingValue != null || assistantSection ? 2 : 1,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      OxBadge(
-                        label: _scopeLabel(hit.scope),
-                        tone: OxBadgeTone.neutral,
-                      ),
+                      if (_scope == SearchScope.all) ...[
+                        const SizedBox(width: 8),
+                        OxBadge(
+                          label: _scopeLabel(hit.scope),
+                          tone: OxBadgeTone.neutral,
+                        ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 3),
