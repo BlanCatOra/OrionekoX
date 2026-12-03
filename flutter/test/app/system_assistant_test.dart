@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show SemanticsAction;
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,10 +14,17 @@ import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/core/widgets/ox_model_picker.dart';
+import 'package:orionekox/core/widgets/ox_search_highlight.dart';
+import 'package:orionekox/core/widgets/ox_segmented_control.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
+import 'package:orionekox/features/search/search_page.dart';
+import 'package:orionekox/features/settings/searchable_settings.dart';
+import 'package:orionekox/features/settings/system_assistant_page.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -97,6 +106,254 @@ void main() {
     await tester.tap(control);
     await tester.pumpAndSettle();
   }
+
+  Future<void> tapExposed(WidgetTester tester, Finder control) async {
+    final hit = control.hitTestable();
+    expect(hit, findsOneWidget);
+    await tester.tap(hit);
+    await tester.pumpAndSettle();
+  }
+
+  void largePhone(WidgetTester tester) {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 760);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
+
+  Finder field(String name) => find.byWidgetPredicate(
+    (widget) => widget is OxSelectField && widget.label == name,
+  );
+  Finder choice(String name) => find.byWidgetPredicate(
+    (widget) => widget is OxListTile && widget.title == name,
+  );
+  void expectValue(WidgetTester tester, Finder control, String value) {
+    expect(control.hitTestable(), findsOneWidget);
+    expect(tester.getSize(control).height, greaterThanOrEqualTo(44));
+    final label = tester.widget<OxSelectField>(control).label;
+    final fieldSemantics = find.descendant(
+      of: control,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == label,
+      ),
+    );
+    final semantics = tester.getSemantics(fieldSemantics).getSemanticsData();
+    expect(semantics.value, value);
+    expect(semantics.hasAction(SemanticsAction.tap), isTrue);
+    final text = find.descendant(
+      of: control,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText() == value,
+      ),
+    );
+    expect(
+      tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+      isFalse,
+    );
+  }
+
+  testWidgets('会话选择明确联动 Agent，支持跟随、固定和自动选择', (tester) async {
+    largePhone(tester);
+    await launch(tester);
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    final chat = tester
+        .widget<SystemAssistantPage>(find.byType(SystemAssistantPage))
+        .chat;
+    final second = chat.createSession(
+      '第一季度外景笔记与晚间检查记录',
+      agentId: 'writer',
+      select: false,
+    );
+    final agentField = field('绑定 Agent');
+    final sessionField = field('绑定会话');
+    Future<void> select(Finder option) async {
+      if (option.hitTestable().evaluate().isEmpty) {
+        await tester.ensureVisible(option);
+        await tester.pumpAndSettle();
+      }
+      await tapExposed(tester, option);
+    }
+
+    await tester.pumpAndSettle();
+    expectValue(tester, agentField, '跟随当前 · 写作 Agent');
+    expectValue(tester, sessionField, '跟随当前 · 草稿笔记');
+
+    await tapExposed(tester, sessionField);
+    final follow = choice('跟随当前 · 草稿笔记');
+    expect(tester.widget<OxListTile>(follow).selected, isTrue);
+    expect(tester.widget<OxListTile>(choice('固定 · 草稿笔记')).selected, isFalse);
+    final next = choice('固定 · ${second.title}');
+    expect(tester.widget<OxListTile>(next).subtitle, '固定 Agent · 写作 Agent');
+    await tapExposed(tester, find.bySemanticsLabel('关闭面板'));
+    expect(providers.systemAssistantBinding, isNull);
+    expect(storage.loadSync().containsKey('systemAssistantBinding'), isFalse);
+
+    await tapExposed(tester, sessionField);
+    await select(next);
+    expectValue(tester, agentField, '固定 · 写作 Agent');
+    expectValue(tester, sessionField, '固定 · ${second.title}');
+    expect(chat.activeSessionId, 'notes');
+    expect(storage.loadSync()['systemAssistantBinding'], {
+      'agent': 'writer',
+      'session': second.id,
+    });
+    final cold = OxAppProviders(persistence: storage)..restoreFromDisk();
+    addTearDown(cold.dispose);
+    expect(cold.systemAssistantBinding, (agent: 'writer', session: second.id));
+
+    chat.switchSession('review');
+    await tester.pumpAndSettle();
+    expectValue(tester, agentField, '固定 · 写作 Agent');
+    expectValue(tester, sessionField, '固定 · ${second.title}');
+    expect(chat.systemAssistantDestination()?.session?.id, second.id);
+    expect(chat.savedDraftOf('notes'), '笔记旧稿');
+    expect(chat.savedDraftOf('review'), '复核旧稿');
+
+    await tapExposed(tester, sessionField);
+    final auto = find.byWidgetPredicate(
+      (widget) => widget is OxListTile && widget.title.startsWith('自动选择 · '),
+    );
+    final automaticLabel = tester.widget<OxListTile>(auto).title;
+    expect(tester.widget<OxListTile>(next).selected, isTrue);
+    await select(auto);
+    expectValue(tester, agentField, '固定 · 写作 Agent');
+    expectValue(tester, sessionField, automaticLabel);
+    expect(providers.systemAssistantBinding, (agent: 'writer', session: null));
+    expect(chat.systemAssistantDestination()?.saveSession, isTrue);
+
+    await tapExposed(tester, sessionField);
+    await select(choice('跟随当前 · 复核对话'));
+    expectValue(tester, agentField, '跟随当前 · 研究 Agent');
+    expectValue(tester, sessionField, '跟随当前 · 复核对话');
+    expect(storage.loadSync().containsKey('systemAssistantBinding'), isFalse);
+    expect(chat.systemAssistantDestination()?.session?.id, 'review');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('从设置查找助手控件，打开后可直接操作并返回原查询', (tester) async {
+    largePhone(tester);
+    native.presentation = 'floating';
+    native.listenOnOpen = false;
+    native.volumeShortcut = 'off';
+    native.wakeState = 'stopped';
+    await launch(tester);
+    router.switchTab(OxMainTab.settings);
+    await tester.pumpAndSettle();
+    await tapVisible(tester, find.bySemanticsLabel('全局搜索'));
+    final search = find.byType(SearchPage);
+    final input = find.descendant(
+      of: search,
+      matching: find.byType(EditableText),
+    );
+    final scopes = find.descendant(
+      of: search,
+      matching: find.byType(OxChoiceChipGroup<SearchScope>),
+    );
+    final settingsScope = find.descendant(of: scopes, matching: label('设置'));
+    final scopeScroll = Scrollable.of(tester.element(settingsScope)).position;
+    scopeScroll.jumpTo(scopeScroll.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tapVisible(tester, settingsScope);
+
+    Finder resultTitle(String title) => find.descendant(
+      of: search,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is OxSearchHighlight && widget.text == title,
+      ),
+    );
+    Future<void> type(String query) async {
+      await tester.enterText(input, query);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> open(String query, OxSearchSetting setting) async {
+      await type(query);
+      final title = resultTitle(setting.title);
+      expect(title.hitTestable(), findsOneWidget);
+      final paragraph = find.descendant(
+        of: title,
+        matching: find.byType(RichText),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(paragraph).didExceedMaxLines,
+        isFalse,
+      );
+      final row = find
+          .ancestor(of: title, matching: find.byType(InkWell))
+          .first;
+      expect(
+        find.descendant(of: row, matching: label('设置 · Android 助手')),
+        findsOneWidget,
+      );
+      await tapVisible(tester, row);
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.systemAssistant);
+      expect(router.activeSubEntry?.params, setting.routeParams);
+      expect(
+        tester
+            .widget<SystemAssistantPage>(find.byType(SystemAssistantPage))
+            .initialSection,
+        setting,
+      );
+    }
+
+    Future<void> back(String query) async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.search);
+      expect(tester.widget<EditableText>(input).controller.text, query);
+      expect(
+        tester.widget<OxChoiceChipGroup<SearchScope>>(scopes).selectedValue,
+        SearchScope.settings,
+      );
+    }
+
+    await open('绑定会话', OxSearchSetting.assistantSession);
+    final session = field('绑定会话');
+    expectValue(tester, session, '跟随当前 · 草稿笔记');
+    await tapExposed(tester, session);
+    expect(tester.widget<OxListTile>(choice('跟随当前 · 草稿笔记')).selected, isTrue);
+    await tapVisible(tester, find.bySemanticsLabel('关闭面板'));
+    await back('绑定会话');
+
+    await open('音量键', OxSearchSetting.assistantVolume);
+    final volume = field('音量键快捷方式');
+    expectValue(tester, volume, '关闭');
+    await tapExposed(tester, volume);
+    await tapVisible(tester, choice('长按音量加键'));
+    expect(native.volumeShortcut, 'up');
+    expectValue(tester, volume, '长按音量加键');
+    await back('音量键');
+
+    await open('音量键快捷方式', OxSearchSetting.assistantVolume);
+    expectValue(tester, volume, '长按音量加键');
+    await back('音量键快捷方式');
+
+    await open('呼名唤醒', OxSearchSetting.assistantWake);
+    expect(label('呼名唤醒').hitTestable(), findsOneWidget);
+    expect(label('「测试词」 · 已关闭').hitTestable(), findsOneWidget);
+    await tapExposed(tester, find.widgetWithText(OxButton, '编辑称呼'));
+    expect(label('编辑唤醒词').hitTestable(), findsOneWidget);
+    await tapVisible(tester, find.bySemanticsLabel('关闭面板'));
+    expect(native.wakeActions, isEmpty);
+    await back('呼名唤醒');
+
+    native.wakeState = null;
+    await open('唤醒词', OxSearchSetting.assistantWake);
+    expect(label('呼名唤醒').hitTestable(), findsOneWidget);
+    expect(label('当前不可用').hitTestable(), findsOneWidget);
+    expect(find.widgetWithText(OxButton, '开启监听'), findsNothing);
+    await back('唤醒词');
+
+    for (final query in ['Android 助手', '语音助手', '默认数字助理', '系统操作审批']) {
+      await type(query);
+      expect(resultTitle('Android 助手').hitTestable(), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('系统录音启动方式可开启并在重新打开后读取', (tester) async {
     native.presentation = 'floating';
@@ -501,11 +758,11 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('绑定 Agent'));
     await tester.pumpAndSettle();
-    await tester.tap(label('研究 Agent'));
+    await tester.tap(label('固定 · 研究 Agent'));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('绑定会话'));
     await tester.pumpAndSettle();
-    await tester.tap(label('复核对话'));
+    await tester.tap(label('固定 · 复核对话'));
     await tester.pumpAndSettle();
     expect(storage.loadSync()['systemAssistantBinding'], {
       'agent': 'research',
@@ -736,6 +993,7 @@ class _AssistantChannel {
   bool? roleRequestAvailable;
   String? presentation;
   bool? listenOnOpen;
+  String? volumeShortcut;
   int requests = 0;
   int settingsOpens = 0;
   String? displayName;
@@ -769,6 +1027,13 @@ class _AssistantChannel {
           return listenOnOpen;
         case 'setListenOnOpen':
           listenOnOpen = call.arguments as bool;
+          return true;
+        case 'getVolumeShortcut':
+          return volumeShortcut == null
+              ? null
+              : {'key': volumeShortcut, 'enabled': true};
+        case 'setVolumeShortcut':
+          volumeShortcut = call.arguments as String;
           return true;
         case 'takePendingActivation':
           return _pending.isEmpty ? null : _pending.removeAt(0);

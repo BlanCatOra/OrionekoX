@@ -10,17 +10,20 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/voice_profile_sheet.dart';
 import 'package:orionekox/features/settings/assistant_wake_controls.dart';
 import 'package:orionekox/features/settings/phone_system_approval_sheet.dart';
+import 'package:orionekox/features/settings/searchable_settings.dart';
 
 class SystemAssistantPage extends StatefulWidget {
   const SystemAssistantPage({
     super.key,
     required this.providers,
     required this.chat,
+    this.initialSection,
   });
 
   static const title = 'Android 助手';
   final OxAppProviders providers;
   final OxChatRuntimeController chat;
+  final OxSearchSetting? initialSection;
 
   @override
   State<SystemAssistantPage> createState() => _SystemAssistantPageState();
@@ -28,6 +31,12 @@ class SystemAssistantPage extends StatefulWidget {
 
 class _SystemAssistantPageState extends State<SystemAssistantPage>
     with WidgetsBindingObserver {
+  static const _followChoice = 'follow';
+  static const _automaticChoice = 'automatic';
+  static const _fixedChoicePrefix = 'fixed:';
+  final _searchAnchor = GlobalKey();
+  bool _revealSearchResult = false;
+
   OxSystemAssistantStatus? _status;
   OxAssistantPresentation? _presentation;
   bool? _listenOnOpen;
@@ -41,6 +50,8 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
   @override
   void initState() {
     super.initState();
+    _revealSearchResult =
+        OxSystemAssistant.isAndroid && widget.initialSection != null;
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refreshStatus());
   }
@@ -75,6 +86,14 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
       _brightnessWritable = system['brightness_writable'] == true;
       _loading = false;
     });
+    if (_revealSearchResult) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _searchAnchor.currentContext;
+        if (!mounted || !_revealSearchResult || target == null) return;
+        _revealSearchResult = false;
+        unawaited(Scrollable.ensureVisible(target, alignment: 0.28));
+      });
+    }
   }
 
   Future<void> _openSystemSettings({required bool requestRole}) async {
@@ -118,12 +137,13 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     }
   }
 
-  void _chooseAgent(String selected, OxSystemAssistantBinding? binding) {
+  void _chooseAgent(String choice, OxSystemAssistantBinding? binding) {
     if (!mounted || binding != widget.providers.systemAssistantBinding) return;
-    if (selected.isEmpty) {
+    if (choice == _followChoice) {
       _save(null);
       return;
     }
+    final selected = choice.substring(_fixedChoicePrefix.length);
     if (widget.providers.activeAgentById(selected) == null) {
       OxToast.show(context, '此 Agent 已不可用，请重新选择。');
       return;
@@ -139,17 +159,24 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
 
   void _chooseSession(
     String agent,
-    String selected,
+    String choice,
     OxSystemAssistantBinding? binding,
   ) {
     if (!mounted || binding != widget.providers.systemAssistantBinding) return;
+    if (choice == _followChoice) {
+      _save(null);
+      return;
+    }
+    final selected = choice == _automaticChoice
+        ? null
+        : choice.substring(_fixedChoicePrefix.length);
     if (widget.providers.activeAgentById(agent) == null ||
-        (selected.isNotEmpty &&
+        (selected != null &&
             !_sessionsFor(agent).any((session) => session.id == selected))) {
       OxToast.show(context, '此会话或 Agent 已不可用，请重新选择。');
       return;
     }
-    _save((agent: agent, session: selected.isEmpty ? null : selected));
+    _save((agent: agent, session: selected));
   }
 
   Future<void> _setVolumeShortcut(String option) async {
@@ -210,6 +237,18 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     final theme = OxThemeScope.of(context);
     final chat = widget.chat;
     final providers = widget.providers;
+    final section = widget.initialSection;
+    Key? anchor(OxSearchSetting setting) =>
+        section == setting ? _searchAnchor : null;
+    // 搜索跳转需要在首帧定位视口外的控件。
+    List<Widget> layoutCards(List<Widget> cards) => section == null
+        ? cards
+        : [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: cards,
+            ),
+          ];
     final status = _status;
     final settingsEntry = status?.settingsEntry;
     final requestRole =
@@ -235,20 +274,35 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
       listenable: Listenable.merge([chat, providers]),
       builder: (context, _) {
         final binding = providers.systemAssistantBinding;
-        final agent = providers.activeAgentById(
-          binding?.agent ?? chat.activeSession.agentId,
-        );
+        final current = chat.activeSession;
+        final currentAgent = providers.activeAgentById(current.agentId);
+        final agent = binding == null
+            ? currentAgent
+            : providers.activeAgentById(binding.agent);
         final sessions = agent == null
             ? const <OxChatSessionMeta>[]
             : _sessionsFor(agent.id).toList();
         final canUseSystemTools = agent != null && !providers.agentUsesHarness(agent);
-        final selectedSession = binding == null
-            ? chat.activeSessionId
-            : binding.session ?? '';
+        final currentSessionAvailable =
+            currentAgent != null && !current.usesDesktopSettings;
+        final fallback = sessions.contains(current)
+            ? current
+            : sessions.firstOrNull;
+        final selectedAgent = binding == null
+            ? _followChoice
+            : (agent == null ? null : '$_fixedChoicePrefix${agent.id}');
+        final selectedSession = switch (binding) {
+          null => _followChoice,
+          (agent: _, session: null) => _automaticChoice,
+          (agent: _, session: final id?) when
+              sessions.any((session) => session.id == id) =>
+            '$_fixedChoicePrefix$id',
+          _ => null,
+        };
         return OxPageScaffold(
           title: SystemAssistantPage.title,
           onRefresh: _refreshStatus,
-          children: [
+          children: layoutCards([
             OxCard(
               padding: EdgeInsets.zero,
               child: Column(
@@ -326,30 +380,42 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                       label: '绑定 Agent',
                       asListRow: true,
                       options: {
-                        '': '跟随当前聊天',
+                        _followChoice: currentAgent == null
+                            ? '跟随当前聊天'
+                            : '跟随当前 · ${currentAgent.name}',
                         for (final row in providers.agents)
-                          if (!row.archived) row.id: row.name,
+                          if (!row.archived)
+                            '$_fixedChoicePrefix${row.id}': '固定 · ${row.name}',
                       },
-                      value: binding?.agent ?? '',
-                      placeholder: '选择 Agent',
+                      value: selectedAgent,
+                      placeholder: '固定 Agent 不可用',
                       searchHint: providers.agents.length > 6
                           ? '搜索 Agent'
                           : null,
                       onChanged: (id) => _chooseAgent(id, binding),
                     ),
                     OxSelectField(
-                      label: '绑定会话',
+                      key: anchor(OxSearchSetting.assistantSession),
+                      label: OxSearchSetting.assistantSession.title,
                       asListRow: true,
                       options: {
-                        '': '自动选择会话',
-                        for (final row in sessions) row.id: row.title,
+                        _followChoice: currentSessionAvailable
+                            ? '跟随当前 · ${current.title}'
+                            : '跟随当前 · 会话不可用',
+                        if (binding != null)
+                          _automaticChoice: fallback == null
+                              ? '自动选择会话'
+                              : '自动选择 · ${fallback.title}',
+                        for (final row in sessions)
+                          '$_fixedChoicePrefix${row.id}': '固定 · ${row.title}',
                       },
-                      value:
-                          sessions.any((row) => row.id == selectedSession) ||
-                              selectedSession.isEmpty
-                          ? selectedSession
-                          : null,
-                      placeholder: '选择会话',
+                      value: selectedSession,
+                      placeholder: '固定会话不可用',
+                      optionSubtitles: {
+                        if (binding == null && agent != null)
+                          for (final row in sessions)
+                            '$_fixedChoicePrefix${row.id}': '固定 Agent · ${agent.name}',
+                      },
                       searchHint: sessions.length > 6 ? '搜索会话' : null,
                       onChanged: agent == null
                           ? null
@@ -391,7 +457,8 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       OxSelectField(
-                        label: '音量键快捷方式',
+                        key: anchor(OxSearchSetting.assistantVolume),
+                        label: OxSearchSetting.assistantVolume.title,
                         options: const {
                           'off': '关闭',
                           'up': '长按音量加键',
@@ -414,8 +481,20 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                     ],
                   ),
                 ),
+              ] else if (section == OxSearchSetting.assistantVolume) ...[
+                OxCard(
+                  padding: EdgeInsets.zero,
+                  child: OxListTile(
+                    key: _searchAnchor,
+                    title: OxSearchSetting.assistantVolume.title,
+                    subtitle: _loading ? '正在读取' : '当前不可用',
+                    showDivider: false,
+                  ),
+                ),
               ],
-              const OxAssistantWakeControls(),
+              OxAssistantWakeControls(
+                searchAnchor: anchor(OxSearchSetting.assistantWake),
+              ),
               SizedBox(height: theme.spacing.lg),
               OxCard(
                 padding: EdgeInsets.zero,
@@ -445,7 +524,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                 ),
               ),
             ],
-          ],
+          ]),
         );
       },
     );

@@ -689,10 +689,11 @@ class _SearchPageState extends State<SearchPage> {
     final sp = t.spacing;
     final key = _hitKey(hit);
     final selected = key == _selection;
+    final assistantSection = hit.setting?.isAssistantSection == true;
     final metadataStyle = t.typography.label.copyWith(color: c.inkMuted);
     final location = Text(
       hit.locationPath,
-      maxLines: hit.tool == null ? 1 : null,
+      maxLines: assistantSection ? 2 : (hit.tool == null ? 1 : null),
       overflow: hit.tool == null ? TextOverflow.ellipsis : TextOverflow.visible,
       style: metadataStyle,
     );
@@ -729,7 +730,8 @@ class _SearchPageState extends State<SearchPage> {
                             fontWeight: FontWeight.w600,
                             color: c.contentPrimary,
                           ),
-                          maxLines: hit.settingValue == null ? 1 : 2,
+                          maxLines:
+                              hit.settingValue != null || assistantSection ? 2 : 1,
                         ),
                       ),
                       const SizedBox(width: 8),

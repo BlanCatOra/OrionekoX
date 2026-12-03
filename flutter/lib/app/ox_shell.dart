@@ -4967,7 +4967,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           canOpenTask: (task) => _chatRuntime.notificationMessage(task) != null,
         );
       case OxSubRouteId.systemAssistant:
-        return SystemAssistantPage(providers: widget.providers, chat: _chatRuntime);
+        return SystemAssistantPage(
+          key: ValueKey(entry),
+          providers: widget.providers,
+          chat: _chatRuntime,
+          initialSection: OxSearchSetting.assistantSectionOf(entry.params),
+        );
       case OxSubRouteId.search:
         final origin = identical(_searchExpansion?.$1, entry)
             ? _searchExpansion?.$2
@@ -5101,10 +5106,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 }
               case SearchScope.settings:
                 final setting = hit.setting;
+                final route = setting?.route;
                 if (setting == OxSearchSetting.startup) {
                   unawaited(_openStartupRootSheet(context));
-                } else if (setting?.route case final route?) {
-                  widget.router.pushSubRoute(route, returnToResults: true);
+                } else if (setting != null && route != null) {
+                  if (setting.isAssistantSection) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                  }
+                  widget.router.pushSubRoute(
+                    route,
+                    params: setting.routeParams,
+                    returnToResults: true,
+                  );
                 }
               case SearchScope.all:
                 widget.router.pop();

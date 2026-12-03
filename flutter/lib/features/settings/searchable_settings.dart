@@ -37,6 +37,24 @@ enum OxSearchSetting {
     OxSubRouteId.systemAssistant,
     '默认数字助理 语音助手 assistant 快捷设置 磁贴 系统操作审批 预设审批 自动执行',
   ),
+  assistantSession(
+    '绑定会话',
+    'Android 助手',
+    OxSubRouteId.systemAssistant,
+    '固定会话 会话绑定 绑定 Agent 跟随当前聊天',
+  ),
+  assistantVolume(
+    '音量键快捷方式',
+    'Android 助手',
+    OxSubRouteId.systemAssistant,
+    '音量键 音量加键 音量减键',
+  ),
+  assistantWake(
+    '呼名唤醒',
+    'Android 助手',
+    OxSubRouteId.systemAssistant,
+    '唤醒词 唤醒称呼',
+  ),
   accessibility('无障碍', '系统', OxSubRouteId.accessibility, 'accessibility 辅助功能'),
   diagnostics('开发者诊断', '系统', OxSubRouteId.diagnostics, 'diagnostics 调试 日志'),
   guide('使用教程', '系统', OxSubRouteId.guide, '入门 帮助 首次配置 guide tutorial'),
@@ -49,9 +67,27 @@ enum OxSearchSetting {
   final OxSubRouteId? route;
   final String aliases;
 
+  static const _assistantSectionParam = 'assistantSection';
+
+  bool get isAssistantSection =>
+      route == OxSubRouteId.systemAssistant && this != systemAssistant;
+
+  Map<String, String> get routeParams =>
+      isAssistantSection ? {_assistantSectionParam: name} : const {};
+
+  static OxSearchSetting? assistantSectionOf(Map<String, String> params) {
+    final name = params[_assistantSectionParam];
+    return values
+        .where((setting) => setting.isAssistantSection && setting.name == name)
+        .firstOrNull;
+  }
+
   double score(String term) {
     final android = OxSystemAssistant.isAndroid;
-    if ((this == systemAssistant || this == phoneDisplay) && !android) return 0;
+    if ((route == OxSubRouteId.systemAssistant || this == phoneDisplay) &&
+        !android) {
+      return 0;
+    }
     final name = title.toLowerCase();
     if (name == term) return 1;
     if (name.contains(term)) return 0.91;

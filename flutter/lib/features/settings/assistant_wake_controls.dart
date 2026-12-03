@@ -5,9 +5,12 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/settings/assistant_wake_phrase_editor.dart';
+import 'package:orionekox/features/settings/searchable_settings.dart';
 
 class OxAssistantWakeControls extends StatefulWidget {
-  const OxAssistantWakeControls({super.key});
+  const OxAssistantWakeControls({super.key, this.searchAnchor});
+
+  final Key? searchAnchor;
 
   @override
   State<OxAssistantWakeControls> createState() =>
@@ -17,6 +20,7 @@ class OxAssistantWakeControls extends StatefulWidget {
 class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
     with WidgetsBindingObserver {
   OxWakeStatus? _status;
+  bool _loaded = false;
   bool _pending = false;
   bool _needsRestart = false;
   int _refreshId = 0;
@@ -39,8 +43,9 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
         _needsRestart &&
         status?.state != OxWakeState.starting &&
         status?.state != OxWakeState.listening;
-    if (status == _status && needsRestart == _needsRestart) return;
+    if (_loaded && status == _status && needsRestart == _needsRestart) return;
     setState(() {
+      _loaded = true;
       _status = status;
       _needsRestart = needsRestart;
     });
@@ -117,8 +122,36 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
   @override
   Widget build(BuildContext context) {
     final status = _status;
-    if (status == null) return const SizedBox.shrink();
+    if (status == null && widget.searchAnchor == null) {
+      return const SizedBox.shrink();
+    }
     final theme = OxThemeScope.of(context);
+    Widget card(List<Widget> content) => Padding(
+      padding: EdgeInsets.only(top: theme.spacing.lg),
+      child: OxCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              OxSearchSetting.assistantWake.title,
+              key: widget.searchAnchor,
+              style: theme.typography.cardTitle,
+            ),
+            SizedBox(height: theme.spacing.xs),
+            ...content,
+          ],
+        ),
+      ),
+    );
+
+    if (status == null) {
+      return card([
+        Text(
+          _loaded ? '当前不可用' : '正在读取',
+          style: theme.typography.bodyMuted,
+        ),
+      ]);
+    }
     final label = switch (status.state) {
       OxWakeState.stopped => '已关闭',
       OxWakeState.requestingPermission => '等待授权',
@@ -144,84 +177,74 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
     final starting =
         status.state == OxWakeState.starting ||
         status.state == OxWakeState.requestingPermission;
-    return Padding(
-      padding: EdgeInsets.only(top: theme.spacing.lg),
-      child: OxCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('呼名唤醒', style: theme.typography.cardTitle),
-            SizedBox(height: theme.spacing.xs),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                [
-                  if (status.wakePhrase case final phrase?) '「$phrase」',
-                  label,
-                  ?detail,
-                ].join(' · '),
-                style: theme.typography.bodyMuted,
-              ),
-            ),
-            if (access != null)
-              if (!access.app)
-                _notificationWarning(OxWakeNotificationTarget.app, theme.typography.bodyMuted)
-              else ...[
-                if (!access.listening)
-                  _notificationWarning(OxWakeNotificationTarget.listening, theme.typography.bodyMuted),
-                if (!access.detected)
-                  _notificationWarning(OxWakeNotificationTarget.detected, theme.typography.bodyMuted),
-              ],
-            if (_needsRestart)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  '唤醒词已保存，请重新开启监听。',
-                  style: theme.typography.bodyMuted,
-                ),
-              ),
-            SizedBox(height: theme.spacing.sm),
-            Wrap(
-              spacing: theme.spacing.sm,
-              runSpacing: theme.spacing.sm,
-              children: [
-                OxButton(
-                  label: active
-                      ? '暂停监听'
-                      : status.state == OxWakeState.paused
-                      ? '继续监听'
-                      : '开启监听',
-                  size: OxButtonSize.compact,
-                  onPressed: _pending || starting
-                      ? null
-                      : () => _action(
-                          active
-                              ? OxSystemAssistant.pauseWakeListening
-                              : OxSystemAssistant.startWakeListening,
-                        ),
-                ),
-                if (active || starting || status.state == OxWakeState.paused)
-                  OxButton(
-                    label: '关闭',
-                    size: OxButtonSize.compact,
-                    tone: OxButtonTone.secondary,
-                    onPressed: _pending
-                        ? null
-                        : () => _action(OxSystemAssistant.stopWakeListening),
-                  ),
-                OxButton(
-                  label: '编辑称呼',
-                  size: OxButtonSize.compact,
-                  tone: OxButtonTone.secondary,
-                  onPressed: _pending || starting
-                      ? null
-                      : () => _editPhrase(status),
-                ),
-              ],
-            ),
-          ],
+    return card([
+      Semantics(
+        liveRegion: true,
+        child: Text(
+          [
+            if (status.wakePhrase case final phrase?) '「$phrase」',
+            label,
+            ?detail,
+          ].join(' · '),
+          style: theme.typography.bodyMuted,
         ),
       ),
-    );
+      if (access != null)
+        if (!access.app)
+          _notificationWarning(OxWakeNotificationTarget.app, theme.typography.bodyMuted)
+        else ...[
+          if (!access.listening)
+            _notificationWarning(OxWakeNotificationTarget.listening, theme.typography.bodyMuted),
+          if (!access.detected)
+            _notificationWarning(OxWakeNotificationTarget.detected, theme.typography.bodyMuted),
+        ],
+      if (_needsRestart)
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            '唤醒词已保存，请重新开启监听。',
+            style: theme.typography.bodyMuted,
+          ),
+        ),
+      SizedBox(height: theme.spacing.sm),
+      Wrap(
+        spacing: theme.spacing.sm,
+        runSpacing: theme.spacing.sm,
+        children: [
+          OxButton(
+            label: active
+                ? '暂停监听'
+                : status.state == OxWakeState.paused
+                ? '继续监听'
+                : '开启监听',
+            size: OxButtonSize.compact,
+            onPressed: _pending || starting
+                ? null
+                : () => _action(
+                    active
+                        ? OxSystemAssistant.pauseWakeListening
+                        : OxSystemAssistant.startWakeListening,
+                  ),
+          ),
+          if (active || starting || status.state == OxWakeState.paused)
+            OxButton(
+              label: '关闭',
+              size: OxButtonSize.compact,
+              tone: OxButtonTone.secondary,
+              onPressed: _pending
+                  ? null
+                  : () => _action(OxSystemAssistant.stopWakeListening),
+            ),
+          OxButton(
+            label: '编辑称呼',
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.secondary,
+            onPressed: _pending || starting
+                ? null
+                : () => _editPhrase(status),
+          ),
+        ],
+      ),
+    ]);
   }
 }
