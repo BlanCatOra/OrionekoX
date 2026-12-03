@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
 
 Future<void> showOxDesktopProjectSharing(
   BuildContext context,
@@ -174,6 +175,21 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
     unawaited(_run(_ShareOperation.read, _read));
   }
 
+  Future<void> _openConnectionSettings() async {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final providers = widget.providers;
+    final agentId = providers.currentAgentId;
+    final saved = await oxPushPage<bool>(
+      context,
+      HarnessConnectionPage(providers: providers, agentId: agentId),
+    );
+    if (mounted &&
+        saved == true &&
+        _projects.any((project) => project.id == agentId)) {
+      _chooseProject(agentId);
+    }
+  }
+
   Future<void> _start() async {
     final directory = await _projectDirectory();
     final route = _route;
@@ -280,16 +296,25 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
     final code = _codeRoute == _route ? _code : null;
     final sharing = _lanEndpoint != null || _tailscaleEndpoint != null;
     final showDevices = directory != null && (sharing || _devices.isNotEmpty);
+    final localHarness = oxLocalHarnessLabel(oxDesktopHarnessEndpoint);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (projects.isEmpty && !sharing)
+        if (projects.isEmpty && !sharing) ...[
           Text(
-            '在 Agent 的 Harness 设置里选择「本机 Linux」。',
+            '先为当前 Agent 配置「$localHarness」连接，再开启项目共享。',
             style: theme.typography.body,
-          )
-        else ...[
+          ),
+          SizedBox(height: theme.spacing.md),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OxButton(
+              label: '打开 Harness 设置',
+              onPressed: _busy ? null : _openConnectionSettings,
+            ),
+          ),
+        ] else ...[
           Text('Agent', style: theme.typography.label),
           DropdownButton<String>(
             value: projects.any((project) => project.id == _agent)
