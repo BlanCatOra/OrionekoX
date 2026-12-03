@@ -3620,6 +3620,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     ({String text, int index})? segment,
   }) async {
     if (_runtime.multiSelect) return;
+    final providers = widget.providers;
+    final workspace = providers.workspaceStore;
     final owner = _runtime.activeSession;
     final agent = owner.agentId;
     final revision = _runtime.sessionSelectionRevision;
@@ -3627,6 +3629,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final wholeReply = !message.isUser && fenceOrdinal == null && segment == null;
     OxChatMessage? currentReply() {
       if (!mounted ||
+          !identical(widget.providers, providers) ||
           _runtime.sessionSelectionRevision != revision ||
           _runtime.activeSessionId != owner.id ||
           _runtime.activeSession.agentId != agent) {
@@ -3636,9 +3639,34 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           .where((row) => row.id == message.id).firstOrNull;
     }
 
+    String? digestedMarkdown;
+    late String digest;
+    OxWorkspaceArtifactSource artifactSource(String markdown) {
+      if (digestedMarkdown != markdown) {
+        digest = OxHarnessDigest.sha256Hex(markdown);
+        digestedMarkdown = markdown;
+      }
+      return (
+        agentId: agent,
+        sessionId: owner.id,
+        messageId: message.id,
+        digest: digest,
+      );
+    }
+
+    bool canUseArtifact(String markdown) {
+      final current = currentReply();
+      return current != null &&
+          widget.chatVisible &&
+          current.approvalStatus != OxApprovalStatus.pending &&
+          current.deliveryState == 'sent' &&
+          current.text == markdown &&
+          current.visibleTextAt(DateTime.now().millisecondsSinceEpoch) == markdown;
+    }
+
     await showOxLiveMarkdown(
       context,
-      listenable: Listenable.merge([_runtime, widget.providers]),
+      listenable: Listenable.merge([_runtime, providers, if (wholeReply) workspace]),
       showPlanBlocks: fenceOrdinal == null,
       readSnapshot: () {
         final current = currentReply();
@@ -3664,15 +3692,18 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         final reconnecting = wholeReply &&
             _runtime.phase == OxStreamPhase.reconnecting &&
             identical(_runtime.activeStreamingReply, current);
+        final canSaveArtifact = wholeReply &&
+            !waitingForApproval &&
+            current.deliveryState == 'sent' &&
+            nextUpdate == null &&
+            source == current.text;
         return OxLiveMarkdownSnapshot(
           text: fence?.text ?? source,
           statusLabel: reconnecting ? _reconnectStatusLabel : null,
           nextUpdateAt: nextUpdate,
-          canSaveArtifact: wholeReply &&
-              !waitingForApproval &&
-              current.deliveryState == 'sent' &&
-              nextUpdate == null &&
-              source == current.text,
+          canSaveArtifact: canSaveArtifact,
+          artifactSaved: canSaveArtifact &&
+              workspace.findArtifactBySource(artifactSource(source), source) != null,
           status: switch (current.deliveryState) {
             'streaming' when fence?.closed == true => OxLiveMarkdownStatus.done,
             'streaming' => OxLiveMarkdownStatus.generating,
@@ -3687,15 +3718,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       onTapLink: (source, target) => _openReplyLink(target, source: source),
       onSaveArtifact: wholeReply
           ? (markdown) async {
-              final current = currentReply();
-              if (current == null ||
-                  !widget.chatVisible ||
-                  current.approvalStatus == OxApprovalStatus.pending ||
-                  current.deliveryState != 'sent' ||
-                  current.text != markdown ||
-                  current.visibleTextAt(DateTime.now().millisecondsSinceEpoch) != markdown) {
-                throw const FormatException('原回复已更改，请重新打开预览');
+              void checkCurrent() {
+                if (!canUseArtifact(markdown)) {
+                  throw const FormatException('原回复已更改，请重新打开预览');
+                }
               }
+              checkCurrent();
               final title =
                   owner.title.replaceAll(RegExp(r'[\x00-\x1f\x7f/\\]'), ' ').trim();
               final base = title.isEmpty
@@ -3703,21 +3731,39 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   : String.fromCharCodes(title.runes.take(64));
               final name = '$base.md';
               OxWorkspaceDocuments.validateVersion(name, markdown, bom: false);
-              await widget.providers.saveWorkspaceFile(
+              await providers.saveWorkspaceFile(
                 OxWorkspaceFile(
                   path: name,
                   origin: OxWorkspaceOrigin.snapshotReadOnly,
                   content: markdown,
                   isArtifact: true,
-                  artifactSource: (
-                    agentId: agent,
-                    sessionId: owner.id,
-                    messageId: current.id,
-                    digest: OxHarnessDigest.sha256Hex(markdown),
-                  ),
+                  artifactSource: artifactSource(markdown),
                 ),
                 newCopy: true,
                 reuseArtifactSource: true,
+                checkCurrent: checkCurrent,
+              );
+            }
+          : null,
+      onOpenArtifact: wholeReply
+          ? (sheet, markdown) async {
+              if (!canUseArtifact(markdown) ||
+                  ModalRoute.of(sheet)?.isCurrent == false) {
+                return;
+              }
+              final file = workspace.findArtifactBySource(
+                artifactSource(markdown), markdown,
+              );
+              if (file == null) {
+                OxToast.show(sheet, '这份作品已更改或移除。');
+                return;
+              }
+              await showOxWorkspaceArtifact(
+                sheet,
+                providers: providers,
+                path: file.path,
+                ownerId: file.ownerId,
+                expectedSource: file.artifactSource,
               );
             }
           : null,

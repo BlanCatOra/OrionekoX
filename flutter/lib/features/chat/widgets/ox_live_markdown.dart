@@ -21,6 +21,7 @@ class OxLiveMarkdownSnapshot {
     this.statusLabel,
     this.nextUpdateAt,
     this.canSaveArtifact = false,
+    this.artifactSaved = false,
   });
 
   final String text;
@@ -29,6 +30,7 @@ class OxLiveMarkdownSnapshot {
   /// 连接中断等由来源提供的实际状态。
   final String? statusLabel;
   final bool canSaveArtifact;
+  final bool artifactSaved;
 
   /// 下一段正文的显示时间，使用 Unix 毫秒时间戳。
   final int? nextUpdateAt;
@@ -45,6 +47,7 @@ Future<void> showOxLiveMarkdown(
   bool Function(String target)? canOpenLink,
   String title = 'Markdown 预览',
   Future<void> Function(String markdown)? onSaveArtifact,
+  Future<void> Function(BuildContext context, String markdown)? onOpenArtifact,
 }) {
   return OxSheet.show<void>(
     context,
@@ -57,6 +60,7 @@ Future<void> showOxLiveMarkdown(
       onTapLink: onTapLink,
       canOpenLink: canOpenLink,
       onSaveArtifact: onSaveArtifact,
+      onOpenArtifact: onOpenArtifact,
     ),
   );
 }
@@ -96,6 +100,7 @@ class _OxLiveMarkdown extends StatefulWidget {
     required this.onTapLink,
     required this.canOpenLink,
     required this.onSaveArtifact,
+    required this.onOpenArtifact,
   });
 
   final Listenable listenable;
@@ -104,6 +109,7 @@ class _OxLiveMarkdown extends StatefulWidget {
   final void Function(BuildContext context, String target)? onTapLink;
   final bool Function(String target)? canOpenLink;
   final Future<void> Function(String markdown)? onSaveArtifact;
+  final Future<void> Function(BuildContext context, String markdown)? onOpenArtifact;
 
   @override
   State<_OxLiveMarkdown> createState() => _OxLiveMarkdownState();
@@ -128,8 +134,8 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
   _MarkdownView _view = _MarkdownView.preview;
   bool _hasSelection = false;
   bool _canSaveArtifact = false;
+  bool _artifactSaved = false;
   bool _saving = false;
-  String? _savedMarkdown;
   bool get _showSource => _view == _MarkdownView.source;
 
   ScrollPosition? get _position =>
@@ -145,6 +151,7 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
     _status = snapshot?.status;
     _statusLabel = snapshot?.statusLabel;
     _canSaveArtifact = snapshot?.canSaveArtifact ?? false;
+    _artifactSaved = snapshot?.artifactSaved ?? false;
     _scheduleRefresh(snapshot?.nextUpdateAt);
     widget.listenable.addListener(_sourceChanged);
     _scroll.addListener(_scheduleScrollState);
@@ -182,10 +189,12 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
       final nextStatus = snapshot?.status;
       final nextStatusLabel = snapshot?.statusLabel;
       final nextCanSave = snapshot?.canSaveArtifact ?? false;
+      final nextArtifactSaved = snapshot?.artifactSaved ?? false;
       if (nextText == _text &&
           nextStatus == _status &&
           nextStatusLabel == _statusLabel &&
-          nextCanSave == _canSaveArtifact) {
+          nextCanSave == _canSaveArtifact &&
+          nextArtifactSaved == _artifactSaved) {
         return;
       }
       if (nextText != _text || nextStatus != _status) {
@@ -196,6 +205,7 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
         _status = nextStatus;
         _statusLabel = nextStatusLabel;
         _canSaveArtifact = nextCanSave;
+        _artifactSaved = nextArtifactSaved;
       });
     });
   }
@@ -308,13 +318,12 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
   }
 
   Future<void> _saveArtifact() async {
-    if (_saving || !_canSaveArtifact) return;
+    if (_saving || !_canSaveArtifact || _artifactSaved) return;
     final markdown = _text;
     setState(() => _saving = true);
     try {
       await widget.onSaveArtifact!(markdown);
       if (!mounted) return;
-      _savedMarkdown = markdown;
       OxToast.show(context, '已保存到文件工作区的作品', tone: OxToastTone.success);
     } on FormatException catch (error) {
       if (mounted) OxToast.show(context, error.message);
@@ -331,6 +340,7 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
     final c = t.colors;
     final generating = _status == OxLiveMarkdownStatus.generating;
     final empty = _text.trim().isEmpty;
+    final canOpenArtifact = _artifactSaved && widget.onOpenArtifact != null;
     final statusLabel =
         _statusLabel ??
         switch (_status) {
@@ -353,7 +363,7 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
               child: Semantics(
                 liveRegion: true,
                 child: Text(
-                  statusLabel,
+                  canOpenArtifact ? '作品已保存' : statusLabel,
                   style: t.typography.label.copyWith(
                     color: switch (_status) {
                       OxLiveMarkdownStatus.generating => c.brandPrimary,
@@ -413,15 +423,20 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
                       ),
                     ),
             ),
-            if (_canSaveArtifact && !empty && widget.onSaveArtifact != null)
+            if (canOpenArtifact)
               OxIconButton(
-                icon: _savedMarkdown == _text
-                    ? Icons.check_rounded
-                    : Icons.inventory_2_outlined,
-                semanticLabel: _savedMarkdown == _text ? '作品已保存' : '保存为作品',
-                tooltip: _savedMarkdown == _text ? '作品已保存' : '保存为作品',
-                selected: _savedMarkdown == _text,
-                onPressed: _saving || _savedMarkdown == _text ? null : _saveArtifact,
+                icon: Icons.folder_open_outlined,
+                semanticLabel: '查看已保存作品',
+                tooltip: '查看已保存作品',
+                selected: true,
+                onPressed: () => widget.onOpenArtifact!(context, _text),
+              )
+            else if (_canSaveArtifact && !empty && widget.onSaveArtifact != null)
+              OxIconButton(
+                icon: Icons.inventory_2_outlined,
+                semanticLabel: '保存为作品',
+                tooltip: '保存为作品',
+                onPressed: _saving ? null : _saveArtifact,
               ),
           ],
         ),

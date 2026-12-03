@@ -2384,12 +2384,15 @@ class OxAppProviders extends ChangeNotifier {
       throw const OxWorkspaceConflict();
     }
     final publication = file.publication;
-    if (reuseArtifactSource && file.artifactSource != null) {
-      final existing = workspaceStore.filesForOwner(owner).where(
-        (candidate) => publication == null
-            ? candidate.status.usable && candidate.artifactSource == file.artifactSource
-            : candidate.publication?.id == publication.id,
-      ).firstOrNull;
+    final source = file.artifactSource;
+    if (reuseArtifactSource && source != null) {
+      final existing = publication == null
+          ? workspaceStore.findArtifactBySource(
+              source, file.content, ownerId: owner,
+            )
+          : workspaceStore.filesForOwner(owner).where(
+              (candidate) => candidate.publication?.id == publication.id,
+            ).firstOrNull;
       if (existing != null) {
         if (!existing.status.usable) throw const FormatException('此作品当前不可用。');
         if (publication != null &&

@@ -282,17 +282,30 @@ void main() {
     chat.messages.add(reply);
     await _openChat(tester, chat, providers, size: const Size(390, 844));
 
-    for (var attempt = 0; attempt < 2; attempt++) {
+    Future<void> openPreview() async {
       await tester.tap(find.bySemanticsLabel('更多'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Markdown 预览'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('保存为作品'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('作品已保存'), findsOneWidget);
-      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
-      await tester.pumpAndSettle();
     }
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+    final viewSaved = find.byTooltip('查看已保存作品');
+    await openPreview();
+    await tester.tap(find.byTooltip('保存为作品'));
+    await tester.pumpAndSettle();
+    expect(find.text('作品已保存'), findsOneWidget);
+    expect(viewSaved.hitTestable(), findsOneWidget);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    await openPreview();
+    expect(find.byTooltip('保存为作品'), findsNothing);
+    await tester.tap(viewSaved);
+    await tester.pumpAndSettle();
+    expect(find.text('阅读样本 (2).md'), findsOneWidget);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    navigator.pop();
+    await tester.pumpAndSettle();
 
     final local = providers.workspaceStore.toJson();
     final artifacts = providers.workspaceStore.files.where((f) => f.isArtifact);

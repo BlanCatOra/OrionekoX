@@ -511,6 +511,18 @@ class OxWorkspaceStore extends ChangeNotifier {
   OxWorkspaceFile? byPath(String path, {String ownerId = ''}) =>
       _files[(ownerId, path)];
 
+  OxWorkspaceFile? findArtifactBySource(
+    OxWorkspaceArtifactSource source,
+    String content, {
+    String ownerId = '',
+  }) => _files.values.where((file) =>
+    file.ownerId == ownerId &&
+    file.isArtifact &&
+    file.status.usable &&
+    file.artifactSource == source &&
+    file.content == content,
+  ).firstOrNull;
+
   bool _valid(OxWorkspaceFile file) =>
       file.path.trim().isNotEmpty &&
       OxWorkspaceFile.validOwnerId(file.ownerId) &&
