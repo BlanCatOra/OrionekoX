@@ -135,6 +135,85 @@ class OxStreamEvent {
 /// 成功 HTTP 响应在传输结束时留下的协议结果。请求失败和主动停止仍由原回调分别处理。
 enum OxStreamCompletion { completed, limited, interrupted, rejected, toolCall }
 
+enum _ResponseFormat { eventStream, json, html }
+
+typedef _ResponsePayload = ({_ResponseFormat format, String text});
+
+final _htmlPrefix = RegExp(
+  r'^<(?:!doctype\s+html\b|html\b|head\b|body\b)',
+  caseSensitive: false,
+);
+
+bool _eventStreamPrefix(String line) =>
+    line.startsWith(':') ||
+    const ['data', 'event', 'id', 'retry'].any(
+      (field) => line == field || line.startsWith('$field:'),
+    );
+
+Stream<_ResponsePayload> _responsePayloads(
+  HttpClientResponse response,
+  Duration? timeout,
+) async* {
+  final mime = response.headers.contentType?.mimeType.toLowerCase();
+  if (mime == 'text/html' || mime == 'application/xhtml+xml') {
+    yield (format: _ResponseFormat.html, text: '');
+    return;
+  }
+  final prefersJson = mime == 'application/json' || (mime?.endsWith('+json') ?? false);
+  _ResponseFormat? format;
+  final json = StringBuffer();
+  final data = <String>[];
+  final bytes = timeout == null ? response : response.timeout(timeout);
+  final lines = bytes.transform(utf8.decoder).transform(const LineSplitter());
+  await for (final line in lines) {
+    final field = line.trimLeft();
+    if (format == null) {
+      if (field.isEmpty) continue;
+      if (_htmlPrefix.hasMatch(field)) {
+        yield (format: _ResponseFormat.html, text: '');
+        return;
+      }
+      format = prefersJson && !_eventStreamPrefix(field)
+          ? _ResponseFormat.json
+          : _ResponseFormat.eventStream;
+    }
+    if (format == _ResponseFormat.json) {
+      json.writeln(line);
+      continue;
+    }
+    if (field.isEmpty) {
+      if (data.isNotEmpty) {
+        yield (format: _ResponseFormat.eventStream, text: data.join('\n'));
+        data.clear();
+      }
+      continue;
+    }
+    if (field != 'data' && !field.startsWith('data:')) continue;
+    var value = field == 'data' ? '' : field.substring(5);
+    if (value.startsWith(' ')) value = value.substring(1);
+    if (value.trim() == '[DONE]') {
+      if (data.isNotEmpty) {
+        yield (format: _ResponseFormat.eventStream, text: data.join('\n'));
+      }
+      yield (format: _ResponseFormat.eventStream, text: '[DONE]');
+      return;
+    }
+    // 部分兼容网关在完整的 JSON 对象之间省略空行。
+    if (data.isNotEmpty &&
+        data.last.trimRight().endsWith('}') &&
+        value.trimLeft().startsWith('{')) {
+      yield (format: _ResponseFormat.eventStream, text: data.join('\n'));
+      data.clear();
+    }
+    data.add(value);
+  }
+  if (format == _ResponseFormat.json) {
+    yield (format: _ResponseFormat.json, text: json.toString());
+  } else if (data.isNotEmpty) {
+    yield (format: _ResponseFormat.eventStream, text: data.join('\n'));
+  }
+}
+
 class _CompletionReceipt {
   _CompletionReceipt(this.protocol, this.report);
   final String protocol;
@@ -157,10 +236,7 @@ class _CompletionReceipt {
     };
   }
 
-  void observe(String line, {bool jsonBody = false}) {
-    final raw = line.trim();
-    if (!jsonBody && !raw.startsWith('data:')) return;
-    final payload = jsonBody ? raw : raw.substring(5).trim();
+  void observe(String payload, {bool jsonBody = false}) {
     if (payload == '[DONE]') {
       if (protocol == 'openai') {
         terminal = true;
@@ -256,7 +332,13 @@ class OxChatStreamService {
   }) {
     final trimmed = line.trim();
     if (!trimmed.startsWith('data:')) return null;
-    final payload = trimmed.substring(5).trim();
+    return _parsePayload(trimmed.substring(5).trim(), protocol: protocol);
+  }
+
+  static OxStreamEvent? _parsePayload(
+    String payload, {
+    OxProviderProtocol? protocol,
+  }) {
     if (payload.isEmpty || payload == '[DONE]') return null;
 
     if (protocol != null) {
@@ -431,6 +513,9 @@ class OxChatStreamService {
     final receipt = _nextReceipt;
     _nextReceipt = null;
     final timeoutSec = _nextTimeoutSec;
+    final timeout = timeoutSec != null && timeoutSec > 0
+        ? Duration(seconds: timeoutSec)
+        : null;
     final onContentBlock = _nextOnContentBlock;
     final onUsage = _nextOnUsage;
     _nextOnUsage = null;
@@ -445,9 +530,7 @@ class OxChatStreamService {
       onResponseBoundary: onResponseBoundary,
     );
     final client = HttpClient();
-    if (timeoutSec != null && timeoutSec > 0) {
-      client.connectionTimeout = Duration(seconds: timeoutSec);
-    }
+    client.connectionTimeout = timeout;
     handle.client = client;
     _activeHandle = handle;
 
@@ -493,10 +576,11 @@ class OxChatStreamService {
         onSent(parameters);
       }
 
-      final resp = await req.close();
+      final response = req.close();
+      final resp = await (timeout == null ? response : response.timeout(timeout));
       if (handle.cancelled) return;
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        final errBody = await _readErrorBodySafely(resp, handle);
+        final errBody = await _readErrorBodySafely(resp, handle, timeout);
         if (!handle.cancelled) {
           final detail = extractProtocolErrorDetail(errBody);
           final message = detail.isEmpty
@@ -507,65 +591,19 @@ class OxChatStreamService {
         return;
       }
 
-      final mimeType = resp.headers.contentType?.mimeType.toLowerCase() ?? '';
-      if (mimeType == 'application/json') {
-        final rawBody = await resp.transform(utf8.decoder).join();
-        if (handle.cancelled) return;
-        if (rawBody.trimLeft().startsWith('data:')) {
-          for (final line in const LineSplitter().convert(rawBody)) {
-            if (handle.cancelled) break;
-            receipt?.observe(line);
-            final event = parseSseEvent(line, protocol: protocol);
-            if (event == null) continue;
-            if (_dispatchEvent(
-              event: event,
-              sessionId: sessionId,
-              handle: handle,
-              onDelta: onDelta,
-              onError: onError,
-              onThinking: onThinking,
-              onToolCall: onToolCall,
-              onContentBlock: onContentBlock,
-            )) {
-              return;
-            }
-          }
-        } else {
-          receipt?.observe(rawBody, jsonBody: true);
-          final parsed = protocol?.parseResponseBody(rawBody);
-          final event = parsed != null
-              ? OxStreamEvent.fromProtocolEvent(parsed)
-              : parseSseEvent('data: ${rawBody.trim()}');
-          if (event != null) {
-            if (_dispatchEvent(
-              event: event,
-              sessionId: sessionId,
-              handle: handle,
-              onDelta: onDelta,
-              onError: onError,
-              onThinking: onThinking,
-              onToolCall: onToolCall,
-              onContentBlock: onContentBlock,
-            )) {
-              return;
-            }
-          }
-        }
-        if (!handle.cancelled) {
-          receipt?.finish();
-          await onDone(sessionId);
-        }
-        return;
-      }
-
-      final lineStream = resp
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-      await for (final line in lineStream) {
+      await for (final packet in _responsePayloads(resp, timeout)) {
         if (handle.cancelled) break;
-        receipt?.observe(line);
-        final event = parseSseEvent(line, protocol: protocol);
-        if (handle.cancelled) break;
+        if (packet.format == _ResponseFormat.html) {
+          onError(sessionId, '服务商返回了网页。请检查接口地址或网关登录状态。');
+          return;
+        }
+        final isJson = packet.format == _ResponseFormat.json;
+        final payload = packet.text.trim();
+        receipt?.observe(payload, jsonBody: isJson);
+        final parsed = isJson ? protocol?.parseResponseBody(payload) : null;
+        final event = parsed != null
+            ? OxStreamEvent.fromProtocolEvent(parsed)
+            : _parsePayload(payload, protocol: isJson ? null : protocol);
         if (event != null && _dispatchEvent(
           event: event,
           sessionId: sessionId,
@@ -578,12 +616,14 @@ class OxChatStreamService {
         )) {
           return;
         }
-        if (receipt?.lastFrame == true) break;
+        if (receipt?.lastFrame == true || (!isJson && payload == '[DONE]')) break;
       }
       if (!handle.cancelled) {
         receipt?.finish();
         await onDone(sessionId);
       }
+    } on TimeoutException {
+      if (!handle.cancelled) onError(sessionId, '服务商响应超时。');
     } catch (e) {
       if (!handle.cancelled) {
         onError(sessionId, '流式连接中断（$e），已保留当前内容。');
@@ -636,10 +676,12 @@ class OxChatStreamService {
   static Future<String> _readErrorBodySafely(
     HttpClientResponse resp,
     OxStreamRequestHandle handle,
+    Duration? timeout,
   ) async {
     final buf = StringBuffer();
     try {
-      await for (final chunk in resp.transform(utf8.decoder)) {
+      final bytes = timeout == null ? resp : resp.timeout(timeout);
+      await for (final chunk in bytes.transform(utf8.decoder)) {
         if (handle.cancelled) break;
         buf.write(chunk);
         if (buf.length >= 4096) break;

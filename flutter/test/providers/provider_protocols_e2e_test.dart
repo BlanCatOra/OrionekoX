@@ -327,6 +327,143 @@ void main() {
     );
   }
 
+  OxProviderConfig streamingFixture(int port, {int timeoutSec = 5}) =>
+      OxProviderConfig(
+        id: 'event-relay',
+        name: '本地事件服务',
+        endpoint: 'http://127.0.0.1:$port/v1/chat/completions',
+        models: const ['text-model'],
+        selectedModel: 'text-model',
+        authType: 'none',
+        timeoutSec: timeoutSec,
+      );
+
+  String deltaFrame(String text) => 'data: ${jsonEncode({
+    'choices': [{'delta': {'content': text}}],
+  })}\n\n';
+
+  test('多行事件和 JSON MIME 网关在连接关闭前收到正文与结束', () async {
+    for (final mime in ['text/event-stream', 'application/json']) {
+      final finish = Completer<void>();
+      final close = Completer<void>();
+      void release(Completer<void> signal) {
+        if (!signal.isCompleted) signal.complete();
+      }
+
+      final h = await setupProtocolHarness(
+        buildProvider: streamingFixture,
+        onRequest: (request, _, _) async {
+          final response = request.response..bufferOutput = false;
+          response.headers.set(HttpHeaders.contentTypeHeader, '$mime; charset=utf-8');
+          final bytes = utf8.encode(
+            ': ready\r\nevent: message\r\ndata: {"choices":[\r\n'
+            'data: {"delta":{"content":"图録 한글"}}]}\r\n\r\n',
+          );
+          final split = bytes.indexWhere((byte) => byte >= 128) + 1;
+          response.add(bytes.sublist(0, split));
+          await response.flush();
+          response.add(bytes.sublist(split));
+          await response.flush();
+          await finish.future;
+          final second = deltaFrame('。').trimRight();
+          final third = deltaFrame('记录完成').trimRight();
+          response.write('$second\n$third\ndata: [DONE]\n\n${deltaFrame('结束后的数据')}');
+          await response.flush();
+          await close.future;
+          await response.close();
+        },
+      );
+      final operation = h.runtime.sendMessageWithActiveConfig('整理图册');
+      try {
+        final limit = DateTime.now().add(const Duration(seconds: 3));
+        while (h.runtime.messages.lastOrNull?.text != '图録 한글' &&
+            DateTime.now().isBefore(limit)) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        expect(h.runtime.messages.last.text, '图録 한글', reason: mime);
+        expect(h.runtime.messages.last.deliveryState, 'streaming');
+        release(finish);
+        await operation.timeout(const Duration(seconds: 3));
+        expect(h.runtime.messages.last.text, '图録 한글。记录完成');
+        expect(h.runtime.messages.last.deliveryState, 'sent');
+        expect(h.recorded, hasLength(1));
+      } finally {
+        release(finish);
+        release(close);
+      }
+    }
+  });
+
+  test('Provider 等响应头和正文空闲按配置超时，保留分片并可重试', () async {
+    for (final partial in [false, true]) {
+      final release = Completer<void>();
+      final h = await setupProtocolHarness(
+        buildProvider: (port) => streamingFixture(port, timeoutSec: 1),
+        onRequest: (request, index, _) async {
+          final response = request.response..bufferOutput = false;
+          response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+          if (index == 1) {
+            if (partial) {
+              response.write(deltaFrame('已收到第一段'));
+              await response.flush();
+            }
+            await release.future;
+          } else {
+            response.write('${deltaFrame('已恢复')}data: [DONE]\n\n');
+          }
+          await response.close();
+        },
+      );
+      try {
+        await h.runtime.sendMessageWithActiveConfig('查找图册').timeout(const Duration(seconds: 4));
+        expect(h.runtime.messages.last.deliveryState, 'failed');
+        expect(h.runtime.lastErrorMessage, '服务商响应超时。');
+        expect(h.runtime.messages.last.text, partial ? '已收到第一段' : '服务商响应超时。');
+        expect(h.runtime.retryableFailedMessage?.text, '查找图册');
+      } finally {
+        release.complete();
+      }
+      expect(await h.runtime.resendFailedMessage(), isTrue);
+      expect(h.runtime.messages.last.text, '已恢复');
+      expect(h.runtime.messages.where((message) => message.isUser), hasLength(1));
+      expect(h.recorded, hasLength(2));
+    }
+  });
+
+  test('HTTP 200 网关登录网页报告接口错误，完整 JSON 可在原轮重试', () async {
+    for (final mime in ['text/html', 'application/json']) {
+      final h = await setupProtocolHarness(
+        buildProvider: streamingFixture,
+        onRequest: (request, index, _) async {
+          final response = request.response;
+          if (index == 1) {
+            response.headers.set(HttpHeaders.contentTypeHeader, '$mime; charset=utf-8');
+            response.write(' \n<!doctype html><title>Sign in</title>');
+          } else {
+            response.headers.contentType = ContentType.json;
+            response.write(jsonEncode({
+              'choices': [
+                {'message': {'content': '接口已恢复'}, 'finish_reason': 'stop'},
+              ],
+            }));
+          }
+          await response.close();
+        },
+      );
+      await h.runtime.sendMessageWithActiveConfig('打开图册');
+      expect(h.runtime.messages.last.deliveryState, 'failed');
+      expect(h.runtime.lastErrorMessage, contains('检查接口地址或网关登录状态'));
+      expect(h.runtime.messages.last.text, contains('服务商返回了网页'));
+      expect(h.runtime.retryableFailedMessage?.text, '打开图册');
+
+      expect(await h.runtime.resendFailedMessage(), isTrue);
+      expect(h.runtime.messages.last.text, '接口已恢复');
+      expect(h.runtime.messages.last.deliveryState, 'sent');
+      expect(h.runtime.messages.where((message) => message.isUser), hasLength(1));
+      expect(h.recorded, hasLength(2));
+    }
+  });
+
   test('Provider 选配联网服务复用当前连接，并按 Agent 归属启用', () async {
     final h = await setupProtocolHarness(
       buildProvider: (port) => OxProviderConfig(
