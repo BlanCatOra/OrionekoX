@@ -125,7 +125,7 @@ extension OxWorkflowIntention on OxWorkflowRuntime {
           automation._composing != run.session &&
           store.maySendIntention(run, version),
       bindCancel: (cancel) => _cancelIntention = cancel,
-      record: (feeling, topic, send, pace, repeated) => store.recordIntention(
+      record: (feeling, topic, send, pace, repeated, next) => store.recordIntention(
         run,
         version,
         feeling,
@@ -133,6 +133,7 @@ extension OxWorkflowIntention on OxWorkflowRuntime {
         send,
         pace: pace,
         repeated: repeated,
+        next: next,
       ),
     );
     if (!sent && !_closed && _current?.id == run.id) {

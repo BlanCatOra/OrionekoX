@@ -13,8 +13,8 @@ Future<void> showWorkflowPolicy(
     ('免打扰开始（小时）', current.quietStart, 0, 23),
     ('免打扰结束（小时）', current.quietEnd, 0, 23),
     ('每天最多自动运行次数', current.dailyCap, 1, 20),
-    ('两次运行至少间隔（小时）', current.intervalHours, 0, 24),
-    ('连续未回复上限', current.unansweredLimit, 1, 20),
+    ('最短间隔（小时，0 为不限）', current.intervalHours, 0, 24),
+    ('连续未回复上限（0 为不限）', current.unansweredLimit, 0, 20),
   ];
   String? error;
   return OxSheet.show<void>(

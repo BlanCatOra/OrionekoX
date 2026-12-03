@@ -154,13 +154,13 @@ void main() {
       .map((m) => m['content'])
       .join();
 
-  OxWorkflowRule willingness(OxContactMode mode) {
+  OxWorkflowRule willingness(OxContactMode mode, {int? limit}) {
     store.savePolicy(const OxWorkflowPolicy(
       quietStart: 0, quietEnd: 0, intervalHours: 0,
     ));
     return runtime.save(
       name: '主动联系', agent: 'desk', session: owner, prompt: '续聊书目',
-      trigger: OxWorkflowTrigger.idle, minutes: 1, grantContact: true, mode: mode,
+      trigger: OxWorkflowTrigger.idle, minutes: 1, grantContact: true, mode: mode, maxContacts: limit,
     );
   }
 
@@ -198,34 +198,139 @@ void main() {
     expect(offered(owner),isFalse);
   });
 
-  test('提前联系只按用户授权提前首条，重新打开后保留，撤回时作废旧预约', () {
+  // Move only the scheduler clock forward. Reopening the runtime exercises
+  // the persisted appointment, provider request and chat delivery receipt.
+  Future<OxWorkflowStatus> checkNextContact() async {
+    final due = DateTime.fromMillisecondsSinceEpoch(store.nextDue()!);
+    final id = store.collectDue(due).single;
+    runtime.dispose();
+    store = OxWorkflowStore.open('${dir.path}/state.json');
+    runtime = OxWorkflowRuntime(store, chat);
+    await runtime.initialize();
+    await runtime.automation.attach(foreground: true);
+    await waitFor(() => !store.run(id)!.status.active);
+    return store.run(id)!.status;
+  }
+
+  test('角色连续两次自主预约，选择下次话题，达到全局次数后停止', () async {
+    store.savePolicy(const OxWorkflowPolicy(quietStart: 0, quietEnd: 0, intervalHours: 0));
+    final rule = runtime.save(
+      name: '联系', agent: 'desk', session: owner, prompt: '书目',
+      trigger: OxWorkflowTrigger.idle, minutes: 240,
+      grantContact: true, mode: OxContactMode.both,
+    );
+    expect(store.contactLimitChoice(rule.id), 0);
     store.savePolicy(const OxWorkflowPolicy(
-      quietStart: 0, quietEnd: 0, intervalHours: 0,
+      quietStart: 0, quietEnd: 0, intervalHours: 0, unansweredLimit: 2,
     ));
-    OxWorkflowRule save(OxWorkflowRule? original, bool early) => runtime.save(
-      original: original, name: '联系', agent: 'desk', session: owner,
-      prompt: '书目', trigger: OxWorkflowTrigger.idle, minutes: 240,
-      grantContact: true, mode: OxContactMode.both, earlyContact: early,
+    expect(store.contactLimit(rule.id), 2);
+    final plan = store.changeContact(
+      'desk', owner, store.contactVersion(rule), 'feel',
+      feeling: '兴奋', topic: '新书', intent: 'ready',
     );
-    final rule = save(null, true);
-    final regular = rule.nextMs!;
-    final second = OxWorkflowStore.open('${dir.path}/state.json');
-    expect(second.allowsEarlyContact(rule.id), isTrue);
-    second.close();
-    void feel(String intent) => store.changeContact(
-      'desk', owner, store.contactVersion(store.rule(rule.id)!),
-      'feel', feeling: '兴奋', topic: '新书', intent: intent,
+    expect(plan.containsKey('early_contact'), isFalse);
+    expect(store.nextDue(), lessThan(rule.nextMs!));
+    answer = (req, n) => response(req, {'content': jsonEncode({
+      'send': true, 'feeling': '期待', 'topic': '续聊',
+      'message': n == 1 ? '这本书封面画着什么？' : '读到小猫的故事了吗？',
+      'next_minutes': 2, 'next_topic': '会说话的小猫',
+    })});
+    expect(await checkNextContact(), OxWorkflowStatus.succeeded);
+    expect(store.contactCount(rule.id), 1);
+    expect(store.nextDue(), lessThan(rule.nextMs!));
+    expect(store.nextDue()! - DateTime.now().millisecondsSinceEpoch, inInclusiveRange(110000, 120000));
+    expect(await checkNextContact(), OxWorkflowStatus.succeeded);
+    expect(jsonEncode(requests.last['messages']), contains('会说话的小猫'));
+    expect(chat.messages.last.text, '读到小猫的故事了吗？');
+    expect(store.contactCount(rule.id), 2);
+    expect(store.nextDue(), isNull);
+    expect(store.pendingContactNotices(), hasLength(2));
+  });
+
+  test('无明确续聊时间按空闲间隔检查，第二条仍可主动改期', () async {
+    store.savePolicy(const OxWorkflowPolicy(quietStart: 0, quietEnd: 0, intervalHours: 0));
+    final rule = runtime.save(
+      name: '联系', agent: 'desk', session: owner, prompt: '书目',
+      trigger: OxWorkflowTrigger.idle, minutes: 240, grantContact: true, mode: OxContactMode.both,
     );
-    feel('later');
-    expect(store.rule(rule.id)!.nextMs, greaterThan(regular));
-    feel('ready');
-    expect(store.rule(rule.id)!.nextMs, lessThan(regular));
-    final version = store.contactVersion(rule);
-    final updated = save(rule, false);
-    expect(updated.nextMs, greaterThanOrEqualTo(regular));
-    expect(() => store.changeContact('desk', owner, version, 'skip'), throwsStateError);
-    feel('ready');
-    expect(store.rule(rule.id)!.nextMs, updated.nextMs);
+    answer = (req, _) => response(req, {'content':
+      '{"send":true,"feeling":"好奇","topic":"书","message":"你喜欢这本吗？"}',
+    });
+    expect(await checkNextContact(), OxWorkflowStatus.succeeded);
+    expect(store.nextDue(), store.history(rule.id).single.endedMs! + 240 * 60000);
+    final later = store.nextDue()!;
+    store.changeContact('desk', owner, store.contactVersion(rule), 'feel',
+      feeling: '好奇', topic: '插图', intent: 'ready');
+    expect(store.nextDue(), lessThan(later));
+    final at = DateTime.now().millisecondsSinceEpoch + 3 * 60000;
+    store.changeContact('desk', owner, store.contactVersion(rule), 'plan',
+      at: at, feeling: '好奇', topic: '封面');
+    expect(store.nextDue(), at);
+    expect(store.contactCount(rule.id), 1);
+  });
+
+  test('全局不限允许角色持续续聊，独立次数和每日上限仍有效', () async {
+    final rule = willingness(OxContactMode.both);
+    store.savePolicy(const OxWorkflowPolicy(
+      quietStart: 0, quietEnd: 0, intervalHours: 0, unansweredLimit: 0, dailyCap: 4,
+    ));
+    answer = (req, n) => response(req, {'content': jsonEncode({
+      'send': true, 'feeling': '期待', 'topic': '续聊',
+      'message': '要看看第 $n 章吗？', 'next_minutes': 1,
+    })});
+    for (var n = 1; n <= 4; n++) {
+      expect(await checkNextContact(), OxWorkflowStatus.succeeded);
+      expect(store.contactCount(rule.id), n);
+      expect(store.contactLimit(rule.id), 0);
+    }
+    final now = DateTime.now();
+    expect(store.nextDue(), greaterThanOrEqualTo(
+      DateTime(now.year, now.month, now.day + 1).millisecondsSinceEpoch,
+    ));
+    runtime.save(original: store.rule(rule.id), name: rule.name, agent: rule.agent,
+      session: rule.session, prompt: rule.prompt, trigger: rule.trigger,
+      minutes: rule.minutes, mode: OxContactMode.both, maxContacts: 2, grantContact: true);
+    expect(store.contactLimit(rule.id), 2);
+    expect(store.nextDue(), isNull);
+  });
+
+  test('连续暂缓遵守用户间隔，没有明确话题或时间就停止', () async {
+    store.savePolicy(const OxWorkflowPolicy(quietStart: 0, quietEnd: 0, intervalHours: 0));
+    final rule = runtime.save(
+      name: '联系', agent: 'desk', session: owner, prompt: '书目',
+      trigger: OxWorkflowTrigger.idle, minutes: 40, grantContact: true, mode: OxContactMode.both,
+    );
+    answer = (req, n) => response(req, {'content': jsonEncode({
+      'send': false, 'feeling': '再等等', 'next_minutes': 3,
+      if (n <= 3) 'next_topic': '游记',
+    })});
+    for (var n = 1; n <= 3; n++) {
+      final before = DateTime.now().millisecondsSinceEpoch;
+      expect(await checkNextContact(), OxWorkflowStatus.skipped);
+      expect(store.nextDue(), greaterThanOrEqualTo(before + 40 * 60000));
+    }
+    expect(await checkNextContact(), OxWorkflowStatus.skipped);
+    expect(jsonEncode(requests.last['messages']), contains('游记'));
+    expect(store.nextDue(), isNull);
+    expect(chat.messages, isEmpty);
+    expect(store.contactCount(rule.id), 0);
+    expect(store.pendingContactNotices(), isEmpty);
+  });
+
+  test('续聊和再次改期都遵守全局最短间隔，用户跳过可撤回', () async {
+    final rule = willingness(OxContactMode.both, limit: 3);
+    store.savePolicy(const OxWorkflowPolicy(quietStart: 0, quietEnd: 0, intervalHours: 2));
+    answer = (req, _) => response(req, {'content':
+      '{"send":true,"feeling":"好奇","topic":"书","message":"故事怎样？","next_minutes":1}',
+    });
+    expect(await checkNextContact(), OxWorkflowStatus.succeeded);
+    final earliest = store.history(rule.id).single.endedMs! + 7200000;
+    expect(store.nextDue(), greaterThanOrEqualTo(earliest));
+    store.changeContact('desk', owner, store.contactVersion(rule), 'plan',
+      at: DateTime.now().millisecondsSinceEpoch + 60000, feeling: '好奇', topic: '后续');
+    expect(store.nextDue(), greaterThanOrEqualTo(earliest));
+    runtime.skipContact(store.rule(rule.id)!, store.contactVersion(rule));
+    expect(store.nextDue(), isNull);
   });
 
   test('同轮仅能使用刚查看的计划，外部改期和过期版本优先', () async {
@@ -251,7 +356,7 @@ void main() {
   });
 
   test('聊天后可选绝对时间，改期会重查版本、最短间隔和未回复上限', () async {
-    final rule=willingness(OxContactMode.both);
+    final rule=willingness(OxContactMode.both, limit: 1);
     final now=DateTime.now();
     final args=<String,dynamic>{
       'action':'plan','version':store.contactVersion(rule),'feeling':'牵挂',
@@ -260,14 +365,16 @@ void main() {
     final request=OxAgentContactTool.parse(args);
     final plan=store.changeContact('desk',owner,request.version,'plan',
       at:request.at,feeling:request.feeling,topic:request.topic);
-    expect(plan['earliest'],plan['next']);
+    expect(DateTime.parse(plan['next'] as String).difference(now).inSeconds, greaterThanOrEqualTo(59));
     final scheduled = store.rule(rule.id)!.nextMs!;
     final local = DateTime.fromMillisecondsSinceEpoch(scheduled);
     expect(plan['next'], startsWith(local.toIso8601String()));
     expect(plan['next'], matches(RegExp(r'[+-]\d{2}:\d{2}$')));
     expect(DateTime.parse(plan['next'] as String).millisecondsSinceEpoch, scheduled);
     final otherStore=OxWorkflowStore.open('${dir.path}/state.json');
-    expect(otherStore.viewContact(otherStore.ownedContact('desk',owner)!),plan);
+    final restored = otherStore.viewContact(otherStore.ownedContact('desk',owner)!);
+    expect(restored['next'], plan['next']);
+    expect(restored['version'], plan['version']);
     otherStore.close();
     expect(()=>OxAgentContactTool.parse({...args,'session':'other'}),throwsFormatException);
     expect(()=>OxAgentContactTool.parse({...args,'at':'2030-11-31T09:00:00Z'}),throwsFormatException);
@@ -487,7 +594,7 @@ void main() {
     ));
     final contact = runtime.save(
       name: '主动联系', agent: 'desk', session: owner, prompt: '问问我的阅读进度',
-      trigger: OxWorkflowTrigger.idle, minutes: 60, grantContact: true,
+      trigger: OxWorkflowTrigger.idle, minutes: 60, grantContact: true, maxContacts: 1,
     );
     chat.createSession('笔记', agentId: 'ox');
     final other = chat.activeSessionId;

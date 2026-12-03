@@ -29,7 +29,7 @@ abstract final class OxAgentContactTool {
     description:
         '用户授权你安排本会话的主动联系。结合这轮互动和自己当下的感受，决定是否想稍后续聊。'
         '先 view 读计划和近期状态，同轮修改可省略 version。feel 表达自己的 feeling、想续聊的 topic 和 intent，不需设时间。'
-        'ready 表示到 earliest 就想聊。early_contact 开启时可提前联系，plan 也可选更早的时间。later 从常规等待时间起再等一段，none 暂不联系，无需话题。'
+        '每次都可用 ready 在 earliest 续聊或 plan 自选时间，无需等到空闲检查。遵守用户的频率、免扰和次数设置。limit 为 0 时不限制连续未回复次数。later 再等一段，none 暂不联系，无需话题。'
         'plan 指定明确时间，写明自己的 feeling、topic 和 at 或 delay_minutes。'
         'skip 本轮不发，cancel 仅在收到明确的暂停指令时使用。不要猜测用户的情绪或行踪。每轮用户消息重置计划。',
     inputSchema: {

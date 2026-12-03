@@ -398,9 +398,8 @@ class OxWorkflowStore {
     int minutes = 0,
     bool enabled = true,
     bool grantContact = false,
-    int maxContacts = 1,
+    int? maxContacts,
     OxContactMode mode = OxContactMode.interval,
-    bool earlyContact = false,
     Iterable<OxWorkflowPublicationEvent> existingPublications = const [],
   }) => _write(() {
     if (trigger == OxWorkflowTrigger.once ||
@@ -440,7 +439,7 @@ class OxWorkflowStore {
     final title = name.trim().isEmpty
         ? (followUp ? '跟进任务' : '自定义规则')
         : name.trim();
-    final early = earlyContact && mode != OxContactMode.interval;
+    final contactCap = maxContacts ?? (original == null ? 0 : contactLimitChoice(id));
     final sameSchedule =
         original != null &&
         original.trigger == trigger &&
@@ -449,11 +448,11 @@ class OxWorkflowStore {
         original.session != null &&
         (trigger != OxWorkflowTrigger.idle ||
             (original.session == session && original.agent == agent &&
-                contactMode(id) == mode && allowsEarlyContact(id) == early &&
+                contactMode(id) == mode &&
                 (!grantContact || contactEnabled(id))));
     if (trigger == OxWorkflowTrigger.idle && sameSchedule &&
         original.name == title && original.prompt == prompt.trim() &&
-        contactLimit(id) == maxContacts &&
+        contactLimitChoice(id) == contactCap &&
         grantContact == (_contactNumber('contact-grant:$id') == original.revision)) {
       final latest = rule(id);
       if (latest != null && latest.revision == original.revision) {
@@ -521,12 +520,11 @@ class OxWorkflowStore {
       }
       final updated = rule(id)!;
       _setContactNumber('contact-mode:$id', mode.index);
-      _setContactNumber('contact-early:$id', early ? 1 : 0);
       if (mode != OxContactMode.interval && enabled) {
         _setContactNumber('contact-agent:$id', updated.revision);
       }
       if (!sameSchedule) _resetIntent(updated, _now);
-      _saveContactOptions(updated, grantContact, maxContacts);
+      _saveContactOptions(updated, grantContact, contactCap);
     }
     return rule(id)!;
   });

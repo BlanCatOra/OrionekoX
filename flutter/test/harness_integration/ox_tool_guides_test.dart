@@ -96,7 +96,7 @@ void main() {
       'netease-cloud-music.md',
     ]);
     expect(items.every((item) => item['source'] == 'module'), isTrue);
-    expect(items.map((item) => item['version']), ['4', '2', '2', '1', '5', '2']);
+    expect(items.map((item) => item['version']), ['5', '2', '2', '1', '5', '2']);
     expect(next, isNot(contains('next_offset')));
 
     final existing = await output({'action': 'read', 'name': 'ox-app.md'});
@@ -110,7 +110,7 @@ void main() {
     expect(app['version'], '2');
     expect(
       (await output({...guide, 'name': 'ox-tools.md'}))['body'],
-      allOf(contains('phone_system'), contains('early_contact')),
+      allOf(contains('phone_system'), contains('next_minutes'), isNot(contains('early_contact'))),
     );
     expect(
       (await output({...guide, 'name': 'ox-container.md'}))['body'],

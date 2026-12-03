@@ -100,7 +100,7 @@ void main() {
     store.savePolicy(const OxWorkflowPolicy(enabled: true, intervalHours: 0));
     OxWorkflowRule contact() => store.save(
       name: '联系', agent: 'a', session: 's_a', prompt: '问候',
-      trigger: OxWorkflowTrigger.idle, minutes: 60,
+      trigger: OxWorkflowTrigger.idle, minutes: 60, maxContacts: 1,
     );
     final saved = contact();
     expect(contact, throwsStateError);

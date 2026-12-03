@@ -64,6 +64,8 @@ void main() {
       (w) => w is OxSwitch && w.semanticLabel == label,
     );
     expect(tester.widget<OxSwitch>(option('空闲时也判断')).value, isTrue);
+    expect(find.text('空闲检查间隔'), findsOneWidget);
+    expect(find.textContaining('跟随全局'), findsOneWidget);
     final save = find.text('仅开启此联系', findRichText: true).last;
     expect(save.hitTestable(), findsOneWidget);
     final bottom = tester.getBottomLeft(save);
@@ -106,7 +108,11 @@ void main() {
     await tester.ensureVisible(write);
     await tester.tap(write);
     await tester.pumpAndSettle();
+    expect(find.text('连续未回复上限（0 为不限）'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText).last, '0');
+    await tester.pumpAndSettle();
     await tap('保存设置');
+    expect(store.policy.unansweredLimit, 0);
     expect(store.contactEnabled(rule.id), isFalse);
     await tap('仅开启此联系');
     expect(store.contactEnabled(rule.id), isTrue);
@@ -118,19 +124,15 @@ void main() {
     await tap('联系时机');
     await tap('按情绪与互动');
     expect(find.text('空闲时也判断'), findsOneWidget);
-    expect(find.textContaining('Agent 可按感受安排联系'), findsOneWidget);
+    expect(find.textContaining('Agent 可按感受安排每次联系'), findsOneWidget);
     final owner = app.activeAgentById('friend')!;
     app.setSessionToolMode(session, owner.id, OxToolPermissionMode.readOnly);
     expect(app.canOfferContactTool(owner, session), isFalse);
     app.setSessionToolMode(session, owner.id, null);
     expect(app.canOfferContactTool(owner, session), isTrue);
-    final early = option('允许提前联系');
-    expect(tester.widget<OxSwitch>(early).value, isFalse);
-    await tester.ensureVisible(early);
-    await tester.tap(early);
-    await tester.pumpAndSettle();
+    expect(option('允许提前联系'), findsNothing);
     await tap('保存设置');
-    expect(store.allowsEarlyContact(rule.id), isTrue);
+    expect(store.contactLimitChoice(rule.id), 3);
     expect(store.contactMode(rule.id),OxContactMode.mood);
     expect(store.nextDue(),isNull);
     final granted=store.ownedContact('friend',session)!;

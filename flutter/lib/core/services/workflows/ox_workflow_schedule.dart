@@ -23,7 +23,7 @@ class OxWorkflowPolicy {
       quietEnd: n('quiet_end', 8, 0, 23),
       dailyCap: n('daily_cap', 5, 1, 20),
       intervalHours: n('min_interval_h', 2, 0, 24),
-      unansweredLimit: n('unanswered_limit', 3, 1, 20),
+      unansweredLimit: data['unanswered_limit'] == 0 ? 0 : n('unanswered_limit', 3, 1, 20),
     );
   }
   Map<String, Object> toJson() => {
@@ -277,8 +277,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
         ownedContact(run.agent, run.session ?? '')?.id != run.rule) {
       return '自主联系的授权已关闭。';
     }
-    if (run.trigger == 'idle' &&
-        contactCount(run.rule) >= min(contactLimit(run.rule), p.unansweredLimit)) {
+    if (run.trigger == 'idle' && !_underContactLimit(run.rule)) {
       return '已达到该轮主动联系上限。';
     }
     final r = rule(run.rule);
@@ -323,7 +322,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       'SELECT count FROM workflow_unanswered WHERE agent=?',
       [agent],
     );
-    if (unanswered.isNotEmpty &&
+    if (p.unansweredLimit != 0 && unanswered.isNotEmpty &&
         (unanswered.single['count'] as int) >= p.unansweredLimit) {
       return (reason: '已达到连续未回复上限。', reconsiderMs: null);
     }

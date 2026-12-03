@@ -400,7 +400,10 @@ extension OxChatContactDecision on OxChatRuntimeController {
     Map<String, dynamic> plan, {
     required bool Function() permitted,
     required void Function(void Function()) bindCancel,
-    required void Function(String, String, bool, String, bool) record,
+    required void Function(
+      String feeling, String topic, bool send, String pace, bool repeated,
+      ({int minutes, String topic})? next,
+    ) record,
   }) async {
     final session = sessions.firstWhere(
       (s) => s.id == task.session && s.agentId == task.agent,
@@ -420,7 +423,7 @@ extension OxChatContactDecision on OxChatRuntimeController {
     final captured = _captureChatFeedback(session);
     if (plan['action'] == 'feedback' &&
         !captured.events.any((e) => e.value.isNotEmpty)) {
-      record('', '', false, '', false);
+      record('', '', false, '', false, null);
       _finishChatFeedback(session, captured.events);
       return false;
     }
@@ -452,6 +455,10 @@ extension OxChatContactDecision on OxChatRuntimeController {
       if (plan['action']=='plan') 'planned': {'feeling':plan['feeling'], 'topic':plan['topic']},
       'recent':plan['recent'],
       'unanswered':plan['sent'],
+      'limit':plan['limit'],
+      if (plan['idle_minutes'] != null) 'idle_minutes':plan['idle_minutes'],
+      if (plan['next_topic'] != null) 'planned_topic':plan['next_topic'],
+      if (plan['deferred'] == true) 'deferred':true,
     });
     final request = protocol.buildRequestBody(
       model: model,
@@ -469,7 +476,9 @@ extension OxChatContactDecision on OxChatRuntimeController {
             '联系偏好：$prompt\n'
             '只输出 JSON 对象。想联系时输出 {"send":true,"feeling":"自己的感受","topic":"话题","message":"想说的话"}。'
             '可按当前语气给这次的 pace 填 brisk（轻快）或 gentle（舒缓）。'
-            '暂不联系时输出 {"send":false,"feeling":"自己的感受"}。感受用一句话概括。',
+            '暂不联系时输出 {"send":false,"feeling":"自己的感受"}。感受用一句话概括。'
+            '想稍后继续聊，或现在不发而改天再判断，可附 next_minutes（1 至 43200 的整数）和 next_topic（具体话题）。'
+            '每次可自行安排，遵守免打扰、最短间隔和未回复上限（limit 为 0 表示不限）。暂缓后继续判断需有具体话题和时间，并遵守空闲检查间隔 idle_minutes。',
             captured.json,
           ),
         },
@@ -538,8 +547,15 @@ extension OxChatContactDecision on OxChatRuntimeController {
     }
 
     final feeling = field('feeling', 80);
+    final minutes = parsed['next_minutes'];
+    final proposed = parsed['next_topic'] ?? parsed['topic'];
+    final nextTopic = proposed is String ? proposed.trim() : '';
+    final next = minutes is int && minutes >= 1 && minutes <= 43200 &&
+            nextTopic.length <= 320
+        ? (minutes: minutes, topic: nextTopic)
+        : null;
     if (parsed['send'] == false) {
-      record(feeling, '', false, '', false);
+      record(feeling, next?.topic ?? '', false, '', false, next);
       _finishChatFeedback(session, captured.events);
       return false;
     }
@@ -552,7 +568,7 @@ extension OxChatContactDecision on OxChatRuntimeController {
         .where((m) => !m.isUser && m.deliveryState == 'sent' && m.isModelHistory)
         .take(8).any((m) => normalize(m.text) == body);
     if (repeated) {
-      record(feeling, topic, false, '', true);
+      record(feeling, topic, false, '', true, null);
       _finishChatFeedback(session, captured.events);
       return false;
     }
@@ -581,7 +597,7 @@ extension OxChatContactDecision on OxChatRuntimeController {
     if (rows.any((r) => r.id == task.turn || r.id == task.message))
       throw StateError('这次联系已有会话记录。');
     reply._contactReply = true;
-    record(feeling, topic, true, pace, false);
+    record(feeling, topic, true, pace, false, next);
     _completeReplyBody(reply);
     final before = session.updatedAt;
     final feedback = session._pendingChatFeedback.toList();

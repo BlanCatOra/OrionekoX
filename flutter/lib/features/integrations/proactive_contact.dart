@@ -131,6 +131,8 @@ extension _ContactSettings on AutomationRulesPage {
   String _intentionText(Map<String, dynamic> item) => [
     if (item['feeling'] is String && item['feeling'] != '') item['feeling'],
     if (item['topic'] is String && item['topic'] != '') item['topic'],
+    if (item['next_topic'] is String && item['next_topic'] != '' &&
+        item['next_topic'] != item['topic']) '下次聊${item['next_topic']}',
     if (item['interactions'] case final List gestures) ...gestures,
   ].join(' · ');
 
@@ -215,6 +217,7 @@ extension _ContactSettings on AutomationRulesPage {
 
   String _cadence(int limit, int? minutes, OxWorkflowPolicy policy) {
     const reset = '在收件会话发言后重新计时。';
+    if (limit == 0) limit = 4;
     if (limit == 1 || minutes == null || minutes < 1 || minutes > 43200) {
       return reset;
     }
@@ -223,8 +226,8 @@ extension _ContactSettings on AutomationRulesPage {
       return gap % 60 == 0 ? '${gap ~/ 60} 小时' : '$gap 分钟';
     }
 
-    final delays = [for (var i = 1; i < limit; i++) duration(i)].join('、');
-    final cap = limit > policy.unansweredLimit
+    final delays = [for (var i = 1; i < limit && i <= 3; i++) duration(i)].join('、');
+    final cap = policy.unansweredLimit > 0 && limit > policy.unansweredLimit
         ? '未回复上限为 ${policy.unansweredLimit} 次。'
         : '';
     return '后续至少间隔 $delays。$cap$reset';
@@ -251,9 +254,6 @@ extension _ContactSettings on AutomationRulesPage {
             ? chat.activeSessionId
             : choices.keys.firstOrNull ?? '');
     var enabled = true;
-    var early = original != null &&
-        original.session == session &&
-        runtime.store.allowsEarlyContact(original.id);
     var mode = original == null
         ? OxContactMode.both
         : runtime.store.contactMode(original.id);
@@ -262,8 +262,8 @@ extension _ContactSettings on AutomationRulesPage {
         ? null
         : runtime.store.contactVersion(original);
     var maxContacts = original == null
-        ? 1
-        : runtime.store.contactLimit(original.id);
+        ? 0
+        : runtime.store.contactLimitChoice(original.id);
     final initial = original?.minutes ?? 240;
     var unit = initial % 1440 == 0
         ? 1440
@@ -327,10 +327,7 @@ extension _ContactSettings on AutomationRulesPage {
                           emptyLabel: '没有可用的会话',
                         );
                         if (ctx.mounted && selected != null) {
-                          update(() {
-                            if (session != selected) early = false;
-                            session = selected;
-                          });
+                          update(() => session = selected);
                         }
                       },
                     ),
@@ -367,14 +364,14 @@ extension _ContactSettings on AutomationRulesPage {
               if (mood) ...[
                 Text(
                   _canPlanContact(agent, session)
-                      ? 'Agent 可按感受安排联系，也可即时回应表情和拍一拍。'
+                      ? 'Agent 可按感受安排每次联系，也可即时回应表情和拍一拍。'
                       : '自主改期需要支持工具的模型及「安排主动联系」权限。',
                   style: t.typography.bodyMuted,
                 ),
                 OxListTile(
                   horizontalPadding: 0,
                   title: '空闲时也判断',
-                  subtitle: '等待期满，由模型决定是否发消息',
+                  subtitle: '没有预约时，按空闲间隔检查',
                   trailing: OxSwitch(
                     value: mode == OxContactMode.both,
                     semanticLabel: '空闲时也判断',
@@ -385,18 +382,6 @@ extension _ContactSettings on AutomationRulesPage {
                   ),
                   showDivider: false,
                 ),
-                if (_canPlanContact(agent, session) || early)
-                  OxListTile(
-                    horizontalPadding: 0,
-                    title: '允许提前联系',
-                    subtitle: '有想聊的话题时，第一条可早于等待时间',
-                    trailing: OxSwitch(
-                      value: early,
-                      semanticLabel: '允许提前联系',
-                      onChanged: (v) => update(() => early = v),
-                    ),
-                    showDivider: false,
-                  ),
                 if (active && latest != null)
                   OxListTile(
                     horizontalPadding: 0,
@@ -418,8 +403,9 @@ extension _ContactSettings on AutomationRulesPage {
                     },
                   ),
                 if (active &&
-                    original.nextMs != null &&
                     original.session == session &&
+                    (original.nextMs != null ||
+                        runtime.store.openRuns().any((r) => r.rule == original.id)) &&
                     runtime.store.ownedContact(agent, session) != null)
                   OxListTile(
                     horizontalPadding: 0,
@@ -438,13 +424,13 @@ extension _ContactSettings on AutomationRulesPage {
                   ),
               ],
               SizedBox(height: sp.md),
-              Row(
+              if (mode != OxContactMode.mood) Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
                     flex: 3,
                     child: OxTextField(
-                      label: '聊天后等待',
+                      label: mood ? '空闲检查间隔' : '聊天后等待',
                       controller: fields[1],
                       keyboardType: TextInputType.number,
                       onChanged: (_) => update(() => error = null),
@@ -471,13 +457,18 @@ extension _ContactSettings on AutomationRulesPage {
                 asListRow: true,
                 showDivider: false,
                 value: '$maxContacts',
-                options: mood
-                    ? const {'1': '1 次', '2': '2 次', '3': '3 次'}
-                    : const {'1': '停止联系', '2': '再发 1 次', '3': '再发 2 次'},
+                options: {
+                  '0': p.unansweredLimit == 0 ? '跟随全局（不限）' : '跟随全局（${p.unansweredLimit} 次）',
+                  if (mood)
+                    ...const {'1': '1 次', '2': '2 次', '3': '3 次'}
+                  else
+                    ...const {'1': '停止联系', '2': '再发 1 次', '3': '再发 2 次'},
+                },
                 onChanged: (n) => update(() => maxContacts = int.parse(n)),
               ),
-              Text(
-                _cadence(maxContacts, minutes, p),
+              if (!mood || (p.unansweredLimit > 0 && maxContacts > p.unansweredLimit)) Text(
+                mood ? '全局最多 ${p.unansweredLimit} 次' :
+                    _cadence(maxContacts == 0 ? p.unansweredLimit : maxContacts, minutes, p),
                 style: t.typography.bodyMuted,
               ),
               SizedBox(height: sp.md),
@@ -564,8 +555,7 @@ extension _ContactSettings on AutomationRulesPage {
                             grantContact: enabled && !p.enabled,
                             maxContacts: maxContacts,
                             mode: mode,
-                            earlyContact: mood && early,
-                            minutes: minutes,
+                            minutes: mode == OxContactMode.mood ? initial : minutes,
                           );
                           Navigator.pop(ctx, true);
                         } catch (e) {
