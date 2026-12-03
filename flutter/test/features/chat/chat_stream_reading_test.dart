@@ -592,6 +592,96 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('跨 Agent 发送占用显示原会话，查看后保留本地草稿', (tester) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final allowEnd = Completer<void>();
+    var requests = 0;
+    final server = (await tester.runAsync(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        await request.drain<void>();
+        requests++;
+        final response = request.response..bufferOutput = false;
+        response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        response.write('data: ${jsonEncode({
+          'choices': [{'delta': {'content': '收到阶段正文'}}],
+        })}\n\n');
+        await response.flush();
+        await allowEnd.future;
+        response.write('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+        await response.close();
+      });
+      return server;
+    }))!;
+    addTearDown(() async {
+      if (!allowEnd.isCompleted) allowEnd.complete();
+      await server.close(force: true);
+    });
+    await tester.runAsync(() async {
+      expect(await providers.saveProvider(OxProviderConfig(
+        id: 'busy-provider', name: '本地流式服务',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['text-model'], selectedModel: 'text-model',
+        authType: 'none',
+      )), isTrue);
+    });
+    providers
+      ..upsertAgent(const OxAgentSummary(
+        id: 'busy-source', name: '巡查助手', providerId: 'busy-provider',
+      ))
+      ..upsertAgent(const OxAgentSummary(
+        id: 'busy-target', name: '记录助手', providerId: 'busy-provider',
+      ));
+    final source = runtime.createSession('项目巡查', agentId: 'busy-source');
+    final target = runtime.createSession('新笔记', agentId: 'busy-target', select: false);
+    await _mountChat(tester, providers, runtime, reduceMotion: true);
+
+    late Future<bool> firstTurn;
+    await tester.runAsync(() async {
+      firstTurn = runtime.sendMessageWithActiveConfig('检查第一批记录');
+      final deadline = DateTime.now().add(const Duration(seconds: 4));
+      while (runtime.messages.lastOrNull?.text != '收到阶段正文' && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    expect(runtime.messages.last.text, '收到阶段正文');
+    runtime.switchSession(target.id);
+    await _pumpStream(tester);
+    final composer = find.byType(TextField);
+    await tester.enterText(composer, '保留我的新笔记');
+    await _pumpStream(tester);
+
+    final send = find.byWidgetPredicate((widget) =>
+        widget is Semantics && widget.properties.label == '发送');
+    expect(tester.widget<Semantics>(send).properties.enabled, isFalse);
+    expect(find.text('巡查助手 · 项目巡查'), findsOneWidget);
+    expect(find.text('正在生成回复'), findsOneWidget);
+    expect(requests, 1);
+    await tester.tap(find.text('查看会话'));
+    await _pumpStream(tester);
+    expect(runtime.activeSessionId, source.id);
+    expect(providers.currentAgentId, 'busy-source');
+    expect(runtime.messages.last.text, '收到阶段正文');
+    expect(find.text('查看会话'), findsNothing);
+
+    runtime.switchSession(target.id);
+    await _pumpStream(tester);
+    expect(tester.widget<TextField>(composer).controller?.text, '保留我的新笔记');
+    await tester.runAsync(() async {
+      allowEnd.complete();
+      expect(await firstTurn.timeout(const Duration(seconds: 4)), isTrue);
+    });
+    await _pumpStream(tester);
+    expect(find.text('查看会话'), findsNothing);
+    expect(tester.widget<Semantics>(send).properties.enabled, isTrue);
+    expect(runtime.currentDraft, '保留我的新笔记');
+    expect(requests, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('正文已部分收到时保留内容并显示失败状态和操作', (tester) async {
     runtime.messages.addAll([
       OxChatMessage(id: 'question', isUser: true, text: '列出要点'),

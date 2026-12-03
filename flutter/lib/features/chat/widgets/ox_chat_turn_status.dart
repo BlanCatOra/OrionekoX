@@ -17,7 +17,7 @@ class OxChatTurnStatus extends StatelessWidget {
     this.progress,
     this.showTrack = false,
     this.acknowledged = false,
-    this.onReconnect,
+    this.action,
     this.motionVisible = true,
   });
 
@@ -91,7 +91,7 @@ class OxChatTurnStatus extends StatelessWidget {
   final double? progress;
   final bool showTrack;
   final bool acknowledged;
-  final VoidCallback? onReconnect;
+  final ({String label, VoidCallback onPressed})? action;
   final bool motionVisible;
 
   @override
@@ -151,13 +151,13 @@ class OxChatTurnStatus extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (onReconnect case final reconnect?) ...[
+                if (action case final action?) ...[
                   SizedBox(width: t.spacing.sm),
                   OxButton(
-                    label: '断线重连',
+                    label: action.label,
                     size: OxButtonSize.compact,
                     tone: OxButtonTone.secondary,
-                    onPressed: reconnect,
+                    onPressed: action.onPressed,
                   ),
                 ],
               ],

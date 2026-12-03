@@ -4217,6 +4217,47 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         motionVisible: visible,
       );
     }
+    if (_requestInFlight && !_streamingThisSession) {
+      final runningId = _runtime.preparingSendSession ?? _runtime.streamingSessionId;
+      final session = _runtime.sessions.where((row) => row.id == runningId).firstOrNull;
+      final agent = session == null
+          ? null
+          : widget.providers.activeAgentById(session.agentId);
+      if (session == null || agent == null) return null;
+
+      return OxChatTurnStatus(
+        label: _runtime.preparingProjectRoute
+            ? '正在读取项目路由'
+            : _runtime.preparingAttachmentSession != null
+                ? '正在发送附件'
+                : _runtime.phase == OxStreamPhase.reconnecting
+                    ? '正在重连'
+                    : '正在生成回复',
+        icon: Icons.more_horiz_rounded,
+        detail: '${agent.name} · ${session.title}',
+        motionVisible: visible,
+        action: (
+          label: '查看会话',
+          onPressed: () {
+            if (!widget.chatVisible ||
+                !_requestInFlight ||
+                (_runtime.preparingSendSession ?? _runtime.streamingSessionId) != session.id ||
+                widget.providers.activeAgentById(session.agentId) == null) {
+              return;
+            }
+            if (_draftText.length > OxChatRuntimeController.maxDraftChars) {
+              OxToast.show(context, '草稿超过保存长度，请缩短后切换会话。');
+              return;
+            }
+            try {
+              _runtime.switchSession(session.id);
+            } on Exception {
+              OxToast.show(context, '会话状态保存失败，请重试。');
+            }
+          },
+        ),
+      );
+    }
     if (!_streamingThisSession || reply?.isImageGenerationReply == true) {
       return null;
     }
@@ -4225,7 +4266,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       return OxChatTurnStatus(
         label: harness ? '正在重连远端…' : '连接已中断',
         icon: harness ? Icons.sync_rounded : Icons.sync_problem_rounded,
-        onReconnect: harness ? null : _runtime.reconnectStream,
+        action: harness ? null : (label: '断线重连', onPressed: _runtime.reconnectStream),
         motionVisible: visible,
       );
     }
