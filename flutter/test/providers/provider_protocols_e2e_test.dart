@@ -433,6 +433,55 @@ void main() {
     expect(accepted, 3);
   });
 
+  test('Provider 对话只重放同轮成功回复，保留界面中的中断尝试', () async {
+    final h = await setupProtocolHarness(
+      buildProvider: streamingFixture,
+      onRequest: (request, index, _) async {
+        final response = request.response;
+        response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        response.write(deltaFrame(switch (index) {
+          1 => '中断尝试的首段',
+          2 => '完整回答',
+          _ => '下一题的回复',
+        }));
+        if (index != 1) writeSuccessfulStreamEnd(response, 'openai');
+        await response.close();
+      },
+    );
+
+    const question = '整理这一批记录';
+    expect(await h.runtime.sendMessageWithActiveConfig(question), isTrue);
+    final userId = h.runtime.retryableFailedMessage?.id;
+    expect(userId, isNotNull);
+    expect(h.runtime.messages.last.deliveryState, 'interrupted');
+    expect(await h.runtime.resendFailedMessage(), isTrue);
+
+    List<(String, Object?)> messagesOf(RecordedHttpCall call) => [
+      for (final row in (call.body['messages'] as List).whereType<Map>())
+        if (row['role'] == 'user' || row['role'] == 'assistant')
+          (row['role'] as String, row['content']),
+    ];
+
+    expect(messagesOf(h.recorded[1]), [('user', question)]);
+    final replies = h.runtime.messages
+        .where((row) => !row.isUser && row.turnId == userId);
+    expect(replies.map((row) => (row.deliveryState, row.text)), [
+      ('interrupted', '中断尝试的首段'),
+      ('sent', '完整回答'),
+    ]);
+    expect(h.runtime.messages.where((row) => row.isUser && row.id == userId),
+        hasLength(1));
+
+    const next = '继续整理另一批';
+    expect(await h.runtime.sendMessageWithActiveConfig(next), isTrue);
+    expect(h.recorded, hasLength(3));
+    expect(messagesOf(h.recorded.last), [
+      ('user', question),
+      ('assistant', '完整回答'),
+      ('user', next),
+    ]);
+  });
+
   test('Provider 自动重试让出鉴权、正文事件与工具续轮的失败', () async {
     final h = await setupProtocolHarness(
       buildProvider: (port) => streamingFixture(port).copyWith(maxRetries: 2),

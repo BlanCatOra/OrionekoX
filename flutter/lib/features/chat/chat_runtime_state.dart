@@ -4316,10 +4316,25 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final history = <Map<String, Object?>>[];
 
-    final prior = inputSource == OxChatInputSource.desktopPet ? null : _sessionMessages[session.id];
-    for (final m in prior ?? const <OxChatMessage>[]) {
+    final prior = inputSource == OxChatInputSource.desktopPet
+        ? const <OxChatMessage>[]
+        : _sessionMessages[session.id] ?? const <OxChatMessage>[];
+    // 同一问题的重试记录仍在聊天中，发给服务商的历史沿用完成的回复。
+    final completedTurns = {
+      for (final m in prior)
+        if (!m.isUser &&
+            m.turnId.isNotEmpty &&
+            m.isModelHistory &&
+            m.deliveryState == 'sent' &&
+            m.approvalStatus != OxApprovalStatus.pending &&
+            m.text.trim().isNotEmpty)
+          m.turnId,
+    };
+    for (final m in prior) {
       if (!m.isModelHistory ||
           identical(m, retry) ||
+          !m.isUser && m.deliveryState == 'interrupted' &&
+              (m.turnId == retry?.id || completedTurns.contains(m.turnId)) ||
           m.deliveryState == 'failed' && (!m.isUser || m.attachments.isNotEmpty)) {
         continue;
       }
