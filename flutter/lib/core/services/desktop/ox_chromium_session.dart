@@ -29,11 +29,14 @@ class OxChromiumSession {
   Stream<Map<String, dynamic>> get events => _events.stream;
   bool get connected => !_disconnected;
 
-  static Future<OxChromiumSession> start(Directory profile) async {
+  static Future<OxChromiumSession> start(
+    Directory profile, {
+    Future<Process> Function(String, List<String>) launch = Process.start,
+    Duration handshakeTimeout = const Duration(seconds: 8),
+  }) async {
     await profile.create(recursive: true);
     final socketFile = File('${profile.path}/DevToolsActivePort');
-    final startedAt = DateTime.now();
-    final process = await _launch([
+    final arguments = [
       '--user-data-dir=${profile.path}',
       '--remote-debugging-port=0',
       '--remote-debugging-address=127.0.0.1',
@@ -44,60 +47,131 @@ class OxChromiumSession {
       '--mute-audio',
       '--window-size=1120,760',
       'about:blank',
-    ]);
-    unawaited(process.stdout.drain<void>());
-    unawaited(process.stderr.drain<void>());
-    var exited = false;
-    unawaited(process.exitCode.then((_) => exited = true));
-    final clock = Stopwatch()..start();
-    try {
-      while (!exited && clock.elapsed < const Duration(seconds: 8)) {
-        try {
-          final stat = await socketFile.stat();
-          if (stat.modified.isAfter(
-                startedAt.subtract(const Duration(seconds: 1)),
-              ) &&
-              stat.size > 0 &&
-              stat.size <= 256) {
-            final lines = await socketFile.readAsLines();
-            final port = lines.length >= 2 ? int.tryParse(lines[0]) : null;
-            if (port != null && port > 0 && port < 65536) {
-              final path = lines[1];
-              if (RegExp(r'^/devtools/browser/[a-f0-9-]+$').hasMatch(path)) {
-                final address = Uri(
-                  scheme: 'ws',
-                  host: '127.0.0.1',
-                  port: port,
-                  path: path,
-                );
-                final socket = await WebSocket.connect(address.toString())
-                    .timeout(const Duration(seconds: 2));
-                if (exited) {
-                  await socket.close();
-                  break;
-                }
-                return OxChromiumSession._(process, socket);
+    ];
+    var failed = false;
+    var timedOut = false;
+    for (final program in _programs()) {
+      // 保留工作区资料，并排除前一个进程留下的端口。
+      final previous = await _endpoint(socketFile);
+      final startedAt = DateTime.now();
+      final Process process;
+      try {
+        process = await launch(program, arguments);
+      } on ProcessException catch (error) {
+        if (error.errorCode != 2 &&
+            !(Platform.isWindows && error.errorCode == 3)) {
+          failed = true;
+        }
+        continue;
+      }
+
+      unawaited(process.stdout.drain<void>());
+      unawaited(process.stderr.drain<void>());
+      var exited = false;
+      unawaited(process.exitCode.then((_) => exited = true));
+      final clock = Stopwatch()..start();
+      var connected = false;
+      try {
+        while (!exited && clock.elapsed < handshakeTimeout) {
+          final address = await _endpoint(socketFile, startedAt);
+          if (!exited && address != null && address != previous) {
+            final remaining = handshakeTimeout - clock.elapsed;
+            if (remaining <= Duration.zero) break;
+            final socket = await _connect(address, remaining);
+            if (socket != null) {
+              if (exited) {
+                unawaited(socket.close());
+                break;
               }
+              connected = true;
+              return OxChromiumSession._(process, socket);
             }
           }
-        } on IOException {
-          // 启动期间端口文件可能尚未写完。
-        } on TimeoutException {
-          // 引擎就绪前轮询本机监听端口。
+          if (!exited) {
+            await Future<void>.delayed(const Duration(milliseconds: 140));
+          }
         }
-        await Future<void>.delayed(const Duration(milliseconds: 140));
+        if (exited) {
+          failed = true;
+        } else {
+          timedOut = true;
+        }
+      } finally {
+        if (!connected && !exited) {
+          process.kill();
+          try {
+            await process.exitCode.timeout(const Duration(seconds: 2));
+          } on TimeoutException {
+            // 上个进程仍可能写入工作区，避免两个引擎共用资料。
+            throw const OxBrowserException('浏览器未能退出，请关闭此工作区的浏览器后重试。');
+          }
+        }
       }
-    } catch (_) {
-      process.kill();
-      rethrow;
     }
-    process.kill();
-    throw const OxBrowserException('浏览器启动失败，请关闭此工作区的旧浏览器后重试。');
+    if (timedOut) {
+      throw const OxBrowserException('浏览器握手超时，请关闭此工作区的旧浏览器后重试。');
+    }
+    if (failed) {
+      throw const OxBrowserException('浏览器启动失败，请检查浏览器安装和工作区权限。');
+    }
+    throw OxBrowserException(
+      Platform.isWindows
+          ? '安装 Edge 或 Chrome 后打开浏览器。'
+          : '安装 Chromium 或 Chrome 后打开浏览器。',
+    );
   }
 
-  static Future<Process> _launch(List<String> arguments) async {
+  static Future<Uri?> _endpoint(File file, [DateTime? startedAt]) async {
+    try {
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+      final stat = await file.stat();
+      if (stat.size <= 0 ||
+          stat.size > 256 ||
+          (startedAt != null &&
+              !stat.modified.isAfter(
+                startedAt.subtract(const Duration(seconds: 1)),
+              ))) {
+        return null;
+      }
+      final lines = await file.readAsLines();
+      final port = lines.length >= 2 ? int.tryParse(lines[0]) : null;
+      if (port != null &&
+          port > 0 &&
+          port < 65536 &&
+          RegExp(r'^/devtools/browser/[a-f0-9-]+$').hasMatch(lines[1])) {
+        return Uri(scheme: 'ws', host: '127.0.0.1', port: port, path: lines[1]);
+      }
+    } on IOException {
+      // 启动期间端口文件可能尚未写完。
+    } on FormatException {
+      // 忽略不完整的编码。
+    }
+    return null;
+  }
+
+  static Future<WebSocket?> _connect(Uri address, Duration remaining) async {
+    const limit = Duration(seconds: 2);
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    try {
+      return await WebSocket.connect(
+        address.toString(),
+        customClient: client,
+      ).timeout(remaining < limit ? remaining : limit);
+    } on IOException {
+      return null;
+    } on TimeoutException {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static List<String> _programs() {
     final env = Platform.environment;
-    final programs = Platform.isWindows
+    return Platform.isWindows
         ? [
             for (final folder in {
               env['ProgramFiles(x86)'],
@@ -116,18 +190,6 @@ class OxChromiumSession {
             'google-chrome-stable',
             'google-chrome',
           ];
-    for (final program in programs) {
-      try {
-        return await Process.start(program, arguments);
-      } on ProcessException {
-        // 检查下一个系统浏览器。
-      }
-    }
-    throw OxBrowserException(
-      Platform.isWindows
-          ? '安装 Edge 或 Chrome 后打开浏览器。'
-          : '安装 Chromium 或 Chrome 后打开浏览器。',
-    );
   }
 
   Future<Map<String, dynamic>> command(
@@ -172,9 +234,10 @@ class OxChromiumSession {
               if (entry.value.session == session) entry.key,
           ];
           for (final id in detached) {
-            _pending.remove(id)?.reply.completeError(
-              const OxBrowserException('浏览器标签连接已断开，请稍后重试。'),
-            );
+            _pending
+                .remove(id)
+                ?.reply
+                .completeError(const OxBrowserException('浏览器标签连接已断开，请稍后重试。'));
           }
         }
         return;
