@@ -88,6 +88,9 @@ internal object OxInteractiveTerminals {
                         result.error("PTY_SPAWN_FAILED", error.message ?: "无法准备 Ubuntu 终端。", null)
                         return@setMethodCallHandler
                     }
+                    if (call.method == "createSession" && !isUbuntuShell(shell)) {
+                        runCatching { OxUbuntuCommand.refresh(app.filesDir, guest(null)) }
+                    }
                     handle(app, builder, call, result)
                 }
             }
@@ -184,6 +187,7 @@ internal object OxInteractiveTerminals {
                     runCatching {
                         rcFile.writeText(
                             "[ -r /system/etc/mkshrc ] && . /system/etc/mkshrc\n" +
+                                OxUbuntuCommand.function(applicationContext.filesDir) +
                                 "_ox_user=\$(id -un 2>/dev/null || echo shell)\n" +
                                 "_ox_host=\$(getprop ro.product.device 2>/dev/null || hostname 2>/dev/null || echo android)\n" +
                                 "PS1=\$'\u0001\\r\u0001\\e[32m\u0001'\"\${_ox_user}@\${_ox_host}:\"\$'\u0001\\e[0m\u0001''\${PWD/#\$HOME/\\~}\$ '\n"

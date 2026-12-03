@@ -95,6 +95,9 @@ class OxContainerRuntime internal constructor(
                 val archive = call.argument<String>("archiveUri")?.let(Uri::parse)
                 Thread {
                     val outcome = ensureInstalled(archive)
+                    if (outcome == "ready") {
+                        runCatching { OxUbuntuCommand.refresh(filesDir(), ubuntuTerminalBuilder(null)) }
+                    }
                     mainHandler.post { result.success(outcome == "ready") }
                 }.start()
             }

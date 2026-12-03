@@ -381,7 +381,7 @@ const _lessons = <_Lesson>[
       (
         icon: Icons.open_in_new_rounded,
         action: '打开终端',
-        detail: '从导航进入终端，点击终端画面唤起键盘。Ubuntu 安装与 CLI 管理在终端设置里。',
+        detail: '从导航进入终端，点击终端画面唤起键盘。在终端设置中安装 Ubuntu，输入 ubuntu 进入，exit 返回。也可用 ubuntu pwd 执行单条命令。',
       ),
       (
         icon: Icons.history_rounded,
