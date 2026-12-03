@@ -101,6 +101,7 @@ void main() {
       expect(await runtime.sendMessageWithActiveConfig('记录今天的对话'), isTrue);
       final original = runtime.messages.last;
       final originalIds = runtime.messages.map((row) => row.id).toList();
+      original.thinkingText = 'internal note';
       expect(runtime.recordChatPat(original), isNull);
       final elapsed = Stopwatch()..start();
       List<dynamic> pending() {
@@ -137,6 +138,10 @@ void main() {
           contains(index == 0 ? '"kind":"pat"' : '"kind":"reaction"'),
         );
         expect(message, contains(original.text));
+        final records = body['messages'] as List;
+        expect(records.any((m) => m['content'] == '记录今天的对话'), isTrue);
+        expect(records.any((m) => m['content'] == original.text), isTrue);
+        expect(jsonEncode(records), isNot(contains('internal note')));
       }
     }, _LoopbackHttp());
   });

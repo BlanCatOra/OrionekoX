@@ -195,6 +195,43 @@ extension OxChatFeedback on OxChatRuntimeController {
     });
   }
 
+  // Only visible conversation text belongs in an interaction request.
+  List<Map<String, dynamic>> _recentFeedbackContext(OxChatSessionMeta session) {
+    final rows = _sessionMessages[session.id];
+    if (rows == null) return const [];
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final selected = <int>{};
+    bool eligible(OxChatMessage row) =>
+        row.deliveryState == 'sent' && !row.fromTranscript &&
+        !(row.isUser && row.inputSource.isBackground) &&
+        !row.isHistoricalOnly && !row.isLocalSummary && !row.isCardGreeting &&
+        !row.isImageGenerationReply && row.remoteOrigin.isEmpty &&
+        row.backend.isEmpty && row.text.trim().isNotEmpty;
+    if (session._pendingChatFeedback.lastOrNull case final event?) {
+      final target = rows.lastIndexWhere((row) => row.id == event.message);
+      if (target >= 0 && eligible(rows[target])) {
+        selected.add(target);
+        for (var i = target - 1; i >= 0; i--) {
+          if (rows[i].isUser && eligible(rows[i])) {
+            selected.add(i);
+            break;
+          }
+        }
+      }
+    }
+    for (var i = rows.length - 1; i >= 0 && selected.length < 6; i--) {
+      if (eligible(rows[i])) selected.add(i);
+    }
+    final context = <Map<String, dynamic>>[];
+    for (final i in selected.toList()..sort()) {
+      final row = rows[i];
+      final text = row.visibleTextAt(now).characters.take(400).join().trim();
+      if (text.isEmpty) continue;
+      context.add({'role': row.isUser ? 'user' : 'assistant', 'content': text});
+    }
+    return context;
+  }
+
   Future<void> _replyToChatFeedback(
     OxChatSessionMeta session,
     int revision,
@@ -249,6 +286,7 @@ extension OxChatFeedback on OxChatRuntimeController {
         messages: [
           if (instructions.isNotEmpty)
             {'role': 'system', 'content': instructions},
+          ..._recentFeedbackContext(session),
           {
             'role': 'user',
             'content': _withChatFeedback(
