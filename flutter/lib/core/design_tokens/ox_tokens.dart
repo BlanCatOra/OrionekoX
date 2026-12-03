@@ -326,6 +326,22 @@ class OxTypographyTokens {
   double sp(double base, {double min = 10.0, double max = 60.0}) =>
       (base * scaleFactor).clamp(min, max).toDouble();
 
+  /// 应用独立正文行高，保留主题标题、辅助信息和等宽字体的排版。
+  OxTypographyTokens withBodyLineHeight(double height) => OxTypographyTokens(
+    display: display,
+    sectionTitle: sectionTitle,
+    topBarTitle: topBarTitle,
+    topBarSubtitle: topBarSubtitle,
+    cardTitle: cardTitle,
+    body: body.copyWith(height: height),
+    bodyMuted: bodyMuted,
+    label: label,
+    mono: mono,
+    pageTitle: pageTitle,
+    bodyReading: resolvedBodyReading.copyWith(height: height),
+    timestamp: timestamp,
+  );
+
   OxTypographyTokens scaled(double factor) {
     if ((factor - 1.0).abs() < 0.01) return this;
     TextStyle scaleStyle(TextStyle s, {double? overrideFactor}) {

@@ -22,7 +22,7 @@ const _presets = [_follow, _compact, _standard, _comfortable, _large];
 final _android = TargetPlatformVariant.only(TargetPlatform.android);
 final _page = find.byType(FontSettingsPage);
 final _heading = find.text('实时排版样本');
-final _metrics = find.text('14.0sp / LH 1.45');
+final _metrics = find.text('16.0sp · 行高 1.75');
 final _scale = find.byWidgetPredicate(
   (widget) => widget is OxParameterSlider && widget.label == '字号缩放',
 );
@@ -65,6 +65,7 @@ Future<void> _mountFontPage(
           child: OxThemeHost(
             controller: providers.themeController,
             fontScale: providers.fontScale,
+            bodyLineHeight: providers.bodyLineHeightOverride,
             child: child!,
           ),
         ),

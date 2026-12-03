@@ -27,7 +27,7 @@ enum _FontScalePreset {
 class FontSettingsPage extends StatefulWidget {
   const FontSettingsPage({super.key, this.providers});
 
-  /// 全局状态容器；传入后字号缩放写回真实状态。
+  /// 全局状态容器；传入后保存字号与正文行高。
   final OxAppProviders? providers;
 
   @override
@@ -35,7 +35,8 @@ class FontSettingsPage extends StatefulWidget {
 }
 
 class _FontSettingsPageState extends State<FontSettingsPage> {
-  double _lineHeight = 1.45;
+  double? _lineHeightPreview;
+  double? _localLineHeight;
   double? _localScale;
 
   @override
@@ -72,6 +73,21 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
     }
   }
 
+  double? get _lineHeightOverride => widget.providers == null
+      ? _localLineHeight
+      : widget.providers!.bodyLineHeightOverride;
+
+  void _saveLineHeight(double? value) {
+    final providers = widget.providers;
+    setState(() {
+      _lineHeightPreview = null;
+      if (providers == null) _localLineHeight = value;
+    });
+    if (providers?.updateBodyLineHeight(value) == false) {
+      OxToast.show(context, '未能保存正文行高，请重试。', tone: OxToastTone.error);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -83,6 +99,13 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
         .where((preset) => preset.scale == overrideScale)
         .firstOrNull;
     final scaleValue = scale.toStringAsFixed(2);
+    final reading = t.typography.resolvedBodyReading;
+    final localScale = widget.providers == null ? scale : 1.0;
+    final fontSize = (reading.fontSize ?? 16.0) * localScale;
+    final lineHeightOverride = _lineHeightOverride;
+    final lineHeight =
+        _lineHeightPreview ?? lineHeightOverride ?? reading.height ?? 1.6;
+    final lineHeightValue = lineHeight.toStringAsFixed(2);
     final sectionStyle = t.typography.label.copyWith(
       fontSize: 12.5,
       fontWeight: FontWeight.w600,
@@ -106,11 +129,11 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
 
     return OxPageScaffold(
       title: '字体设置',
-      subtitle: '缩放 ${scaleValue}x · 行高 ${_lineHeight.toStringAsFixed(2)}',
+      subtitle: '缩放 ${scaleValue}x · 行高 $lineHeightValue',
       children: [
         sectionHeading(
           '实时排版样本',
-          '${(14 * scale).toStringAsFixed(1)}sp / LH ${_lineHeight.toStringAsFixed(2)}',
+          '${fontSize.toStringAsFixed(1)}sp · 行高 $lineHeightValue',
         ),
         SizedBox(height: sp.xs),
         OxCard(
@@ -120,17 +143,14 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
               Text(
                 '本地智能体工作台',
                 style: t.typography.cardTitle.copyWith(
-                  fontSize: (16 * scale).clamp(13.0, 22.0),
-                  height: 1.3,
+                  fontSize:
+                      (t.typography.cardTitle.fontSize ?? 16) * localScale,
                 ),
               ),
               SizedBox(height: sp.xs),
               Text(
                 '正文预览：保持简洁与可读性。在长文阅读与多轮对话中，舒适的字号与行高让视线从容流动。',
-                style: t.typography.body.copyWith(
-                  fontSize: 14 * scale,
-                  height: _lineHeight,
-                ),
+                style: reading.copyWith(fontSize: fontSize, height: lineHeight),
               ),
               SizedBox(height: sp.sm),
               OxCodeBlockCard(
@@ -148,7 +168,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                 copyBadgeFg: c.surface,
                 successColor: c.statusSuccess,
                 monoStyle: t.typography.mono.copyWith(
-                  fontSize: (12.0 * scale).clamp(10.0, 17.0),
+                  fontSize: (t.typography.mono.fontSize ?? 12.5) * localScale,
                 ),
                 labelStyle: t.typography.label,
                 palette: OxSyntaxPalette.resolve(
@@ -199,17 +219,34 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
               ),
               SizedBox(height: sp.sm),
               OxParameterSlider(
+                sliderKey: const ValueKey('ox_slider_body_line_height'),
                 label: '行高倍率',
-                description: '控制正文多行排版的纵向呼吸间距',
-                value: _lineHeight,
-                min: 1.2,
-                max: 1.8,
-                defaultValue: 1.45,
+                description: lineHeightOverride == null
+                    ? '当前跟随主题，调节后应用到聊天与阅读正文'
+                    : '已单独设置聊天与阅读正文的行高',
+                value: lineHeight,
+                min: OxAppearanceConfig.minBodyLineHeight,
+                max: OxAppearanceConfig.maxBodyLineHeight,
+                divisions: 140,
                 formatValue: (v) => '${v.toStringAsFixed(2)}x',
-                lowHint: '1.20x 紧密',
-                highHint: '1.80x 舒朗',
-                onChanged: (v) => setState(() => _lineHeight = v),
+                lowHint:
+                    '${OxAppearanceConfig.minBodyLineHeight.toStringAsFixed(2)}x',
+                highHint:
+                    '${OxAppearanceConfig.maxBodyLineHeight.toStringAsFixed(2)}x',
+                onChanged: (value) =>
+                    setState(() => _lineHeightPreview = value),
+                onChangeEnd: _saveLineHeight,
               ),
+              if (lineHeightOverride != null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OxButton(
+                    label: '跟随主题行高',
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.ghost,
+                    onPressed: () => _saveLineHeight(null),
+                  ),
+                ),
             ],
           ),
         ),

@@ -98,9 +98,14 @@ class OxAppearancePreset {
 class OxAppearanceConfig {
   static const minFontScale = 0.85;
   static const maxFontScale = 1.35;
+  static const minBodyLineHeight = 0.8;
+  static const maxBodyLineHeight = 2.2;
 
   static double normalizeFontScale(double value) =>
       value.isFinite ? value.clamp(minFontScale, maxFontScale) : 1.0;
+
+  static double normalizeBodyLineHeight(double value) =>
+      value.clamp(minBodyLineHeight, maxBodyLineHeight).toDouble();
 
   const OxAppearanceConfig({
     this.customRadius = 12.0,
@@ -427,10 +432,9 @@ class OxAppearanceConfig {
       fontScale: normalizeFontScale(
         _numDouble(json['fontScale'], defaults.fontScale),
       ),
-      lineHeight: _numDouble(
-        json['lineHeight'],
-        defaults.lineHeight,
-      ).clamp(0.8, 2.2),
+      lineHeight: normalizeBodyLineHeight(
+        _numDouble(json['lineHeight'], defaults.lineHeight),
+      ),
       fontWeightValue: _numInt(
         json['fontWeight'] ?? json['fontWeightValue'],
         defaults.fontWeightValue,

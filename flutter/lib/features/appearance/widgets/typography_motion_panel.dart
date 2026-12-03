@@ -13,12 +13,14 @@ class TypographyMotionPanel extends StatelessWidget {
     required this.onChanged,
     this.onSelectFont,
     this.fontScaleOverride,
+    this.bodyLineHeightOverride,
   });
 
   final OxAppearanceConfig config;
   final void Function(OxAppearanceConfig next) onChanged;
   final void Function(OxSkinAssetKind kind)? onSelectFont;
   final double? fontScaleOverride;
+  final double? bodyLineHeightOverride;
 
   static const List<({String id, String label, String sample, String? family, List<String> fallback})>
   _uiFonts = <({String id, String label, String sample, String? family, List<String> fallback})>[
@@ -385,15 +387,22 @@ class TypographyMotionPanel extends StatelessWidget {
               OxParameterSlider(
                 sliderKey: const ValueKey<String>('ox_slider_line_height'),
                 label: '行高倍率',
-                value: config.lineHeight.clamp(0.8, 2.2),
-                min: 0.8,
-                max: 2.2,
+                value: OxAppearanceConfig.normalizeBodyLineHeight(config.lineHeight),
+                min: OxAppearanceConfig.minBodyLineHeight,
+                max: OxAppearanceConfig.maxBodyLineHeight,
                 defaultValue: 1.6,
                 formatValue: (v) => v.toStringAsFixed(2),
                 lowHint: '0.8',
                 highHint: '2.2',
                 onChanged: (v) => onChanged(config.copyWith(lineHeight: v)),
               ),
+              if (bodyLineHeightOverride case final height?) ...[
+                SizedBox(height: sp.xs),
+                Text(
+                  '全局正文行高当前为 ${height.toStringAsFixed(2)}x。在「字体设置」选择「跟随主题行高」后应用方案行高。',
+                  style: t.typography.bodyMuted,
+                ),
+              ],
             ],
           ),
         ),

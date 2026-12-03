@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/semantics.dart' show SemanticsAction;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -7,13 +10,19 @@ import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/widgets/ox_parameter_slider.dart';
 import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/features/appearance/appearance_center_page.dart';
 import 'package:orionekox/features/appearance/font_settings_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
+import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
+import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/main.dart';
 
 const _theme = '跟随主题';
@@ -21,6 +30,7 @@ const _compact = '紧凑 0.85x';
 const _standard = '标准 1.00x';
 const _presets = {_theme, _compact, _standard, '舒适 1.15x', '大字 1.30x'};
 const _scaleKey = ValueKey<String>('ox_slider_font_scale');
+const _lineHeightKey = ValueKey<String>('ox_slider_body_line_height');
 final _android = TargetPlatformVariant.only(TargetPlatform.android);
 final _fontPage = find.byType(FontSettingsPage);
 final _appearance = find.byType(AppearanceCenterPage);
@@ -122,7 +132,7 @@ void _expectRendering(
   expect(slider.min, OxAppearanceConfig.minFontScale);
   expect(slider.valueLabel, '${scale.toStringAsFixed(2)}x');
   expect(
-    find.text('${(14 * scale).toStringAsFixed(1)}sp / LH 1.45'),
+    find.text('${(16 * scale).toStringAsFixed(1)}sp · 行高 1.65'),
     findsOneWidget,
   );
   final selection = find.descendant(
@@ -143,7 +153,236 @@ Future<void> _finish(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox.shrink());
 }
 
+final _readingFixture = ('Ordinary words fill a line. ' * 12).trimRight();
+const _nextParagraph = 'Neighboring paragraph';
+const _titleFixture = 'Layout control';
+const _codeFixture = 'printf first\nprintf second';
+
+Finder _richText(String text) => find.byWidgetPredicate(
+  (widget) => widget is RichText && widget.text.toPlainText() == text,
+);
+
+Future<void> _showReadingFixture(WidgetTester tester) async {
+  final chat = tester
+      .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+      .runtime!;
+  final text =
+      '## $_titleFixture\n\n$_readingFixture\n\n$_nextParagraph\n\n'
+      'Run `printf inline` here.\n\n~~~sh\n$_codeFixture\n~~~';
+  const id = 'line-height-reading';
+  chat.messages.add(OxChatMessage(id: id, text: text, isUser: false));
+  chat.highlightMessage(id);
+  await tester.pumpAndSettle();
+}
+
+({double advance, int lines}) _lineGeometry(
+  WidgetTester tester,
+  Finder target,
+) {
+  final paragraph = tester.renderObject<RenderParagraph>(target);
+  final lines =
+      paragraph
+          .getBoxesForSelection(
+            TextSelection(
+              baseOffset: 0,
+              extentOffset: paragraph.text.toPlainText().length,
+            ),
+          )
+          .map((box) => box.top)
+          .toSet()
+          .toList()
+        ..sort();
+  expect(lines.length, greaterThanOrEqualTo(2));
+  return (advance: lines[1] - lines[0], lines: lines.length);
+}
+
+class _GridProbe extends OxTerminalController {
+  _GridProbe()
+    : super(
+        bridge: MethodChannelOxTerminalBridge(platformSupportedOverride: false),
+      );
+
+  final grids = <({int rows, int columns})>[];
+  final _session = OxPtySessionEntry(
+    id: 'line-height-fixture',
+    name: '终端',
+    shell: 'sh',
+    cwd: '/',
+    pid: 12,
+    alive: true,
+  );
+
+  @override
+  OxPtySessionEntry get activeSession => _session;
+
+  @override
+  Future<void> updateViewportGrid(int rows, int columns) async {
+    grids.add((rows: rows, columns: columns));
+  }
+
+  @override
+  Future<void> scrollToBottom() async {}
+}
+
 void main() {
+  testWidgets('正文行高滑动预览、无障碍步进和冷开真实影响 Markdown 行距', (tester) async {
+    _viewport(tester);
+    final profile = _Profile(savedTheme: 1.2, savedScale: 1.0);
+    final initial = await profile.mount(tester);
+    await _showReadingFixture(tester);
+    final body = _richText(_readingFixture);
+    final next = _richText(_nextParagraph);
+    final heading = _richText(_titleFixture);
+    final code = _richText(_codeFixture);
+    final inlineCode = _richText('printf inline');
+    double groupGap() =>
+        tester.getTopLeft(next).dy - tester.getBottomLeft(body).dy;
+    TextStyle? style(Finder target) {
+      final text = tester.widget<RichText>(target).text as TextSpan;
+      return text.children?.singleOrNull?.style ?? text.style;
+    }
+
+    final before = _lineGeometry(tester, body);
+    final initialHeight = style(body)!.height;
+    final bodySize = style(body)!.fontSize;
+    final initialGap = groupGap();
+    final oldHeading = style(heading);
+    final oldCode = _lineGeometry(tester, code);
+    final oldCodeStyle = style(code);
+    final oldInline = tester.getSize(inlineCode);
+
+    await _openFontFromSearch(tester, initial.router);
+    final slider = find.byKey(_lineHeightKey);
+    await Scrollable.ensureVisible(tester.element(slider), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).value, initialHeight);
+    final track = tester.getRect(slider);
+    final drag = await tester.startGesture(
+      Offset(track.left + track.width * .62, track.center.dy),
+    );
+    await drag.moveTo(Offset(track.left + track.width * .88, track.center.dy));
+    await tester.pump();
+    final preview = tester.widget<Slider>(slider).value;
+    expect(preview, greaterThan(1.8));
+    expect(initial.providers.bodyLineHeightOverride, isNull);
+    expect(profile.coldState()['bodyLineHeightOverride'], isNull);
+    expect(
+      find.text(
+        '${bodySize!.toStringAsFixed(1)}sp · 行高 ${preview.toStringAsFixed(2)}',
+      ),
+      findsOneWidget,
+    );
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(initial.providers.bodyLineHeightOverride, closeTo(preview, .001));
+
+    final semanticSlider = find.semantics.byLabel('行高倍率');
+    expect(
+      semanticSlider.evaluate().single.getSemanticsData().hasAction(
+        SemanticsAction.increase,
+      ),
+      isTrue,
+    );
+    tester.semantics.increase(semanticSlider);
+    await tester.pumpAndSettle();
+    final applied = initial.providers.bodyLineHeightOverride!;
+    expect(applied, closeTo(preview + .01, .001));
+    expect(profile.coldState()['bodyLineHeightOverride'], applied);
+    final archived = jsonDecode(
+      initial.providers.backupService.exportJson(OxBackupScope.settingsOnly),
+    ) as Map;
+    expect((archived['data'] as Map)['bodyLineHeightOverride'], applied);
+    expect(initial.providers.fontScaleOverride, isNull);
+
+    initial.router.pop();
+    initial.router.pop();
+    await tester.pumpAndSettle();
+    final after = _lineGeometry(tester, body);
+    expect(after.lines, before.lines);
+    expect(after.advance, greaterThan(before.advance + 2));
+    expect(style(body)!.height, applied);
+    expect(style(body)!.fontSize, bodySize);
+    expect(groupGap(), closeTo(initialGap, .01));
+    expect(style(heading), oldHeading);
+    expect(_lineGeometry(tester, code), oldCode);
+    expect(style(code), oldCodeStyle);
+    expect(tester.getSize(inlineCode), oldInline);
+    print(
+      '正文行距 ${before.advance} → ${after.advance}，代码行距 ${oldCode.advance}，段间距 $initialGap',
+    );
+
+    final cold = await profile.mount(tester);
+    await _showReadingFixture(tester);
+    expect(cold.providers.bodyLineHeightOverride, applied);
+    expect(_lineGeometry(tester, body), after);
+    await _openFontFromSearch(tester, cold.router);
+    expect(tester.widget<Slider>(slider).value, applied);
+    await _tap(tester, find.text(_standard));
+    expect(cold.providers.fontScaleOverride, 1);
+    expect(cold.providers.bodyLineHeightOverride, applied);
+    final follow = find.text('跟随主题行高');
+    await tester.ensureVisible(follow);
+    await tester.pumpAndSettle();
+    await _tap(tester, follow);
+    expect(cold.providers.bodyLineHeightOverride, isNull);
+    expect(tester.widget<Slider>(slider).value, initialHeight);
+    expect(profile.coldState()['bodyLineHeightOverride'], isNull);
+    expect(profile.coldState()['fontScaleFollowsTheme'], isFalse);
+
+    final inherited = await profile.mount(
+      tester,
+      initialPage: OxSubRouteId.appearanceFont,
+    );
+    expect(inherited.providers.bodyLineHeightOverride, isNull);
+    expect(inherited.providers.fontScale, 1);
+    _expectRendering(tester, 1, selected: _standard);
+    await _finish(tester);
+  }, variant: _android);
+
+  testWidgets('独立正文行高保持终端画布的单元高度和已请求网格', (tester) async {
+    _viewport(tester);
+    final providers = OxAppProviders();
+    final terminal = _GridProbe();
+    addTearDown(providers.dispose);
+    addTearDown(terminal.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: providers,
+            builder: (context, _) => OxThemeHost(
+              controller: providers.themeController,
+              bodyLineHeight: providers.bodyLineHeightOverride,
+              child: SizedBox(
+                width: 460,
+                height: 380,
+                child: OxTerminalCanvas(controller: terminal),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final input = find.descendant(
+      of: find.byType(OxTerminalCanvas),
+      matching: find.byWidgetPredicate((widget) => widget is EditableText),
+    );
+    expect(input, findsOneWidget);
+    final originalTextStyle = tester.widget<EditableText>(input).style;
+    final cellHeight = tester.getSize(input).height;
+    final initialGrid = List.of(terminal.grids);
+    expect(initialGrid, hasLength(1));
+    expect(providers.updateBodyLineHeight(2.1), isTrue);
+    await tester.pumpAndSettle();
+    expect(OxThemeScope.of(tester.element(input)).typography.body.height, 2.1);
+    expect(tester.widget<EditableText>(input).style, originalTextStyle);
+    expect(tester.getSize(input).height, cellHeight);
+    expect(terminal.grids, initialGrid);
+    print('终端单元高 $cellHeight，初始网格 ${initialGrid.single}，正文行高调整后网格相同');
+    await _finish(tester);
+  }, variant: _android);
+
   testWidgets('自定义主题下标准字号与跟随主题分别生效并可冷读', (tester) async {
     _viewport(tester);
     final profile = _Profile(savedTheme: 1.2, savedScale: 1.0);

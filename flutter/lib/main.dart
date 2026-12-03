@@ -456,6 +456,7 @@ class _OxAppState extends State<OxApp> with WidgetsBindingObserver {
         _refreshBrightnessTimer();
         final tokens = _providers.themeController.resolveTokens(
           fontScale: _providers.fontScale,
+          bodyLineHeight: _providers.bodyLineHeightOverride,
           highContrast: _providers.highContrast,
         );
         final materialTheme = OxThemes.toMaterialTheme(tokens);

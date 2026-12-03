@@ -1837,6 +1837,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           child: OxThemeHost(
             controller: widget.providers.themeController,
             fontScale: widget.providers.fontScale,
+            bodyLineHeight: widget.providers.bodyLineHeightOverride,
             highContrast: widget.providers.highContrast,
             child: Builder(
               builder: (themedContext) {

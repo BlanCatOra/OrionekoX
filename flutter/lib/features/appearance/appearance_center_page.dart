@@ -788,6 +788,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                             onSelectFont: _discardPendingFont,
                                             fontScaleOverride:
                                                 widget.providers?.fontScaleOverride,
+                                            bodyLineHeightOverride:
+                                                widget.providers?.bodyLineHeightOverride,
                                           ),
                                           if (widget.providers != null) ...[
                                             const SizedBox(height: 16),

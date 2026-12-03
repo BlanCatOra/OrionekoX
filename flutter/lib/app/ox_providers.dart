@@ -2769,6 +2769,7 @@ class OxAppProviders extends ChangeNotifier {
   OxConnectionSummary _connections = const OxConnectionSummary();
   OxMotionConfig _motion = const OxMotionConfig();
   double? _fontScaleOverride;
+  double? _bodyLineHeightOverride;
   bool _highContrast = false;
   double _backgroundIntensity = 1.0;
   bool _semanticLabels = false;
@@ -3521,6 +3522,7 @@ class OxAppProviders extends ChangeNotifier {
   );
   double? get fontScaleOverride => _fontScaleOverride;
   double get fontScale => _fontScaleOverride ?? themeFontScale;
+  double? get bodyLineHeightOverride => _bodyLineHeightOverride;
   bool get highContrast => _highContrast;
   double get backgroundIntensity => _backgroundIntensity;
 
@@ -4478,6 +4480,12 @@ class OxAppProviders extends ChangeNotifier {
         legacyPresets: data?[OxLegacySkinPresets.stateKey],
       );
       if (!motionOnly && data != null) _restoreFontScale(data);
+      if (!motionOnly) {
+        final height = data?['bodyLineHeightOverride'];
+        _bodyLineHeightOverride = height is num && height.isFinite
+            ? OxAppearanceConfig.normalizeBodyLineHeight(height.toDouble())
+            : null;
+      }
       final skin = themeController.committedConfig;
       if (!motionOnly && skin != null) {
         _restoreCommittedChatStyle();
@@ -4891,6 +4899,7 @@ class OxAppProviders extends ChangeNotifier {
       'sessionId': _currentSessionId,
       'fontScale': fontScale,
       'fontScaleFollowsTheme': _fontScaleOverride == null,
+      'bodyLineHeightOverride': _bodyLineHeightOverride,
       'motion': _motionState(_motion),
       'highContrast': _highContrast,
       'semanticLabels': _semanticLabels,
@@ -6226,6 +6235,27 @@ class OxAppProviders extends ChangeNotifier {
     _fontScaleOverride = override;
     persistNow();
     notifyListeners();
+  }
+
+  bool updateBodyLineHeight(double? height) {
+    if (_disposed || (height != null && !height.isFinite)) return false;
+    final next = height == null
+        ? null
+        : OxAppearanceConfig.normalizeBodyLineHeight(height);
+    if (_bodyLineHeightOverride == next) return true;
+    try {
+      persistence?.saveBodyLineHeightSync(next);
+    } on OxVaultException catch (error) {
+      _handleVaultErrorChanged(error.message);
+      return false;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+    _bodyLineHeightOverride = next;
+    notifyListeners();
+    return true;
   }
 
   void updateHighContrast(bool enabled) {

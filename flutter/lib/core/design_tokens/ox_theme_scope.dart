@@ -129,6 +129,7 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
 
   OxThemeTokens resolveTokens({
     double? fontScale,
+    double? bodyLineHeight,
     bool highContrast = false,
     Brightness? platformBrightness,
   }) {
@@ -137,20 +138,27 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
     final effectiveScale = OxAppearanceConfig.normalizeFontScale(
       fontScale ?? cfg?.fontScale ?? 1.0,
     );
+    final OxThemeTokens tokens;
     if (cfg == null) {
-      return OxThemes.of(value, dark: dark)
+      tokens = OxThemes.of(value, dark: dark)
           .withAccessibility(fontScale: effectiveScale, highContrast: highContrast);
+    } else {
+      final config = cfg.copyWith(fontScale: effectiveScale);
+      tokens = OxSkinProjection.project(
+        config,
+        baseVariant: value,
+        document: _committedDocument,
+        highContrast: highContrast,
+        dark: brightnessForSkin(
+          config, variant: value, platformBrightness: platformBrightness,
+        ),
+      );
     }
-    final config = cfg.copyWith(fontScale: effectiveScale);
-    return OxSkinProjection.project(
-      config,
-      baseVariant: value,
-      document: _committedDocument,
-      highContrast: highContrast,
-      dark: brightnessForSkin(
-        config, variant: value, platformBrightness: platformBrightness,
-      ),
-    );
+    return bodyLineHeight == null
+        ? tokens
+        : tokens.copyWith(
+            typography: tokens.typography.withBodyLineHeight(bodyLineHeight),
+          );
   }
 
   void select(OxThemeVariant variant) {
@@ -202,12 +210,14 @@ class OxThemeHost extends StatelessWidget {
     required this.controller,
     required this.child,
     this.fontScale,
+    this.bodyLineHeight,
     this.highContrast = false,
   });
 
   final OxThemeController controller;
   final Widget child;
   final double? fontScale;
+  final double? bodyLineHeight;
   final bool highContrast;
 
   @override
@@ -218,6 +228,7 @@ class OxThemeHost extends StatelessWidget {
         final platformBrightness = MediaQuery.maybePlatformBrightnessOf(context);
         final tokens = controller.resolveTokens(
           fontScale: fontScale,
+          bodyLineHeight: bodyLineHeight,
           highContrast: highContrast,
           platformBrightness: platformBrightness,
         );

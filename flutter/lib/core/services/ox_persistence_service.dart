@@ -319,13 +319,19 @@ class OxPersistenceService {
   }
 
   /// 原子更新动效偏好，保留磁盘中的其他字段和正在加密的凭据修订。
-  void saveMotionPreferenceSync(Map<String, dynamic> value) {
+  void saveMotionPreferenceSync(Map<String, dynamic> value) =>
+      _savePreferenceFieldSync('motion', value);
+
+  void saveBodyLineHeightSync(double? value) =>
+      _savePreferenceFieldSync('bodyLineHeightOverride', value);
+
+  void _savePreferenceFieldSync(String key, Object? value) {
     final raw = _readRawDiskMapSync(strict: true);
     _ensureDiskStateInitializedSync(raw);
-    raw['motion'] = value;
+    raw[key] = value;
     _writeAtomicSync(raw);
-    _committedLogicalBase['motion'] = OxStateSecretCodec.deepCopyMap(value);
-    _keyRevision['motion'] = ++_revision;
+    _committedLogicalBase[key] = OxStateSecretCodec.deepCopyValue(value);
+    _keyRevision[key] = ++_revision;
   }
 
   /// 原子提交聊天记录与草稿，通过写盘后才发布新的摘要或恢复原文。

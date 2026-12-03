@@ -259,6 +259,7 @@ class OxBackupPreferencesChanged extends FormatException {
   static const _labels = {
     'fontScale': '字号',
     'fontScaleFollowsTheme': '字号来源',
+    'bodyLineHeightOverride': '正文行高',
     'highContrast': '高对比度',
     'theme': '主题',
     'customWallpaperPath': '壁纸',
@@ -1464,6 +1465,7 @@ class OxBackupService {
     'activeProviderId',
     'fontScale',
     'fontScaleFollowsTheme',
+    'bodyLineHeightOverride',
     'highContrast',
     'backgroundIntensity',
     'wallpaperPreset',
