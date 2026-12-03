@@ -1211,7 +1211,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             SizedBox(height: sp.sm),
             OxTextField(
               label: '桥接地址',
-              hint: '127.0.0.1:8765 或 https://host.example.com',
+              hint: 'https://host.example',
               controller: _endpointCtrl,
               errorText: _connectionCodeError,
               mono: true,

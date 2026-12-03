@@ -319,7 +319,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     await review();
-    final outside = find.byWidgetPredicate((w) => w is OxListTile && w.subtitle == '北岸 · 筛选结果外');
+    final outside = find.byWidgetPredicate((w) => w is OxListTile && w.subtitle == '筛选结果外 · 北岸');
     expect(tester.widget<OxListTile>(outside).title, '海湾测站');
     expect(find.text('已选 2 个对话，其中 1 个在筛选结果外。消息也会删除。'), findsOneWidget);
     await tester.tap(outside);

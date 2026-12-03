@@ -22,6 +22,7 @@ class OxListTile extends StatefulWidget {
     this.selected = false,
     this.destructive = false,
     this.titleColor,
+    this.subtitleColor,
     this.showDivider = true,
     this.showChevron = false,
     this.horizontalPadding = 16.0,
@@ -42,6 +43,7 @@ class OxListTile extends StatefulWidget {
   final bool selected;
   final bool destructive;
   final Color? titleColor;
+  final Color? subtitleColor;
   final bool showDivider;
   final bool showChevron;
   final double horizontalPadding;
@@ -87,7 +89,7 @@ class _OxListTileState extends State<OxListTile> {
             subtitle,
             query: widget.matchQuery,
             baseStyle: t.typography.bodyMuted.copyWith(
-              color: c.contentSecondary,
+              color: widget.subtitleColor ?? c.contentSecondary,
             ),
             maxLines: widget.subtitleMaxLines,
           );

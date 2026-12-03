@@ -124,6 +124,9 @@ void main() {
         await tester.tap(choice('远端主机'));
         await tester.pumpAndSettle();
         expect(tester.widget<OxSegmentedControl<String>>(group).selectedValue, 'remote');
+        final address = tester.widget<OxTextField>(find.byWidgetPredicate((w) => w is OxTextField && w.label == '桥接地址'));
+        expect(address.hint, 'https://host.example');
+        expect(address.controller!.text, isEmpty);
         await tester.tap(choice('本机 Ubuntu'));
         await tester.pumpAndSettle();
         expect(find.text('Ubuntu 容器'), findsOneWidget);

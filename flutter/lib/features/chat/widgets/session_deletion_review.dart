@@ -50,9 +50,10 @@ Future<Set<String>?> reviewSessionDeletion(
                         title: item.title,
                         wrapTitle: true,
                         subtitle: [
-                          item.agent,
                           if (item.outsideFilter) '筛选结果外',
+                          item.agent,
                         ].join(' · '),
+                        subtitleColor: item.outsideFilter ? t.colors.contentPrimary : null,
                         selected: checked,
                         toggled: checked,
                         trailing: Icon(
