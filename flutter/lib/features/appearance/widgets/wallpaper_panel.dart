@@ -5,6 +5,7 @@ import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
+import 'package:orionekox/features/appearance/widgets/wallpaper_preset_grid.dart';
 import 'package:orionekox/features/appearance/widgets/wallpaper_preview.dart';
 
 class WallpaperPanel extends StatefulWidget {
@@ -29,22 +30,6 @@ class WallpaperPanel extends StatefulWidget {
 
 class _WallpaperPanelState extends State<WallpaperPanel> {
   bool _picking = false;
-
-  static const List<String> _presets = <String>[
-    '纸张纹理',
-    '深色渐变',
-    '浅灰纹理',
-    '纯色无图',
-  ];
-
-  static String _normalizePresetLabel(String raw) {
-    return switch (raw) {
-      'warmPaper' || '宣纸纹理' => '纸张纹理',
-      '深空极光' => '深色渐变',
-      '墨韵云雾' => '浅灰纹理',
-      _ => raw,
-    };
-  }
 
   Future<void> _pickWallpaperImage() async {
     if (_picking) return;
@@ -85,9 +70,9 @@ class _WallpaperPanelState extends State<WallpaperPanel> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
 
-    final customPath = config.customWallpaperPath;
-    final customNotice =
-        (photo == null && customPath != null && customPath.isNotEmpty)
+    final customPath = config.customWallpaperPath ?? '';
+    final hasCustom = customPath.isNotEmpty;
+    final customNotice = (photo == null && hasCustom)
         ? OxSkinAssetAuditor.checkWallpaperFile(customPath)
         : null;
     final unavailableImportedWallpaper = config
@@ -109,114 +94,20 @@ class _WallpaperPanelState extends State<WallpaperPanel> {
             ],
           ),
           SizedBox(height: sp.sm),
-          Row(
-            children: [
-              for (var i = 0; i < _presets.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                Expanded(
-                  child: Builder(
-                    builder: (_) {
-                      final p = _presets[i];
-                      final selected = customPath == null &&
-                          _normalizePresetLabel(config.wallpaperPreset) == p;
-                      final gradient = switch (p) {
-                        '纸张纹理' => const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: <Color>[
-                              Color(0xFFFAF8F4),
-                              Color(0xFFEFEAE0),
-                            ],
-                          ),
-                        '深色渐变' => const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: <Color>[
-                              Color(0xFF1A2236),
-                              Color(0xFF0A0D14),
-                            ],
-                          ),
-                        '浅灰纹理' => const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: <Color>[
-                              Color(0xFFE7EAEF),
-                              Color(0xFFD5DBE3),
-                            ],
-                          ),
-                        _ => null,
-                      };
-                      final labelColor = switch (p) {
-                        '深色渐变' => const Color(0xFFF3F6FB),
-                        '纸张纹理' || '浅灰纹理' => const Color(0xFF1F2329),
-                        _ => t.colors.contentPrimary,
-                      };
-                      return Semantics(
-                        button: true,
-                        selected: selected,
-                        label: p,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => onChanged(
-                            config.copyWith(
-                              wallpaperPreset: p,
-                              clearCustomWallpaperPath: true,
-                              extensions: <String, dynamic>{
-                                ...config.extensions,
-                                'unavailableWallpaperImage': null,
-                              },
-                            ),
-                          ),
-                          child: Container(
-                            height: 54,
-                            decoration: BoxDecoration(
-                              color: gradient == null ? t.colors.canvas : null,
-                              gradient: gradient,
-                              borderRadius: BorderRadius.circular(11),
-                              border: Border.all(
-                                color: selected
-                                    ? t.colors.brandPrimary
-                                    : t.colors.borderDefault,
-                                width: selected ? 2.0 : 0.9,
-                              ),
-                            ),
-                            padding: const EdgeInsets.all(6),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Align(
-                                  alignment: Alignment.topRight,
-                                  child: selected
-                                      ? Icon(
-                                          Icons.check_circle_rounded,
-                                          size: 14,
-                                          color: t.colors.brandPrimary,
-                                        )
-                                      : const SizedBox(height: 14),
-                                ),
-                                Text(
-                                  p,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.typography.label.copyWith(
-                                    fontSize: t.typography.sp(11.0, max: 13.5),
-                                    fontWeight: selected
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: labelColor,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ],
+          WallpaperPresetGrid(
+            selected: photo != null || hasCustom
+                ? null
+                : WallpaperPreset.fromLabel(config.wallpaperPreset),
+            onSelected: (preset) => onChanged(
+              config.copyWith(
+                wallpaperPreset: preset.label,
+                clearCustomWallpaperPath: true,
+                extensions: <String, dynamic>{
+                  ...config.extensions,
+                  'unavailableWallpaperImage': null,
+                },
+              ),
+            ),
           ),
           if (photo != null || customNotice?.available == true) ...[
             SizedBox(height: sp.sm),

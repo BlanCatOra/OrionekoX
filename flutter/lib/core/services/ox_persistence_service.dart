@@ -349,12 +349,23 @@ class OxPersistenceService {
     String variant, {
     String? parkedSkinFingerprint,
   }) {
-    // 恢复标记按磁盘复查，提交仍在锁内读取最新字段。
-    if (_stateNeedsRecovery) _readStateForPreferenceWrite();
-    final selection = <String, dynamic>{
+    _saveSelectedPreferences({
       'theme': variant,
       parkedCustomSkinKey: parkedSkinFingerprint,
-    };
+    });
+  }
+
+  void saveWallpaperSelectionSync({String? preset, String? path}) {
+    if (preset == null && path == null) return;
+    _saveSelectedPreferences({
+      if (preset != null) 'wallpaperPreset': preset,
+      if (path != null) 'customWallpaperPath': path,
+    });
+  }
+
+  void _saveSelectedPreferences(Map<String, dynamic> selection) {
+    // 在提交锁内读取最新字段，保留由其他窗口刚写入的状态。
+    if (_stateNeedsRecovery) _readStateForPreferenceWrite();
     final raw = <String, dynamic>{};
     _writeAtomicSync(raw, beforeWrite: () {
       raw.addAll(_readRawDiskMapSync(strict: true));

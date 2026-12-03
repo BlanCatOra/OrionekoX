@@ -1,11 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/appearance/widgets/wallpaper_preset_grid.dart';
 import 'package:orionekox/features/appearance/widgets/wallpaper_preview.dart';
 
 class WallpaperPage extends StatefulWidget {
@@ -28,12 +28,13 @@ class WallpaperPage extends StatefulWidget {
 class _WallpaperPageState extends State<WallpaperPage> {
   double _localBlur = 20.0;
   double _localIntensity = 1.0;
-  String _localPreset = '纸张纹理';
+  String _localPreset = WallpaperPreset.paper.label;
   String _localCustomPath = '';
   OxWallpaperPhoto? _pending;
   bool _picking = false;
   int _choiceRevision = 0;
   bool _saving = false;
+  String? _wallpaperWriteError;
   final Map<String, double> _localPageIntensities = <String, double>{
     'chat': 1.0,
     'apps': 1.0,
@@ -49,26 +50,6 @@ class _WallpaperPageState extends State<WallpaperPage> {
     (key: 'terminal', label: '终端页强度'),
     (key: 'devices', label: '设备页强度'),
     (key: 'settings', label: '设置页强度'),
-  ];
-
-  static const List<({String name, List<Color> gradient})>
-      _presetCards = <({String name, List<Color> gradient})>[
-    (
-      name: '纸张纹理',
-      gradient: <Color>[Color(0xFFF6F1E6), Color(0xFFE7DEC9)],
-    ),
-    (
-      name: '深色渐变',
-      gradient: <Color>[Color(0xFF1A202C), Color(0xFF0E1117)],
-    ),
-    (
-      name: '蓝色棱纹',
-      gradient: <Color>[Color(0xFF1E3A5F), Color(0xFF0F2038)],
-    ),
-    (
-      name: '纯色无背景',
-      gradient: <Color>[Color(0xFFEDE8DC), Color(0xFFEDE8DC)],
-    ),
   ];
 
   @override
@@ -90,15 +71,6 @@ class _WallpaperPageState extends State<WallpaperPage> {
   double get _intensity =>
       widget.providers?.backgroundIntensity ?? _localIntensity;
 
-  String get _presetName {
-    final raw = widget.providers?.wallpaperPreset ?? _localPreset;
-    return switch (raw) {
-      'warmPaper' || '宣纸纹理' => '纸张纹理',
-      '深空极光' => '深色渐变',
-      _ => raw,
-    };
-  }
-
   double get _blurRadius =>
       widget.providers?.wallpaperBlurRadius ?? _localBlur;
 
@@ -109,13 +81,18 @@ class _WallpaperPageState extends State<WallpaperPage> {
       widget.providers?.pageBackgroundIntensity(key) ??
       (_localPageIntensities[key] ?? 1.0);
 
-  void _setPreset(String value) {
+  bool _setPreset(String value) {
     final providers = widget.providers;
     if (providers != null) {
-      providers.updateWallpaperPreset(value);
-      return;
+      final saved = providers.selectBuiltInWallpaper(value);
+      setState(() => _wallpaperWriteError = saved ? null : '壁纸设置未保存，请重试。');
+      return saved;
     }
-    setState(() => _localPreset = value);
+    setState(() {
+      _localPreset = value;
+      _localCustomPath = '';
+    });
+    return true;
   }
 
   void _setBlurRadius(double value) {
@@ -145,18 +122,21 @@ class _WallpaperPageState extends State<WallpaperPage> {
     setState(() => _localPageIntensities[key] = value.clamp(0.0, 1.0));
   }
 
-  void _setCustomPath(String path) {
+  bool _setCustomPath(String path) {
     final providers = widget.providers;
     if (providers != null) {
-      providers.updateCustomWallpaperPath(path);
-      return;
+      final saved = providers.updateCustomWallpaperPath(path);
+      setState(() => _wallpaperWriteError = saved ? null : '壁纸设置未保存，请重试。');
+      return saved;
     }
     setState(() => _localCustomPath = path);
+    return true;
   }
 
   void _discardPending() {
     setState(() {
       _choiceRevision++;
+      _wallpaperWriteError = null;
       _pending = null;
     });
   }
@@ -170,7 +150,10 @@ class _WallpaperPageState extends State<WallpaperPage> {
         widget.filePicker ?? OxFilePickerService(),
       );
       if (mounted && next != null && revision == _choiceRevision) {
-        setState(() => _pending = next);
+        setState(() {
+          _pending = next;
+          _wallpaperWriteError = null;
+        });
       }
     } on FormatException catch (error) {
       if (mounted) OxToast.show(context, error.message);
@@ -194,14 +177,14 @@ class _WallpaperPageState extends State<WallpaperPage> {
             identical(widget.providers, providers) &&
             identical(_pending, photo),
         (path) {
-          _setCustomPath(path);
+          if (!_setCustomPath(path)) return false;
           setState(() => _pending = null);
           OxToast.show(context, '已应用自定义壁纸');
           return true;
         },
       );
     } catch (_) {
-      if (mounted) OxToast.show(context, '壁纸图片保存失败，请重试。');
+      if (mounted) setState(() => _wallpaperWriteError = '壁纸图片保存失败，请重试。');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -213,6 +196,14 @@ class _WallpaperPageState extends State<WallpaperPage> {
     final c = t.colors;
     final sp = t.spacing;
     final hasCustom = _customPath.isNotEmpty;
+    final preset = WallpaperPreset.fromLabel(
+      widget.providers?.wallpaperPreset ?? _localPreset,
+    );
+    final source = switch (preset) {
+      _ when hasCustom => '自定义图片',
+      final current? => '当前使用内置预设：${current.label}',
+      null => '使用主题背景',
+    };
     final sectionStyle = t.typography.label.copyWith(
       fontSize: t.typography.sp(12.5, max: 17.2),
       fontWeight: FontWeight.w600,
@@ -245,8 +236,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
                         Text('全局壁纸来源', style: t.typography.cardTitle),
                         SizedBox(height: sp.xxs),
                         Text(
-                          _pending?.name ??
-                              (hasCustom ? '自定义图片' : '当前使用内置预设：$_presetName'),
+                          _pending?.name ?? source,
                           style: t.typography.bodyMuted,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -289,19 +279,27 @@ class _WallpaperPageState extends State<WallpaperPage> {
                       tone: OxButtonTone.secondary,
                       size: OxButtonSize.compact,
                       onPressed: () {
-                        _discardPending();
-                        _setCustomPath('');
+                        if (_setCustomPath('')) _discardPending();
                       },
                     ),
                 ],
               ),
+              if (_wallpaperWriteError case final String message) ...[
+                SizedBox(height: sp.xs),
+                Semantics(liveRegion: true, child: Text(message, style: t.typography.bodyMuted.copyWith(color: c.statusError))),
+              ],
             ],
           ),
         ),
         SizedBox(height: sp.md),
         Text('内置材质预设', style: sectionStyle),
         SizedBox(height: sp.xs),
-        _buildPresetGrid(t, hasCustom),
+        WallpaperPresetGrid(
+          selected: hasCustom ? null : preset,
+          onSelected: (next) {
+            if (_setPreset(next.label)) _discardPending();
+          },
+        ),
         SizedBox(height: sp.md),
         Text('全局设置', style: sectionStyle),
         SizedBox(height: sp.xs),
@@ -379,93 +377,6 @@ class _WallpaperPageState extends State<WallpaperPage> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildPresetGrid(OxThemeTokens t, bool hasCustom) {
-    final c = t.colors;
-    final isDark = t.brightness == Brightness.dark;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const gap = 10.0;
-        final itemWidth = (constraints.maxWidth - gap) / 2;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: _presetCards.map((preset) {
-            final selected = !hasCustom && _presetName == preset.name;
-            return SizedBox(
-              width: itemWidth,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  _discardPending();
-                  if (hasCustom) _setCustomPath('');
-                  _setPreset(preset.name);
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? c.accentSoft.withValues(alpha: isDark ? 0.38 : 0.65)
-                        : c.surfaceElevated,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: selected ? c.accent : c.borderDefault,
-                      width: selected ? 1.5 : 1.0,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        height: 44,
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(9),
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: preset.gradient,
-                          ),
-                          border: Border.all(
-                            color: c.borderStrong.withValues(alpha: 0.25),
-                          ),
-                        ),
-                        alignment: Alignment.topRight,
-                        padding: const EdgeInsets.all(6),
-                        child: selected
-                            ? Container(
-                                width: 18,
-                                height: 18,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: c.accent,
-                                ),
-                                child: Icon(
-                                  Icons.check_rounded,
-                                  size: 12,
-                                  color: c.accentOn,
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        preset.name,
-                        style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(13.5, max: 18.6)),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
-        );
-      },
     );
   }
 }

@@ -6337,12 +6337,23 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateCustomWallpaperPath(String path) {
-    final next = path.trim();
-    if (_customWallpaperPath == next) return;
-    _customWallpaperPath = next;
-    persistNow();
+  bool updateCustomWallpaperPath(String path) =>
+      _saveWallpaperSelection(path: path.trim());
+
+  bool selectBuiltInWallpaper(String preset) =>
+      _saveWallpaperSelection(preset: preset, path: '');
+
+  bool _saveWallpaperSelection({String? preset, required String path}) {
+    if (_customWallpaperPath == path && (preset == null || _wallpaperPreset == preset)) return true;
+    try {
+      persistence?.saveWallpaperSelectionSync(preset: preset, path: path);
+    } catch (_) {
+      return false;
+    }
+    if (preset != null) _wallpaperPreset = preset;
+    _customWallpaperPath = path;
     notifyListeners();
+    return true;
   }
 
   void updatePageBackgroundIntensity(String pageKey, double intensity) {
