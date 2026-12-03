@@ -3013,7 +3013,28 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         children: [
           Row(
             children: [
-              if (chatLayout != null) ...[
+              if (isDarkTerminal)
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => Row(
+                      children: [
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: math.min(
+                              constraints.maxWidth,
+                              math.max(44.0, constraints.maxWidth * 0.51),
+                            ),
+                          ),
+                          child: leftControl,
+                        ),
+                        Expanded(
+                          child: _buildTerminalTitle(t, fgColor, mutedFg),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else if (chatLayout != null) ...[
                 SizedBox(
                   width: chatLayout.leadingWidth,
                   child: Align(
@@ -3023,90 +3044,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 ),
                 SizedBox(width: chatLayout.titleWidth),
                 const Spacer(),
-              ] else if (isDarkTerminal)
-                leftControl
-              else
+              ] else
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: leftControl,
-                  ),
-                ),
-              if (isDarkTerminal)
-                Expanded(
-                  child: Center(
-                    child: ListenableBuilder(
-                      listenable: _terminalController,
-                      builder: (context, _) {
-                        final active = _terminalController.activeSession;
-                        final activeTtyTitle = active?.name ?? '终端';
-                        final occupied = active?.occupiedByAgentName;
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: active == null
-                              ? null
-                              : _renameActiveTerminalSession,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    activeTtyTitle,
-                                    maxLines: 1,
-                                    textAlign: TextAlign.center,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: t.typography.topBarSubtitle.copyWith(
-                                      fontSize: t.typography.sp(13.0, max: 16.0),
-                                      color: fgColor.withValues(alpha: 0.90),
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                if (active != null) ...[
-                                  const SizedBox(width: 4),
-                                  Icon(
-                                    Icons.edit_outlined,
-                                    size: 13,
-                                    color: mutedFg.withValues(alpha: 0.8),
-                                  ),
-                                ],
-                                if (occupied != null && occupied.isNotEmpty) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0x2E4ADE80),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: const Color(0x554ADE80),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      '$occupied 占用',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: t.typography.mono.copyWith(
-                                        fontSize: 10,
-                                        color: const Color(0xFFBBF7D0),
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
                   ),
                 ),
               if (_activeDestination == OxV4NavDestination.chat &&
@@ -3197,6 +3139,124 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
 
     return RepaintBoundary(child: bar);
+  }
+
+  Widget _buildTerminalTitle(OxThemeTokens t, Color fgColor, Color mutedFg) {
+    final fontSize = t.typography.sp(13.0, max: 16.0);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final width = constraints.maxWidth;
+        final compact = width < math.max(132.0, scaler.scale(fontSize) * 5.5);
+        final badgeWidth = width * 0.36;
+        return Center(
+          child: ListenableBuilder(
+            listenable: _terminalController,
+            builder: (context, _) {
+              final active = _terminalController.activeSession;
+              final title = active?.name ?? '终端';
+              final occupied = active?.occupiedByAgentName;
+              final occupancy = occupied == null || occupied.isEmpty
+                  ? null
+                  : '$occupied 占用';
+              final description = occupancy == null
+                  ? title
+                  : '$title，$occupancy';
+              final onRename = active == null
+                  ? null
+                  : _renameActiveTerminalSession;
+              return Semantics(
+                container: true,
+                excludeSemantics: true,
+                button: onRename != null,
+                label: onRename == null
+                    ? description
+                    : '终端会话 $description，重命名',
+                onTap: onRename,
+                child: Tooltip(
+                  message: onRename == null ? '' : description,
+                  excludeFromSemantics: true,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: t.radius.controlBorderRadius,
+                      focusColor: fgColor.withValues(alpha: 0.15),
+                      onTap: onRename,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minWidth: 44,
+                          minHeight: 44,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: compact ? 4 : 8,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.typography.topBarSubtitle.copyWith(
+                                    fontSize: fontSize,
+                                    color: fgColor.withValues(alpha: 0.90),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              if (onRename != null && !compact) ...[
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.edit_outlined,
+                                  size: 13,
+                                  color: mutedFg.withValues(alpha: 0.8),
+                                ),
+                              ],
+                              if (occupancy != null &&
+                                  badgeWidth >= scaler.scale(10) * 2 + 8) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  constraints: BoxConstraints(
+                                    maxWidth: badgeWidth,
+                                  ),
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: compact ? 3 : 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x2E4ADE80),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: const Color(0x554ADE80),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    compact ? '占用' : occupancy,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.typography.mono.copyWith(
+                                      fontSize: 10,
+                                      color: const Color(0xFFBBF7D0),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
   }
 
   void _openGlobalSearch(BuildContext anchor) => _openSearch(
