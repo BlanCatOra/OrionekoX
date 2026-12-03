@@ -809,6 +809,10 @@ class _BackupPageState extends State<BackupPage> {
                             _setExportTarget(scope, _exportAgentId ?? widget.providers?.currentAgentId);
                           },
                         ),
+                        if (_scope == ExportScope.settingsOnly) ...[
+                          SizedBox(height: sp.sm),
+                          Text('外观、动效、启动页、语言与通知偏好', style: t.typography.bodyMuted),
+                        ],
                         if (_scope == ExportScope.selectedAgent && app != null)
                           OxListTile(
                             title: agent?.name ?? '选择 Agent',

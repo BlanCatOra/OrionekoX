@@ -1467,6 +1467,11 @@ class OxBackupService {
 
   static const List<String> _settingKeys = <String>[
     OxLegacySkinPresets.backupKey,
+    'appLanguage',
+    'notificationsEnabled',
+    'notifyTaskComplete',
+    'notifyToolApproval',
+    'notifyQuietHours',
     'theme',
     'defaultStartupRoot',
     'activeProviderId',
@@ -1498,8 +1503,6 @@ class OxBackupService {
     'compactKeepRecent', 'coreMemoryTokenBudgets', 'themeBrightnessMode',
     'sunLatitude', 'sunLongitude', 'sunLocationLabel', 'toolPermissionMode',
     'activeCustomPermissionProfileId', 'customPermissionProfiles', 'promptModules',
-    'appLanguage', 'notificationsEnabled', 'notifyTaskComplete',
-    'notifyToolApproval', 'notifyQuietHours',
   };
 
   Map<String, dynamic> _memoryForAgent(
