@@ -28,23 +28,27 @@ Future<({OxChatRuntimeController runtime, OxRouter router})> history(
     final messages = <OxChatMessage>[
       for (var i = 0; i < 15; i++)
         OxChatMessage(
+          createdAtMs: 0,
           id: 'note-$i',
           isUser: i.isEven,
           text: '$place 第 $i 段观测。',
         ),
       OxChatMessage(
+        createdAtMs: 0,
         id: 'shared',
         isUser: true,
         text: '${'记录。' * 200}暗礁 · $place水尺读数完整。',
       ),
       for (var i = 0; i < 12; i++)
         OxChatMessage(
+          createdAtMs: 0,
           id: 'buoy-$i',
           isUser: false,
           text: '暗礁 · $place 第 $i 号浮标。',
         ),
       for (var i = 15; i < 65; i++)
         OxChatMessage(
+          createdAtMs: 0,
           id: 'note-$i',
           isUser: i.isEven,
           text: '$place 第 $i 段观测。',

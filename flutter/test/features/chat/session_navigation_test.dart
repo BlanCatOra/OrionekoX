@@ -51,7 +51,12 @@ void main() {
       'chatMessages': {
         for (final id in _order)
           id: [
-            OxChatMessage(id: 'm$id', isUser: true, text: '正文 $id').toJson(),
+            OxChatMessage(
+              id: 'm$id',
+              isUser: true,
+              text: '正文 $id',
+              createdAtMs: 0,
+            ).toJson(),
           ],
       },
     });
