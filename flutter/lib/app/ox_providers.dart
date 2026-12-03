@@ -2573,7 +2573,8 @@ class OxAppProviders extends ChangeNotifier {
     if (source.imported) {
       final verified = await resolveImportedWorkspaceOriginal(file);
       if (verified == null) throw const FormatException('原件已更改或无法读取。');
-      return OxWorkspaceDocuments.exportOriginal(file.name, source, verified);
+      final suggestedName = OxWorkspaceDocuments.basename(file.path) ?? file.name;
+      return OxWorkspaceDocuments.exportOriginal(suggestedName, source, verified);
     }
     final root = source.fromArchive
         ? File(disk.filePath).absolute.parent.path

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -207,6 +208,94 @@ void main() {
     expect(copy.byPath(name)!.hasPreviousVersion, isTrue);
     expect(copy.byPath(second.path)!.name, name);
   });
+
+  test('Linux 按各条同名导入记录的名称建议保存原件', () async {
+    final platform = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = platform);
+    final root = await Directory.systemTemp.createTemp('ox-original-export-');
+    addTearDown(() => root.delete(recursive: true));
+    final app = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${root.path}/state.json'),
+    );
+    addTearDown(app.dispose);
+    const name = 'recording.wav';
+    // 单声道 PCM 的最后两个字节是一个采样点。
+    final unmodifiedWave = base64Decode(
+      'UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==',
+    );
+    final firstBytes = Uint8List.fromList(unmodifiedWave)..[44] = 12;
+    final secondBytes = Uint8List.fromList(unmodifiedWave)..[44] = 34;
+    final firstInput = File('${root.path}/first/$name')
+      ..parent.createSync()
+      ..writeAsBytesSync(firstBytes);
+    final secondInput = File('${root.path}/second/$name')
+      ..parent.createSync()
+      ..writeAsBytesSync(secondBytes);
+    final first = await app.importWorkspaceOriginal(
+      path: firstInput.path,
+      name: name,
+      ownerId: '',
+    );
+    final second = await app.importWorkspaceOriginal(
+      path: secondInput.path,
+      name: name,
+      ownerId: '',
+    );
+    expect(app.workspaceStore.files.map((file) => file.path), [
+      name,
+      'recording (2).wav',
+    ]);
+    expect(second.name, name);
+    expect(second.original?.sha256, isNot(first.original?.sha256));
+
+    final output = Directory('${root.path}/exported')..createSync();
+    final suggestions = <String>[];
+    final committed = <String>[];
+    String? selectedPath;
+    var cancelled = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'saveFile') {
+        final suggestedName = (call.arguments as Map)['suggestedName'] as String;
+        suggestions.add(suggestedName);
+        return cancelled
+            ? null
+            : selectedPath ?? '${output.path}/$suggestedName';
+      }
+      expect(call.method, 'commitPreparedFile');
+      final target = (call.arguments as Map)['path'] as String;
+      final staged = File((call.arguments as Map)['stagedPath'] as String);
+      await staged.rename(target);
+      committed.add(target);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final firstExport = File('${output.path}/${first.path}');
+    final secondExport = File('${output.path}/${second.path}');
+    expect(await app.exportWorkspaceOriginal(first), isTrue);
+    expect(await firstExport.readAsBytes(), firstBytes);
+    cancelled = true;
+    selectedPath = firstExport.path;
+    expect(await app.exportWorkspaceOriginal(second), isFalse);
+    expect(committed, [firstExport.path]);
+    expect(await firstExport.readAsBytes(), firstBytes);
+    expect(await secondExport.exists(), isFalse);
+
+    cancelled = false;
+    selectedPath = null;
+    expect(await app.exportWorkspaceOriginal(second), isTrue);
+    expect(await firstExport.readAsBytes(), firstBytes);
+    expect(await secondExport.readAsBytes(), secondBytes);
+    final namedByUser = File('${root.path}/manual/$name')..parent.createSync();
+    selectedPath = namedByUser.path;
+    expect(await app.exportWorkspaceOriginal(second), isTrue);
+    expect(await namedByUser.readAsBytes(), secondBytes);
+    expect(suggestions, [first.path, second.path, second.path, second.path]);
+    expect(committed, [firstExport.path, secondExport.path, namedByUser.path]);
+    expect(await firstInput.readAsBytes(), firstBytes);
+    expect(await secondInput.readAsBytes(), secondBytes);
+  }, skip: !Platform.isLinux);
 
   testWidgets(
     'system recovery only publishes readable input; old binary entries are records',
