@@ -1423,6 +1423,15 @@ class _AddProviderForm extends StatefulWidget {
   State<_AddProviderForm> createState() => _AddProviderFormState();
 }
 
+typedef _PresetDraft = ({
+  String name,
+  String endpoint,
+  String apiKey,
+  String protocol,
+  String model,
+  OxProviderProbeResult? catalog,
+});
+
 class _AddProviderFormState extends State<_AddProviderForm> {
   static const _presets = <_ProviderPreset>[
     (
@@ -1504,6 +1513,7 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     ),
   ];
 
+  final _drafts = <String, _PresetDraft>{};
   late _ProviderPreset _preset;
   late String _protocol;
   final _name = TextEditingController();
@@ -1566,6 +1576,8 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   @override
   void dispose() {
     _probe?.cancel();
+    _drafts.clear();
+    _key.clear();
     _name.dispose();
     _endpoint.dispose();
     _key.dispose();
@@ -1583,25 +1595,34 @@ class _AddProviderFormState extends State<_AddProviderForm> {
   }
 
   void _applyPreset(_ProviderPreset next) {
+    _clearCatalog();
     _preset = next;
+    final draft = _drafts.remove(next.id);
     final saved = _presetConfig;
-    _name.text = saved?.name ?? next.name;
-    _endpoint.text = saved?.endpoint ?? next.endpoint;
-    _protocol = saved?.protocol ?? next.protocol;
-    _model = saved?.selectedModel ?? '';
-    _key.clear();
+    _name.text = draft?.name ?? saved?.name ?? next.name;
+    _endpoint.text = draft?.endpoint ?? saved?.endpoint ?? next.endpoint;
+    _protocol = draft?.protocol ?? saved?.protocol ?? next.protocol;
+    _model = draft?.model ?? saved?.selectedModel ?? '';
+    _key.text = draft?.apiKey ?? '';
+    _catalog = draft?.catalog;
     _nameError = null;
     _endpointError = null;
     _modelError = null;
-    _clearCatalog();
   }
 
   void _selectPreset(String id) {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(
-      () =>
-          _applyPreset(_presets.firstWhere((preset) => preset.id == id)),
-    );
+    setState(() {
+      _drafts[_preset.id] = (
+        name: _name.text,
+        endpoint: _endpoint.text,
+        apiKey: _key.text,
+        protocol: _protocol,
+        model: _model,
+        catalog: _catalog?.ok == true ? _catalog : null,
+      );
+      _applyPreset(_presets.firstWhere((preset) => preset.id == id));
+    });
   }
 
   bool _validEndpoint() {
@@ -1773,6 +1794,8 @@ class _AddProviderFormState extends State<_AddProviderForm> {
     final feedback =
         error ?? catalog?.detail ?? (_probe == null ? null : '正在读取模型');
     final fields = Column(
+      // 切换预设时重置密钥显示状态和输入框的撤销历史。
+      key: ValueKey(_preset.id),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         OxSelectField(
