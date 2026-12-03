@@ -673,6 +673,70 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
                 terminal.send(":exit\r")
                 self.assertEqual(terminal.wait(), 0)
 
+    def test_pipeline_points_to_the_public_backend_flag(self):
+        self.controller()
+        fail = self.terminal("Choose a backend first")
+        out, status = fail.communicate(timeout=8)
+        self.assertEqual(fail.returncode, 2, status.decode())
+        self.assertEqual(out, b"")
+        self.assertIn("ox chat --backend", status.decode())
+        self.assertNotIn(b"--harness", status)
+        success = self.terminal("Use the public flag", "--backend", "claude")
+        out, status = success.communicate(timeout=8)
+        self.assertEqual(success.returncode, 0, status.decode())
+        self.assertEqual(out.decode(), "工程 文件 --session-id\n")
+
+    def test_redirected_stdout_contains_only_the_reply_from_a_terminal(self):
+        self.controller()
+        editor = self.executable("fixture-editor", """
+from pathlib import Path
+import sys
+print("editor is attached to the terminal", flush=True)
+Path(sys.argv[1]).write_text("edited input")
+""")
+        output = self.root / "reply.txt"
+        launcher = ("/bin/sh", "-c", 'exec "$@" > "$OX_FIXTURE_REPLY"', "ox", *CLI, "chat")
+        terminal = self.terminal_pty("--backend", "claude", command=launcher,
+                                     env={"NO_COLOR": "1", "VISUAL": str(editor), "OX_FIXTURE_REPLY": str(output)})
+        terminal.expect("模型 › ")
+        terminal.send("2\r")
+        terminal.expect("发送 › ")
+        terminal.send(":edit\r")
+        terminal.expect("editor is attached to the terminal")
+        terminal.expect("输入 send 发送")
+        terminal.send("send\r")
+        terminal.expect("发送 › ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        self.assertEqual(output.read_text(), "工程 文件 --session-id\n")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history").fetchall(), [("edited input",)])
+
+    def test_direct_command_whitespace_does_not_change_literal_message_text(self):
+        self.controller()
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture/review")
+        terminal.expect("你 ❯ ")
+        terminal.send(":help  \r")
+        terminal.expect("输入帮助")
+        terminal.expect("你 ❯ ")
+        terminal.send(":context  \r")
+        terminal.expect("当前会话")
+        terminal.expect("你 ❯ ")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history").fetchall(), [])
+        if b"\x1b[?2004h" in terminal.transcript:
+            terminal.send("\x1b[200~:help  \x1b[201~\r")
+        else:
+            terminal.send(":multi\r")
+            terminal.expect("… ")
+            terminal.send(":help  \r:send\r")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history").fetchall(), [(":help  ",)])
+
     def test_mascot_fits_a_new_utf8_terminal_and_can_be_hidden(self):
         self.controller()
         tui = bridge.desktop_module("ox_tui")

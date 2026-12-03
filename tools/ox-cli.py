@@ -214,7 +214,8 @@ class History:
         path = Path(self.draft.name) / "prompt.txt"
         try:
             with terminal():
-                subprocess.run([*command, str(path)], check=True)
+                editor_output = None if sys.stdout.isatty() else sys.stderr
+                subprocess.run([*command, str(path)], stdout=editor_output, check=True)
         except subprocess.CalledProcessError as exc:
             raise self.draft_error(f"编辑器退出码 {exc.returncode}。", path) from exc
         except OSError as exc:
@@ -313,6 +314,14 @@ def show_input_history(history, args, view, bridge):
     say("使用 :edit 编号 打开历史草稿。")
 
 
+def plain_prompt(prompt):
+    if sys.stdout.isatty():
+        return input(prompt)
+    if prompt:
+        print(prompt, end="", file=sys.stderr, flush=True)
+    return input()
+
+
 def multiline_prompt(view, line_number):
     if view is None:
         try:
@@ -332,6 +341,9 @@ def multiline_prompt(view, line_number):
 
 
 def local_command(line):
+    if "\n" in line or "\r" in line:
+        return ""
+    line = line.rstrip(" \t")
     if line in (":exit", ":help", ":context", ":cat", ":history", ":multi", ":edit"):
         return line
     if line.startswith(":history "):
@@ -399,7 +411,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
         view.hints(readline is not None)
 
     def read_line(prefix):
-        return input(prefix) if view is None else view.prompt(prefix, readline_colors=gnu_readline)
+        return plain_prompt(prefix) if view is None else view.prompt(prefix, readline_colors=gnu_readline)
 
     def ask(prefix):
         if input_adapter is not None:
@@ -539,7 +551,7 @@ def doctor(bridge):
 
 
 def read_choice(readline, input_adapter, view, prompt, options, *, case_insensitive=False):
-    read = input if view is None else view.prompt
+    read = plain_prompt if view is None else view.prompt
     if readline is None:
         return read(prompt)
 
@@ -1049,8 +1061,11 @@ def main(argv=None):
                 view = module.TerminalView.create(sys.stdin, sys.stdout, sys.stderr)
             if view is not None:
                 view.title()
-            editor = prepare_readline(view, bracketed_terminal=(
-                module is not None and sys.stdout.isatty() and module.supports_vt(sys.stdout)))
+            if sys.stdout.isatty():
+                editor = prepare_readline(view, bracketed_terminal=module is not None and module.supports_vt(sys.stdout))
+            else:
+                # input() uses cooked input when its output is redirected.
+                editor = (None, False, False)
             readline, gnu_readline, bracketed_paste = editor
             if module is not None and gnu_readline:
                 input_adapter = module.ReadlineInput.create(readline, sys.stdin.fileno(), bracketed_paste, bridge.MAX_TEXT)
@@ -1113,6 +1128,8 @@ def main(argv=None):
                     raise ValueError("找不到所选的 Provider 配置。请运行 ox route profiles 查看可用配置。")
             if args.approve_tools and args.harness != "opencode":
                 raise ValueError("--approve-tools 用于新建 OpenCode 会话。")
+            if not interactive and args.resume is None and not args.harness:
+                raise ValueError("管道输入请用 ox chat --backend <后端>，或用 ox chat --resume <会话 ID> 继续已有会话。")
             args.chat = uri.geturl()
             args.workdir = None  # use the work directory owned by this project Host
             args.share = args.sync = args.live_sync = True
