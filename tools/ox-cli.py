@@ -2,7 +2,7 @@
 """OrionekoX's project terminal."""
 
 import argparse
-from contextlib import closing, nullcontext, suppress
+from contextlib import ExitStack, closing, nullcontext, suppress
 from functools import partial
 import hashlib
 import http.client
@@ -168,6 +168,7 @@ class History:
         fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
         os.close(fd)
         self.path = path
+        self.draft = None
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, text TEXT NOT NULL)")
 
@@ -182,22 +183,60 @@ class History:
             db.execute("INSERT INTO history (text) VALUES (?)", (text,))
             db.execute("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 100)")
 
-    def edit(self, prompt, read=input):
+    def discard_draft(self):
+        if self.draft is None:
+            return False
+        self.draft.cleanup()
+        self.draft = None
+        return True
+
+    @staticmethod
+    def draft_error(detail, path):
+        recovery = "可用 :edit 重开，或用 :edit discard 放弃。退出当前 Ox 时会清理临时目录。"
+        if path.is_file():
+            return ValueError(f"{detail} 已保留草稿 {path}。{recovery}")
+        return ValueError(f"{detail} 草稿文件已不可读。临时目录 {path.parent}。{recovery}")
+
+    def edit(self, prompt, read=input, terminal=nullcontext):
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
         if not editor:
             editor = "notepad.exe" if os.name == "nt" else "vi"
         command = shlex.split(editor, posix=os.name != "nt")
         if os.name == "nt":
             command = [word.removeprefix('"').removesuffix('"') for word in command]
-        with tempfile.TemporaryDirectory(prefix="ox-draft-") as temp:
-            path = Path(temp) / "prompt.txt"
-            path.write_text(prompt, encoding="utf-8")
-            subprocess.run([*command, str(path)], check=True)
+        if self.draft is None:
+            self.draft = tempfile.TemporaryDirectory(prefix="ox-draft-")
+            try:
+                (Path(self.draft.name) / "prompt.txt").write_text(prompt, encoding="utf-8")
+            except (OSError, UnicodeError, KeyboardInterrupt):
+                self.discard_draft()
+                raise
+        path = Path(self.draft.name) / "prompt.txt"
+        try:
+            with terminal():
+                subprocess.run([*command, str(path)], check=True)
+        except subprocess.CalledProcessError as exc:
+            raise self.draft_error(f"编辑器退出码 {exc.returncode}。", path) from exc
+        except OSError as exc:
+            raise self.draft_error(f"打开编辑器失败。{exc}", path) from exc
+        except KeyboardInterrupt as exc:
+            raise self.draft_error("编辑已中断。", path) from exc
+
+        try:
             choice = read("保存草稿后输入 send 发送，回车放弃 › ")
-            if choice != "send":
-                return ""
+        except (EOFError, KeyboardInterrupt):
+            self.discard_draft()
+            raise
+        if choice != "send":
+            self.discard_draft()
+            return ""
+        try:
             with path.open(encoding="utf-8-sig") as source:
-                return source.read(1_000_001)
+                text = source.read(1_000_001)
+        except (OSError, UnicodeError) as exc:
+            raise self.draft_error(f"读取草稿失败。{exc}", path) from exc
+        self.discard_draft()
+        return text
 
 
 def prepare_readline(view, *, bracketed_terminal):
@@ -228,7 +267,7 @@ def local_command(line):
     return ":edit" if line.startswith(":edit ") else ""
 
 
-def prompt_reader(history, bridge, view, editor, input_adapter):
+def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal):
     readline, gnu_readline, bracketed_paste = editor
 
     def remember(entry):
@@ -300,6 +339,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter):
                         notice("括号粘贴的命令按正文发送。直接键入命令可执行。")
                     else:
                         notice("要发送命令本身，可用 :edit 写入草稿，或用 :multi 逐行输入。")
+                    notice("编辑失败后用 :edit 重开草稿，或用 :edit discard 放弃。")
                     continue
                 if command == ":history":
                     recent = history.recent(10)
@@ -333,10 +373,16 @@ def prompt_reader(history, bridge, view, editor, input_adapter):
                     line = "\n".join(rows) if part == ":send" else ""
                 elif command == ":edit":
                     index = line[5:].strip()
-                    rows = dict(history.recent())
+                    if index == "discard":
+                        notice("已放弃保留的草稿。" if history.discard_draft() else "没有保留的编辑草稿。")
+                        continue
+                    if index and history.draft is not None:
+                        notice("请先用 :edit 重开保留的草稿，或用 :edit discard 放弃，再编辑历史。")
+                        continue
+                    rows = dict(history.recent()) if index else {}
                     if index and (not index.isdecimal() or int(index) not in rows):
                         raise ValueError("找不到历史编号。")
-                    line = history.edit(rows[int(index)] if index else "", read_line)
+                    line = history.edit(rows[int(index)] if index else "", read_line, editor_terminal)
                 if line.strip():
                     try:
                         history.save(line)
@@ -348,7 +394,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter):
                 return None
             except KeyboardInterrupt:
                 print(file=sys.stderr)
-            except (OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+            except (OSError, ValueError, sqlite3.Error) as exc:
                 notice(str(exc))
 
     return read
@@ -910,9 +956,15 @@ def main(argv=None):
             args.share = args.sync = args.live_sync = True
             if view is not None:
                 show_chat_context(bridge, view, uri, token, args, cwd, route_name)
-            read = prompt_reader(History(state), bridge, view, editor, input_adapter) if interactive else None
-            bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
-                                      read_prompt=read, presentation=view)
+            with ExitStack() as cleanup:
+                read = None
+                if interactive:
+                    history = History(state)
+                    cleanup.callback(history.discard_draft)
+                    editor_terminal = partial(module.editor_terminal, sys.stdin, sys.stderr) if module else nullcontext
+                    read = prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal)
+                bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
+                                          read_prompt=read, presentation=view)
     except KeyboardInterrupt:
         if view is not None:
             view.end()

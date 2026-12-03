@@ -1,10 +1,11 @@
 """Inline presentation for the Ox project terminal."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import unicodedata
 
 
@@ -233,6 +234,62 @@ def supports_vt(stream):
     mode = wintypes.DWORD()
     handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
     return ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)) and mode.value & 4
+
+
+def tmux_alternate_screen(terminal):
+    pane = os.environ.get("TMUX_PANE", "")
+    server = os.environ.get("TMUX", "").rsplit(",", 2)
+    if not re.fullmatch(r"%[0-9]+", pane) or len(server) != 3 or not os.path.isabs(server[0]):
+        return None
+    tmux = shutil.which("tmux")
+    if tmux is None:
+        return None
+    try:
+        result = subprocess.run(
+            [tmux, "-S", server[0], "display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_tty}\t#{alternate_on}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            timeout=.3, check=True,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    fields = result.stdout.rstrip("\n").split("\t")
+    if fields == [pane, terminal, "1"]:
+        return True
+    if fields == [pane, terminal, "0"]:
+        return False
+    return None
+
+
+@contextmanager
+def editor_terminal(input_stream, status):
+    if os.name != "posix" or not (input_stream.isatty() and status.isatty()):
+        yield
+        return
+
+    import termios
+
+    attributes = None
+    with suppress(OSError, termios.error):
+        fd = input_stream.fileno()
+        terminal = os.ttyname(fd)
+        if terminal == os.ttyname(status.fileno()):
+            attributes = termios.tcgetattr(fd)
+    if attributes is None:
+        yield
+        return
+
+    alternate = tmux_alternate_screen(terminal) if supports_vt(status) else None
+    try:
+        yield
+    finally:
+        with suppress(OSError, termios.error):
+            termios.tcsetattr(fd, termios.TCSANOW, attributes)
+        if alternate is not None:
+            current = tmux_alternate_screen(terminal)
+            if current is not None and current != alternate:
+                with suppress(OSError):
+                    status.write("\x1b[?1049h" if alternate else "\x1b[?1049l")
+                    status.flush()
 
 
 def styled(text, sgr):

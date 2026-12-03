@@ -712,6 +712,138 @@ file.write_text("编辑后的草稿")
         self.assertNotIn(b"fixture-payload", terminal.transcript)
         self.assertEqual(terminal.transcript.count(sid.encode()), 1)
 
+    def test_failed_editor_can_reopen_and_discard_its_draft(self):
+        editor = self.executable("recover-draft", """
+from pathlib import Path
+import sys
+
+draft = Path(sys.argv[1])
+path_log = Path("editor-draft-path")
+if path_log.exists():
+    assert draft == Path(path_log.read_text())
+    assert draft.read_text() == "上次编辑未结束的草稿"
+    draft.write_text("重新编辑后的草稿")
+    path_log.unlink()
+else:
+    path_log.write_text(str(draft))
+    draft.write_text("上次编辑未结束的草稿")
+    raise SystemExit(23)
+""")
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture-model", env={"VISUAL": str(editor)})
+        terminal.expect("你 ❯ ")
+        terminal.send("原有历史\r")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":edit 1\r")
+        terminal.expect("编辑器退出码 23")
+        terminal.expect("已保留草稿")
+        terminal.expect("你 ❯ ")
+        path = Path((self.work / "editor-draft-path").read_text())
+        self.assertEqual(path.read_text(), "上次编辑未结束的草稿")
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history ORDER BY id").fetchall(), [("原有历史",)])
+        terminal.send(":history\r")
+        terminal.expect("输入历史")
+        terminal.expect("原有历史")
+        terminal.expect("你 ❯ ")
+
+        terminal.send(":edit\r")
+        terminal.expect("输入 send 发送")
+        terminal.send("send\r")
+        terminal.expect("工程 文件 --resume")
+        terminal.expect("你 ❯ ")
+        self.assertFalse(path.exists())
+        terminal.send(":edit 1\r")
+        terminal.expect("已保留草稿")
+        terminal.expect("你 ❯ ")
+        path = Path((self.work / "editor-draft-path").read_text())
+        terminal.send(":edit discard\r")
+        terminal.expect("已放弃保留的草稿")
+        terminal.expect("你 ❯ ")
+        self.assertFalse(path.exists())
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history ORDER BY id").fetchall(),
+                             [("原有历史",), ("重新编辑后的草稿",)])
+
+    def test_editor_restores_verified_screen_and_preserves_queued_input(self):
+        import termios
+
+        editor = self.executable("screen-editor", """
+from pathlib import Path
+import tty
+
+tty.setraw(0)
+Path("editor-returned").touch()
+print("fixture editor", flush=True)
+raise SystemExit(23)
+""")
+        self.executable("tmux", """
+import os
+from pathlib import Path
+import sys
+import time
+
+socket, _, _ = os.environ["TMUX"].rsplit(",", 2)
+pane = os.environ["TMUX_PANE"]
+assert sys.argv[1:-1] == ["-S", socket, "display-message", "-p", "-t", pane]
+assert sys.stdin.read() == ""
+initial = os.environ["FIXTURE_MODE"]
+if Path("editor-returned").exists():
+    Path("control-query-after-editor").touch()
+    deadline = time.monotonic() + .2
+    while not Path("finish-control-query").exists():
+        assert time.monotonic() < deadline
+        time.sleep(.003)
+    mode = "1" if initial == "0" else "0"
+else:
+    mode = initial
+terminal = os.readlink(f"/proc/{os.getppid()}/fd/0") if initial != "mismatch" else "/dev/pts/another"
+print(pane, terminal, mode if initial != "mismatch" else "0", sep="\\t")
+""")
+        _, port = self.controller()
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        for initial, restore in (("0", "l"), ("1", "h"), ("mismatch", None)):
+            with self.subTest(initial=initial):
+                for name in ("editor-returned", "control-query-after-editor", "finish-control-query"):
+                    (self.work / name).unlink(missing_ok=True)
+                terminal = self.terminal_pty(
+                    "--backend", "claude", "--model", "fixture-model",
+                    env={"NO_COLOR": "1", "VISUAL": str(editor), "FIXTURE_MODE": initial,
+                         "TMUX": f"{self.root / 'pane.sock'},314,0", "TMUX_PANE": "%7"},
+                )
+                terminal.expect("你 ❯ ")
+                terminal.send(":edit\r")
+                terminal.expect("fixture editor")
+                if restore is not None:
+                    deadline = time.monotonic() + 1
+                    while not (self.work / "control-query-after-editor").exists():
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.003)
+                    terminal.send("A")
+                    (self.work / "finish-control-query").touch()
+                    terminal.expect(re.escape(f"\x1b[?1049{restore}"))
+                else:
+                    terminal.send("A")
+                terminal.expect("编辑器退出码 23")
+                terminal.expect("你 ❯ ")
+                self.assertTrue(termios.tcgetattr(terminal.master)[3] & termios.ISIG)
+                terminal.send("lpha\r")
+                sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+                terminal.expect("工程 文件 --session-id")
+                terminal.expect("你 ❯ ")
+                terminal.send(":exit\r")
+                self.assertEqual(terminal.wait(), 0)
+                status, result = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after=0")
+                self.assertEqual(status, 200, result)
+                self.assertEqual([row["user_text"] for row in json.loads(result)["continuations"]], ["Alpha"])
+                self.assertNotIn(b"\x1b[?1049$p", terminal.transcript)
+                if restore is None:
+                    self.assertNotIn(b"\x1b[?1049h", terminal.transcript)
+                    self.assertNotIn(b"\x1b[?1049l", terminal.transcript)
+
     def test_terminal_model_selection_retries_unknown_numbers(self):
         terminal = self.terminal_pty("--backend", "claude", cols=48)
         terminal.expect("fixture/review")
