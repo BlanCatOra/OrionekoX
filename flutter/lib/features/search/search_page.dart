@@ -77,6 +77,7 @@ class SearchPage extends StatefulWidget {
     this.transition,
     this.focusOnOpen = false,
     this.autofocusBlocked,
+    this.inputResume,
   });
 
   final void Function(SearchResultHit hit)? onNavigateHit;
@@ -88,6 +89,7 @@ class SearchPage extends StatefulWidget {
   final Animation<double>? transition;
   final bool focusOnOpen;
   final ValueListenable<bool>? autofocusBlocked;
+  final Object? inputResume;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -174,6 +176,19 @@ class _SearchPageState extends State<SearchPage> {
     if (!identical(oldWidget.runtime, widget.runtime)) {
       oldWidget.runtime?.removeListener(_onChanged);
       widget.runtime?.addListener(_onChanged);
+    }
+    final resume = widget.inputResume;
+    if (resume != null && !identical(oldWidget.inputResume, resume)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            identical(widget.inputResume, resume) &&
+            ModalRoute.isCurrentOf(context) == true &&
+            widget.autofocusBlocked?.value != true &&
+            _reference == null &&
+            _queryFocus.canRequestFocus) {
+          _queryFocus.requestFocus();
+        }
+      });
     }
   }
 

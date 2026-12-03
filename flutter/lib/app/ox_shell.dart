@@ -208,6 +208,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   bool _cachedSearchExpansion = false;
   (OxRouteEntry, OxSearchOrigin)? _searchExpansion;
   OxRouteEntry? _searchKeyboardEntry;
+  final _searchInputResume = Expando<Object>();
   final _searchHistory = Expando<PageStorageBucket>();
   final _searchRestoresReading = Expando<bool>();
   final _toolLogFocus = Expando<OxToolLogTarget>();
@@ -3101,6 +3102,17 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
+  void _resumeGlobalSearchInput(OxRouteEntry entry, String agent) {
+    if (!mounted ||
+        _desktopSearchShortcut == null ||
+        entry.params.containsKey('conversation') ||
+        !identical(widget.router.activeSubEntry, entry) ||
+        widget.providers.currentAgentId != agent) {
+      return;
+    }
+    setState(() => _searchInputResume[entry] = Object());
+  }
+
   Widget _buildMoreMenuCard(
     BuildContext context,
     OxThemeTokens t, {
@@ -4249,6 +4261,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     final origin = _chatRuntime.activeSession;
     final originAgent = origin.agentId;
+    final searchAgent = widget.providers.currentAgentId;
     // 从聊天页打开的搜索，在退出搜索时恢复入口处的阅读位置。
     final restoreReading = _searchRestoresReading[entry] == true
         ? null
@@ -4277,6 +4290,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         }
         _chatRuntime.switchSession(origin.id);
         restoreReading?.call();
+        if (originRoute == OxSubRouteId.search) {
+          _resumeGlobalSearchInput(entry, searchAgent);
+        }
       },
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -4744,6 +4760,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return SearchPage(
           key: ValueKey((entry, widget.providers.currentAgentId)),
           history: _searchHistory[entry] ??= PageStorageBucket(),
+          inputResume: _searchInputResume[entry],
           providers: widget.providers,
           runtime: _chatRuntime,
           origin: origin,
@@ -4780,14 +4797,23 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               case SearchScope.file:
                 final file = hit.workspace;
                 if (file != null) {
+                  final agent = widget.providers.currentAgentId;
                   FocusManager.instance.primaryFocus?.unfocus();
-                  Navigator.of(context).push<void>(MaterialPageRoute(
-                    builder: (_) => WorkspacePage(
-                      providers: widget.providers,
-                      searchHit: file,
-                      agentId: file.file.ownerId.isEmpty ? null : file.file.ownerId,
-                    ),
-                  ));
+                  unawaited(
+                    Navigator.of(context)
+                        .push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => WorkspacePage(
+                              providers: widget.providers,
+                              searchHit: file,
+                              agentId: file.file.ownerId.isEmpty
+                                  ? null
+                                  : file.file.ownerId,
+                            ),
+                          ),
+                        )
+                        .then((_) => _resumeGlobalSearchInput(entry, agent)),
+                  );
                 } else {
                   widget.router.switchTab(OxMainTab.life);
                   widget.router.popToRootOfTab();

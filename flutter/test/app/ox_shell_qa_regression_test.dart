@@ -24,6 +24,7 @@ import 'package:orionekox/features/agent/agent_today_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
+import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 import 'package:orionekox/main.dart';
 
@@ -357,6 +358,117 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
+
+    testWidgets('从消息返回全局搜索后可以继续输入并重新打开所选结果', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1140, 780);
+      addTearDown(tester.view.reset);
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      final chat = tester.widget<ChatWorkbenchPage>(
+        find.byType(ChatWorkbenchPage),
+      ).runtime!;
+      final original = chat.activeSession;
+      final other = chat.createSession('巡查记录', agentId: original.agentId);
+      chat.messages.addAll([
+        OxChatMessage(id: 'morning', isUser: true, text: '观测笔记记录上午水位。'),
+        OxChatMessage(id: 'evening', isUser: true, text: '观测笔记记录晚上水位。'),
+      ]);
+      chat.switchSession(original.id);
+      chat.saveDraft('尚未发送的巡查计划');
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      final entry = router.activeSubEntry;
+      expect(entry?.subRoute, OxSubRouteId.search);
+      final page = find.byType(SearchPage);
+      final pageElement = tester.element(page);
+      final input = find.descendant(of: page, matching: find.byType(EditableText));
+      final focus = tester.widget<EditableText>(input).focusNode;
+      expect(focus.hasPrimaryFocus, isTrue);
+      tester.testTextInput.enterText('观测');
+      await tester.pumpAndSettle();
+      expect(find.text('共 2 条'), findsOneWidget);
+
+      final selected = find.descendant(
+        of: page,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics &&
+              widget.properties.selected == true &&
+              widget.properties.liveRegion == true,
+        ),
+      );
+      Key? selection() => tester.widget<Semantics>(selected).key;
+      final first = selection();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      final second = selection();
+      expect(second, isNot(first));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(chat.activeSessionId, other.id);
+      final opened = chat.highlightedMessageId;
+      expect(opened, anyOf('morning', 'evening'));
+
+      void expectSearch(String query, Key? selectedKey) {
+        expect(router.activeSubEntry, same(entry));
+        expect(tester.element(page), same(pageElement));
+        expect(chat.activeSessionId, original.id);
+        expect(chat.currentDraft, '尚未发送的巡查计划');
+        final editable = tester.widget<EditableText>(input);
+        expect(editable.focusNode, same(focus));
+        expect(focus.hasPrimaryFocus, isTrue);
+        expect(editable.controller.text, query);
+        expect(selection(), selectedKey);
+      }
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+      expectSearch('观测', second);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(chat.activeSessionId, other.id);
+      expect(chat.highlightedMessageId, opened);
+      await tester.tap(find.bySemanticsLabel('返回搜索结果'));
+      await tester.pumpAndSettle();
+      expectSearch('观测', second);
+
+      tester.testTextInput.enterText('观测笔');
+      await tester.pumpAndSettle();
+      expectSearch('观测笔', first);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(selection(), second);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(selection(), first);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(chat.activeSessionId, other.id);
+      expect(chat.highlightedMessageId, anyOf('morning', 'evening'));
+      expect(chat.highlightedMessageId, isNot(opened));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expectSearch('观测笔', first);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry, isNull);
+      expect(chat.activeSessionId, original.id);
+      expect(chat.currentDraft, '尚未发送的巡查计划');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
     testWidgets('退到后台时保存已收到的流式正文', (tester) async {
       final messenger = TestDefaultBinaryMessengerBinding

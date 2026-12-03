@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
@@ -10,6 +13,7 @@ import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:orionekox/main.dart';
 
@@ -330,4 +334,101 @@ void main() {
     expect(router.tab, OxMainTab.life);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('全局搜索打开的文件保存后可用 Esc 和 Alt+左键返回', (tester) async {
+    tester.view.physicalSize = const Size(1140, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final router = OxRouter();
+    final providers = OxAppProviders();
+    addTearDown(router.dispose);
+    addTearDown(providers.dispose);
+    const file = OxWorkspaceFile(path: 'tide.txt', content: '潮汐记录。');
+    const comparison = OxWorkspaceFile(path: 'lake.txt', content: '湖泊记录。');
+    final store = providers.workspaceStore;
+    store.upsert(file);
+    store.upsert(comparison);
+    await tester.pumpWidget(OxApp(router: router, providers: providers));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    final entry = router.activeSubEntry;
+    expect(entry?.subRoute, OxSubRouteId.search);
+    final page = find.byType(SearchPage);
+    final pageElement = tester.element(page);
+    final search = find.descendant(of: page, matching: find.byType(EditableText));
+    final workspace = find.byType(WorkspacePage);
+    await tester.tap(find.text('便签与文件'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(search).focusNode.hasPrimaryFocus, isTrue);
+    tester.testTextInput.enterText('潮汐记录');
+    await tester.pumpAndSettle();
+
+    Future<void> openFile() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(tester.widget<WorkspacePage>(workspace).searchHit?.file.path, file.path);
+    }
+
+    Future<void> altLeft() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+    }
+
+    void expectSearch(String query) {
+      expect(workspace, findsNothing);
+      expect(router.activeSubEntry, same(entry));
+      expect(tester.element(page), same(pageElement));
+      final input = tester.widget<EditableText>(search);
+      expect(input.controller.text, query);
+      expect(input.focusNode.hasPrimaryFocus, isTrue);
+    }
+
+    await openFile();
+    await tester.tap(find.text('编辑副本'));
+    await tester.pumpAndSettle();
+    final editor = find.descendant(
+      of: workspace,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is EditableText && !widget.readOnly,
+      ),
+    );
+    const revised = '潮汐记录。新增夜间观测。';
+    await tester.enterText(editor, revised);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await altLeft();
+    expect(tester.widget<EditableText>(editor).controller.text, revised);
+    expect(store.byPath(file.path), same(file));
+
+    await tester.tap(find.text('保存版本'));
+    await tester.pumpAndSettle();
+    expect(editor, findsNothing);
+    expect(store.byPath(file.path)?.content, revised);
+    expect(store.byPath(file.path)?.previousVersion, file.content);
+    expect(store.byPath(comparison.path), same(comparison));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expectSearch('潮汐记录');
+
+    await openFile();
+    final preview = tester.widget<SelectableText>(find.byType(SelectableText).first);
+    expect(preview.textSpan?.toPlainText() ?? preview.data, contains('新增夜间观测'));
+    await altLeft();
+    expectSearch('潮汐记录');
+
+    await openFile();
+    await tester.tap(find.byType(OxTopBarBackAction).first);
+    await tester.pumpAndSettle();
+    expectSearch('潮汐记录');
+    tester.testTextInput.enterText('新增夜间观测');
+    await tester.pumpAndSettle();
+    expectSearch('新增夜间观测');
+    await openFile();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 }

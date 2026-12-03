@@ -5,7 +5,7 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -625,6 +625,43 @@ class _WorkspacePageState extends State<WorkspacePage> {
 
   @override
   Widget build(BuildContext context) {
+    final page = _buildPage(context);
+    final desktop = !kIsWeb &&
+        switch (defaultTargetPlatform) {
+          TargetPlatform.linux || TargetPlatform.macOS || TargetPlatform.windows =>
+            true,
+          _ => false,
+        };
+    if (widget.searchHit == null || !desktop) return page;
+    return FocusScope(
+      autofocus: true,
+      onKeyEvent: _handleSearchBack,
+      child: page,
+    );
+  }
+
+  KeyEventResult _handleSearchBack(FocusNode _, KeyEvent event) {
+    if (_editBase != null || _busy || ModalRoute.isCurrentOf(context) != true) {
+      return KeyEventResult.ignored;
+    }
+    const escape = SingleActivator(
+      LogicalKeyboardKey.escape,
+      includeRepeats: false,
+    );
+    const back = SingleActivator(
+      LogicalKeyboardKey.arrowLeft,
+      alt: true,
+      includeRepeats: false,
+    );
+    final keyboard = HardwareKeyboard.instance;
+    if (!escape.accepts(event, keyboard) && !back.accepts(event, keyboard)) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(OxTopBarBackAction.popContext(context));
+    return KeyEventResult.handled;
+  }
+
+  Widget _buildPage(BuildContext context) {
     final t = OxThemeScope.of(context);
     final owner = widget.providers;
     final agentId = widget.agentId;
