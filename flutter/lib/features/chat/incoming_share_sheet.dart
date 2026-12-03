@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/attachments/ox_desktop_open_files.dart';
 import 'package:orionekox/core/services/attachments/ox_music_invitation.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_music_invitation_card.dart';
@@ -436,6 +437,66 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     );
   }
 
+  Widget _textPreview(String text, TextStyle style) {
+    const lines = 5;
+    final preview = Text(
+      text,
+      style: style,
+      softWrap: true,
+      maxLines: lines,
+      overflow: TextOverflow.ellipsis,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final defaults = DefaultTextStyle.of(context);
+        final effectiveStyle = style.inherit
+            ? defaults.style.merge(style)
+            : style;
+        final painter = TextPainter(
+          text: TextSpan(
+            text: text,
+            style: effectiveStyle.copyWith(
+              fontWeight: MediaQuery.boldTextOf(context)
+                  ? FontWeight.bold
+                  : null,
+              letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+              wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+            ),
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
+          maxLines: lines,
+          ellipsis: '…',
+        )..layout(maxWidth: constraints.maxWidth);
+        final hasMore = painter.didExceedMaxLines;
+        painter.dispose();
+        if (!hasMore) return preview;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            preview,
+            OxButton(
+              label: '阅读全文',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () => OxSheet.show<void>(
+                context,
+                title: '分享正文',
+                bodyHandlesScroll: true,
+                child: OxExcerptReader(
+                  text: text,
+                  style: style,
+                  searchLabel: '查找分享正文',
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _buildReview(BuildContext context) {
     final theme = OxThemeScope.of(context);
     final share = widget.share;
@@ -467,12 +528,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
         if (share.musicDraft != null)
           const OxMusicInvitationCard()
         else if (!share.isAssistantScreen && share.text.isNotEmpty)
-          Text(
-            share.text,
-            style: theme.typography.body,
-            maxLines: 5,
-            overflow: TextOverflow.ellipsis,
-          ),
+          _textPreview(share.text, theme.typography.body),
         if (share.isAssistantScreen && content)
           if (_screenReady == true)
             OxExpandableImage(
