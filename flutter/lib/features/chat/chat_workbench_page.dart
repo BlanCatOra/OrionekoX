@@ -1038,6 +1038,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   String? visibleDraft(String session) =>
       _boundSessionId == session ? _draftText : null;
 
+  VoidCallback? rememberComposerFocus() {
+    if (!widget.chatVisible || !_inputFocusNode.hasPrimaryFocus) return null;
+    final selection = _runtime.sessionSelectionRevision;
+    return () {
+      if (mounted &&
+          widget.chatVisible &&
+          _runtime.sessionSelectionRevision == selection &&
+          _inputFocusNode.canRequestFocus) {
+        _inputFocusNode.requestFocus();
+      }
+    };
+  }
+
   String? get _assistantInputBlockReason => _assistantInputSession == _runtime.activeSessionId
       ? _runtime.inputBusyReason(_runtime.activeSessionId)
       : null;

@@ -274,14 +274,17 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
                 child: LayoutBuilder(
                   builder: (context, bounds) => Row(
                     children: [
-                      OxIconButton(
-                        icon: widget.onClose == null
-                            ? Icons.arrow_back_rounded
-                            : Icons.close_rounded,
-                        semanticLabel: '收起浏览器',
-                        onPressed:
-                            widget.onClose ??
-                            () => Navigator.of(context).maybePop(),
+                      TextFieldTapRegion(
+                        enabled: widget.onClose != null,
+                        child: OxIconButton(
+                          icon: widget.onClose == null
+                              ? Icons.arrow_back_rounded
+                              : Icons.close_rounded,
+                          semanticLabel: '收起浏览器',
+                          onPressed:
+                              widget.onClose ??
+                              () => Navigator.of(context).maybePop(),
+                        ),
                       ),
                       SizedBox(width: theme.spacing.xs),
                       Expanded(

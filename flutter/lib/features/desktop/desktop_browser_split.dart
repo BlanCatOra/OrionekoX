@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,6 +28,7 @@ class _DesktopBrowserSplitState extends State<DesktopBrowserSplit> {
         final stacked = browser != null && !side && bounds.maxHeight >= 600;
         final overlay = browser != null && !side && !stacked;
         const gripSize = 12.0;
+        const step = 24.0;
         final extent = (side ? bounds.maxWidth : bounds.maxHeight) - gripSize;
         final minimum = side ? 390.0 : 275.0;
         final maximum = extent - (side ? 420.0 : 260.0);
@@ -34,6 +36,10 @@ class _DesktopBrowserSplitState extends State<DesktopBrowserSplit> {
         final panel = split
             ? (extent * (side ? _sideRatio : _topRatio)).clamp(minimum, maximum)
             : 0.0;
+        final canIncrease = split && maximum - panel > precisionErrorTolerance;
+        final canDecrease = split && panel - minimum > precisionErrorTolerance;
+        String percentage(double size) => '${(size / extent * 100).round()}%';
+
         void resize(double next) {
           final ratio = next.clamp(minimum, maximum) / extent;
           setState(() {
@@ -86,9 +92,15 @@ class _DesktopBrowserSplitState extends State<DesktopBrowserSplit> {
                 height: side ? bounds.maxHeight : gripSize,
                 child: Semantics(
                   label: '浏览器大小',
-                  value: '${(panel / extent * 100).round()}%',
-                  onIncrease: () => adjust(24),
-                  onDecrease: () => adjust(-24),
+                  value: percentage(panel),
+                  increasedValue: canIncrease
+                      ? percentage((panel + step).clamp(minimum, maximum))
+                      : null,
+                  decreasedValue: canDecrease
+                      ? percentage((panel - step).clamp(minimum, maximum))
+                      : null,
+                  onIncrease: canIncrease ? () => adjust(step) : null,
+                  onDecrease: canDecrease ? () => adjust(-step) : null,
                   child: Focus(
                     onKeyEvent: (_, event) {
                       if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -99,12 +111,12 @@ class _DesktopBrowserSplitState extends State<DesktopBrowserSplit> {
                           (side
                               ? LogicalKeyboardKey.arrowLeft
                               : LogicalKeyboardKey.arrowDown)) {
-                        adjust(24);
+                        adjust(step);
                       } else if (key ==
                           (side
                               ? LogicalKeyboardKey.arrowRight
                               : LogicalKeyboardKey.arrowUp)) {
-                        adjust(-24);
+                        adjust(-step);
                       } else {
                         return KeyEventResult.ignored;
                       }

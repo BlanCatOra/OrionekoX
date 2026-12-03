@@ -173,6 +173,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final _chatPageKey = GlobalKey<ChatWorkbenchPageState>();
   final _desktopReplyReading = OxDesktopReplyReadingState();
   OxToolContext? _desktopBrowserOwner;
+  VoidCallback? _browserMenuReturnFocus;
+  VoidCallback? _browserReturnFocus;
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   final _drawerTitleFocus = FocusNode(debugLabel: 'OrionekoX');
   final _drawerFocus = FocusScopeNode(debugLabel: '主导航');
@@ -334,6 +336,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (!mounted) return;
     if (!_isChatRoot) {
       _assistantInputTarget = null;
+      _browserMenuReturnFocus = null;
+      _browserReturnFocus = null;
       widget.providers.desktopWindowControl?.release();
     }
     if (widget.router.activeSubEntry?.subRoute != OxSubRouteId.crossPlatform) {
@@ -525,6 +529,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final browser = widget.providers.desktopBrowser;
     if (browser == null || !_isChatRoot || browser.agentControls) return false;
     final owner = _desktopToolOwner();
+    final returnFocus = _chatPageKey.currentState?.rememberComposerFocus();
     bool isCurrent() => mounted && _isChatRoot && _desktopToolOwner() == owner;
     try {
       await browser.open(owner);
@@ -533,7 +538,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     if (!isCurrent() || browser.scope != owner) return true;
     if (browser.agentControls) return false;
-    setState(() => _desktopBrowserOwner = owner);
+    _showDesktopBrowser(owner, returnFocus);
     try {
       final address = uri.toString();
       final same = browser.tabs.where((tab) => tab.url == address).firstOrNull;
@@ -557,6 +562,46 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     return true;
   }
 
+  void _showDesktopBrowser(OxToolContext owner, VoidCallback? returnFocus) {
+    setState(() {
+      if (_desktopBrowserOwner != owner || returnFocus != null) {
+        _browserReturnFocus = returnFocus;
+      }
+      _desktopBrowserOwner = owner;
+    });
+  }
+
+  void _hideDesktopBrowser(OxToolContext owner) {
+    if (_desktopBrowserOwner != owner) return;
+    final returnFocus = _browserReturnFocus;
+    widget.providers.desktopBrowser?.setAgentControl(false);
+    setState(() {
+      _desktopBrowserOwner = null;
+      _browserReturnFocus = null;
+    });
+    if (returnFocus == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_isChatRoot ||
+          _desktopToolOwner() != owner ||
+          _desktopBrowserOwner != null ||
+          _desktopSheetOpen ||
+          _navOverlayVisible.value ||
+          _chatAttachmentTrayOpen.value ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      // 浏览器焦点释放后，保留已移到其他可见控件的焦点。
+      final focus = FocusManager.instance.primaryFocus;
+      if (focus != null &&
+          focus is! FocusScopeNode &&
+          focus.context?.mounted == true) {
+        return;
+      }
+      returnFocus();
+    });
+  }
+
   void _checkBrowserOwner() {
     final browser = widget.providers.desktopBrowser;
     final owner = _desktopToolOwner();
@@ -566,7 +611,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       unawaited(browser!.close().catchError((Object _) {}));
     }
     if (mounted && _desktopBrowserOwner != null && _desktopBrowserOwner != owner) {
-      setState(() => _desktopBrowserOwner = null);
+      setState(() {
+        _desktopBrowserOwner = null;
+        _browserReturnFocus = null;
+      });
     }
   }
 
@@ -602,10 +650,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               agentName: agent.name,
               canHandOff: !widget.providers.agentUsesHarness(agent) &&
                   agent.allowsAppToolCalls,
-              onClose: () {
-                browser.setAgentControl(false);
-                setState(() => _desktopBrowserOwner = null);
-              },
+              onClose: () => _hideDesktopBrowser(owner),
             )
           : null,
     );
@@ -669,6 +714,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _openMoreMenu() {
     if (_moreMenuOpen) return;
+    _browserMenuReturnFocus = _isChatRoot && widget.providers.desktopBrowser != null
+        ? _chatPageKey.currentState?.rememberComposerFocus()
+        : null;
     _chatMenuPackages = _activeDestination == OxV4NavDestination.chat &&
             !kIsWeb &&
             (defaultTargetPlatform == TargetPlatform.android ||
@@ -697,6 +745,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _closeMoreMenu() {
     if (!_moreMenuOpen) return;
+    _browserMenuReturnFocus = null;
     setState(() => _moreMenuOpen = false);
     _updateNavOverlayVisibility();
     final motion = _effectiveMotion;
@@ -3113,21 +3162,24 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 Semantics(
                   button: true,
                   label: '更多操作',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(22),
-                    onTap: _moreMenuOpen ? _closeMoreMenu : _openMoreMenu,
-                    child: SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: Center(
-                        child: Transform.translate(
-                          offset: const Offset(0, 1),
-                          child: Icon(
-                            Icons.more_horiz_rounded,
-                            size: 22,
-                            color: isDarkTerminal
-                                ? fgColor
-                                : fgColor.withValues(alpha: 0.78),
+                  child: TextFieldTapRegion(
+                    enabled: _isChatRoot && widget.providers.desktopBrowser != null,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: _moreMenuOpen ? _closeMoreMenu : _openMoreMenu,
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Center(
+                          child: Transform.translate(
+                            offset: const Offset(0, 1),
+                            child: Icon(
+                              Icons.more_horiz_rounded,
+                              size: 22,
+                              color: isDarkTerminal
+                                  ? fgColor
+                                  : fgColor.withValues(alpha: 0.78),
+                            ),
                           ),
                         ),
                       ),
@@ -3199,6 +3251,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
     final items = <Widget>[];
     if (dest == OxV4NavDestination.chat) {
+      final browserReturnFocus = _browserMenuReturnFocus;
       final project = _chatProjectAgent;
       final agentId = _chatRuntime.activeSession.agentId;
       final nativeConfig = _chatRuntime.localNativeHistoryConfig;
@@ -3303,9 +3356,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ));
             }, icon: Icons.desktop_windows_outlined),
         if (widget.providers.desktopBrowser != null)
-          _popoverMenuItem(t, '浏览器', '', itemFg, () {
-            setState(() => _desktopBrowserOwner = _desktopToolOwner());
-          }, icon: Icons.language_rounded),
+          _popoverMenuItem(
+            t,
+            '浏览器',
+            '',
+            itemFg,
+            () => _showDesktopBrowser(_desktopToolOwner(), browserReturnFocus),
+            icon: Icons.language_rounded,
+          ),
         if (_chatRuntime.desktopTarget case final target?)
           _popoverMenuItem(t, '在电脑上继续', '', itemFg,
             () => _reviewDesktopContinuation(target), icon: Icons.computer_rounded),
