@@ -87,6 +87,70 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
+  testWidgets('分享选择器可按名称或 Agent 查找，清除和重开后保留列表位置', (tester) async {
+    final runtime = OxChatRuntimeController(appProviders: providers, seedInitialDemo: false);
+    addTearDown(runtime.dispose);
+    for (var i = 0; i < 48; i++) {
+      runtime.createSession('旅行笔记 $i', agentId: 'map', select: false);
+    }
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 740);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: OxIncomingShareSheet(
+        share: OxIncomingShare({'id': 'harbor-note', 'text': '码头见'}),
+        runtime: runtime,
+        editorDraft: runtime.savedDraftOf,
+      ),
+    ))));
+    Finder row(String name) => find.byWidgetPredicate((widget) => widget is OxListTile && widget.title == name);
+    Future<void> open(String current) async {
+      await tester.tap(row(current).last);
+      await tester.pumpAndSettle();
+      expect(find.text('选择目标会话'), findsOneWidget);
+    }
+    final input = find.descendant(of: find.byType(OxTextField), matching: find.byType(EditableText));
+    ScrollPosition list() => tester.state<ScrollableState>(find.descendant(
+      of: find.byType(ListView).last, matching: find.byType(Scrollable),
+    ).first).position;
+    await open('山野笔记');
+    expect(input, findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -380));
+    await tester.pumpAndSettle();
+    final offset = list().pixels;
+    expect(offset, greaterThan(250));
+    await tester.enterText(input, '旅行笔记 42');
+    await tester.pumpAndSettle();
+    expect(row('旅行笔记 42'), findsOneWidget);
+    await tester.enterText(input, '没有的行程');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的会话'), findsOneWidget);
+    await tester.enterText(input, '');
+    await tester.pumpAndSettle();
+    expect(list().pixels, closeTo(offset, 1));
+    await tester.enterText(input, 'NOTEBOOK');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    final result = row('书桌笔记');
+    expect(result, findsOneWidget);
+    await tester.ensureVisible(result);
+    await tester.tap(result);
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpAndSettle();
+    expect(row('书桌笔记'), findsOneWidget);
+    await open('书桌笔记');
+    expect(list().pixels, closeTo(offset, 1));
+    await tester.enterText(input, '山野');
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(row('书桌笔记'), findsOneWidget);
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿');
+    expect(runtime.hasAcceptedShare('harbor-note'), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   test('旧会话归属、超长草稿及重复交付保护', () {
     var runtime = OxChatRuntimeController(
       appProviders: providers,

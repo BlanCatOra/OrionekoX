@@ -27,6 +27,17 @@ extension OxSharedChatDraft on OxChatRuntimeController {
       (_appProviders == null ||
           _appProviders.activeAgentById(session.agentId) != null);
 
+  /// 列表按当前 Agent 状态筛选，同一 Agent 只查询一次。
+  Iterable<OxChatSessionMeta> get shareDestinations sync* {
+    final available = <String, bool>{};
+    for (final session in sessions) {
+      if (available.putIfAbsent(session.agentId, () =>
+          _appProviders == null || _appProviders.activeAgentById(session.agentId) != null)) {
+        yield session;
+      }
+    }
+  }
+
   /// 图片草稿的目标能力沿用 API 发送时的会话与模型设置。
   bool? configuredShareImageSupport(OxChatSessionMeta session) {
     final providers = _appProviders;

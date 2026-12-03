@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/attachments/ox_desktop_open_files.dart';
 import 'package:orionekox/core/services/attachments/ox_music_invitation.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -198,47 +199,128 @@ Future<OxShareDestination?> chooseOxDraftDestination(
   OxChatRuntimeController runtime, {
   OxShareDestination? selected,
   bool showImageSupport = false,
+  PageStorageBucket? listStorage,
 }) => OxSheet.show<OxShareDestination>(
   context,
   title: '选择目标会话',
   bodyHandlesScroll: true,
-  child: AnimatedBuilder(
-    animation: showImageSupport
-        ? Listenable.merge([runtime, runtime.appProviders])
-        : runtime,
-    builder: (context, _) {
-      final sessions = runtime.sessions.where(runtime.canReceiveShare).toList();
-      if (sessions.isEmpty) return const Text('没有可用的聊天会话。');
-      return ListView.builder(
-        padding: EdgeInsets.zero,
-        itemCount: sessions.length,
-        itemBuilder: (context, index) {
-          final session = sessions[index];
-          return OxListTile(
-            title: session.title,
-            subtitle: showImageSupport
-                ? _imageDestinationSubtitle(
-                    runtime,
-                    session,
-                    imageNote: switch (runtime.configuredShareImageSupport(
-                      session,
-                    )) {
-                      true => '支持图片',
-                      false => '不支持图片',
-                      null => null,
-                    },
-                  )
-                : runtime.agentLabelOf(session.agentId),
-            selected: selected == (session: session, agent: session.agentId),
-            onTap: () =>
-                Navigator.of(context)
-                    .pop((session: session, agent: session.agentId)),
-          );
-        },
-      );
-    },
+  child: PageStorage(
+    bucket: listStorage ?? PageStorageBucket(),
+    child: _ShareDestinationPicker(
+      runtime: runtime,
+      selected: selected,
+      showImageSupport: showImageSupport,
+    ),
   ),
 );
+
+class _ShareDestinationPicker extends StatefulWidget {
+  const _ShareDestinationPicker({
+    required this.runtime, required this.selected, required this.showImageSupport,
+  });
+  final OxChatRuntimeController runtime;
+  final OxShareDestination? selected;
+  final bool showImageSupport;
+
+  @override
+  State<_ShareDestinationPicker> createState() => _ShareDestinationPickerState();
+}
+
+class _ShareDestinationPickerState extends State<_ShareDestinationPicker> {
+  final _matchesScroll = ScrollController(keepScrollOffset: false);
+  String _query = '';
+
+  void _search(String value) {
+    final query = value.trim();
+    if (query == _query) return;
+    if (_matchesScroll.hasClients && _matchesScroll.offset != 0) {
+      _matchesScroll.jumpTo(0);
+    }
+    setState(() => _query = query);
+  }
+
+  @override
+  void dispose() {
+    _matchesScroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final runtime = widget.runtime;
+    final t = OxThemeScope.of(context);
+    final pattern = _query.isEmpty ? null : OxSearchText.literal(_query);
+    return ListenableBuilder(
+      listenable: Listenable.merge([runtime, runtime.appProviders]),
+      builder: (context, _) {
+        final agentNames = <String, String>{};
+        String agentName(String id) => agentNames.putIfAbsent(id, () => runtime.agentLabelOf(id));
+        final matches = [
+          for (final session in runtime.shareDestinations)
+            if (pattern == null || pattern.hasMatch(session.title) ||
+                pattern.hasMatch(agentName(session.agentId)))
+              session,
+        ];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            OxTextField(
+              hint: '查找会话或 Agent',
+              semanticLabel: '查找会话或 Agent',
+              prefixIcon: Icons.search,
+              showClearButton: true,
+              onChanged: _search,
+            ),
+            SizedBox(height: t.spacing.xs),
+            Expanded(
+              child: matches.isEmpty
+                  ? Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: t.spacing.sm),
+                        child: Text(
+                          pattern == null ? '没有可用的聊天会话。' : '没有匹配的会话',
+                          style: t.typography.bodyMuted,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      key: pattern == null ? const PageStorageKey('share-sessions') : const ValueKey('share-matches'),
+                      controller: pattern == null ? null : _matchesScroll,
+                      padding: EdgeInsets.zero,
+                      itemCount: matches.length,
+                      itemBuilder: (context, index) {
+                        final session = matches[index];
+                        return OxListTile(
+                          key: ValueKey(session.id),
+                          title: session.title,
+                          subtitle: widget.showImageSupport
+                              ? _imageDestinationSubtitle(
+                                  runtime, session,
+                                  imageNote: switch (runtime.configuredShareImageSupport(session)) {
+                                    true => '支持图片',
+                                    false => '不支持图片',
+                                    null => null,
+                                  },
+                                )
+                              : agentName(session.agentId),
+                          selected: widget.selected?.session.id == session.id &&
+                              widget.selected?.agent == session.agentId,
+                          onTap: () {
+                            if (runtime.canReceiveShare(session)) {
+                              Navigator.of(context).pop((session: session, agent: session.agentId));
+                            }
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
 
 class OxIncomingShareSheet extends StatefulWidget {
   const OxIncomingShareSheet({
@@ -258,6 +340,7 @@ class OxIncomingShareSheet extends StatefulWidget {
 }
 
 class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
+  final _listStorage = PageStorageBucket();
   OxShareDestination? _target;
   String? _error;
   late bool _readable;
@@ -364,6 +447,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       context,
       runtime,
       selected: _reviewTarget,
+      listStorage: _listStorage,
       showImageSupport: _showImageSupport,
     );
     if (mounted && result != null) {
