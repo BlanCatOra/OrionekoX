@@ -3502,10 +3502,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 .where((item) => item.availableAt > now)
                 .firstOrNull?.availableAt
             : null;
+        final waitingForApproval =
+            current.approvalStatus == OxApprovalStatus.pending;
         return OxLiveMarkdownSnapshot(
           text: fence?.text ?? source,
           nextUpdateAt: nextUpdate,
           canSaveArtifact: wholeReply &&
+              !waitingForApproval &&
               current.deliveryState == 'sent' &&
               nextUpdate == null &&
               source == current.text,
@@ -3514,6 +3517,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             'streaming' => OxLiveMarkdownStatus.generating,
             'interrupted' => OxLiveMarkdownStatus.interrupted,
             'failed' => OxLiveMarkdownStatus.failed,
+            _ when waitingForApproval => OxLiveMarkdownStatus.waitingForApproval,
             _ => OxLiveMarkdownStatus.done,
           },
         );
@@ -3525,6 +3529,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               final current = currentReply();
               if (current == null ||
                   !widget.chatVisible ||
+                  current.approvalStatus == OxApprovalStatus.pending ||
                   current.deliveryState != 'sent' ||
                   current.text != markdown ||
                   current.visibleTextAt(DateTime.now().millisecondsSinceEpoch) != markdown) {

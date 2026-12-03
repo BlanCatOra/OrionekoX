@@ -11,7 +11,7 @@ import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:ox_chat/ox_chat.dart';
 
-enum OxLiveMarkdownStatus { generating, done, interrupted, failed }
+enum OxLiveMarkdownStatus { generating, waitingForApproval, done, interrupted, failed }
 
 @immutable
 class OxLiveMarkdownSnapshot {
@@ -335,6 +335,7 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
         _statusLabel ??
         switch (_status) {
           OxLiveMarkdownStatus.generating => '生成中',
+          OxLiveMarkdownStatus.waitingForApproval => '等待工具确认',
           OxLiveMarkdownStatus.done => '生成完成',
           OxLiveMarkdownStatus.interrupted => '已停止生成',
           OxLiveMarkdownStatus.failed => '生成失败',
@@ -356,6 +357,7 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
                   style: t.typography.label.copyWith(
                     color: switch (_status) {
                       OxLiveMarkdownStatus.generating => c.brandPrimary,
+                      OxLiveMarkdownStatus.waitingForApproval => c.statusWarning,
                       OxLiveMarkdownStatus.failed => c.statusError,
                       _ => c.contentSecondary,
                     },

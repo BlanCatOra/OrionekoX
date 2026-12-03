@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -457,6 +459,138 @@ void main() {
       );
     });
   }
+
+  testWidgets('Markdown 预览等待工具确认，作品只保存最终回复', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('ox-preview-approval-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${folder.path}/state.json');
+    const initial = '# 第一部分\n\n已核对目录。';
+    const conclusion = '已形成最后的清单。';
+    const tool = 'file_write';
+    final requestTool = Completer<void>();
+    var requests = 0;
+    var toolExecutions = 0;
+    final server = (await tester.runAsync(() async {
+      final loopback = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      loopback.listen((request) async {
+        await request.drain<void>();
+        requests++;
+        final response = request.response..bufferOutput = false;
+        response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        void frame(Map<String, Object?> delta, {String? finish}) {
+          response.write('data: ${jsonEncode({
+            'choices': [
+              {'index': 0, 'delta': delta, if (finish != null) 'finish_reason': finish},
+            ],
+          })}\n\n');
+        }
+
+        if (requests == 1) {
+          frame({'content': initial});
+          await response.flush();
+          await requestTool.future;
+          frame({
+            'tool_calls': [
+              {'index': 0, 'id': 'list-update', 'type': 'function',
+                'function': {'name': tool, 'arguments': '{"name":"待确认清单"}'}},
+            ],
+          }, finish: 'tool_calls');
+        } else {
+          frame({'content': conclusion}, finish: 'stop');
+        }
+        response.write('data: [DONE]\n\n');
+        await response.close();
+      });
+      return loopback;
+    }))!;
+    addTearDown(() async {
+      if (!requestTool.isCompleted) requestTool.complete();
+      await server.close(force: true);
+    });
+    final app = OxAppProviders(persistence: disk)
+      ..upsertProvider(OxProviderConfig(
+        id: 'preview-provider', name: '本地事件服务',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['preview-model'], selectedModel: 'preview-model',
+        authType: 'none',
+      ))
+      ..upsertAgent(const OxAgentSummary(
+        id: 'preview-agent', name: '清单助手', providerId: 'preview-provider',
+      ));
+    app.toolRegistry.upsert(const OxToolSpec(
+      name: tool, description: '写入测试清单', source: OxToolSource.builtin,
+      policy: OxToolPolicy.ask,
+    ));
+    app.toolExecutor.registerHandler(tool, (_) {
+      toolExecutions++;
+      return Future.value('已写入');
+    });
+    final chat = OxChatRuntimeController(
+      appProviders: app, seedInitialDemo: false, seedCardGreeting: false,
+      resumeHarness: false,
+    )..createSession('最终清单', agentId: 'preview-agent');
+    addTearDown(chat.dispose);
+    addTearDown(app.dispose);
+    await _mountChat(tester, app, chat, reduceMotion: true);
+    await tester.pumpAndSettle();
+
+    Future<void> waitFor(bool Function() observed) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 4));
+      while (!observed() && DateTime.now().isBefore(deadline)) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+      expect(observed(), isTrue, reason: '请求 $requests 次，${chat.lastErrorMessage ?? "无错误回执"}');
+    }
+
+    late Future<bool> firstTurn;
+    await tester.runAsync(() async {
+      firstTurn = chat.sendMessageWithActiveConfig('把目录整理成清单');
+    });
+    await waitFor(() => chat.messages.lastOrNull?.text == initial);
+    final original = chat.messages.last;
+    final preview = find.text('Markdown 预览');
+    await tester.ensureVisible(preview);
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    final save = find.byTooltip('保存为作品');
+    expect(find.text('生成中'), findsOneWidget);
+    expect(save, findsNothing);
+    await tester.runAsync(() async {
+      requestTool.complete();
+      await firstTurn.timeout(const Duration(seconds: 4));
+    });
+    await waitFor(() => chat.approvalFor(original.id)?.tool?.toolName == tool);
+    await tester.pumpAndSettle();
+    expect(find.text('等待工具确认'), findsOneWidget);
+    expect(find.text('生成完成'), findsNothing);
+    expect(save, findsNothing);
+    expect(app.workspaceStore.files, isEmpty);
+    expect(toolExecutions, 0);
+    expect(requests, 1);
+
+    Navigator.of(tester.element(find.text('等待工具确认'))).pop();
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => tester.tap(find.text('拒绝').hitTestable()));
+    await waitFor(() => original.text.contains(conclusion) && original.deliveryState == 'sent');
+    expect(chat.messages.last, same(original));
+    await tester.longPress(find.text('清单助手').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(preview);
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    expect(find.text('生成完成'), findsOneWidget);
+    expect(save, findsOneWidget);
+    await tester.tap(save);
+    await waitFor(() => app.workspaceStore.files.isNotEmpty);
+    final saved = app.workspaceStore.files.single;
+    expect(saved.content, original.text);
+    expect(saved.content, contains(conclusion));
+    expect(saved.artifactSource?.messageId, original.id);
+    expect(requests, 2);
+    expect(toolExecutions, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('正文已部分收到时保留内容并显示失败状态和操作', (tester) async {
     runtime.messages.addAll([
