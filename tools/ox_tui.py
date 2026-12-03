@@ -5,6 +5,7 @@ from itertools import zip_longest
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import unicodedata
@@ -13,6 +14,7 @@ import unicodedata
 COMMANDS = (
     (":help", "查看命令和快捷键"),
     (":context", "查看当前会话"),
+    (":cat", "查看扣尾"),
     (":multi", "逐行写入草稿"),
     (":history", "输入历史，可接页码或关键词"),
     (":edit [编号]", "打开编辑器，或编辑指定历史草稿"),
@@ -27,6 +29,54 @@ _MASCOT_FRAME = (
     " ⣾⣏⣹⣿⣉⣿⣿⣿⣿⣿⣿⣤⣤⣿⣧",
     " ⠘⣻⣿⣾⣿⣿⣿⣿⣿⣿⣿⠿⢫⣿⣿",
     "  ⠙⠛⠛⠻⢿⣿⣿⣏⣽⣃⠽⠿⠻⠃",
+)
+
+_MASCOT_FRAMES = (
+    _MASCOT_FRAME,
+    _MASCOT_FRAME[:3] + (" ⣾⣟⣛⣿⣛⣻⣿⣿⣿⣿⣿⣤⣤⣿⣧",) + _MASCOT_FRAME[4:],
+    _MASCOT_FRAME[:3] + (" ⣾⣟⢟⣿⡻⣻⣿⣿⣿⣿⣿⣤⣤⣿⣧",) + _MASCOT_FRAME[4:],
+    (
+        " " * 16,
+        " ⢸⡻⣆ ⢀⣼⣧⣤⠤⠤⠤⡀   ",
+        " ⢸⣃⣿⣿⣿⣿⣿⣿⣤⣀⡀⠈⠱⣠ ",
+        " ⢿⣧⣼⢿⣤⣿⣿⣿⣿⣿⣿⣤⣤⣿⣧",
+        " ⠈⣹⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⢫⣿⣿",
+        "  ⠙⠛⠛⠻⢿⣿⣿⣏⣽⣃⠽⠿⠻⠃",
+    ),
+    (
+        " ⢀⣀   ⢀⡀        ",
+        " ⢸⡝⣧⣀⣀⣾⣧⣤⠤⠤⠤⡀   ",
+        " ⣸⡥⢿⣿⠿⣿⣿⣿⣤⣀⡀⠈⠱⣠ ",
+        " ⢻⣷⣾⣻⣶⣿⣿⣿⣿⣿⣿⣤⣤⣿⣧",
+        "  ⢈⣽⣿⣿⣿⣿⣿⣿⣿⣿⠿⢫⣿⣿",
+        "  ⠈⠛⠛⠋⠟⣿⣿⣏⣽⣃⠽⠿⠻⠃",
+    ),
+    (
+        " ⢀⣀   ⢀⡀        ",
+        " ⢸⡝⣧⣀⣀⣾⣧⣤⠤⠤⠤⡀   ",
+        " ⣸⣥⣿⣿⣿⣿⣿⣿⣤⣀⡀⠈⠱⣠ ",
+        " ⢻⣷⣶⣻⣶⣾⣿⣿⣿⣿⣿⣤⣤⣿⣧",
+        "  ⢈⣽⣿⣿⣿⣿⣿⣿⣿⣿⠿⢫⣿⣿",
+        "  ⠈⠛⠛⠋⠟⣿⣿⣏⣽⣃⠽⠿⠻⠃",
+    ),
+    (
+        " " * 16,
+        " ⢸⡻⣆ ⢀⣼⣧⣤⠤⠤⠤⡀   ",
+        " ⢸⣃⣿⣿⣿⣿⣿⣿⣤⣀⡀⠈⠱⣠ ",
+        " ⢿⣯⣭⢿⣭⣽⣿⣿⣿⣿⣿⣤⣤⣿⣧",
+        " ⠈⢙⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⢫⣿⣿",
+        "  ⠈⠛⠛⠋⠟⣿⣿⣏⣽⣃⠽⠿⠻⠃",
+    ),
+    _MASCOT_FRAME[:3] + (
+        " ⣾⣟⢟⣿⡻⣻⣿⣿⣿⣿⣿⣤⣤⣿⣧",
+        " ⠘⢻⣿⣾⣿⣿⣿⣿⣿⣿⣿⠿⢫⣿⣿",
+        "  ⠈⠛⠛⠋⠟⣿⣿⣏⣽⣃⠽⠿⠻⠃",
+    ),
+)
+# 帧索引与停留秒数。相邻重复帧共用一次绘制。
+_MASCOT_PLAYBACK = (
+    (0, .8), (1, .05), (2, .1), (1, .05), (0, .55),
+    (3, .05), (4, .7), (5, .05), (4, .35), (6, .05), (7, .95),
 )
 
 _ESCAPES = re.compile(
@@ -320,6 +370,35 @@ def styled(text, sgr):
     return f"\x1b[{sgr}m{text}\x1b[0m" if text and sgr and "NO_COLOR" not in os.environ else text
 
 
+@contextmanager
+def _mascot_keyboard(stream):
+    if os.name != "posix":
+        yield None
+        return
+    import termios
+    import tty
+
+    try:
+        fd = stream.fileno()
+        settings = termios.tcgetattr(fd)
+    except (OSError, termios.error):
+        yield None
+        return
+    if not settings[3] & termios.ISIG or settings[6][termios.VINTR] != b"\x03":
+        yield None
+        return
+    try:
+        try:
+            tty.setcbreak(fd, termios.TCSANOW)
+        except (OSError, termios.error):
+            yield None
+        else:
+            yield fd
+    finally:
+        with suppress(OSError, termios.error):
+            termios.tcsetattr(fd, termios.TCSANOW, settings)
+
+
 class Answer:
     """突出 Markdown 标题和代码围栏，普通回复文本逐段输出。"""
 
@@ -476,9 +555,7 @@ class TerminalView:
 
     def _mascot_context(self, groups):
         size = self.terminal_size
-        encoding = (getattr(self.status, "encoding", None) or "").lower().replace("-", "")
-        if (size.columns < 64 or size.lines < 18 or encoding not in ("utf8", "cp65001")
-                or os.environ.get("OX_NO_MASCOT") == "1"):
+        if size.columns < 64 or size.lines < 18 or not self._mascot_available:
             return False
         indent, gap = "     ", "   "
         width = min(size.columns - 1, 88) - len(indent) - len(gap) - len(_MASCOT_FRAME[0])
@@ -491,6 +568,40 @@ class TerminalView:
             lines.append(indent + row + padding + gap + pixels + "\n")
         self.write("".join(lines))
         return True
+
+    @property
+    def _mascot_available(self):
+        encoding = (getattr(self.status, "encoding", None) or "").lower().replace("-", "")
+        return encoding in ("utf8", "cp65001") and os.environ.get("OX_NO_MASCOT") != "1"
+
+    def show_mascot(self):
+        size = self.terminal_size
+        if size.columns < 20 or size.lines < 8 or not self._mascot_available:
+            return False
+        if size.columns >= 40 and size.lines >= 10 and os.environ.get("OX_REDUCE_MOTION") != "1":
+            with _mascot_keyboard(self.input) as fd:
+                if fd is not None:
+                    self._play_mascot(fd, size)
+                    return True
+        self.heading("扣尾")
+        self.write(self._mascot_rows(_MASCOT_FRAME))
+        return True
+
+    @staticmethod
+    def _mascot_rows(frame):
+        return "".join("  " + row + "\n" for row in frame)
+
+    def _play_mascot(self, fd, size):
+        self.heading("扣尾 · Ctrl+C 停止")
+        for index, (picture, delay) in enumerate(_MASCOT_PLAYBACK):
+            if self.terminal_size != size:
+                return
+            frame = _MASCOT_FRAMES[picture]
+            above = f"\x1b[{len(frame)}A\r" if index else ""
+            self.write(above + self._mascot_rows(frame))
+            # Leave queued bytes for the next chat prompt.
+            if select.select([fd], [], [], delay)[0]:
+                return
 
     @staticmethod
     def _meta_rows(items, width):

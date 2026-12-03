@@ -330,7 +330,7 @@ def multiline_prompt(view, line_number):
 
 
 def local_command(line):
-    if line in (":exit", ":help", ":context", ":history", ":multi", ":edit"):
+    if line in (":exit", ":help", ":context", ":cat", ":history", ":multi", ":edit"):
         return line
     if line.startswith(":history "):
         return ":history"
@@ -407,9 +407,13 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                     except (OSError, ValueError, http.client.HTTPException) as exc:
                         notice(f"无法读取当前会话。{exc}")
                     continue
+                if command == ":cat":
+                    if view is None or not view.show_mascot():
+                        notice("扣尾，Ox 的奶牛猫。")
+                    continue
                 if command == ":help":
                     if view is None:
-                        print(":context 查看当前会话",
+                        print(":context 查看当前会话 · :cat 查看扣尾",
                               ":multi 多行输入 · :edit [编号] 编辑草稿 · :history [页码] [关键词] 历史 · :exit 退出",
                               sep="\n", file=sys.stderr)
                     else:

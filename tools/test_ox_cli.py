@@ -734,6 +734,118 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         legacy.send(":exit\r")
         self.assertEqual(legacy.wait(), 0)
 
+    def test_cat_plays_once_and_keeps_the_same_session_and_history(self):
+        _, port = self.controller()
+        tui = bridge.desktop_module("ox_tui")
+        terminal = self.terminal_pty("-b", "claude", "--model", "fixture/review",
+                                     cols=80, rows=24, env={"NO_COLOR": "1", "OX_NO_MASCOT": "0",
+                                                           "OX_REDUCE_MOTION": "0"})
+        terminal.expect("你 ❯ ")
+        terminal.send("first message\r")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":help\r")
+        terminal.expect(r":cat +查看扣尾")
+        terminal.expect("你 ❯ ")
+        start = terminal.cursor
+        terminal.send(":cat\r")
+        terminal.expect("扣尾 · Ctrl\\+C 停止")
+        for index, _ in tui._MASCOT_PLAYBACK:
+            frame = "".join("  " + line + "\r\n" for line in tui._MASCOT_FRAMES[index])
+            terminal.expect(re.escape(frame))
+        terminal.expect("你 ❯ ")
+        played = terminal.transcript[start:terminal.cursor]
+        self.assertEqual(played.count(b"\x1b[6A"), len(tui._MASCOT_PLAYBACK) - 1)
+        self.assertNotRegex(played, rb"\x1b\[[0-9;]*m|\x1b\[\?1049[hl]")
+
+        terminal.send(":context\r")
+        terminal.expect(sid)
+        terminal.expect("你 ❯ ")
+        if b"\x1b[?2004h" in terminal.transcript:
+            terminal.send("\x1b[200~:cat\x1b[201~\r")
+        else:
+            terminal.send(":multi\r")
+            terminal.expect("… ")
+            terminal.send(":cat\r:send\r")
+        terminal.expect("工程 文件 --resume")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        token = (self.state / "token").read_text().strip()
+        endpoint = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        status, response = self.project_request(endpoint, token, "GET", f"/v1/sessions/{sid}/continuations?after=0")
+        self.assertEqual(status, 200, response)
+        prompts = [turn["user_text"] for turn in json.loads(response)["continuations"]]
+        self.assertEqual(prompts, ["first message", ":cat"])
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history ORDER BY id").fetchall(),
+                             [("first message",), (":cat",)])
+
+    def test_cat_restores_the_terminal_after_interrupt_type_ahead_and_resize(self):
+        import fcntl
+        import termios
+
+        self.controller()
+        tui = bridge.desktop_module("ox_tui")
+        terminal = self.terminal_pty("-b", "claude", "--model", "fixture/review", cols=80, rows=24,
+                                     env={"OX_NO_MASCOT": "0", "OX_REDUCE_MOTION": "0"})
+        terminal.expect("你 ❯ ")
+        original = termios.tcgetattr(terminal.master)
+        interrupters = ("\x03", "延", None)
+        for cancel in interrupters:
+            with self.subTest(cancel=cancel):
+                terminal.send(":cat\r")
+                terminal.expect(re.escape(tui._MASCOT_FRAME[-1] + "\r\n"))
+                start = terminal.cursor
+                if cancel is None:
+                    fcntl.ioctl(terminal.master, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 32, 0, 0))
+                else:
+                    terminal.send(cancel)
+                terminal.expect("你 ❯ ")
+                self.assertNotIn(b"\x1b[6A", terminal.transcript[start:terminal.cursor])
+                self.assertEqual(termios.tcgetattr(terminal.master), original)
+                if cancel == "延":
+                    terminal.send("续\r")
+                    terminal.expect("工程 文件 --session-id")
+                    terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history").fetchall(), [("延续",)])
+
+    def test_cat_has_a_single_frame_or_text_when_motion_cannot_play(self):
+        self.controller()
+        tui = bridge.desktop_module("ox_tui")
+        cases = [
+            (80, 24, {"OX_REDUCE_MOTION": "1", "NO_COLOR": "1"}, True),
+            (32, 8, {}, True),
+            (32, 24, {}, True),
+            (80, 7, {}, False),
+            (80, 24, {"TERM": "dumb"}, False),
+            (80, 24, {"OX_NO_MASCOT": "1"}, False),
+        ]
+        for cols, rows, env, still in cases:
+            with self.subTest(cols=cols, rows=rows, env=env):
+                prompt = "发送 › " if env.get("TERM") == "dumb" else "你 ❯ "
+                terminal = self.terminal_pty("-b", "claude", "--model", "fixture/review",
+                                             cols=cols, rows=rows,
+                                             env={"OX_NO_MASCOT": "0", "OX_REDUCE_MOTION": "0", **env})
+                terminal.expect(prompt)
+                start = terminal.cursor
+                terminal.send(":cat\r")
+                terminal.expect("扣尾" if still else "扣尾，Ox 的奶牛猫。")
+                terminal.expect(prompt)
+                preview = terminal.transcript[start:terminal.cursor]
+                shape = [line[-16:] for line in tui.display_text(preview.decode()).splitlines()
+                         if re.search(r"[\u2801-\u28ff]", line)]
+                self.assertEqual(shape, [row for row in tui._MASCOT_FRAME if row.strip()] if still else [])
+                self.assertNotIn(b"\x1b[6A", preview)
+                if "NO_COLOR" in env:
+                    self.assertNotRegex(preview, rb"\x1b\[[0-9;]*m")
+                terminal.send(":exit\r")
+                self.assertEqual(terminal.wait(), 0)
+
     def test_terminal_presentation_streams_safely_and_retains_command_history(self):
         self.executable("claude", DISPLAY_FIXTURE)
         editor = self.executable("draft-editor", """
