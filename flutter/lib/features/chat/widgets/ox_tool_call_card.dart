@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/harness/harness.dart'
     show OxHarnessContinuationActivity, OxHarnessContinuationActivityStatus;
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
+import 'package:orionekox/core/services/tools/ox_agent_identity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
@@ -334,6 +335,18 @@ class OxToolPresentation {
         return const OxToolPresentation(
           title: '阅读资料',
           icon: Icons.local_library_outlined,
+          category: '个人空间',
+        );
+      case 'agent_identity':
+        return const OxToolPresentation(
+          title: '查看自己的资料',
+          icon: Icons.account_circle_outlined,
+          category: '个人空间',
+        );
+      case 'update_agent_identity':
+        return const OxToolPresentation(
+          title: '修改自己的资料',
+          icon: Icons.edit_outlined,
           category: '个人空间',
         );
       case 'agent_accounts':
@@ -723,6 +736,15 @@ class OxToolCallCard extends StatelessWidget {
         detailsExpanded && steps.length > 1 && pendingTool != null
         ? steps.indexWhere((step) => step.id == pendingTool.id)
         : -1;
+    String? identityChange;
+    if (pendingTool != null && pendingTool.mcpLabel.isEmpty &&
+        pendingTool.toolName == OxAgentIdentityTool.update) {
+      try {
+        identityChange = OxAgentIdentityTool.previewUpdate(pendingTool.argsSummary);
+      } on FormatException {
+        // 非本地同名工具仍展示原始参数。
+      }
+    }
     final reminder = _pendingReminder(pendingTool);
     final isFollowUp = pendingTool != null && _isFollowUp(pendingTool);
     final followUp = isFollowUp ? _pendingFollowUp(pendingTool) : null;
@@ -743,7 +765,10 @@ class OxToolCallCard extends StatelessWidget {
                 ),
                 SizedBox(height: sp.xs),
               ],
-              if (reminder != null) ...[
+              if (identityChange != null) ...[
+                Text(identityChange, style: titleStyle),
+                SizedBox(height: sp.xs),
+              ] else if (reminder != null) ...[
                 _ScheduleApprovalPreview(
                   title: reminder.title,
                   timeLabel: reminder.timeLabel,
@@ -777,7 +802,9 @@ class OxToolCallCard extends StatelessWidget {
                 key: ValueKey(pendingTool.id),
                 state: OxApprovalPanelState.waiting,
                 embedded: true,
-                approveLabel: isFollowUp
+                approveLabel: identityChange != null
+                    ? '确认修改'
+                    : isFollowUp
                     ? '确认跟进'
                     : (reminder == null ? '批准执行' : '确认提醒'),
                 statusMessage: isFollowUp && followUp == null

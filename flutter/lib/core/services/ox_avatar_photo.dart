@@ -62,8 +62,13 @@ abstract final class OxAvatarPhoto {
   static const maxDecodeSide = 4096;
   static const maxDecodePixels = 4 * 1024 * 1024;
 
-  static Future<ui.Image> read(String path) async {
-    final buffer = await ui.ImmutableBuffer.fromFilePath(path);
+  static Future<ui.Image> read(String path) async =>
+      _decode(await ui.ImmutableBuffer.fromFilePath(path));
+
+  static Future<ui.Image> decode(Uint8List bytes) async =>
+      _decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+
+  static Future<ui.Image> _decode(ui.ImmutableBuffer buffer) async {
     try {
       final descriptor = await ui.ImageDescriptor.encoded(buffer);
       try {

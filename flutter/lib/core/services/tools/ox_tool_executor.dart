@@ -50,6 +50,7 @@ class OxChatToolInvocation {
     required this.replayId,
     required this.previousWrites,
     required this.workflow,
+    this.identityImages,
     this.onDeviceUsageRead,
     this.sharedDiary,
     this.onReadingPage,
@@ -69,6 +70,8 @@ class OxChatToolInvocation {
   final String? replayId;
   final Iterable<OxMemoryToolSources> previousWrites;
   final bool workflow;
+  /// 资料工具只可引用本轮用户消息中已经核验的图片。
+  final List<({String path, int bytes, String sha256})>? identityImages;
   final void Function(OxDeviceUsageRead)? onDeviceUsageRead;
   final OxSharedDiaryToolAccess? sharedDiary;
   final void Function(OxAgentReadingPage)? onReadingPage;

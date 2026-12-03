@@ -46,6 +46,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_vision_index.da
 import 'package:orionekox/core/services/migration/ox_legacy_workspaces.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_group_history.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_groups.dart' show oxLegacyGroupHistoryKey;
+import 'package:orionekox/core/services/tools/ox_agent_identity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
@@ -1543,6 +1544,25 @@ class OxAppProviders extends ChangeNotifier {
   void ensureBuiltinTools() {
     OxBuiltinTools.registerMissingSpecs(toolRegistry);
     OxSkillReadTool.bind(toolExecutor, skillStore);
+    OxAgentIdentityTool.bind(
+      toolExecutor,
+      registry: toolRegistry,
+      statePath: persistence?.filePath,
+      current: (id) {
+        final self = activeAgentById(id);
+        return self == null ? null : (name: self.name, avatar: self.avatar);
+      },
+      save: (id, before, after, checkCurrent) => _enqueueConfirmedMutation(
+        () => _saveAgentLocked(id, (agent) {
+          checkCurrent();
+          if (agent == null || agent.archived ||
+              agent.name != before.name || agent.avatar != before.avatar) {
+            return null;
+          }
+          return agent.copyWith(name: after.name, avatar: after.avatar);
+        }),
+      ),
+    );
     OxBuiltinTools.bindHandlers(
       executor: toolExecutor,
       memoryStore: memoryStore,
@@ -3259,6 +3279,8 @@ class OxAppProviders extends ChangeNotifier {
         for (final hit in pinned)
           if (hit.entry.afterCharacter) hit.text,
         if (writing.text.isNotEmpty) writing.text,
+        '## 你在应用中的当前资料\n'
+            '${OxAgentIdentityTool.describe((name: current.name, avatar: current.avatar))}',
         if (groupConversation)
           '## 群聊\n以自己的 Agent 身份发言。带署名的历史内容是群成员的发言。'
           '当前用户消息由本轮选中的成员分别回答。',

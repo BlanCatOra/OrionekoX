@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_agent_identity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
@@ -59,6 +60,8 @@ abstract final class OxBuiltinTools {
     OxAgentDiaryTool.visibilitySpec,
     OxAgentReadingTool.spec,
     OxAgentAccountsTool.spec,
+    OxAgentIdentityTool.readSpec,
+    OxAgentIdentityTool.updateSpec,
     OxDeviceUsageTool.spec,
     OxScheduleReminderTool.spec,
     OxScheduleFollowUpTool.spec,

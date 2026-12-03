@@ -51,6 +51,7 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
+import 'package:orionekox/core/services/tools/ox_agent_identity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
@@ -487,7 +488,7 @@ class _SseConversation {
   final sharedDiaryReads =
       <({List<OxAgentDiarySharedEntry> entries, bool confirmed})>[];
   OxAgentDiaryShareScope? diaryShareScope;
-  ({String callId, OxToolImage image})? toolFrame;
+  final toolFrames = <String, ({String tool, String callId, OxToolImage image})>{};
   final OxProviderConfig? imageRecipient;
   final String Function(OxAgentSummary)? systemPrompt;
   final OxTurnPromptBuilder? turnPrompt;
@@ -7104,6 +7105,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             ? null : pipeline?.captureAuthorization(agent.id, sessionId);
         final excludedTools = <String>{
           ...?authorization?.plan?.excludedTools,
+          if (inputSource.isBackground) ...{OxAgentIdentityTool.read, OxAgentIdentityTool.update},
           if (conversation.diaryShareScope == null) OxAgentDiaryTool.readName,
           if (group || inputSource.isBackground) OxAgentDiaryTool.visibilityName,
           if (conversation.presentChatEffect == null &&
@@ -7166,6 +7168,8 @@ class OxChatRuntimeController extends ChangeNotifier {
               if ((!workflow || tool.availableToWorkflow) &&
                   (conversation.pet == null || tool.availableToDesktopPet) &&
                   (!group || tool.availableToGroupChat) &&
+                  (!inputSource.isBackground ||
+                      tool.name != OxAgentIdentityTool.read && tool.name != OxAgentIdentityTool.update) &&
                   (tool.name != OxAgentDiaryTool.readName ||
                       tool.source != OxToolSource.builtin ||
                       conversation.diaryShareScope != null) &&
@@ -7310,10 +7314,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         )) {
           throw const FormatException('对话预处理移除了本轮答复。');
         }
-        final observed = conversation.toolFrame;
-        final frame = observed != null && outgoing.any((message) =>
-          message['role'] == 'tool' && message['tool_call_id'] == observed.callId,
-        ) ? observed : null;
+        final frames = conversation.toolFrames.values.where((frame) =>
+          outgoing.any((m) => m['role'] == 'tool' && m['tool_call_id'] == frame.callId),
+        ).toList(growable: false);
         final firstInteractive =
             depth == 0 && !conversation.inputSource.isBackground;
         final coreReceipt = firstInteractive && requestPrompt != null
@@ -7329,11 +7332,13 @@ class OxChatRuntimeController extends ChangeNotifier {
             : null;
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
-          messages: frame == null ? outgoing : [
+          messages: frames.isEmpty ? outgoing : [
             ...outgoing,
-            {
+            for (final frame in frames) {
               'role': 'user',
-              'content': '手机副屏画面，来自工具调用 ${frame.callId}。',
+              'content': frame.tool == OxAgentIdentityTool.read
+                  ? '这是你当前的头像，来自工具调用 ${frame.callId}。'
+                  : '手机副屏画面，来自工具调用 ${frame.callId}。',
               'images': [{'mime': frame.image.mime, 'data': base64Encode(frame.image.bytes)}],
             },
           ],
@@ -7342,12 +7347,12 @@ class OxChatRuntimeController extends ChangeNotifier {
           options: requestOptions,
         );
         // 副屏只发送当前获准的画面，后续请求使用应用当前组装的历史。
-        if (frame != null) {
+        if (frames.isNotEmpty) {
           conversation.responsesToolSearch = null;
           conversation.responsesMemoryChecks.clear();
         }
         final responsesPlan = protocol.id == 'openai-responses' &&
-                frame == null &&
+                frames.isEmpty &&
                 (depth == 0 || conversation.responsesToolSearch != null) &&
                 conversation.imageRecipient?.capabilitiesForModel(model).supportsTools == true &&
                 OxResponsesToolSearchPlan.enabledFor(model ?? '', requestOptions)
@@ -7417,7 +7422,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   );
                   _notifySafely();
                 },
-          beforeRequestWrite: frame == null && adjusted == null &&
+          beforeRequestWrite: frames.isEmpty && adjusted == null &&
                   toolSearch == null &&
                   responsesRound == null &&
                   checkInputAuthorization == null &&
@@ -7436,7 +7441,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   (memoryRecords.isEmpty || providers == null)
               ? null
               : () async {
-                  if (frame != null) {
+                  for (final frame in frames) {
                     final allowed = await frame.image.stillAuthorized().timeout(
                       const Duration(seconds: 3), onTimeout: () => false,
                     );
@@ -7446,9 +7451,11 @@ class OxChatRuntimeController extends ChangeNotifier {
                           _apiProviderForOwner(providers, current, sessionId),
                         ) != true ||
                         !providers.toolsForAgent(current, sessionId: toolContext.sessionId).any((tool) =>
-                          tool.source == OxToolSource.builtin && tool.name == OxPhoneDisplayTools.spec.name,
+                          tool.source == OxToolSource.builtin && tool.name == frame.tool,
                         )) {
-                      throw const FormatException('手机副屏授权已变化，画面未发送。');
+                      throw FormatException(frame.tool == OxAgentIdentityTool.read
+                          ? '本人头像或授权已变化，图片未发送。'
+                          : '手机副屏授权已变化，画面未发送。');
                     }
                   }
                   if (conversation.deviceUsageReads.isNotEmpty) {
@@ -8181,11 +8188,16 @@ class OxChatRuntimeController extends ChangeNotifier {
             },
         ],
       });
-      conversation.toolFrame = null;
+      conversation.toolFrames.clear();
       for (final r in roundResults) {
-        if (r.toolName == OxPhoneDisplayTools.spec.name) {
+        if (r.toolName == OxPhoneDisplayTools.spec.name ||
+            r.toolName == OxAgentIdentityTool.read) {
           final image = r.image;
-          conversation.toolFrame = image == null ? null : (callId: r.callId, image: image);
+          if (image == null) {
+            conversation.toolFrames.remove(r.toolName);
+          } else {
+            conversation.toolFrames[r.toolName] = (tool: r.toolName, callId: r.callId, image: image);
+          }
         }
         final message = <String, dynamic>{
           'role': 'tool',
@@ -8987,6 +8999,36 @@ class OxChatRuntimeController extends ChangeNotifier {
         );
       }
     }
+    final usesIdentity = spec.source == OxToolSource.builtin &&
+        (spec.name == OxAgentIdentityTool.read || spec.name == OxAgentIdentityTool.update);
+    final identityImages = !usesIdentity ? null : [
+      for (final message in messagesOf(context.sessionId))
+        if (message.isUser && message.id == reply.turnId)
+          for (final file in message.attachments)
+            if (file.kind == OxAttachmentKind.image)
+              (path: file.path, bytes: file.bytes, sha256: file.sha256),
+    ];
+    if (identityImages != null && spec.name == OxAgentIdentityTool.update) {
+      try {
+        final change = OxAgentIdentityTool.parseUpdate(arguments);
+        if ((change.imageIndex ?? 0) > identityImages.length) {
+          throw const FormatException('本轮用户消息中没有这张图片。');
+        }
+      } on FormatException catch (error) {
+        return OxToolExecutionResult(
+          callId: trace.callId, toolName: trace.toolName, ok: false, error: error.message,
+        );
+      }
+    }
+    if (usesIdentity && spec.name == OxAgentIdentityTool.read &&
+        arguments['view'] == true && !supportsToolImages) {
+      return OxToolExecutionResult(
+        callId: trace.callId,
+        toolName: trace.toolName,
+        ok: false,
+        error: '当前模型未启用视觉。可读取自己的资料，但看不到头像图片。',
+      );
+    }
     if (spec.source == OxToolSource.builtin && spec.name == OxPhoneDisplayTools.spec.name &&
         !supportsToolImages && (arguments['action'] == 'view' || arguments['observe_after'] == true)) {
       return OxToolExecutionResult(
@@ -9107,7 +9149,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
-        chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
+        chatInvocation: usesIdentity || memoryWrite || publishesArtifact || writesDiary ||
                 readsDiary || usesReading || readsSkill || readsWorkspace || usesAccount || readsDeviceUsage ||
                 schedulesReminder || schedulesFollowUp || usesAgentActivity ||
                 usesMcpConnection || needsCredential || usesChatEffect || usesDesktopControl ||
@@ -9121,6 +9163,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 previousWrites: previousWrites,
                 workflow: workflow,
                 assistantRequestId: assistantRequestId,
+                identityImages: identityImages,
                 onDeviceUsageRead: readsDeviceUsage ? onDeviceUsageRead : null,
                 sharedDiary: readsDiary ? sharedDiary : null,
                 onReadingPage: usesReading ? onReadingPage : null,
