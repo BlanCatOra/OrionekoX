@@ -1718,7 +1718,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                             padding: const EdgeInsets.only(
                                               bottom: 6,
                                             ),
-                                            child: _buildEmptyQuickActions(t),
+                                            child: _onReadingAxis(
+                                              readingWidth,
+                                              _buildEmptyQuickActions(t),
+                                            ),
                                           ),
                                         ],
                                       ),
