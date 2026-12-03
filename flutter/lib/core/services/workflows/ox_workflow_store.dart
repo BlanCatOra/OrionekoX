@@ -10,6 +10,7 @@ import 'ox_follow_up_source.dart';
 
 part 'ox_workflow_publication.dart';
 part 'ox_workflow_schedule.dart';
+part 'ox_workflow_contact.dart';
 part 'ox_workflow_backup.dart';
 part 'ox_workflow_once.dart';
 part 'ox_workflow_follow_up.dart';
@@ -387,6 +388,8 @@ class OxWorkflowStore {
     required OxWorkflowTrigger trigger,
     int minutes = 0,
     bool enabled = true,
+    bool grantContact = false,
+    int maxContacts = 1,
     Iterable<OxWorkflowPublicationEvent> existingPublications = const [],
   }) => _write(() {
     if (trigger == OxWorkflowTrigger.once ||
@@ -413,8 +416,8 @@ class OxWorkflowStore {
     }
     final id = original?.id ?? _newId();
     if (trigger == OxWorkflowTrigger.idle) {
-      if (minutes < 15 || minutes > 43200) {
-        throw const FormatException('主动联系可等待 15 分钟至 30 天。');
+      if (minutes < 1 || minutes > 43200) {
+        throw const FormatException('主动联系可等待 1 分钟至 30 天。');
       }
       if (enabled && _db.select(
         "SELECT 1 FROM workflow_rule WHERE deleted=0 AND enabled=1 AND trigger='idle' AND agent=? AND id<>?",
@@ -433,7 +436,8 @@ class OxWorkflowStore {
         original.enabled == enabled &&
         original.session != null &&
         (trigger != OxWorkflowTrigger.idle ||
-            (original.session == session && original.agent == agent));
+            (original.session == session && original.agent == agent &&
+                (!grantContact || contactEnabled(id))));
     final next = sameSchedule
         ? rule(id)?.nextMs
         : (enabled ? nextTime(trigger, minutes, DateTime.now()) : null);
@@ -487,6 +491,9 @@ class OxWorkflowStore {
           [_now, '规则已暂停或修改。', id],
         );
       }
+    }
+    if (trigger == OxWorkflowTrigger.idle) {
+      _saveContactOptions(rule(id)!, grantContact, maxContacts);
     }
     return rule(id)!;
   });
@@ -657,6 +664,7 @@ class OxWorkflowStore {
     if (once) _disableOnce(row.rule);
     if (outcome == OxWorkflowStatus.succeeded && row.trigger != 'manual') {
       _rememberSent(row.agent, id, now);
+      if (row.trigger == 'idle') _contactDelivered(row, now);
     }
     return true;
   });

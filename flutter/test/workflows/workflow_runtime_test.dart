@@ -155,11 +155,11 @@ void main() {
   test('主动消息实际到达指定会话，保留另一会话的草稿与焦点，回执可追溯', () async {
     answer = (request, _) => response(request, {'content': '昨天那本书读得怎么样？'});
     store.savePolicy(const OxWorkflowPolicy(
-      enabled: true, quietStart: 0, quietEnd: 0, intervalHours: 0,
+      enabled: false, quietStart: 0, quietEnd: 0, intervalHours: 0,
     ));
     final contact = runtime.save(
       name: '主动联系', agent: 'desk', session: owner, prompt: '问问我的阅读进度',
-      trigger: OxWorkflowTrigger.idle, minutes: 60,
+      trigger: OxWorkflowTrigger.idle, minutes: 60, grantContact: true,
     );
     chat.createSession('笔记', agentId: 'ox');
     final other = chat.activeSessionId;

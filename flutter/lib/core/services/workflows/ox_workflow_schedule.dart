@@ -69,6 +69,9 @@ extension OxWorkflowScheduling on OxWorkflowStore {
   ) {
     final previous = policy;
     final updated = value.toJson();
+    if (!value.allowChat || previous.enabled && !value.enabled) {
+      _db.execute("DELETE FROM workflow_schedule_meta WHERE key LIKE 'contact-grant:%'");
+    }
     _db.execute(
       "INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES('policy',?)",
       [jsonEncode(updated)],
@@ -140,6 +143,10 @@ extension OxWorkflowScheduling on OxWorkflowStore {
   void humanTurn(String agent, {DateTime? time}) => _write(() {
     final ms = time?.millisecondsSinceEpoch ?? _now;
     _db.execute(
+      "DELETE FROM workflow_schedule_meta WHERE key IN (SELECT 'contact-count:'||id FROM workflow_rule WHERE trigger='idle' AND agent=?)",
+      [agent],
+    );
+    _db.execute(
       "UPDATE workflow_rule SET next_ms=?+minutes*60000 WHERE $_enabledBound AND agent=? AND trigger='idle'",
       [ms, agent],
     );
@@ -156,7 +163,9 @@ extension OxWorkflowScheduling on OxWorkflowStore {
   void deferContact(String id) => _write(() {
     final request = run(id);
     if (request == null || request.trigger != 'idle' ||
-        request.status != OxWorkflowStatus.queued) return;
+        request.status != OxWorkflowStatus.queued) {
+      return;
+    }
     final now = DateTime.now();
     _skip(request, now, '正在编辑消息，稍后再联系。');
     if (_authorizationDenied(request, now) == null) {
@@ -174,10 +183,10 @@ extension OxWorkflowScheduling on OxWorkflowStore {
 
   int? nextDue() {
     final p = policy;
-    if (!p.enabled || !p.allowChat) return null;
+    if (!p.allowChat) return null;
     return _db
             .select(
-              'SELECT MIN(next_ms) AS due FROM workflow_rule WHERE $_enabledBound AND $_timedTriggers',
+              'SELECT MIN(next_ms) AS due FROM workflow_rule WHERE $_enabledBound AND ${_scope(p)} AND $_timedTriggers',
             )
             .single['due']
         as int?;
@@ -220,10 +229,10 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     required DateTime now,
   }) {
     final p = policy;
-    if (!p.enabled || !p.allowChat) return null;
+    if (!p.allowChat) return null;
     for (final row in _db.select(
       '''
-      SELECT * FROM workflow_rule WHERE $_enabledBound AND $_timedTriggers
+      SELECT * FROM workflow_rule WHERE $_enabledBound AND ${_scope(p)} AND $_timedTriggers
         AND agent=? AND next_ms>=?
       ORDER BY next_ms,rowid''',
       [agent, now.millisecondsSinceEpoch],
@@ -254,7 +263,13 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       return _followUpAuthorizationDenied(run, rule(run.rule), now);
     }
     final p = policy;
-    if (!p.enabled || !p.allowChat) return '自动写入会话的授权已关闭。';
+    if (!p.allowChat || !p.enabled &&
+        !(run.trigger == 'idle' && contactEnabled(run.rule))) {
+      return '自动写入会话的授权已关闭。';
+    }
+    if (run.trigger == 'idle' && contactCount(run.rule) >= contactLimit(run.rule)) {
+      return '已达到该轮主动联系上限。';
+    }
     final r = rule(run.rule);
     if (r == null ||
         !r.enabled ||
@@ -379,10 +394,10 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     final now = time.toLocal();
     final ms = now.millisecondsSinceEpoch;
     final p = policy;
-    if (!p.enabled || !p.allowChat) return <String>[];
+    if (!p.allowChat) return <String>[];
     final due = _db.select(
       '''
-      SELECT * FROM workflow_rule WHERE $_enabledBound
+      SELECT * FROM workflow_rule WHERE $_enabledBound AND ${_scope(p)}
         AND (($_timedTriggers AND next_ms<=?) OR (trigger='startup' AND ? IS NOT NULL))
       ORDER BY next_ms,rowid''',
       [ms, startup],

@@ -218,7 +218,8 @@ class OxWorkflowAutomation {
           _noticeStatus[id] = run.status.name;
           final app = runtime.chat.appProviders;
           final hour = DateTime.now().hour;
-          if (policy.enabled &&
+          if ((policy.enabled ||
+                  run.trigger == 'idle' && store.contactEnabled(run.rule)) &&
               policy.allowChat &&
               app != null &&
               app.notificationsEnabled &&
@@ -298,13 +299,14 @@ class OxWorkflowAutomation {
       info = rule.enabled ? '手动检查的更新已保存到会话' : '跟进已暂停';
     } else if (contact && (!rule.enabled ||
         rule.trigger != OxWorkflowTrigger.idle || rule.agent != run.agent ||
-        rule.session != run.session || rule.nextMs != null ||
+        rule.session != run.session || store.contactCount(rule.id) == 0 ||
+        !store.contactEnabled(rule.id) ||
         now.millisecondsSinceEpoch - (run.endedMs ?? 0) > 3600000)) {
       info = '消息已保存到会话，已结束通知';
     } else if (!contact && !followUp &&
         now.millisecondsSinceEpoch >= (rule.onceExpiresMs ?? 0)) {
       info = '通知时段已结束';
-    } else if (!policy.enabled || !policy.allowChat ||
+    } else if (!policy.enabled && !contact || !policy.allowChat ||
         app == null || !app.notificationsEnabled || !app.notifyTaskComplete) {
       info = '$label已保存到会话，通知已关闭';
     } else if (contact && _composing == run.session) {
@@ -338,8 +340,10 @@ class OxWorkflowAutomation {
     final timed = store.nextDue();
     int? job, review;
     final now = DateTime.now();
-    if (policy.enabled && policy.allowChat) {
+    final settings = policy;
+    if (settings.allowChat && (settings.enabled || store.scopedContacts > 0)) {
       for (final run in store.openRuns()) {
+        if (!settings.enabled && !store.contactEnabled(run.rule)) continue;
         final event = run.publication;
         final recovery = max(
           (run.createdMs ?? now.millisecondsSinceEpoch) +
@@ -418,7 +422,8 @@ class OxWorkflowAutomation {
     );
     if (!value.enabled || !value.allowChat) {
       for (final run in store.openRuns()) {
-        if (run.trigger != 'manual') {
+        if (run.trigger != 'manual' &&
+            !(run.trigger == 'idle' && store.contactEnabled(run.rule))) {
           runtime._stop(run.id, OxWorkflowStatus.cancelled, '自动写入会话的授权已关闭。');
         }
       }

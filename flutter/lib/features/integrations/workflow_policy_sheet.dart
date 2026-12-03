@@ -32,7 +32,10 @@ Future<void> showWorkflowPolicy(
           children: [
             OxListTile(
               title: '启用自动运行',
-              subtitle: '主动联系、提醒和其他自动化规则共用此设置。',
+              subtitle: !current.enabled && runtime.store.scopedContacts > 0
+                  ? '已单独开启 ${runtime.store.scopedContacts} 项主动联系。启用后其他已绑定规则也可运行。'
+                  : '允许已启用的提醒、主动联系和其他自动化规则运行。',
+              subtitleMaxLines: null,
               trailing: OxSwitch(
                 value: enabled,
                 semanticLabel: '启用自动运行',
@@ -41,7 +44,8 @@ Future<void> showWorkflowPolicy(
             ),
             OxListTile(
               title: '允许自动写入会话',
-              subtitle: '自动轮次使用所属 Agent 允许的本地记忆工具。',
+              subtitle: '关闭后，单独开启的主动联系也会停止。',
+              subtitleMaxLines: null,
               trailing: OxSwitch(
                 value: allowChat,
                 semanticLabel: '允许自动写入会话',

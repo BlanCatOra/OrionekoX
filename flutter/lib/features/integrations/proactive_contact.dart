@@ -2,7 +2,7 @@ part of 'automation_rules_page.dart';
 
 const _contactPrompt =
     '想想我们上次聊到哪里了，挑一件还值得关心的小事，用你平时的口吻主动和我聊一两句。'
-    '没有合适的话题就简单问候。别催我回复，也别猜测我正在做什么。';
+    '别重复上次的话、催我回复或猜测我正在做什么。';
 
 class OxContactTile extends StatelessWidget {
   const OxContactTile({
@@ -48,28 +48,55 @@ extension _ContactSettings on AutomationRulesPage {
 
   String _contactNext(OxWorkflowRule rule) {
     if (!rule.enabled) return '已暂停';
-    if (!_canAutoRun) return '自动运行已关闭';
+    if (!runtime.store.contactEnabled(rule.id)) {
+      return runtime.automation.policy.allowChat ? '未授权' : '自动写入会话已关闭';
+    }
     if (runtime.automation.scheduleError != null) return '调度失败，请检查自动运行设置';
     final active = runtime.store
         .openRuns()
         .where((r) => r.rule == rule.id)
         .firstOrNull;
     if (active != null) return active.status.label;
-    if (rule.nextMs == null) return '下次聊天后重新计时';
+    final count = runtime.store.contactCount(rule.id);
+    if (rule.nextMs == null) {
+      return count > 0 ? '已联系 $count 次 · 下次聊天后重新计时' : '下次聊天后重新计时';
+    }
     final date = DateTime.fromMillisecondsSinceEpoch(rule.nextMs!);
     final p = runtime.automation.policy;
     if (p.quiet(date.hour)) {
-      final later = DateTime(date.year, date.month,
-          date.day + (date.hour >= p.quietEnd ? 1 : 0), p.quietEnd);
+      final later = DateTime(
+        date.year,
+        date.month,
+        date.day + (date.hour >= p.quietEnd ? 1 : 0),
+        p.quietEnd,
+      );
       return '免打扰后 · ${_reminderTime(later.millisecondsSinceEpoch)}';
     }
     final chat = runtime.chat;
     if (rule.session == chat.activeSessionId &&
-        (chat.currentDraft.isNotEmpty || chat.pendingAttachments.isNotEmpty ||
+        (chat.currentDraft.isNotEmpty ||
+            chat.pendingAttachments.isNotEmpty ||
             chat.currentQuote != null)) {
       return '正在编辑消息 · 联系会顺延';
     }
     return '预计 ${_reminderTime(rule.nextMs)}';
+  }
+
+  String _cadence(int limit, int? minutes, OxWorkflowPolicy policy) {
+    const reset = '给这个 Agent 发消息后重新计时。';
+    if (limit == 1 || minutes == null || minutes < 1 || minutes > 43200) {
+      return reset;
+    }
+    String duration(int i) {
+      final gap = policy.contactGap(minutes, i);
+      return gap % 60 == 0 ? '${gap ~/ 60} 小时' : '$gap 分钟';
+    }
+
+    final delays = [for (var i = 1; i < limit; i++) duration(i)].join('、');
+    final cap = limit > policy.unansweredLimit
+        ? '未回复上限为 ${policy.unansweredLimit} 次。'
+        : '';
+    return '后续至少间隔 $delays。$cap$reset';
   }
 
   Future<void> _contact(
@@ -92,10 +119,16 @@ extension _ContactSettings on AutomationRulesPage {
         (choices.containsKey(chat.activeSessionId)
             ? chat.activeSessionId
             : choices.keys.firstOrNull ?? '');
-    var enabled = original?.enabled ?? true;
-    var minutes = original?.minutes ?? 240;
-    const presets = {60: '1 小时', 240: '4 小时', 720: '12 小时', 1440: '1 天'};
-    var custom = !presets.containsKey(minutes);
+    var enabled = true;
+    var maxContacts = original == null
+        ? 1
+        : runtime.store.contactLimit(original.id);
+    final initial = original?.minutes ?? 240;
+    var unit = initial % 1440 == 0
+        ? 1440
+        : initial % 60 == 0
+        ? 60
+        : 1;
     String? error;
     final saved = await OxSheet.show<bool>(
       context,
@@ -103,13 +136,22 @@ extension _ContactSettings on AutomationRulesPage {
       child: OxModalControllers(
         create: () => [
           TextEditingController(text: original?.prompt ?? _contactPrompt),
-          TextEditingController(text: '$minutes'),
+          TextEditingController(text: '${initial ~/ unit}'),
         ],
         builder: (_, fields) => StatefulBuilder(
           builder: (ctx, update) {
             final t = OxThemeScope.of(ctx);
             final sp = t.spacing;
             final p = runtime.automation.policy;
+            final amount = int.tryParse(fields[1].text.trim()) ?? 0;
+            final minutes = amount >= 1 && amount <= 43200 ? amount * unit : 0;
+            final active =
+                original != null && runtime.store.contactEnabled(original.id);
+            Future<void> openPolicy() async {
+              await showWorkflowPolicy(ctx, runtime);
+              if (ctx.mounted) update(() => error = null);
+            }
+
             final quiet = p.quietStart == p.quietEnd
                 ? '全天可联系'
                 : '${p.quietStart}:00–${p.quietEnd}:00 免打扰';
@@ -126,6 +168,7 @@ extension _ContactSettings on AutomationRulesPage {
                     children: [
                       OxListTile(
                         title: '收件会话',
+                        showDivider: active,
                         leading: const Icon(Icons.chat_bubble_outline_rounded),
                         subtitle: choices[session] ?? '请选择会话',
                         subtitleMaxLines: null,
@@ -145,50 +188,60 @@ extension _ContactSettings on AutomationRulesPage {
                           }
                         },
                       ),
-                      OxListTile(
-                        title: '允许主动联系',
-                        subtitleMaxLines: null,
-                        subtitle: !enabled
-                            ? (original?.enabled == true ? '保存后暂停' : '已暂停')
-                            : original == null || !original.enabled ||
-                                original.session != session || original.minutes != minutes
-                            ? '保存后开始计时'
-                            : _contactNext(original),
-                        trailing: OxSwitch(
-                          value: enabled,
-                          semanticLabel: '允许主动联系',
-                          onChanged: (v) => update(() => enabled = v),
+                      if (active)
+                        OxListTile(
+                          title: '已开启主动联系',
+                          subtitleMaxLines: null,
+                          subtitle: !enabled ? '保存后暂停' : _contactNext(original),
+                          trailing: OxSwitch(
+                            value: enabled,
+                            semanticLabel: '允许主动联系',
+                            onChanged: (v) => update(() => enabled = v),
+                          ),
+                          showDivider: false,
                         ),
-                        showDivider: false,
-                      ),
                     ],
                   ),
                 ),
                 SizedBox(height: sp.md),
-                Text('多久没聊天时联系我', style: t.typography.label),
-                SizedBox(height: sp.xs),
-                OxChoiceChipGroup<int>(
-                  compact: true,
-                  selectedValue: custom ? 0 : minutes,
-                  items: [
-                    for (final item in presets.entries)
-                      OxSegmentItem(value: item.key, label: item.value),
-                    const OxSegmentItem(value: 0, label: '自定'),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: OxTextField(
+                        label: '聊天后等待',
+                        controller: fields[1],
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => update(() => error = null),
+                      ),
+                    ),
+                    SizedBox(width: sp.sm),
+                    Expanded(
+                      flex: 2,
+                      child: OxSelectField(
+                        label: '单位',
+                        options: const {'1': '分钟', '60': '小时', '1440': '天'},
+                        value: '$unit',
+                        onChanged: (value) => update(() {
+                          unit = int.parse(value);
+                          error = null;
+                        }),
+                      ),
+                    ),
                   ],
-                  onChanged: (v) => update(() {
-                    custom = v == 0;
-                    if (!custom) minutes = v;
-                  }),
                 ),
-                if (custom)
-                  OxTextField(
-                    label: '等待分钟数',
-                    controller: fields[1],
-                    keyboardType: TextInputType.number,
-                  ),
-                SizedBox(height: sp.xs),
+                SizedBox(height: sp.md),
+                OxSelectField(
+                  label: '没有回复时',
+                  asListRow: true,
+                  showDivider: false,
+                  value: '$maxContacts',
+                  options: const {'1': '停止联系', '2': '再发 1 次', '3': '再发 2 次'},
+                  onChanged: (n) => update(() => maxContacts = int.parse(n)),
+                ),
                 Text(
-                  '只联系一次。你再给这个 Agent 发消息时重新计时。',
+                  _cadence(maxContacts, minutes, p),
                   style: t.typography.bodyMuted,
                 ),
                 SizedBox(height: sp.md),
@@ -196,16 +249,13 @@ extension _ContactSettings on AutomationRulesPage {
                 SizedBox(height: sp.sm),
                 OxListTile(
                   title: '自动运行设置',
-                  subtitle: _canAutoRun
-                      ? '$quiet · ${Platform.isAndroid ? '系统调度' : '应用运行时联系'}'
-                      : '已关闭 · 开启后才能联系',
+                  subtitle: !p.allowChat
+                      ? '自动写入会话已关闭'
+                      : '$quiet · ${Platform.isAndroid ? '系统调度' : '应用运行时联系'}',
                   subtitleMaxLines: null,
                   showDivider: false,
                   showChevron: true,
-                  onTap: () async {
-                    await showWorkflowPolicy(ctx, runtime);
-                    if (ctx.mounted) update(() {});
-                  },
+                  onTap: openPolicy,
                 ),
                 if (last != null)
                   OxListTile(
@@ -228,64 +278,80 @@ extension _ContactSettings on AutomationRulesPage {
                     ),
                   ),
                 SizedBox(height: sp.sm),
+                if (enabled && !p.enabled && p.allowChat)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: sp.sm),
+                    child: Text(
+                      '仅授权此会话使用已选模型，其他规则保持原状。',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ),
                 OxButton(
-                  label: '保存设置',
+                  label: !enabled
+                      ? '暂停主动联系'
+                      : !p.allowChat
+                      ? '前往授权设置'
+                      : active
+                      ? '保存设置'
+                      : !p.enabled
+                      ? '仅开启此联系'
+                      : '开启主动联系',
                   expanded: true,
-                  onPressed: () {
-                    final owner = app.activeAgentById(agent);
-                    final selected = chat.sessions
-                        .where(
-                          (s) =>
-                              s.id == session &&
-                              s.agentId == agent &&
-                              !s.usesDesktopSettings,
-                        )
-                        .firstOrNull;
-                    if (owner == null || selected == null) {
-                      update(() => error = '请选择可用的收件会话。');
-                      return;
-                    }
-                    if (enabled &&
-                        (app.agentUsesHarness(owner) ||
-                            app.resolveProviderForAgent(owner)?.isConfigured !=
-                                true ||
-                            app
-                                .resolveEffectiveModel(
-                                  agentId: agent,
-                                  modelOverride: selected.modelOverride,
-                                )
-                                .isEmpty)) {
-                      update(() => error = '请先为这个会话选择可用的 API 模型。');
-                      return;
-                    }
-                    if (enabled && !_canAutoRun) {
-                      update(() => error = '请先允许自动运行和写入会话。');
-                      return;
-                    }
-                    try {
-                      runtime.save(
-                        original: original,
-                        name: '主动联系',
-                        agent: agent,
-                        session: session,
-                        prompt: fields[0].text,
-                        trigger: OxWorkflowTrigger.idle,
-                        enabled: enabled,
-                        minutes: custom
-                            ? int.tryParse(fields[1].text.trim()) ?? 0
-                            : minutes,
-                      );
-                      Navigator.pop(ctx, true);
-                    } catch (e) {
-                      update(
-                        () => error = e is FormatException
-                            ? e.message
-                            : e is StateError
-                            ? e.message
-                            : '无法保存，请重试。',
-                      );
-                    }
-                  },
+                  onPressed: enabled && !p.allowChat
+                      ? openPolicy
+                      : () {
+                          final owner = app.activeAgentById(agent);
+                          final selected = chat.sessions
+                              .where(
+                                (s) =>
+                                    s.id == session &&
+                                    s.agentId == agent &&
+                                    !s.usesDesktopSettings,
+                              )
+                              .firstOrNull;
+                          if (owner == null || selected == null) {
+                            update(() => error = '请选择可用的收件会话。');
+                            return;
+                          }
+                          if (enabled &&
+                              (app.agentUsesHarness(owner) ||
+                                  app
+                                          .resolveProviderForAgent(owner)
+                                          ?.isConfigured !=
+                                      true ||
+                                  app
+                                      .resolveEffectiveModel(
+                                        agentId: agent,
+                                        modelOverride: selected.modelOverride,
+                                      )
+                                      .isEmpty)) {
+                            update(() => error = '请先为这个会话选择可用的 API 模型。');
+                            return;
+                          }
+                          try {
+                            runtime.save(
+                              original: original,
+                              name: '主动联系',
+                              agent: agent,
+                              session: session,
+                              prompt: fields[0].text,
+                              trigger: OxWorkflowTrigger.idle,
+                              enabled: enabled,
+                              grantContact: enabled && !p.enabled,
+                              maxContacts: maxContacts,
+                              minutes: minutes,
+                            );
+                            Navigator.pop(ctx, true);
+                          } catch (e) {
+                            update(
+                              () => error = e is FormatException
+                                  ? e.message
+                                  : e is StateError
+                                  ? e.message
+                                  : '无法保存，请重试。',
+                            );
+                          }
+                        },
                 ),
               ],
             );

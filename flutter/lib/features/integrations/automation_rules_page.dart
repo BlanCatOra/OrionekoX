@@ -1337,6 +1337,8 @@ class AutomationRulesPage extends StatelessWidget {
                       ? (Platform.isAndroid
                             ? '已启用 · 系统调度'
                             : '已启用 · 应用运行时')
+                      : runtime.store.scopedContacts > 0
+                      ? '仅限单独开启的主动联系'
                       : '已关闭',
                   showDivider: runtime.store.hasHistory,
                   showChevron: true,

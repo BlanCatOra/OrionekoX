@@ -35,6 +35,67 @@ void main() {
     quietEnd: 0,
     intervalHours: 0,
   );
+  test('单项授权只对当前规则生效，重新绑定或关闭自动写入撤销授权', () {
+    store.savePolicy(const OxWorkflowPolicy(quietStart: 0, quietEnd: 0));
+    rule(OxWorkflowTrigger.startup);
+    rule(OxWorkflowTrigger.interval);
+    OxWorkflowRule save({OxWorkflowRule? previous, String session = 'a', bool grant = true}) =>
+        store.save(original: previous, name: '联系', agent: 'a', session: session,
+          prompt: '问候', trigger: OxWorkflowTrigger.idle, minutes: 45, grantContact: grant);
+    final contact = save();
+    expect(store.policy.enabled, isFalse);
+    expect(store.scopedContacts, 1);
+    expect(store.nextDue(), contact.nextMs);
+    final due = DateTime.fromMillisecondsSinceEpoch(contact.nextMs!);
+    final id = store.collectDue(due, startup: 'opened').single;
+    final edited = save(previous: contact, session: 'other', grant: false);
+    expect(store.claim(id), isFalse);
+    expect(store.scopedContacts, 0);
+    expect(store.nextDue(), isNull);
+    final rebound = save(previous: edited, session: 'other');
+    expect(store.contactEnabled(rebound.id), isTrue);
+    store.savePolicy(const OxWorkflowPolicy(allowChat: false));
+    expect(store.contactEnabled(rebound.id), isFalse);
+    expect(() => save(previous: rebound), throwsStateError);
+    store.savePolicy(const OxWorkflowPolicy());
+    expect(store.scopedContacts, 0);
+    expect(store.nextDue(), isNull);
+  });
+
+  test('重复联系延长冷却，重开保留次数，聊过重置，失败后停止', () {
+    store.savePolicy(const OxWorkflowPolicy(quietStart: 0, quietEnd: 0, intervalHours: 0));
+    final r = store.save(name: '消息', agent: 'a', session: 'owner', prompt: '聊聊',
+      trigger: OxWorkflowTrigger.idle, minutes: 15, maxContacts: 3, grantContact: true);
+    DateTime due() => DateTime.fromMillisecondsSinceEpoch(store.nextDue()!);
+    String deliver() {
+      final at = due();
+      final id = store.collectDue(at).single;
+      expect(store.collectDue(at), isEmpty);
+      expect(store.claim(id, time: at), isTrue);
+      expect(store.finish(id, OxWorkflowStatus.succeeded, text: '问候'), isTrue);
+      return id;
+    }
+    final first = due();
+    deliver();
+    expect(due().difference(first).inMinutes, 60);
+    store.close();
+    store = OxWorkflowStore.open(path);
+    expect(store.contactCount(r.id), 1);
+    final second = due();
+    deliver();
+    expect(due().difference(second).inMinutes, 120);
+    deliver();
+    expect(store.nextDue(), isNull);
+    expect(store.contactCount(r.id), 3);
+    final human = second.add(const Duration(hours: 5));
+    store.humanTurn('a', time: human);
+    expect(store.contactCount(r.id), 0);
+    expect(due().difference(human).inMinutes, 15);
+    final id = store.collectDue(due()).single;
+    store.finish(id, OxWorkflowStatus.failed);
+    expect(store.nextDue(), isNull);
+  });
+
   test('主动联系遵守跨午夜免扰，编辑中顺延，返聊取消排队，每次空闲只运行一次', () {
     store.savePolicy(const OxWorkflowPolicy(enabled: true, intervalHours: 0));
     OxWorkflowRule contact() => store.save(

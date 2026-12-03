@@ -59,29 +59,44 @@ void main() {
     }
     await tap('主动联系');
     expect(find.textContaining('小森 · 散步'), findsOneWidget);
-    await tap('12 小时');
-    await tap('保存设置');
-    expect(store.rules(), isEmpty);
-    expect(find.textContaining('允许自动运行和写入会话'), findsOneWidget);
-    await tap('自动运行设置');
-    final enable = find.byWidgetPredicate((w) =>
-      w is OxSwitch && w.semanticLabel == '启用自动运行');
-    await tester.ensureVisible(enable);
-    await tester.tap(enable);
+    expect(find.byType(OxSwitch), findsNothing);
+    await tester.enterText(find.byType(EditableText).first, '12');
     await tester.pumpAndSettle();
-    await tap('保存设置');
-    await tap('保存设置');
+    await tap('没有回复时');
+    await tap('再发 2 次');
+    expect(find.textContaining('24 小时、48 小时'), findsOneWidget);
+    expect(store.rules(), isEmpty);
+    await tap('仅开启此联系');
     final rule = store.rules().single;
     expect(rule.session, session);
     expect(rule.minutes, 720);
     expect(rule.trigger, OxWorkflowTrigger.idle);
+    expect(store.policy.enabled, isFalse);
+    expect(store.contactEnabled(rule.id), isTrue);
+    expect(store.contactLimit(rule.id), 3);
     expect(store.openRuns(), isEmpty);
     await tap('主动联系');
+    expect(find.text('已开启主动联系'), findsOneWidget);
     await tester.tap(find.byType(OxSwitch).first);
     await tester.pumpAndSettle();
-    await tap('保存设置');
+    await tap('暂停主动联系');
     expect(store.rule(rule.id)!.enabled, isFalse);
     expect(store.nextDue(), isNull);
+    store.savePolicy(const OxWorkflowPolicy(allowChat: false));
+    await tap('主动联系');
+    expect(find.byType(OxSwitch), findsNothing);
+    expect(find.text('自动写入会话已关闭'), findsOneWidget);
+    await tap('前往授权设置');
+    final write = find.byWidgetPredicate((w) =>
+      w is OxSwitch && w.semanticLabel == '允许自动写入会话');
+    await tester.ensureVisible(write);
+    await tester.tap(write);
+    await tester.pumpAndSettle();
+    await tap('保存设置');
+    expect(store.contactEnabled(rule.id), isFalse);
+    await tap('仅开启此联系');
+    expect(store.contactEnabled(rule.id), isTrue);
+    expect(store.policy.enabled, isFalse);
   });
 
   testWidgets('窄屏大字号可启用调度、选择提醒时间并确认取消', (tester) async {

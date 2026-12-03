@@ -262,6 +262,8 @@ class OxWorkflowRuntime extends ChangeNotifier {
     required OxWorkflowTrigger trigger,
     int minutes = 0,
     bool enabled = true,
+    bool grantContact = false,
+    int maxContacts = 1,
   }) {
     _applyTargetChanges();
     if (!chat.sessions.any((s) => s.id == session && s.agentId == agent) ||
@@ -277,8 +279,15 @@ class OxWorkflowRuntime extends ChangeNotifier {
       trigger: trigger,
       minutes: minutes,
       enabled: enabled,
+      grantContact: grantContact, maxContacts: maxContacts,
       existingPublications: _publications.existing,
     );
+    final current = _current;
+    if (current?.trigger == OxWorkflowTrigger.idle.name &&
+        current!.rule == rule.id &&
+        (!store.contactEnabled(rule.id) || current.session != rule.session)) {
+      _stop(current.id, OxWorkflowStatus.cancelled, '主动联系设置已修改。');
+    }
     unawaited(automation.rearm());
     notifyListeners();
     return rule;
@@ -614,7 +623,9 @@ class OxWorkflowRuntime extends ChangeNotifier {
         }
       }
       if (_headless && next.trigger == OxWorkflowTrigger.idle.name &&
-          !automation._includedInJob(next.id)) continue;
+          !automation._includedInJob(next.id)) {
+        continue;
+      }
       if (next.trigger == OxWorkflowTrigger.idle.name &&
           automation._composing == next.session) {
         store.deferContact(next.id);
