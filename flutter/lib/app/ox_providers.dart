@@ -2696,13 +2696,20 @@ class OxAppProviders extends ChangeNotifier {
     return _desktopWindowControl ??= OxDesktopWindowControl();
   }
   OxDesktopBrowser? _desktopBrowser;
+  bool _desktopBrowserExiting = false;
 
   OxDesktopBrowser? get desktopBrowser {
+    if (_desktopBrowserExiting) return null;
     final state = persistence?.filePath;
     if (state == null || state.isEmpty || !OxDesktopBrowser.supported) return null;
     return _desktopBrowser ??= OxDesktopBrowser(
       Directory('${File(state).absolute.parent.path}/browser-profiles'),
     );
+  }
+
+  Future<void> shutdownDesktopBrowser() async {
+    _desktopBrowserExiting = true;
+    await _desktopBrowser?.shutdown();
   }
 
   Future<String> desktopHarnessProject(OxAgentSummary agent) async {

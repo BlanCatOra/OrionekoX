@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Directory, File, FileSystemException, Platform;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
 import 'package:flutter/services.dart';
@@ -402,6 +403,12 @@ class _OxAppState extends State<OxApp> with WidgetsBindingObserver {
       _brightnessDeadline = null;
       setState(() {});
     }
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    await _providers.shutdownDesktopBrowser();
+    return AppExitResponse.exit;
   }
 
   void _refreshBrightnessTimer() {

@@ -54,6 +54,7 @@ class OxDesktopBrowser extends ChangeNotifier {
   Size? _awaitedViewport;
   Size _viewport = const Size(1120, 760);
   Future<void> _turn = Future.value();
+  Future<void>? _shutdown;
   String _activity = '';
 
   OxBrowserTab? get activeTab => _tabs[_target];
@@ -79,7 +80,9 @@ class OxDesktopBrowser extends ChangeNotifier {
 
   Future<T> _run<T>(Future<T> Function() action) {
     final next = _turn.then((_) {
-      if (_disposed) throw const OxBrowserException('浏览器已关闭。');
+      if (_disposed || _shutdown != null) {
+        throw const OxBrowserException('浏览器已关闭。');
+      }
       return action();
     });
     _turn = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
@@ -933,11 +936,26 @@ class OxDesktopBrowser extends ChangeNotifier {
   }
 
   Future<void> close() {
+    if (_shutdown case final shutdown?) return shutdown;
+    _releaseControl();
+    return _run(_close);
+  }
+
+  Future<void> shutdown() {
+    if (_shutdown case final shutdown?) return shutdown;
+    final browser = _browser;
+    final completed = _shutdown = _turn.then((_) => _close());
+    _releaseControl();
+    // 先关闭连接以结束正在等待的页面操作，再等待串行队列回收引擎。
+    if (browser != null) _ignore(browser.close());
+    return completed;
+  }
+
+  void _releaseControl() {
     _inputEpoch++;
     _wantsPreview = false;
     _scope = null;
     setAgentControl(false);
-    return _run(_close);
   }
 
   Future<void> _close() async {
@@ -967,8 +985,7 @@ class OxDesktopBrowser extends ChangeNotifier {
     setAgentControl(false);
     _disposed = true;
     _ignore(
-      _turn.then<void>((_) async {
-        await _close();
+      shutdown().whenComplete(() {
         frames.dispose();
         pointer.dispose();
       }),
