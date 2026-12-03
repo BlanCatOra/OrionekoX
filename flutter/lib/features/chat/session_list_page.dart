@@ -386,6 +386,7 @@ class _SessionListPageState extends State<SessionListPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final filtered = _sessions();
+    final pendingBody = _query.isNotEmpty && _shownQuery != _query;
     final visible = _batchMode ? filtered.map((row) => row.id).toSet() : const <String>{};
     final hiddenCount = _batchMode && _query.isNotEmpty
         ? _selected.where((id) => !visible.contains(id)).length
@@ -455,15 +456,24 @@ class _SessionListPageState extends State<SessionListPage> {
           padding: EdgeInsets.only(bottom: sp.sm),
           child: Text('已选中筛选结果外的 $hiddenCount 个对话', style: t.typography.bodyMuted),
         ),
-        if (filtered.isEmpty)
+        if (_query.isNotEmpty && (pendingBody || filtered.isNotEmpty))
+          Padding(
+            padding: EdgeInsets.only(bottom: sp.sm),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                pendingBody ? '正在搜索正文…' : '${filtered.length} 条结果',
+                style: t.typography.bodyMuted,
+              ),
+            ),
+          ),
+        if (filtered.isEmpty && !pendingBody)
           OxCard(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 20),
               child: Center(
                 child: Text(
-                  _query.isEmpty
-                      ? '暂无会话记录'
-                      : (_shownQuery != _query ? '正在查找会话…' : '没有匹配的会话或消息'),
+                  _query.isEmpty ? '暂无会话记录' : '没有匹配的会话或消息',
                   style: t.typography.bodyMuted,
                 ),
               ),
