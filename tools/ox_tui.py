@@ -20,6 +20,7 @@ COMMANDS = (
     (":multi", "逐行写入草稿", "多行草稿"),
     (":history", "输入历史，可接页码或关键词", "输入历史"),
     (":edit [编号]", "打开编辑器，或编辑指定历史草稿", "草稿"),
+    (":attach", "处理首条消息的附件", "附件"),
     (":exit", "退出当前对话", "退出"),
 )
 
@@ -541,7 +542,7 @@ class TerminalView:
         if route:
             extras.append(f"路由 {route}")
         if attachments:
-            extras.append(f"首条消息附带 {attachments} 个文件")
+            extras.append(f"待发附件 {attachments} 个")
         if approvals:
             extras.append("启用工具审批")
         short = self.short_intro

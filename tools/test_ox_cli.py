@@ -1508,6 +1508,82 @@ print(pane, terminal, mode if initial != "mismatch" else "0", sep="\\t")
         terminal.expect("当前主机没有可选后端")
         self.assertEqual(terminal.wait(), 2)
 
+    def test_missing_terminal_attachment_can_be_removed_before_composing(self):
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture/review",
+                                     "--attach", "missing.txt", cols=36, rows=10, env={"NO_COLOR": "1"})
+        terminal.expect("missing.txt")
+        terminal.expect("文件不存在")
+        terminal.expect(":attach 重选")
+        terminal.expect("你 ❯ ")
+        terminal.send(":attach\r")
+        terminal.expect("d 移除")
+        terminal.expect("附件 ❯ ")
+        terminal.send("d\r")
+        terminal.expect("已移除附件")
+        terminal.expect("你 ❯ ")
+        terminal.send("Send without the file\r")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        session, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertFalse(session.get("uploads"))
+
+    def test_terminal_attachment_replacement_preserves_unsent_multiline_draft(self):
+        original = self.work / "first.txt"
+        original.write_text("Original contents.")
+        replacement = self.work / "second file.txt"
+        replacement.write_text("Replacement contents.")
+        _, port = self.controller()
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture/review", "--attach", original.name,
+                                     cols=42, rows=10, env={"NO_COLOR": "1"})
+        terminal.expect("你 ❯ ")
+        terminal.send(":multi\r")
+        terminal.expect("… ")
+        terminal.send("First line  \r\rLast line\r")
+        original.unlink()
+        terminal.send(":send\r")
+        terminal.expect("已保留草稿")
+        terminal.expect("文件不存在")
+        terminal.expect("附件 ❯ ")
+        self.assertFalse((self.state / "sessions.json").exists())
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history").fetchall(), [])
+        terminal.send("r\r")
+        terminal.expect("路径 › ")
+        terminal.send(replacement.name + "\r")
+        terminal.expect("待发附件 1 个")
+        terminal.expect("附件 ❯ ")
+        terminal.send("\x04")
+        terminal.expect("草稿已保留")
+        terminal.expect("你 ❯ ")
+        self.assertFalse((self.state / "sessions.json").exists())
+        terminal.send(":attach\r")
+        terminal.expect("附件 ❯ ")
+        terminal.send(":send\r")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect("主机已确认 1 个附件")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send("Next message\r")
+        terminal.expect("工程 文件 --resume")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        expected = ["First line  \n\nLast line", "Next message"]
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history ORDER BY id").fetchall(),
+                             [(text,) for text in expected])
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        token = (self.state / "token").read_text().strip()
+        status, raw = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after=0")
+        self.assertEqual(status, 200, raw)
+        self.assertEqual([row["user_text"] for row in json.loads(raw)["continuations"]], expected)
+        session, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        uploaded, = session["uploads"].values()
+        self.assertEqual(uploaded["name"], replacement.name)
+        self.assertEqual(uploaded["sha256"], bridge.hashlib.sha256(replacement.read_bytes()).hexdigest())
+
     def test_model_catalog_failure_can_retry_in_the_same_prompt(self):
         backend = self.bin / "claude"
         source = backend.read_text().replace(

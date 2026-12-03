@@ -8344,51 +8344,91 @@ def terminal_json(uri, token, method, path, body=None, expected=200):
         return terminal_receipt(response)
 
 
-def prepare_terminal_attachments(paths, stack):
+class TerminalAttachmentError(ValueError):
+    def __init__(self, index, cause):
+        if isinstance(cause, (FileNotFoundError, NotADirectoryError)):
+            detail = "文件不存在。"
+        elif isinstance(cause, PermissionError):
+            detail = "没有读取权限。"
+        elif isinstance(cause, IsADirectoryError):
+            detail = "请选择普通文件。"
+        elif isinstance(cause, OSError):
+            detail = "无法读取文件或保存临时副本。请检查路径、权限和磁盘空间。"
+        else:
+            detail = str(cause)
+        super().__init__(detail)
+        self.index = index
+
+
+@contextmanager
+def terminal_attachment_source(raw, total):
+    path = Path(raw).expanduser()
+    name = path.name
+    if not name or len(name.encode("utf-8")) > 4096 or any(ord(c) < 32 for c in name):
+        raise ValueError("附件文件名无效，请另存后重试")
+    mime, encoding = mimetypes.guess_type(urllib.parse.quote(name, safe=""))
+    if encoding or not mime or not re.fullmatch(r"[!-~]{1,120}", mime):
+        mime = "application/octet-stream"
+    kind = "image" if mime.startswith("image/") else "file"
+    limit = MAX_UPLOAD_IMAGE if kind == "image" else MAX_UPLOAD_FILE
+    # A pipe or device must not block the terminal while checking its type.
+    nonblocking = getattr(os, "O_NONBLOCK", 0)
+    with open(path, "rb", opener=lambda p, flags: os.open(p, flags | nonblocking)) as original:
+        before = os.fstat(original.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError(f"请选择普通文件：{name}")
+        if not before.st_size:
+            raise ValueError(f"所选附件为空：{name}")
+        if before.st_size > limit:
+            raise ValueError(f"附件超过 {limit // (1024 * 1024)} MiB 上限：{name}")
+        if total + before.st_size > MAX_UPLOAD_TOTAL:
+            raise ValueError("本条消息的附件合计超过大小上限")
+        yield original, before, {"name": name, "kind": kind, "mime": mime}
+
+
+def prepare_terminal_attachments(paths, stack, *, index_errors=False):
     if len(paths) > MAX_UPLOAD_COUNT:
-        raise ValueError(f"每条消息最多可发送 {MAX_UPLOAD_COUNT} 个附件")
+        error = ValueError(f"每条消息最多可发送 {MAX_UPLOAD_COUNT} 个附件")
+        if index_errors:
+            raise TerminalAttachmentError(MAX_UPLOAD_COUNT, error)
+        raise error
     staged = []
     total = 0
-    for raw in paths:
-        path = Path(raw).expanduser()
-        name = path.name
-        if not name or len(name.encode("utf-8")) > 4096 or any(ord(c) < 32 for c in name):
-            raise ValueError("附件文件名无效，请另存后重试")
-        mime, encoding = mimetypes.guess_type(urllib.parse.quote(name, safe=""))
-        if encoding or not mime or not re.fullmatch(r"[!-~]{1,120}", mime):
-            mime = "application/octet-stream"
-        kind = "image" if mime.startswith("image/") else "file"
-        limit = MAX_UPLOAD_IMAGE if kind == "image" else MAX_UPLOAD_FILE
-        # A pipe or device must not block the terminal while checking its type.
-        nonblocking = getattr(os, "O_NONBLOCK", 0)
-        with open(path, "rb", opener=lambda p, flags: os.open(p, flags | nonblocking)) as original:
-            before = os.fstat(original.fileno())
-            if not stat.S_ISREG(before.st_mode):
-                raise ValueError(f"请选择普通文件：{name}")
-            if not before.st_size:
-                raise ValueError(f"所选附件为空：{name}")
-            if before.st_size > limit:
-                raise ValueError(f"附件超过 {limit // (1024 * 1024)} MiB 上限：{name}")
-            if total + before.st_size > MAX_UPLOAD_TOTAL:
-                raise ValueError("本条消息的附件合计超过大小上限")
-            copy = stack.enter_context(tempfile.TemporaryFile())
-            digest = hashlib.sha256()
-            size = 0
-            for chunk in iter(lambda: original.read(65536), b""):
-                size += len(chunk)
-                if size > before.st_size:
+    for index, raw in enumerate(paths):
+        try:
+            with terminal_attachment_source(raw, total) as (original, before, meta):
+                total += before.st_size
+                if stack is None:
+                    continue
+                copy = stack.enter_context(tempfile.TemporaryFile())
+                digest = hashlib.sha256()
+                size = 0
+                name = meta["name"]
+                for chunk in iter(lambda: original.read(65536), b""):
+                    size += len(chunk)
+                    if size > before.st_size:
+                        raise ValueError(f"读取时文件已更改：{name}")
+                    copy.write(chunk)
+                    digest.update(chunk)
+                after = os.fstat(original.fileno())
+                if (size != before.st_size or after.st_mtime_ns != before.st_mtime_ns
+                        or after.st_ctime_ns != before.st_ctime_ns):
                     raise ValueError(f"读取时文件已更改：{name}")
-                copy.write(chunk)
-                digest.update(chunk)
-            after = os.fstat(original.fileno())
-            if (size != before.st_size or after.st_mtime_ns != before.st_mtime_ns
-                    or after.st_ctime_ns != before.st_ctime_ns):
-                raise ValueError(f"读取时文件已更改：{name}")
-        total += size
-        copy.seek(0)
-        staged.append(({"name": name, "kind": kind, "mime": mime,
-                        "bytes": size, "sha256": digest.hexdigest()}, copy))
+                copy.seek(0)
+                staged.append((dict(meta, bytes=size, sha256=digest.hexdigest()), copy))
+        except (OSError, RuntimeError, ValueError) as exc:
+            if not index_errors:
+                raise
+            raise TerminalAttachmentError(index, exc) from exc
     return staged
+
+
+def check_terminal_attachments(paths):
+    try:
+        prepare_terminal_attachments(paths, None, index_errors=True)
+    except TerminalAttachmentError as issue:
+        return issue
+    return None
 
 
 def upload_terminal_attachments(uri, token, sid, staged):
@@ -8819,7 +8859,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
 
 
 def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt=None, presentation=None,
-                       on_session_created=None):
+                       on_session_created=None, on_prompt_ready=None, on_attachment_error=None):
     uri = validated_endpoint(args.chat, token)
     sid = args.resume
     if sid is not None and not SESSION_ID_RE.fullmatch(sid):
@@ -8850,7 +8890,18 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
             if presentation is not None:
                 presentation.begin()
             with ExitStack() as stack:
-                staged = prepare_terminal_attachments(pending_files, stack)
+                try:
+                    staged = prepare_terminal_attachments(pending_files, stack,
+                                                          index_errors=on_attachment_error is not None)
+                except TerminalAttachmentError as issue:
+                    if on_attachment_error is None:
+                        raise
+                    if presentation is not None:
+                        presentation.end()
+                    on_attachment_error(issue, prompt)
+                    continue
+                if on_prompt_ready is not None:
+                    on_prompt_ready(prompt)
                 if sid is None:
                     data = terminal_json(uri, token, "POST", "/v1/sessions", {
                         "harness": harness, "cwd": args.workdir or "", "model": args.model or "",
@@ -8869,6 +8920,8 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
                     terminal_notice(status, presentation, f"会话 {sid}")
                 after = terminal_sync_head(uri, token, sid, prompt) if args.sync else None
                 files = upload_terminal_attachments(uri, token, sid, staged) if staged else []
+            if pending_files and on_attachment_error is not None:
+                pending_files.clear()
             pending_files = ()
             if files:
                 terminal_notice(status, presentation, f"主机已确认 {len(files)} 个附件")

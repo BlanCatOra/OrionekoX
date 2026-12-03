@@ -430,7 +430,7 @@ def local_command(line):
     if "\n" in line or "\r" in line:
         return ""
     line = line.rstrip(" \t")
-    if line in (":exit", ":help", ":context", ":cat", ":history", ":multi", ":edit"):
+    if line in (":exit", ":help", ":context", ":cat", ":history", ":multi", ":edit", ":attach"):
         return line
     if line.startswith(":history "):
         return ":history"
@@ -453,13 +453,75 @@ def show_input_help(bridge, view, readline, input_adapter):
     else:
         print(":context 查看当前会话 · :cat 查看扣尾",
               ":multi 多行输入 · :edit [编号] 编辑草稿 · :history [页码] [关键词] 历史 · :exit 退出",
+              ":attach 处理首条消息的附件",
               *(note for note, _ in notes), sep="\n", file=sys.stderr)
 
 
-def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context):
+def attachment_notice(bridge, paths, issue, notice):
+    path = bridge.terminal_text(paths[issue.index]).replace("\n", "�").replace("\t", " ")
+    notice(f"{path}\n{issue}", mark="!")
+
+
+def attachment_menu(bridge, paths, issue, ask, notice, view, *, drafted):
+    if issue is None and not drafted:
+        notice("待发附件均可读取。" if paths else "暂无待发附件。")
+        return None
+    if view is not None:
+        view.heading("首条消息附件", compact=view.short_intro)
+    if drafted:
+        notice("已保留草稿。")
+    prompt = "  附件 ❯ " if view is not None else "附件 › "
+    while True:
+        can_replace = issue is not None and len(paths) <= bridge.MAX_UPLOAD_COUNT
+        if issue is not None:
+            attachment_notice(bridge, paths, issue, notice)
+            notice("r 重选 · d 移除" if can_replace else "d 移除")
+        if drafted:
+            notice(":send 发送 · :cancel 放弃")
+        notice("回车返回")
+        try:
+            choice, literal = ask(prompt)
+            if literal:
+                notice("请直接输入操作键。")
+                continue
+            choice = choice.strip()
+            if not choice:
+                return None
+            if drafted and choice in (":send", ":cancel"):
+                return choice
+            if can_replace and choice == "r":
+                notice("输入新文件路径。")
+                replacement, _ = ask("  路径 › ")
+                if not replacement:
+                    continue
+                if "\n" in replacement or "\r" in replacement:
+                    notice("请输入一行路径。", mark="!")
+                    continue
+                paths[issue.index] = replacement
+                feedback = "已重选"
+            elif issue is not None and choice == "d":
+                del paths[issue.index]
+                feedback = "已移除附件"
+            else:
+                notice("请输入列表中的操作。", mark="!")
+                continue
+        except (EOFError, KeyboardInterrupt):
+            print(file=sys.stderr)
+            return None
+        issue = bridge.check_terminal_attachments(paths)
+        if issue is None:
+            notice(f"{feedback} · 待发附件 {len(paths)} 个")
+            if not drafted:
+                return None
+
+
+def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context, attachments):
     readline, gnu_readline, bracketed_paste = editor
     multiline_rows = []
     validate = partial(bridge.validate_terminal_prompt_size, sync=True)
+    held_draft = None
+    attachment_issue = None
+    show_attachments = False
 
     def remember(entry):
         if readline is None or bridge.terminal_text(entry) != entry:
@@ -506,18 +568,53 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
             return input_adapter.read(read_line, prefix)
         return read_line(prefix), False
 
-    def notice(message):
+    def notice(message, *, mark="·"):
         if view is None:
             print(bridge.terminal_text(message), file=sys.stderr)
         else:
-            view.notice(message)
+            view.notice(message, mark=mark)
 
     if not bracketed_paste:
         notice("此终端未启用括号粘贴。请用 :edit 编辑多行草稿，或用 :multi 逐行输入。")
 
+    if attachments and (issue := bridge.check_terminal_attachments(attachments)):
+        attachment_notice(bridge, attachments, issue, notice)
+        notice(":attach 重选或移除附件")
+
+    def remember_prompt(line):
+        try:
+            history.save(line)
+        except sqlite3.Error as exc:
+            notice(f"本条输入未写入历史。{exc}")
+            remember(line)
+        else:
+            if len(line.encode("utf-8")) <= history.readline_bytes:
+                remember(line)
+            else:
+                notice("长输入已写入历史。用 :history 查编号，再用 :edit 编号 打开原文。")
+
+    def hold_draft(issue, draft):
+        nonlocal held_draft, attachment_issue, show_attachments
+        held_draft = draft
+        attachment_issue = issue
+        show_attachments = True
+
     def read():
+        nonlocal held_draft, attachment_issue, show_attachments
         while True:
             try:
+                if show_attachments:
+                    show_attachments = False
+                    action = attachment_menu(bridge, attachments, attachment_issue, ask, notice, view,
+                                             drafted=held_draft is not None)
+                    if action == ":send":
+                        draft, held_draft = held_draft, None
+                        return draft
+                    if action == ":cancel":
+                        held_draft = None
+                        notice("已放弃草稿。")
+                    if held_draft is not None:
+                        notice("草稿已保留。输入 :attach 继续。")
                 line, literal = ask("发送 › " if view is None else "  你 ❯ ")
                 command = "" if literal else local_command(line)
                 if command == ":exit":
@@ -538,6 +635,13 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                 if command == ":history":
                     show_input_history(history, line[len(":history"):], view, bridge)
                     continue
+                if command == ":attach":
+                    attachment_issue = bridge.check_terminal_attachments(attachments)
+                    show_attachments = True
+                    continue
+                if held_draft is not None and line.strip():
+                    notice("请用 :attach 发送或放弃保留的草稿。")
+                    continue
                 if command == ":multi":
                     line = read_multiline(view, ask, notice, multiline_rows, bridge.MAX_TEXT, validate)
                 elif command == ":edit":
@@ -556,16 +660,6 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                 elif line.strip():
                     validate(line)
                 if line.strip():
-                    try:
-                        history.save(line)
-                    except sqlite3.Error as exc:
-                        notice(f"本条输入未写入历史。{exc}")
-                        remember(line)
-                    else:
-                        if len(line.encode("utf-8")) <= history.readline_bytes:
-                            remember(line)
-                        else:
-                            notice("长输入已写入历史。用 :history 查编号，再用 :edit 编号 打开原文。")
                     return line
             except EOFError:
                 return None
@@ -574,7 +668,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
             except (OSError, ValueError, sqlite3.Error) as exc:
                 notice(str(exc))
 
-    return read
+    return read, remember_prompt, hold_draft
 
 
 def doctor(bridge):
@@ -1230,14 +1324,16 @@ def main(argv=None):
             if view is not None:
                 context(active_sid)
             with ExitStack() as cleanup:
-                read = None
+                read = remember_prompt = hold_draft = None
                 if interactive:
                     history = History(state)
                     cleanup.callback(history.discard_draft)
                     editor_terminal = partial(module.editor_terminal, sys.stdin, sys.stderr) if module else nullcontext
-                    read = prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context)
+                    read, remember_prompt, hold_draft = prompt_reader(
+                        history, bridge, view, editor, input_adapter, editor_terminal, report_context, args.attach)
                 bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
-                                          read_prompt=read, presentation=view, on_session_created=remember_session)
+                                          read_prompt=read, presentation=view, on_session_created=remember_session,
+                                          on_prompt_ready=remember_prompt, on_attachment_error=hold_draft)
     except KeyboardInterrupt:
         if view is not None:
             view.end()
