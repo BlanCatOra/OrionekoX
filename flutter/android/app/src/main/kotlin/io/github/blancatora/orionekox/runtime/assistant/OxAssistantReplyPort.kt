@@ -17,6 +17,7 @@ internal class OxAssistantReplyPort(
     class Request(
         val id: String,
         val prompt: String?,
+        val destination: Map<*, *>?,
         val context: Context,
         var isVisible: () -> Boolean,
         var openSystem: (Intent) -> Boolean,
@@ -116,11 +117,25 @@ internal class OxAssistantReplyPort(
             complete(turn, "interrupted")
             return
         }
-        main.removeCallbacks(startupTimeout)
         turn.started = true
+        if (turn.destination == null) {
+            channel.invokeMethod("destination", null, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    if (request !== turn) return
+                    main.removeCallbacks(startupTimeout)
+                    request = null
+                    turn.render(mapOf("destination" to result))
+                    onIdle()
+                }
+                override fun error(code: String, message: String?, details: Any?) = success(null)
+                override fun notImplemented() = success(null)
+            })
+            return
+        }
+        main.removeCallbacks(startupTimeout)
         channel.invokeMethod(
             if (turn.voiceActivity == null) "send" else "speak",
-            mapOf("id" to turn.id, "text" to turn.prompt),
+            mapOf("id" to turn.id, "text" to turn.prompt, "destination" to turn.destination),
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
                     if (result != true) complete(turn, "unavailable")
@@ -154,7 +169,7 @@ internal class OxAssistantReplyPort(
         turn.isVisible = { false }
         turn.movedToChat = false
         turn.voiceAudio?.stop()
-        if (!turn.started) {
+        if (!turn.started || turn.destination == null) {
             complete(turn, "interrupted")
             return
         }

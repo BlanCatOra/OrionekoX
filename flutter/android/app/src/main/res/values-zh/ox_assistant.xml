@@ -55,4 +55,7 @@
     <string name="ox_assistant_volume_description">长按选定的音量键唤出助手，并提供桌面、返回、最近任务和快捷设置操作。</string>
     <string name="ox_assistant_launcher_label">语音助手</string>
     <string name="ox_assistant_process_text">问 OrionekoX</string>
+    <string name="ox_assistant_session_loading">正在读取会话…</string>
+    <string name="ox_assistant_session_unavailable">会话不可用</string>
+    <string name="ox_assistant_session_new">新建助手对话</string>
 </resources>

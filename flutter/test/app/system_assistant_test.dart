@@ -28,6 +28,8 @@ import 'package:orionekox/features/settings/searchable_settings.dart';
 import 'package:orionekox/features/settings/system_assistant_page.dart';
 import 'package:orionekox/main.dart';
 
+class _LoopbackHttp extends HttpOverrides {}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
@@ -971,6 +973,167 @@ void main() {
     return calls;
   }
 
+  Future<Object?> panel(String method, [Map<String, Object?>? args]) async {
+    const codec = StandardMethodCodec();
+    Object? response;
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          OxSystemAssistant.replyChannel.name,
+          codec.encodeMethodCall(MethodCall(method, args)),
+          (data) => response = codec.decodeEnvelope(data!),
+        );
+    return response;
+  }
+
+  test('助手提交只写入面板展示的会话，不动当前会话和旧稿', () async {
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = _LoopbackHttp();
+    addTearDown(() => HttpOverrides.global = previous);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var calls = 0;
+    server.listen((request) async {
+      calls++;
+      await request.drain<void>();
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+      );
+      request.response.write(
+        'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+        'data: [DONE]\n\n',
+      );
+      await request.response.close();
+    });
+    providers.restoreFromDisk();
+    providers.upsertProvider(
+      OxProviderConfig(
+        id: 'local',
+        name: '本机测试',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['chat'],
+        selectedModel: 'chat',
+        isCustom: true,
+      ),
+    );
+    providers.upsertAgent(
+      const OxAgentSummary(
+        id: 'research',
+        name: '研究 Agent',
+        providerId: 'local',
+        model: 'chat',
+      ),
+    );
+    providers.setSystemAssistantBinding((agent: 'research', session: 'review'));
+    final chat = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(chat.dispose);
+    final complete = Completer<Map>();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(OxSystemAssistant.replyChannel, (
+      call,
+    ) async {
+      if (call.method == 'update' &&
+          (call.arguments as Map)['terminal'] == true) {
+        complete.complete(call.arguments as Map);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        OxSystemAssistant.replyChannel,
+        null,
+      ),
+    );
+    chat.attachAssistantReply();
+    final shown = await panel('destination') as Map;
+    expect(shown['sessionId'], 'review');
+    expect(
+      await panel('send', {
+        'id': 'panel-turn',
+        'text': '复核天气',
+        'destination': shown,
+      }),
+      isTrue,
+    );
+    final result = await complete.future.timeout(const Duration(seconds: 10));
+    expect(result['state'], 'sent', reason: result.toString());
+    expect(result['sessionId'], shown['sessionId']);
+    expect(calls, 1);
+    expect(chat.messagesOf('review').map((message) => message.text), [
+      '复核天气',
+      'ok',
+    ]);
+    expect(chat.activeSessionId, 'notes');
+    expect(chat.messages, isEmpty);
+    expect(chat.savedDraftOf('review'), '复核旧稿');
+  });
+
+  testWidgets('打开助手显示当前目标，改绑后拒绝旧面板的文字和录音', (tester) async {
+    native.presentation = 'floating';
+    final replies = <Map>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(OxSystemAssistant.replyChannel, (
+      call,
+    ) async {
+      if (call.method == 'update') replies.add(call.arguments as Map);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        OxSystemAssistant.replyChannel,
+        null,
+      ),
+    );
+    await launch(tester);
+    final chat = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    await tapVisible(tester, label('打开助手'));
+    expect(native.panelOpens, 1);
+    final first = await panel('destination');
+    expect(first, {
+      'agentId': 'writer',
+      'agentName': '写作 Agent',
+      'sessionId': 'notes',
+      'sessionTitle': '草稿笔记',
+    });
+    providers.setSystemAssistantBinding((agent: 'research', session: 'review'));
+    final current = await panel('destination');
+    expect(current, {
+      'agentId': 'research',
+      'agentName': '研究 Agent',
+      'sessionId': 'review',
+      'sessionTitle': '复核对话',
+    });
+    for (final method in ['send', 'speak']) {
+      expect(
+        await panel(method, {
+          'id': method,
+          'text': '不要转发',
+          'destination': first,
+        }),
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+      expect(replies.last['state'], 'failed');
+      expect(replies.last['terminal'], isTrue);
+      expect(replies.last['destination'], current);
+    }
+    expect(chat.activeSessionId, 'notes');
+    expect(chat.messages, isEmpty);
+    expect(chat.currentDraft, '笔记旧稿');
+    expect(chat.draftAttachmentCount('notes'), 1);
+    expect(chat.savedDraftOf('review'), '复核旧稿');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('预览助手草稿首次打字跟随当前会话，保留附件与完整原文', (tester) async {
     final state = storage.loadSync();
     (state['chatDrafts'] as Map).remove('notes');
@@ -1143,6 +1306,11 @@ void main() {
     final chat = tester
         .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
         .runtime!;
+    expect(await panel('destination'), {
+      'agentId': 'assistant', 'agentName': '助手 Agent',
+      'sessionId': null, 'sessionTitle': null,
+    });
+    expect(chat.sessions, hasLength(3));
     native.enqueue(id: 'create', mode: 'text');
     await native.wake();
     await tester.pumpAndSettle();
@@ -1269,6 +1437,7 @@ class _AssistantChannel {
   int requests = 0;
   int settingsOpens = 0;
   String? displayName;
+  int panelOpens = 0;
 
   void attach() {
     _messenger.setMockMethodCallHandler(OxSystemAssistant.channel, (
@@ -1293,6 +1462,9 @@ class _AssistantChannel {
         case 'setDisplayName':
           displayName = call.arguments as String;
           return null;
+        case 'previewPresentation':
+          panelOpens++;
+          return true;
         case 'getPresentation':
           return presentation;
         case 'getListenOnOpen':

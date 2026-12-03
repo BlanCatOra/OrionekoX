@@ -25,17 +25,30 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
-                <TextView
-                    android:id="@+id/ox_assistant_name"
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="2"
-                    android:fontFamily="serif"
-                    android:textColor="@color/ox_assistant_ink"
-                    android:textAppearance="?android:attr/textAppearanceLarge"
-                    android:textStyle="bold" />
+                    android:orientation="vertical">
+                    <TextView
+                        android:id="@+id/ox_assistant_name"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="middle"
+                        android:maxLines="1"
+                        android:fontFamily="serif"
+                        android:textColor="@color/ox_assistant_ink"
+                        android:textAppearance="?android:attr/textAppearanceLarge"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/ox_assistant_session"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="middle"
+                        android:maxLines="1"
+                        android:textAppearance="?android:attr/textAppearanceSmall"
+                        android:textColor="@color/ox_assistant_ink" />
+                </LinearLayout>
                 <ImageButton
                     android:id="@+id/ox_assistant_expand"
                     android:layout_width="48dp"

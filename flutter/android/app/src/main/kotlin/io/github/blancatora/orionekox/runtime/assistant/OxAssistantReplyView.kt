@@ -45,7 +45,11 @@ internal class OxAssistantReplyView(
     private val stop = view.findViewById<Button>(R.id.ox_assistant_stop)
     private var request: String? = null
     private var approvalId: String? = null
-    private var sessionId: String? = null
+    private var destination: Map<*, *>? = null
+    private var lookup: String? = null
+    private val name = view.findViewById<TextView>(R.id.ox_assistant_name)
+    private val title = view.findViewById<TextView>(R.id.ox_assistant_session)
+    private val chatButton = view.findViewById<Button>(R.id.ox_assistant_open_chat)
     private var voiceHost: Activity? = null
     val visible: Boolean get() = section.visibility == View.VISIBLE
 
@@ -64,7 +68,48 @@ internal class OxAssistantReplyView(
             if (active == null) voiceHost?.let(::showVoice) else OxWorkflowJob.finishAssistantVoice(active)
         }
         voiceKeyboard.setOnClickListener { if (request == null) openKeyboard() }
-        view.findViewById<Button>(R.id.ox_assistant_open_chat).setOnClickListener { openChat(sessionId) }
+        chatButton.setOnClickListener { openChat(destination?.get("sessionId") as? String) }
+    }
+
+    fun loadDestination() {
+        if (lookup != null) return
+        val id = UUID.randomUUID().toString()
+        lookup = id
+        displayDestination(null)
+        val started = OxWorkflowJob.assistantReply(context, OxAssistantReplyPort.Request(
+            id = id,
+            prompt = null,
+            destination = null,
+            context = context.applicationContext,
+            isVisible = { lookup == id },
+            openSystem = { false },
+            render = { update ->
+                if (lookup == id) {
+                    lookup = null
+                    displayDestination(update["destination"] as? Map<*, *>)
+                    if (voiceHost != null && isVisible()) {
+                        if (destination != null) begin(null) else renderVoice(null, null)
+                    }
+                }
+            },
+        ))
+        if (!started) {
+            lookup = null
+            displayDestination(null)
+            renderVoice(null, null)
+        }
+    }
+
+    private fun displayDestination(target: Map<*, *>?) {
+        destination = target
+        name.text = target?.get("agentName") as? String ?: OxSystemAssistant.displayName(context)
+        title.text = (target?.get("sessionTitle") as? String) ?: context.getString(when {
+            lookup != null -> R.string.ox_assistant_session_loading
+            target == null -> R.string.ox_assistant_session_unavailable
+            else -> R.string.ox_assistant_session_new
+        })
+        chatButton.isEnabled = lookup == null
+        send.isEnabled = lookup == null && prompt.isEnabled
     }
 
     fun show() {
@@ -82,7 +127,7 @@ internal class OxAssistantReplyView(
         composer.visibility = View.GONE
         voiceRow.visibility = View.GONE
         section.visibility = View.VISIBLE
-        begin(null)
+        if (destination != null) begin(null) else loadDestination()
     }
 
     fun showKeyboard(window: Window) {
@@ -118,7 +163,10 @@ internal class OxAssistantReplyView(
     fun reset() {
         request?.let(OxWorkflowJob::cancelAssistantReply)
         request = null
-        sessionId = null
+        val pending = lookup
+        lookup = null
+        pending?.let(OxWorkflowJob::cancelAssistantReply)
+        destination = null
         voiceHost = null
         hideKeyboard()
         section.visibility = View.GONE
@@ -133,9 +181,9 @@ internal class OxAssistantReplyView(
 
     private fun send() {
         if (request != null || !isVisible()) return
-        val text = prompt.text.toString().trim()
-        if (text.isEmpty()) return
-        begin(text)
+        val text = prompt.text.toString()
+        if (text.isBlank()) return
+        if (destination == null) loadDestination() else begin(text)
     }
 
     private fun begin(text: String?) {
@@ -153,6 +201,7 @@ internal class OxAssistantReplyView(
             OxAssistantReplyPort.Request(
                 id = id,
                 prompt = text,
+                destination = destination,
                 context = context.applicationContext,
                 isVisible = { request == id && isVisible() },
                 openSystem = openSystem,
@@ -172,7 +221,16 @@ internal class OxAssistantReplyView(
 
     private fun render(update: Map<*, *>, submittedText: String?) {
         val state = update["state"]
-        (update["sessionId"] as? String)?.let { sessionId = it }
+        val target = destination
+        if (update.containsKey("destination")) {
+            displayDestination(update["destination"] as? Map<*, *>)
+        } else if (target != null && update["sessionId"] is String &&
+            (target["sessionId"] != update["sessionId"] || target["sessionTitle"] != update["sessionTitle"])) {
+            displayDestination(mapOf(
+                "agentId" to target["agentId"], "agentName" to target["agentName"],
+                "sessionId" to update["sessionId"], "sessionTitle" to update["sessionTitle"],
+            ))
+        }
         if (update.containsKey("text")) setText(answer, update["text"] as? String)
         if (update.containsKey("heard")) setText(question, update["heard"] as? String)
         renderApproval(update)

@@ -50,7 +50,6 @@ internal class OxAssistantPanel(
 ) {
     val view = LayoutInflater.from(context).inflate(R.layout.ox_assistant_panel, null) as FrameLayout
     private val surface = view.findViewById<ScrollView>(R.id.ox_assistant_surface)
-    private val name = view.findViewById<TextView>(R.id.ox_assistant_name)
     private val error = view.findViewById<TextView>(R.id.ox_assistant_error)
     private val voice = view.findViewById<Button>(R.id.ox_assistant_voice)
     private val voiceStage = view.findViewById<FrameLayout>(R.id.ox_assistant_voice_stage)
@@ -210,13 +209,13 @@ internal class OxAssistantPanel(
 
     fun prepare(window: Window?) {
         opening = false
-        name.text = OxSystemAssistant.displayName(view.context)
         error.visibility = View.GONE
         if (!reply.visible) {
             presentation = OxSystemAssistant.presentation(context)
             loadSystemControls()
         }
         attachWindow(window)
+        if (window != null && !reply.visible) reply.loadDestination()
         renderPresentation()
     }
 

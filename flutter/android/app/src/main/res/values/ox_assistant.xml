@@ -71,4 +71,7 @@
         <item name="android:backgroundDimAmount">0.2</item>
         <item name="android:colorAccent">@color/ox_assistant_accent</item>
     </style>
+    <string name="ox_assistant_session_loading">Loading chat…</string>
+    <string name="ox_assistant_session_unavailable">Chat unavailable</string>
+    <string name="ox_assistant_session_new">New assistant chat</string>
 </resources>

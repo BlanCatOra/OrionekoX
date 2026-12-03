@@ -25,7 +25,7 @@ extension OxAssistantDestination on OxChatRuntimeController {
     return (
       agent: agent,
       session: target,
-      saveSession: binding != null && targetId == null,
+      saveSession: binding?.agent == agent && binding?.session == null,
     );
   }
 }
@@ -72,6 +72,8 @@ class _OxAssistantReply {
 
   Future<Object?> _handle(MethodCall call) async {
     switch (call.method) {
+      case 'destination':
+        return _destination();
       case 'send':
       case 'speak':
         final args = call.arguments;
@@ -89,6 +91,18 @@ class _OxAssistantReply {
             prompt?.isEmpty == true ||
             (prompt?.length ?? 0) > OxChatRuntimeController.maxDraftChars) {
           return false;
+        }
+        final expected = args['destination'];
+        final current = _destination();
+        if (current == null ||
+            expected is! Map ||
+            current.entries.any((row) => expected[row.key] != row.value)) {
+          _error(
+            id,
+            current == null ? '请选择可用的助手会话。' : '助手会话已变化，请核对后重试。',
+            refreshTarget: true,
+          );
+          return true;
         }
         unawaited(_send(id, prompt));
         return true;
@@ -155,6 +169,17 @@ class _OxAssistantReply {
       default:
         throw MissingPluginException();
     }
+  }
+
+  Map<String, String?>? _destination() {
+    final target = chat.systemAssistantDestination();
+    if (target == null) return null;
+    return {
+      'agentId': target.agent,
+      'agentName': chat._appProviders!.activeAgentById(target.agent)!.name,
+      'sessionId': target.session?.id,
+      'sessionTitle': target.session?.title,
+    };
   }
 
   Future<void> _send(String id, String? prompt) async {
@@ -259,12 +284,13 @@ class _OxAssistantReply {
     return voice;
   }
 
-  void _error(String id, String message) {
+  void _error(String id, String message, {bool refreshTarget = false}) {
     unawaited(
       _publish('update', {
         'id': id,
         'state': 'failed',
         'message': message,
+        if (refreshTarget) 'destination': _destination(),
         'terminal': true,
       }),
     );
@@ -379,6 +405,7 @@ class _OxAssistantReply {
       _publish('update', {
         'id': request.id,
         'sessionId': request.session.id,
+        'sessionTitle': request.session.title,
         'state': state,
         'text': preview,
         if (voice != null) 'heard': heard,

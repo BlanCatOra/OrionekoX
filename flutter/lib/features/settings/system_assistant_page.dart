@@ -213,7 +213,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
 
   Future<void> _previewPresentation() async {
     if (!await OxSystemAssistant.previewPresentation() && mounted) {
-      OxToast.show(context, '无法预览助手界面');
+      OxToast.show(context, '无法打开助手');
     }
   }
 
@@ -375,7 +375,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                           ),
                         ),
                       OxListTile(
-                        title: '预览助手',
+                        title: '打开助手',
                         horizontalPadding: 0,
                         showDivider: false,
                         onTap: _previewPresentation,
