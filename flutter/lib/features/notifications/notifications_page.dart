@@ -29,6 +29,7 @@ class _NotificationsPageState extends State<NotificationsPage>
     with WidgetsBindingObserver {
   String _permission = 'unavailable';
   bool _taskChannelBlocked = false;
+  bool _approvalBlocked = false;
   String? _liveUpdate;
   int _permissionQuery = 0;
   String _fallbackLanguage = 'system';
@@ -50,11 +51,13 @@ class _NotificationsPageState extends State<NotificationsPage>
     final query = ++_permissionQuery;
     final value = await OxChatTaskNotifications.permission(request: request);
     final live = value == 'allowed' ? await OxChatTaskNotifications.liveUpdateStatus() : null;
+    final approvalBlocked = await OxChatTaskNotifications.approvalChannel();
     final taskChannelBlocked = value == 'settings' && await OxChatTaskNotifications.taskChannelBlocked();
     if (mounted && query == _permissionQuery &&
-        (value != _permission || live != _liveUpdate || taskChannelBlocked != _taskChannelBlocked)) {
+        (approvalBlocked != _approvalBlocked || value != _permission || live != _liveUpdate || taskChannelBlocked != _taskChannelBlocked)) {
       setState(() {
         _permission = value;
+        _approvalBlocked = approvalBlocked;
         _liveUpdate = live;
         _taskChannelBlocked = taskChannelBlocked;
       });
@@ -254,23 +257,30 @@ class _NotificationsPageState extends State<NotificationsPage>
               ),
               if (_liveUpdate case final String status when _enabled)
                 OxListTile(
-                  title: '任务实时状态',
+                  title: status == 'island_unregistered' ? '超级岛' : '任务实时状态',
                   trailing: Text(switch (status) {
                     'hyperos' => '超级岛',
+                    'island_unregistered' => '本版本未接入',
                     'enabled' => '已开启',
                     _ => '待开启',
                   }, style: sectionStyle),
-                  showChevron: true,
-                  onTap: () async {
+                  showChevron: status != 'island_unregistered',
+                  onTap: status == 'island_unregistered' ? null : () async {
                     final opened = await OxChatTaskNotifications.openLiveUpdateSettings();
                     if (!opened && context.mounted) OxToast.show(context, '系统设置无法打开');
                   },
                 ),
               _preferenceRow(
-                '高危工具审批通知',
+                '审批与提问通知',
                 _enabled && _toolApproval,
                 _enabled ? (value) => _updatePrefs(toolApproval: value) : null,
               ),
+              if (_enabled && _toolApproval && _approvalBlocked)
+                OxListTile(
+                  title: '系统已关闭审批提醒',
+                  showChevron: true,
+                  onTap: () => OxChatTaskNotifications.approvalChannel(settings: true),
+                ),
               _preferenceRow(
                 '安静时段',
                 _enabled && _quietHours,

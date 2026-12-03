@@ -76,6 +76,8 @@
                 android:name="android.service.notification.disabled_filter_types"
                 android:value="15" />
         </service>
+        <receiver android:name=".runtime.OxApprovalNotifications$Decision"
+            android:exported="false" />
         <receiver android:name=".runtime.OxReplyNotifications$DismissReceiver"
             android:exported="false" />
         <service

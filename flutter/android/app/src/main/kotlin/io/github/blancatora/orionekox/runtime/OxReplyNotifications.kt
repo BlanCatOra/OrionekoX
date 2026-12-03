@@ -35,10 +35,20 @@ class OxReplyNotifications(
     private val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var permissionResult: MethodChannel.Result? = null
     private var attached = true
+    private val approvals = OxApprovalNotifications(activity, channel) { stage, title, detail, actions, fresh ->
+        if (hasHyperIsland()) hyperIslandExtras(stage, actions, fresh, title, detail, true)
+        else null
+    }
 
     init {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "approvals" -> onWorker(result) {
+                    approvals.update(call.arguments as List<*>)
+                    null
+                }
+                "approvalBlocked" -> result.success(approvals.blocked())
+                "approvalSettings" -> result.success(runCatching { approvals.settings() }.isSuccess)
                 "permission" -> result.success(permission())
                 "taskChannelBlocked" -> result.success(taskChannelBlocked())
                 "requestPermission" -> requestPermission(result)
@@ -94,6 +104,7 @@ class OxReplyNotifications(
         runCatching { prefs.getString(key, null)?.let { JSONObject(it) } }.getOrNull()
 
     fun receive(intent: Intent?) {
+        approvals.receive(intent)
         val action = when (intent?.action) {
             OPEN -> "open"
             STOP -> "stop"
@@ -175,6 +186,8 @@ class OxReplyNotifications(
     private fun liveUpdateStatus(): String {
         if (permission() != "allowed") return "unavailable"
         if (hasHyperIsland()) return "hyperos"
+        if (supportsHyperIsland() &&
+            activity.getString(R.string.ox_xiaomi_island_app_id).isBlank()) return "island_unregistered"
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return "unavailable"
         return if (manager.canPostPromotedNotifications()) "enabled" else "settings"
     }
@@ -235,7 +248,7 @@ class OxReplyNotifications(
                 }
             }
             if (promote && hasHyperIsland()) {
-                notice.addExtras(hyperIslandExtras(progress, stop, old?.optString("nonce") != nonce))
+                notice.addExtras(hyperIslandExtras(progress, listOf(stop), old?.optString("nonce") != nonce))
             }
         } else if (old?.optString("status") == "running") {
             manager.cancel(NOTICE)
@@ -251,12 +264,12 @@ class OxReplyNotifications(
         }
     }
 
+    private fun supportsHyperIsland() = runCatching {
+        Settings.System.getInt(activity.contentResolver, "notification_focus_protocol", 0) >= 3
+    }.getOrDefault(false)
+
     private fun hasHyperIsland(): Boolean {
-        if (activity.getString(R.string.ox_xiaomi_island_app_id).isBlank()) return false
-        val version = runCatching {
-            Settings.System.getInt(activity.contentResolver, "notification_focus_protocol", 0)
-        }.getOrDefault(0)
-        if (version < 3) return false
+        if (activity.getString(R.string.ox_xiaomi_island_app_id).isBlank() || !supportsHyperIsland()) return false
         return runCatching {
             activity.contentResolver.call(
                 Uri.parse("content://miui.statusbar.notification.public"),
@@ -267,9 +280,18 @@ class OxReplyNotifications(
         }.getOrDefault(false)
     }
 
-    private fun hyperIslandExtras(stage: String, stop: Notification.Action, newTurn: Boolean): Bundle {
+    private fun hyperIslandExtras(
+        stage: String, actions: List<Notification.Action>, newTurn: Boolean,
+        title: String = stage, detail: String = "OrionekoX", alert: Boolean = false,
+    ): Bundle {
         val icon = "miui.focus.pic_ox"
-        val stopKey = "miui.focus.action_ox_stop"
+        val buttons = JSONArray()
+        val nativeActions = Bundle()
+        actions.forEachIndexed { index, action ->
+            val key = "miui.focus.action_ox_$index"
+            buttons.put(JSONObject().put("action", key))
+            nativeActions.putParcelable(key, action)
+        }
         fun image() = JSONObject().put("type", 1).put("pic", icon)
         val summary = JSONObject()
             .put("islandProperty", 1)
@@ -285,19 +307,19 @@ class OxReplyNotifications(
             .put("business", "chat_reply")
             .put("updatable", true)
             .put("reopen", if (newTurn) "reopen" else "close")
-            .put("islandFirstFloat", false)
-            .put("enableFloat", false)
+            .put("islandFirstFloat", alert && newTurn)
+            .put("enableFloat", alert && newTurn)
             .put("ticker", stage)
             .put("tickerPic", icon)
             .put("param_island", summary)
-            .put("baseInfo", JSONObject().put("type", 2).put("title", stage).put("content", "OrionekoX"))
-            .put("actions", JSONArray().put(JSONObject().put("action", stopKey)))
+            .put("baseInfo", JSONObject().put("type", 2).put("title", title).put("content", detail))
+            .put("actions", buttons)
         return Bundle().apply {
             putString("miui.focus.param", JSONObject().put("param_v2", parameters).toString())
             putBundle("miui.focus.pics", Bundle().apply {
                 putParcelable(icon, Icon.createWithResource(activity, R.drawable.ic_notification))
             })
-            putBundle("miui.focus.actions", Bundle().apply { putParcelable(stopKey, stop) })
+            putBundle("miui.focus.actions", nativeActions)
         }
     }
 
@@ -337,6 +359,7 @@ class OxReplyNotifications(
 
     fun detach() {
         attached = false
+        approvals.detach()
         permissionResult?.success(permission())
         permissionResult = null
         channel.setMethodCallHandler(null)

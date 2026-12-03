@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,8 @@ import 'package:flutter/widgets.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+part 'chat_approval_notifications.dart';
 
 typedef _Notice = ({
   OxChatTaskRef task, String status, String? stage, bool system, bool promote,
@@ -59,6 +62,19 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     }
   }
 
+  static Future<bool> approvalChannel({bool settings = false}) async {
+    if (!_android) return false;
+    try {
+      return await channel.invokeMethod<bool>(
+        settings ? 'approvalSettings' : 'approvalBlocked',
+      ) == true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   static Future<bool> taskChannelBlocked() async {
     if (!_android) return false;
     try {
@@ -80,6 +96,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     }
   }
 
+  late final _approvals = _ApprovalNotices(this);
   OxChatTaskRef? _tracked;
   bool _trackedPromotable = false;
   _Notice? _desired;
@@ -104,6 +121,9 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     runtime.addListener(_refresh);
     providers.addListener(_refresh);
     channel.setMethodCallHandler((call) async {
+      if (_android && call.method == 'approvalAction') {
+        return _approvals.process(call.arguments);
+      }
       if (call.method == 'windowActivityChanged' &&
           _desktop &&
           call.arguments is bool) {
@@ -164,7 +184,8 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
   void _refresh({bool force = false}) {
     final active = runtime.runningNotificationTask;
     final now = _now();
-    _scheduleQuietBoundary(now, hasActiveTask: active != null);
+    _scheduleQuietBoundary(now, hasActiveTask: active != null ||
+        (_android && runtime.pendingNotices.isNotEmpty));
     if (active != null && active != _tracked) {
       _tracked = active;
       _trackedPromotable = runtime.canPromoteNotificationTask(active);
@@ -189,6 +210,11 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     final desktopStatus = status == 'sent' || status == 'save_pending';
     final hour = now.hour;
     final quiet = providers.notifyQuietHours && (hour >= 23 || hour < 7);
+    final waiting = _android && _approvals.sync(quiet, task);
+    if (waiting && task != null && _reported) {
+      providers.notificationSync.forgetChatTask(task);
+      _reported = false;
+    }
     if (_desktop &&
         desktopStatus &&
         (!_background ||
@@ -197,7 +223,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
             quiet)) {
       _desktopCompletionSuppressed = true;
     }
-    if (task != null &&
+    if (!waiting && task != null &&
         providers.notificationsEnabled &&
         (_background || _reported)) {
       if (status == null && _reported) {
@@ -362,6 +388,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
 
   void dispose() {
     _disposed = true;
+    if (_android) _approvals.sync(true, null);
     _cancelQuietBoundary();
     _nativeFocus.dispose();
     if (!supported) return;

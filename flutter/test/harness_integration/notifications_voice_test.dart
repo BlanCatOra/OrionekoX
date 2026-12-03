@@ -144,7 +144,7 @@ void main() {
 
       for (final (title, read) in <(String, bool Function())>[
         ('长任务完成通知', () => providers.notifyTaskComplete),
-        ('高危工具审批通知', () => providers.notifyToolApproval),
+        ('审批与提问通知', () => providers.notifyToolApproval),
         ('安静时段', () => providers.notifyQuietHours),
       ]) {
         final before = read();
@@ -157,8 +157,8 @@ void main() {
       await tap(find.text('长任务完成通知'), 1);
       await tap(find.text('应用通知'), 1);
       expect(providers.notificationsEnabled, isFalse);
-      await tap(find.text('高危工具审批通知'), 0);
-      await tap(track('高危工具审批通知'), 0);
+      await tap(find.text('审批与提问通知'), 0);
+      await tap(track('审批与提问通知'), 0);
       expect(providers.notifyToolApproval, isTrue);
       expect(providers.notifyTaskComplete, isFalse);
       await tap(track('应用通知'), 1);
