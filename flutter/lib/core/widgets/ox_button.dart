@@ -71,6 +71,28 @@ class _OxButtonState extends State<OxButton>
     _scaleCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
   }
 
+  bool _canScale(OxMotionConfig motion) =>
+      motion.physicsEnabled && motion.durationScale > 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_canScale(OxMotionScope.of(context)) &&
+        (_scaleCtrl.isAnimating || _scaleCtrl.value != 1)) {
+      _scaleCtrl.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(OxButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((widget.busy || widget.onPressed == null) &&
+        (_pressed || _scaleCtrl.isAnimating || _scaleCtrl.value != 1)) {
+      _pressed = false;
+      _scaleCtrl.value = 1;
+    }
+  }
+
   @override
   void dispose() {
     _scaleCtrl.dispose();
@@ -78,8 +100,9 @@ class _OxButtonState extends State<OxButton>
   }
 
   void _pressDown(OxMotionConfig motion) {
-    setState(() => _pressed = true);
-    if (!motion.physicsEnabled) {
+    _pressed = true;
+    if (widget.tone == OxButtonTone.ghost) setState(() {});
+    if (!_canScale(motion)) {
       _scaleCtrl.value = 1.0;
       return;
     }
@@ -91,15 +114,20 @@ class _OxButtonState extends State<OxButton>
   }
 
   void _release(OxMotionConfig motion) {
-    if (_pressed) {
-      setState(() => _pressed = false);
-    }
-    if (!motion.physicsEnabled) {
+    if (!_pressed) return;
+    _pressed = false;
+    if (widget.tone == OxButtonTone.ghost) setState(() {});
+    if (!_canScale(motion)) {
       _scaleCtrl.value = 1.0;
       return;
     }
     _scaleCtrl.animateWith(
-      SpringSimulation(OxMotionSpec.tactileSpring, _scaleCtrl.value, 1.0, 0.4),
+      SpringSimulation(
+        motion.scaleSpring(OxMotionSpec.tactileSpring),
+        _scaleCtrl.value,
+        1,
+        0.4 / motion.durationScale,
+      ),
     );
   }
 
@@ -297,11 +325,13 @@ class _OxButtonState extends State<OxButton>
         child: AnimatedBuilder(
           animation: _scaleCtrl,
           builder: (context, child) {
-            final s = motion.physicsEnabled
+            final s = _canScale(motion)
                 ? _scaleCtrl.value.clamp(0.90, 1.06)
                 : 1.0;
-            if ((s - 1.0).abs() < 0.0005) return child!;
-            return Transform.scale(scale: s, child: child);
+            return Transform.scale(
+              scale: (s - 1).abs() < 0.0005 ? 1 : s,
+              child: child,
+            );
           },
           child: widget.expanded
               ? SizedBox(width: double.infinity, child: styledVisual)
