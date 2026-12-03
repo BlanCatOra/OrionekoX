@@ -306,6 +306,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   final GlobalKey _composerLayoutKey = GlobalKey();
   final GlobalKey _attachmentTrayLayoutKey = GlobalKey();
   late final TextEditingController _inputCtrl;
+  String? _countedDraft;
+  int _visibleDraftLength = 0;
+
+  int _countDraft(String text) {
+    if (_countedDraft != text) {
+      _countedDraft = text;
+      _visibleDraftLength = text.trim().characters.length;
+    }
+    return _visibleDraftLength;
+  }
+
   late final VoidCallback _detachChatEffects;
   late final AppLifecycleListener _chatEffectLifecycle;
   ModalRoute<dynamic>? _chatEffectRoute;
@@ -4614,7 +4625,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
     final followUpAction = _resolveFollowUpAction();
     final slashMatches = _matchingSlashCommands();
-    final charCount = _inputCtrl.text.trim().length;
+    final charCount = _countDraft(_inputCtrl.text);
+    final exceedsSavedDraft = _draftText.length > OxChatRuntimeController.maxDraftChars;
     final quote = _pendingQuote;
     final labelSize = t.typography.label.fontSize ?? 14;
     final labelScale = MediaQuery.textScalerOf(context).scale(labelSize) / labelSize;
@@ -4703,7 +4715,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               if (error != null) OxToast.show(context, error);
             },
           ),
-        if (charCount > 120)
+        if (charCount > 120 || exceedsSavedDraft)
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: DecoratedBox(
@@ -4714,9 +4726,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 child: Text(
-                  '$charCount 字',
+                  exceedsSavedDraft ? '$charCount 字 · 超出本机草稿保存上限' : '$charCount 字',
                   style: t.typography.mono.copyWith(
-                    color: c.inkMuted,
+                    color: exceedsSavedDraft ? c.accentInk : c.inkMuted,
                     fontFeatures: const <FontFeature>[
                       FontFeature.tabularFigures(),
                     ],

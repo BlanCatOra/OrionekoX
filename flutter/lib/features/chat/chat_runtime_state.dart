@@ -1704,7 +1704,12 @@ class OxChatRuntimeController extends ChangeNotifier {
   void resumeRetainedHarnessTurn() {
     _resumeSavedHarnessTurn();
   }
+  // 持久化沿用 UTF-16 容量，边界保留完整的用户可见字符。
   static const int maxDraftChars = 8000;
+
+  static String _storedDraft(String text) => text.length <= maxDraftChars
+      ? text
+      : CharacterRange.at(text, maxDraftChars).stringBefore;
 
   /// 单轮对话中允许连续执行工具调用的最大轮次（与原生 OxAgentRuntime 对齐）。
   static const int _maxToolRounds = 6;
@@ -2462,9 +2467,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final nonEmptyDrafts = <String, String>{};
     _drafts.forEach((k, v) {
       if (v.trim().isNotEmpty) {
-        nonEmptyDrafts[k] = v.length > maxDraftChars
-            ? v.substring(0, maxDraftChars)
-            : v;
+        nonEmptyDrafts[k] = _storedDraft(v);
       }
     });
     final messages = _sessionMessages.map(
@@ -3381,9 +3384,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (text.trim().isEmpty) {
       _drafts.remove(activeSessionId);
     } else {
-      _drafts[activeSessionId] = text.length > maxDraftChars
-          ? text.substring(0, maxDraftChars)
-          : text;
+      _drafts[activeSessionId] = _storedDraft(text);
     }
     _draftPersistTimer?.cancel();
     _draftPersistTimer = Timer(const Duration(milliseconds: 300), _persistSafely);
