@@ -17,6 +17,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, listEquals, mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_provider_models.dart';
+import 'ox_session_tool_access.dart';
 import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart' show OxAppearanceConfig;
 import 'package:orionekox/core/design_tokens/ox_chat_style_settings.dart';
@@ -2058,6 +2059,10 @@ class OxAppProviders extends ChangeNotifier {
           !permNetAccess) {
         return '网络访问已关闭。';
       }
+      final offered = toolRegistry.byName(name);
+      if (offered != null && !_canUseTool(offered, context?.sessionId)) {
+        return '当前会话的工具权限不允许这项操作。';
+      }
       if (name == oxDeviceUsageToolName &&
           toolRegistry.byName(name)?.source == OxToolSource.builtin &&
           !deviceUsage.hasSelection(id)) {
@@ -2091,12 +2096,13 @@ class OxAppProviders extends ChangeNotifier {
   Iterable<OxToolSpec> registeredForAgent(String id) =>
       toolRegistry.tools.where((t) => mcpChatTools.available(t, id));
 
-  OxToolPolicy mcpToolApprovalFor(String agentId, OxToolSpec tool) {
+  OxToolPolicy mcpToolApprovalFor(String agentId, OxToolSpec tool, {String? sessionId}) {
     final agent = activeAgentById(agentId);
     if (agent == null || tool.disabledFor(agent.disabledTools)) {
       return OxToolPolicy.deny;
     }
-    if (hasFullToolGrant(agentId, tool)) return OxToolPolicy.auto;
+    if (!_canUseTool(tool, sessionId)) return OxToolPolicy.deny;
+    if (hasFullToolGrant(agentId, tool, sessionId: sessionId)) return OxToolPolicy.auto;
     final saved = agent.mcpAutoApprovals[tool.agentPreferenceKey];
     return saved != null &&
             saved == mcpChatTools.approvalFingerprint(tool, agentId)
@@ -2142,6 +2148,9 @@ class OxAppProviders extends ChangeNotifier {
         ..remove(key);
       if (policy != OxToolPolicy.auto) {
         _fullToolGrants[agentId]?.remove(tool.name);
+        for (final access in _sessionToolAccess.values) {
+          if (access.agentId == agentId) access.grants?.remove(tool.name);
+        }
       }
       if (policy == OxToolPolicy.deny) disabled.add(key);
       if (policy == OxToolPolicy.auto) {
@@ -2160,7 +2169,7 @@ class OxAppProviders extends ChangeNotifier {
     OxAgentSummary agent, {String? sessionId, String? webProviderId}
   ) {
     final tools = toolRegistry.availableTo(agent.disabledTools).where((t) =>
-        mcpChatTools.available(t, agent.id) &&
+        _canUseTool(t, sessionId) && mcpChatTools.available(t, agent.id) &&
         (t.name != oxDeviceUsageToolName || t.source != OxToolSource.builtin ||
             deviceUsage.hasSelection(agent.id)) &&
         (t.name != OxAgentContactTool.name || t.source != OxToolSource.builtin ||
@@ -2235,6 +2244,7 @@ class OxAppProviders extends ChangeNotifier {
     }
     if (persistence?.hasPendingUnlock == true) return '正在读取已保存的凭据';
     final config = _mcpServer(id);
+    if (!permNetAccess && config?.usesHttp == true) return '网络访问已关闭。';
     if (config?.usesOAuth != true) return null;
     if (config?.oauth == null) return '此连接需要重新授权';
     final failure = mcpOAuthFailure(id);
@@ -2254,7 +2264,8 @@ class OxAppProviders extends ChangeNotifier {
     final unlocking = _unlockingCredentials;
     if (unlocking != null) await unlocking;
     final original = _mcpServer(id);
-    if (_disposed || original?.approved != true) return false;
+    if (_disposed || original?.approved != true ||
+        (!permNetAccess && original?.usesHttp == true)) return false;
     final source = original!;
     bool current() {
       final target = _mcpServer(id);
@@ -2979,9 +2990,90 @@ class OxAppProviders extends ChangeNotifier {
   // 记录授权时的工具范围。第三方工具同时绑定连接或安装版本。
   final _fullToolGrants = <String, Map<String, String>>{};
 
-  bool automaticToolsFor(String agentId) =>
-      _toolPermissionMode == OxToolPermissionMode.full &&
-      _fullToolGrants.containsKey(agentId);
+  final _sessionToolAccess = <String, OxSessionToolAccess>{};
+
+  OxToolPermissionMode? sessionToolMode(String? sessionId) =>
+      _sessionToolAccess[sessionId]?.mode;
+
+  OxCustomPermissionProfile? sessionToolProfile(String? sessionId) =>
+      _sessionToolAccess[sessionId]?.profile;
+
+  Map<String, String>? _automaticGrants(String agentId, String? sessionId) {
+    final rule = _sessionToolAccess[sessionId];
+    if (rule == null) {
+      return _toolPermissionMode == OxToolPermissionMode.full
+          ? _fullToolGrants[agentId] : null;
+    }
+    return rule.mode == OxToolPermissionMode.full && rule.agentId == agentId
+        ? rule.grants : null;
+  }
+
+  bool automaticToolsFor(String agentId, {String? sessionId}) =>
+      _automaticGrants(agentId, sessionId) != null;
+
+  bool _canUseTool(OxToolSpec tool, String? sessionId) {
+    final access = _sessionToolAccess[sessionId];
+    final mode = access?.mode ?? _toolPermissionMode;
+    if (!permNetAccess && (OxProviderWebTool.names.contains(tool.name) ||
+        tool.name == OxMusicLyricsTool.name || tool.name == OxMusicPlaybackTool.name ||
+        tool.name == OxMcpConnectTool.name ||
+        (tool.source == OxToolSource.mcp && _mcpServer(tool.server)?.usesHttp == true) ||
+        tool.name == OxBrowserTool.name || tool.name == OxScheduleFollowUpTool.name)) {
+      return false;
+    }
+    final profile = access?.profile ??
+        (access == null && mode == OxToolPermissionMode.custom
+            ? _customPermissionProfiles.where(
+                (p) => p.id == _activeCustomPermissionProfileId).firstOrNull
+            : null);
+    return OxSessionToolAccess.allows(tool, mode, profile);
+  }
+
+  bool setSessionToolMode(
+    String sessionId, String agentId, OxToolPermissionMode? mode, {
+    OxCustomPermissionProfile? profile,
+    bool automatic = true,
+  }) {
+    if (sessionId.isEmpty || activeAgentById(agentId) == null ||
+        mode == OxToolPermissionMode.custom && profile == null) return false;
+    final old = _sessionToolAccess[sessionId];
+    if (mode == null) {
+      _sessionToolAccess.remove(sessionId);
+    } else {
+      _sessionToolAccess[sessionId] = OxSessionToolAccess(
+        mode,
+        mode == OxToolPermissionMode.custom && profile != null
+            ? OxCustomPermissionProfile(
+                id: profile.id, name: profile.name,
+                allowedPermissions: List.unmodifiable(profile.allowedPermissions),
+              )
+            : null,
+        agentId,
+        mode == OxToolPermissionMode.full && automatic
+            ? _enabledToolGrants(agentId) : null,
+      );
+    }
+    try {
+      persistence?.saveSync(_composeStateMap());
+    } catch (_) {
+      if (old == null) {
+        _sessionToolAccess.remove(sessionId);
+      } else {
+        _sessionToolAccess[sessionId] = old;
+      }
+      return false;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void forgetSessionToolModes(Iterable<String> ids) {
+    var changed = false;
+    for (final id in ids) {
+      if (_sessionToolAccess.remove(id) != null) changed = true;
+    }
+    if (changed) persistNow();
+  }
 
   String? _grantKey(String agentId, OxToolSpec tool) {
     if (tool.source == OxToolSource.mcp) {
@@ -2993,32 +3085,32 @@ class OxAppProviders extends ChangeNotifier {
     ]);
   }
 
-  bool hasFullToolGrant(String agentId, OxToolSpec tool) {
-    if (!automaticToolsFor(agentId)) return false;
-    final saved = _fullToolGrants[agentId]?[tool.name];
+  bool hasFullToolGrant(String agentId, OxToolSpec tool, {String? sessionId}) {
+    final saved = _automaticGrants(agentId, sessionId)?[tool.name];
+    if (saved == null || !_canUseTool(tool, sessionId)) return false;
     final agent = activeAgentById(agentId);
     final live = toolRegistry.byName(tool.name);
-    return saved != null && agent != null && agent.allowsAppToolCalls &&
+    return agent != null && agent.allowsAppToolCalls &&
         live != null && live.registration == tool.registration &&
         !live.disabledFor(agent.disabledTools) &&
         toolRegistry.denyReason(live.name) == null &&
         saved == _grantKey(agentId, live);
   }
 
-  bool toolNeedsConfirmation(String agentId, String name) {
+  bool toolNeedsConfirmation(String agentId, String name, {String? sessionId}) {
     final spec = toolRegistry.byName(name);
-    if (spec == null) return true;
+    if (spec == null || !_canUseTool(spec, sessionId)) return true;
     if (spec.source == OxToolSource.mcp) {
-      return mcpToolApprovalFor(agentId, spec) != OxToolPolicy.auto;
+      return mcpToolApprovalFor(agentId, spec, sessionId: sessionId) != OxToolPolicy.auto;
     }
     return toolRegistry.needsConfirmation(name) &&
-        !hasFullToolGrant(agentId, spec);
+        !hasFullToolGrant(agentId, spec, sessionId: sessionId);
   }
 
-  void _grantEnabledTools(String id) {
+  Map<String, String> _enabledToolGrants(String id) {
     final agent = activeAgentById(id);
-    if (agent == null) return;
-    _fullToolGrants[id] = {
+    if (agent == null) return {};
+    return {
       for (final tool in registeredForAgent(id))
         if (toolRegistry.denyReason(tool.name) == null &&
             !tool.disabledFor(agent.disabledTools))
@@ -3029,7 +3121,7 @@ class OxAppProviders extends ChangeNotifier {
   void setAutomaticTools(String id, bool enabled) {
     if (_toolPermissionMode != OxToolPermissionMode.full) return;
     if (enabled) {
-      _grantEnabledTools(id);
+      _fullToolGrants[id] = _enabledToolGrants(id);
     } else {
       _fullToolGrants.remove(id);
     }
@@ -3038,6 +3130,9 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void revokeToolGrants(String name) {
+    for (final access in _sessionToolAccess.values) {
+      access.grants?.remove(name);
+    }
     for (final tools in _fullToolGrants.values) {
       tools.remove(name);
     }
@@ -3050,7 +3145,8 @@ class OxAppProviders extends ChangeNotifier {
   }) {
     _toolPermissionMode = mode;
     if (mode == OxToolPermissionMode.full) {
-      _grantEnabledTools(agentId ?? currentAgentId);
+      final id = agentId ?? currentAgentId;
+      _fullToolGrants[id] = _enabledToolGrants(id);
     } else {
       _fullToolGrants.clear();
     }
@@ -5019,6 +5115,14 @@ class OxAppProviders extends ChangeNotifier {
         }
       }
     }
+    _sessionToolAccess.clear();
+    if (data['sessionToolAccess'] case final Map stored) {
+      for (final row in stored.entries) {
+        if (row.key is String && row.value is Map) {
+          _sessionToolAccess[row.key as String] = OxSessionToolAccess.fromJson(row.value as Map);
+        }
+      }
+    }
     if (data['activeCustomPermissionProfileId'] is String) {
       _activeCustomPermissionProfileId =
           data['activeCustomPermissionProfileId'] as String;
@@ -5191,6 +5295,12 @@ class OxAppProviders extends ChangeNotifier {
       'sunLongitude': themeController.sunLongitude,
       'sunLocationLabel': themeController.sunLocationLabel,
       'toolPermissionMode': _toolPermissionMode.name,
+      'sessionToolAccess': {
+        for (final row in _sessionToolAccess.entries)
+          row.key: row.value.toJson(activeOwner: effectiveAgents.any(
+            (a) => a.id == row.value.agentId && !a.archived,
+          )),
+      },
       'fullToolGrants': {
         for (final agent in agentsOverride ?? _agents)
           if (!agent.archived && _fullToolGrants.containsKey(agent.id))
@@ -5540,11 +5650,11 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  OxToolPolicy phoneSystemApprovalFor(String agentId, OxPhoneSystemApproval group) {
+  OxToolPolicy phoneSystemApprovalFor(String agentId, OxPhoneSystemApproval group, {String? sessionId}) {
     final explicit = _phoneSystemApprovals[agentId]?[group];
     if (explicit != null) return explicit;
     final tool = toolRegistry.byName(OxPhoneSystemTool.name);
-    return tool != null && hasFullToolGrant(agentId, tool)
+    return tool != null && hasFullToolGrant(agentId, tool, sessionId: sessionId)
         ? OxToolPolicy.auto
         : OxToolPolicy.ask;
   }
@@ -5557,7 +5667,7 @@ class OxAppProviders extends ChangeNotifier {
     if (activeAgentById(agentId) == null) {
       throw const FormatException('此 Agent 已不可用。');
     }
-    if (phoneSystemApprovalFor(agentId, group) == policy) return;
+    if (_phoneSystemApprovals[agentId]?[group] == policy) return;
     final next = Map.of(_phoneSystemApprovals);
     final rules = {...?next[agentId]};
     rules[group] = policy;
@@ -6085,6 +6195,10 @@ class OxAppProviders extends ChangeNotifier {
         ..clear()
         ..addAll(next);
       _fullToolGrants.removeWhere((id, _) => activeAgentById(id) == null);
+      _sessionToolAccess.updateAll((_, access) =>
+          access.grants != null && activeAgentById(access.agentId) == null
+              ? OxSessionToolAccess(access.mode, access.profile, '', null)
+              : access);
       _currentAgentId = nextSelected;
       _lastCredentialError = svc?.lastVaultError;
       if (!_disposed) notifyListeners();

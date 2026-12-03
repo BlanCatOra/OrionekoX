@@ -3353,7 +3353,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       return reads;
     }
     final registration = providers.toolRegistry.byName(name)?.registration;
-    final needsConfirmation = providers.toolNeedsConfirmation(owner.agentId, name);
+    final needsConfirmation = providers.toolNeedsConfirmation(owner.agentId, name, sessionId: owner.sessionId);
     return reads.where(
       (read) =>
           read.registration != registration ||
@@ -3393,7 +3393,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           providers.toolRegistry.denyReason(name) != null ||
           !providers.toolExecutor.hasBuiltinHandler(name) ||
           providers.toolExecutor.agentDenyReason?.call(name, owner) != null ||
-          (providers.toolNeedsConfirmation(owner.agentId, name) && !read.confirmed) ||
+          (providers.toolNeedsConfirmation(owner.agentId, name, sessionId: owner.sessionId) && !read.confirmed) ||
           read.sources.any((source) {
             final file = source.file;
             return (file.ownerId.isNotEmpty && file.ownerId != owner.agentId) ||
@@ -3433,14 +3433,14 @@ class OxChatRuntimeController extends ChangeNotifier {
       throw noAuthorization;
     }
     final available = {
-      for (final tool in providers.toolsForAgent(agent))
+      for (final tool in providers.toolsForAgent(agent, sessionId: sessionId))
         tool.name: tool.registration,
     };
     if (results.any((result) {
       final name = result.registration.name;
       return result.sources.agent != owner ||
           available[name] != result.registration ||
-          (!result.confirmed && providers.toolNeedsConfirmation(owner, name));
+          (!result.confirmed && providers.toolNeedsConfirmation(owner, name, sessionId: sessionId));
     })) {
       throw noAuthorization;
     }
@@ -4005,6 +4005,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _stopStream(preserveTerminalReplay: false);
     }
     _pendingApprovals.removeWhere((_, pending) => pending.sessionId == id);
+    _appProviders?.forgetSessionToolModes([id]);
     sessions.removeWhere((s) => s.id == id);
     _deferredNamedHarnessReplays.remove(id);
     _sessionMessages.remove(id);
@@ -4036,6 +4037,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     _pendingApprovals.clear();
     final removed = sessions.length;
+    _appProviders?.forgetSessionToolModes(sessions.map((s) => s.id));
     final keepId = sessions.where((s) => !s.usesDesktopSettings).firstOrNull?.id ?? '';
     sessions.clear();
     _deferredNamedHarnessReplays.clear();
@@ -7688,7 +7690,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                     for (final result in conversation.agentActivityResults) {
                       if (!active.contains(result.registration) ||
                           (!result.confirmed && providers.toolNeedsConfirmation(toolContext.agentId,
-                            result.registration.name,
+                            result.registration.name, sessionId: toolContext.sessionId,
                           ))) {
                         throw changed;
                       }
@@ -7707,7 +7709,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                     );
                     if (live == null || live != conversation.diaryShareScope) throw changed;
                     final needsConfirmation = providers.toolNeedsConfirmation(toolContext.agentId,
-                      OxAgentDiaryTool.readName,
+                      OxAgentDiaryTool.readName, sessionId: toolContext.sessionId,
                     );
                     for (final read in conversation.sharedDiaryReads) {
                       if ((needsConfirmation && !read.confirmed) ||
@@ -7730,7 +7732,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                           tool.source == OxToolSource.builtin && tool.name == OxAgentReadingTool.name)) {
                       throw changed;
                     }
-                    final ask = providers.toolNeedsConfirmation(toolContext.agentId, OxAgentReadingTool.name);
+                    final ask = providers.toolNeedsConfirmation(toolContext.agentId, OxAgentReadingTool.name, sessionId: toolContext.sessionId);
                     for (final read in conversation.readingPages) {
                       if (ask && !read.confirmed) throw changed;
                       if (!providers.agentReading.stillReadable(read.page)) {

@@ -283,7 +283,10 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('工具权限策略', style: t.typography.sectionTitle),
+              Wrap(spacing: sp.sm, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text('工具权限策略', style: t.typography.sectionTitle),
+                Text('全局默认', style: t.typography.bodyMuted),
+              ]),
               SizedBox(height: sp.sm),
               OxSegmentedControl<OxToolPermissionMode>(
                 items: const <OxSegmentItem<OxToolPermissionMode>>[

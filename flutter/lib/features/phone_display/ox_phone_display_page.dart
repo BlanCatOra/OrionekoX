@@ -53,7 +53,7 @@ class OxPhoneDisplayPage extends StatefulWidget {
     if (!agent.allowsAppToolCalls ||
         !providers.builtinToolsEnabled ||
         !providers
-            .toolsForAgent(agent)
+            .toolsForAgent(agent, sessionId: conversation.id)
             .any(
               (tool) =>
                   tool.name == OxPhoneDisplayTools.spec.name &&

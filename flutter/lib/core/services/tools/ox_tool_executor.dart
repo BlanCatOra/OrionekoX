@@ -237,13 +237,13 @@ class OxToolExecutor {
         _mcp = mcpTools,
         _operit = operitHandler;
 
-  final bool Function(String agentId, OxToolSpec tool)? autoApproveTool;
+  final bool Function(String agentId, OxToolSpec tool, {String? sessionId})? autoApproveTool;
   final OxToolRegistry _registry;
   final OxAgentPresence? agentPresence;
   final String? Function(String toolName, OxToolContext? context)? agentDenyReason;
-  final OxToolPolicy Function(String agentId, OxPhoneSystemApproval approval)?
+  final OxToolPolicy Function(String agentId, OxPhoneSystemApproval approval, {String? sessionId})?
   phoneSystemApproval;
-  final OxToolPolicy Function(String agentId, OxToolSpec tool)? mcpToolApproval;
+  final OxToolPolicy Function(String agentId, OxToolSpec tool, {String? sessionId})? mcpToolApproval;
   final OxMcpChatTools? _mcp;
   final OxOperitToolHandler? _operit;
 
@@ -388,15 +388,15 @@ class OxToolExecutor {
     OxToolPolicy? readActionPolicy() {
       if (context == null) return null;
       if (spec.source == OxToolSource.mcp) {
-        return mcpToolApproval?.call(context.agentId, spec);
+        return mcpToolApproval?.call(context.agentId, spec, sessionId: context.sessionId);
       }
       if (actionApproval != null) {
-        return phoneSystemApproval?.call(context.agentId, actionApproval);
+        return phoneSystemApproval?.call(context.agentId, actionApproval, sessionId: context.sessionId);
       }
       if (spec.name == OxPhoneSystemTool.name || chatInvocation?.workflow == true) {
         return null;
       }
-      return autoApproveTool?.call(context.agentId, spec) == true
+      return autoApproveTool?.call(context.agentId, spec, sessionId: context.sessionId) == true
           ? OxToolPolicy.auto
           : null;
     }

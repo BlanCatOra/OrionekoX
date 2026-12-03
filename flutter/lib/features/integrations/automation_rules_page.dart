@@ -203,7 +203,7 @@ class AutomationRulesPage extends StatelessWidget {
         provider.toolChoice.trim().toLowerCase() != 'none' &&
         provider.capabilitiesForModel(model).supportsTools &&
         providers
-            .toolsForAgent(agent)
+            .toolsForAgent(agent, sessionId: session.id)
             .any(
               (tool) =>
                   tool.name == OxAgentReadingTool.name &&

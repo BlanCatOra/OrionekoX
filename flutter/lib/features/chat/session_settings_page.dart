@@ -1,4 +1,3 @@
-import 'package:orionekox/features/tools/agent_auto_approval.dart';
 import 'package:flutter/services.dart' show TextEditingValue, TextRange;
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:material_ui/material_ui.dart';
@@ -238,10 +237,10 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     };
     await OxSheet.show<void>(
       context,
-      title: editing == null ? '自定义权限方案' : '编辑权限方案',
+      title: '此会话的自定义权限',
       child: OxModalControllers(
         create: () => <TextEditingController>[
-          TextEditingController(text: editing?.name ?? ''),
+          TextEditingController(text: editing?.name ?? '自定义权限'),
         ],
         builder: (sheetCtx, ctrls) {
           final nameCtrl = ctrls.first;
@@ -257,6 +256,23 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (pv.customPermissionProfiles.isNotEmpty) ...[
+                    Wrap(spacing: 8, runSpacing: 6, children: [
+                      for (final saved in pv.customPermissionProfiles)
+                        OxButton(
+                          label: saved.name,
+                          tone: OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
+                          onPressed: () => setLocal(() {
+                            nameCtrl.text = saved.name;
+                            selected..clear()..addAll(saved.allowedPermissions.where(
+                              (key) => _permissionCatalog.any((item) => item.id == key),
+                            ));
+                          }),
+                        ),
+                    ]),
+                    SizedBox(height: sp.sm),
+                  ],
                   OxTextField(
                     label: '方案名称',
                     hint: '输入自定义权限名称（如：研发审校）',
@@ -304,19 +320,6 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      if (editing != null) ...[
-                        OxButton(
-                          label: '删除',
-                          tone: OxButtonTone.danger,
-                          size: OxButtonSize.compact,
-                          onPressed: () {
-                            pv.deleteCustomPermissionProfile(editing.id);
-                            Navigator.of(sheetCtx).pop();
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                        const Spacer(),
-                      ],
                       OxButton(
                         label: '取消',
                         tone: OxButtonTone.secondary,
@@ -325,7 +328,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                       ),
                       const SizedBox(width: 8),
                       OxButton(
-                        label: '保存并启用',
+                        label: '应用到此会话',
                         tone: OxButtonTone.primary,
                         size: OxButtonSize.compact,
                         onPressed: () {
@@ -338,14 +341,15 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                             );
                             return;
                           }
-                          pv.upsertCustomPermissionProfile(
-                            OxCustomPermissionProfile(
+                          final saved = _saveToolMode(pv, OxToolPermissionMode.custom,
+                            profile: OxCustomPermissionProfile(
                               id: editing?.id ??
                                   'perm_${DateTime.now().millisecondsSinceEpoch}',
                               name: name,
                               allowedPermissions: selected.toList(),
                             ),
                           );
+                          if (!saved) return;
                           Navigator.of(sheetCtx).pop();
                           if (mounted) {
                             setState(() {});
@@ -375,23 +379,85 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     }
   }
 
-  String _modeDesc(OxToolPermissionMode mode, OxAppProviders pv) {
-    switch (mode) {
-      case OxToolPermissionMode.readOnly:
-        return '仅允许读取文件与检索，禁止写入与命令执行';
-      case OxToolPermissionMode.workspaceFull:
-        return '工作区内允许读写与记忆更新，外部路径与终端受限';
-      case OxToolPermissionMode.full:
-        return '允许文件读写、联网与本地终端命令完整执行';
-      case OxToolPermissionMode.custom:
-        final active = pv.customPermissionProfiles
-            .where((p) => p.id == pv.activeCustomPermissionProfileId)
-            .firstOrNull;
-        return active == null
-            ? '按需勾选具体权限并自定义命名保存'
-            : '当前方案「${active.name}」· 已授权 ${active.allowedPermissions.length} 项权限';
-    }
+  bool _saveToolMode(OxAppProviders providers, OxToolPermissionMode? mode,
+      {OxCustomPermissionProfile? profile, bool automatic = true}) {
+    final target = widget.runtime?.sessions
+        .where((row) => row.id == _sessionId).firstOrNull;
+    if (!mounted || target == null || target.agentId != _agentId) return false;
+    final saved = providers.setSessionToolMode(target.id, _agentId, mode,
+        profile: profile, automatic: automatic);
+    if (!saved) OxToast.show(context, '未能保存此会话的权限，请重试。');
+    return saved;
   }
+
+  Widget _toolAccess(OxAppProviders pv, OxChatSessionMeta session) => ListenableBuilder(
+    listenable: pv,
+    builder: (context, _) {
+      final t = OxThemeScope.of(context);
+      final agent = pv.activeAgentById(_agentId);
+      if (agent == null || pv.agentUsesHarness(agent)) return const SizedBox.shrink();
+      final scoped = pv.sessionToolMode(session.id);
+      final mode = scoped ?? pv.toolPermissionMode;
+      final custom = pv.sessionToolProfile(session.id);
+      const labels = {
+        OxToolPermissionMode.readOnly: '只读',
+        OxToolPermissionMode.workspaceFull: '工作区内完全',
+        OxToolPermissionMode.full: '完全',
+        OxToolPermissionMode.custom: '自定义',
+      };
+      final auto = pv.automaticToolsFor(agent.id, sessionId: session.id);
+      return OxCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('此会话的工具权限', style: t.typography.sectionTitle),
+            SizedBox(height: t.spacing.sm),
+            OxChoiceChipGroup<String>(
+              scrollable: false,
+              compact: true,
+              selectedValue: scoped?.name ?? 'default',
+              items: [
+                OxSegmentItem(value: 'default', label: '跟随全局 · ${labels[pv.toolPermissionMode]}'),
+                for (final row in labels.entries)
+                  OxSegmentItem(value: row.key.name, label: row.value),
+              ],
+              onChanged: (value) {
+                if (value == OxToolPermissionMode.custom.name) {
+                  _openCustomPermissionSheet(pv, editing: custom);
+                } else {
+                  _saveToolMode(pv, value == 'default' ? null :
+                      OxToolPermissionMode.values.byName(value));
+                }
+              },
+            ),
+            if (mode == OxToolPermissionMode.full)
+              OxListTile(
+                title: '自动批准已启用的工具',
+                subtitle: agent.name,
+                trailing: OxSwitch(
+                  semanticLabel: '此会话自动批准已启用的工具',
+                  value: auto,
+                  onChanged: (value) => _saveToolMode(pv, mode, automatic: value),
+                ),
+                showDivider: false,
+                horizontalPadding: 0,
+              ),
+            if (custom != null)
+              OxListTile(
+                title: custom.name,
+                subtitle: '${custom.allowedPermissions.length} 项权限',
+                horizontalPadding: 0,
+                showDivider: false,
+                onTap: () => _openCustomPermissionSheet(pv, editing: custom),
+                trailing: const Icon(Icons.edit_outlined),
+              ),
+            if (!pv.permNetAccess && mode != OxToolPermissionMode.readOnly)
+              Text('全局网络访问已关闭', style: t.typography.bodyMuted),
+          ],
+        ),
+      );
+    },
+  );
 
   Widget _desktopSettings(OxChatSessionMeta session) {
     final theme = OxThemeScope.of(context);
@@ -555,94 +621,9 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
             ],
           ),
         ),
-        if (!terminal && pv != null) ...[
+        if (!terminal && pv != null && memorySession != null) ...[
           SizedBox(height: sp.md),
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('工具权限', style: t.typography.sectionTitle),
-                SizedBox(height: sp.xs),
-                Text(
-                  _modeDesc(pv.toolPermissionMode, pv),
-                  style: t.typography.bodyMuted,
-                ),
-                SizedBox(height: sp.sm),
-                OxChoiceChipGroup<OxToolPermissionMode>(
-                  scrollable: false,
-                  compact: true,
-                  items: const <OxSegmentItem<OxToolPermissionMode>>[
-                    OxSegmentItem(
-                      value: OxToolPermissionMode.readOnly,
-                      label: '只读',
-                    ),
-                    OxSegmentItem(
-                      value: OxToolPermissionMode.workspaceFull,
-                      label: '工作区内完全',
-                    ),
-                    OxSegmentItem(
-                      value: OxToolPermissionMode.full,
-                      label: '完全',
-                    ),
-                    OxSegmentItem(
-                      value: OxToolPermissionMode.custom,
-                      label: '自定义',
-                    ),
-                  ],
-                  selectedValue: pv.toolPermissionMode,
-                  onChanged: (mode) {
-                    if (mode == OxToolPermissionMode.custom) {
-                      if (pv.customPermissionProfiles.isEmpty) {
-                        _openCustomPermissionSheet(pv);
-                      } else {
-                        pv.setToolPermissionMode(
-                          OxToolPermissionMode.custom,
-                          customProfileId: pv.activeCustomPermissionProfileId
-                                  .isNotEmpty
-                              ? pv.activeCustomPermissionProfileId
-                              : pv.customPermissionProfiles.first.id,
-                        );
-                        setState(() {});
-                      }
-                    } else {
-                      pv.setToolPermissionMode(mode, agentId: _agentId);
-                      setState(() {});
-                    }
-                  },
-                ),
-                AgentAutoApproval(pv, _agentId),
-                if (pv.toolPermissionMode == OxToolPermissionMode.custom ||
-                    pv.customPermissionProfiles.isNotEmpty) ...[
-                  SizedBox(height: sp.sm),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final prof in pv.customPermissionProfiles)
-                        OxButton(
-                          label: prof.name,
-                          tone: (pv.toolPermissionMode ==
-                                      OxToolPermissionMode.custom &&
-                                  pv.activeCustomPermissionProfileId == prof.id)
-                              ? OxButtonTone.tintedCapsule
-                              : OxButtonTone.secondary,
-                          size: OxButtonSize.compact,
-                          onPressed: () =>
-                              _openCustomPermissionSheet(pv, editing: prof),
-                        ),
-                      OxButton(
-                        label: '新建自定义权限',
-                        icon: Icons.add_rounded,
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        onPressed: () => _openCustomPermissionSheet(pv),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
+          _toolAccess(pv, memorySession),
         ],
         if (rt != null) ...[
           SizedBox(height: sp.md),

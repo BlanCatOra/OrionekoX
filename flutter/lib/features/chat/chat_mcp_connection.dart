@@ -255,6 +255,7 @@ extension OxChatMcpConnections on OxChatRuntimeController {
     OxAppProviders app,
     String owner,
     String id,
+    String sessionId,
   ) {
     final config = _mcpConfig(app, id);
     final agent = app.activeAgentById(owner);
@@ -270,7 +271,7 @@ extension OxChatMcpConnections on OxChatRuntimeController {
       config: config,
       tools:
           app
-              .toolsForAgent(agent)
+              .toolsForAgent(agent, sessionId: sessionId)
               .where(
                 (tool) => tool.source == OxToolSource.mcp && tool.server == id,
               )
@@ -350,7 +351,7 @@ extension OxChatMcpConnections on OxChatRuntimeController {
               (expected == null || granted.id == expected.id) &&
               (request.preset == null ||
                   granted.connectorPreset == request.preset)
-          ? _readyMcpCatalog(app, request.agentId, granted.id)
+          ? _readyMcpCatalog(app, request.agentId, granted.id, request.sessionId)
           : null;
       if (ready == null || !ready.config.sameGrant(granted)) {
         _settleMcpConnection(request, OxChatMcpConnectionStatus.failed);
@@ -468,11 +469,11 @@ extension OxChatMcpConnections on OxChatRuntimeController {
     final registry = providers.toolRegistry;
     for (final result in conversation.mcpConnectionResults) {
       final name = result.registration.name;
-      final catalog = _readyMcpCatalog(providers, owner.agentId, result.id);
+      final catalog = _readyMcpCatalog(providers, owner.agentId, result.id, owner.sessionId);
       if (registry.byName(name)?.registration != result.registration ||
           registry.denyReason(name) != null ||
           providers.toolExecutor.agentDenyReason?.call(name, owner) != null ||
-          (!result.confirmed && providers.toolNeedsConfirmation(owner.agentId, name)) ||
+          (!result.confirmed && providers.toolNeedsConfirmation(owner.agentId, name, sessionId: owner.sessionId)) ||
           catalog == null ||
           _mcpGrant(catalog.config) != result.grant ||
           !listEquals(catalog.tools, result.tools)) {

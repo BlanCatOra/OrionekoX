@@ -433,4 +433,25 @@ void main() {
     expect(p.mcpToolApprovalFor('A', tool()), OxToolPolicy.ask);
     expect(events('A').where((e) => e['method'] == 'tools/call'), isEmpty);
   });
+
+  test('此会话的完全授权仍绑定 MCP 工具定义', () async {
+    final p = await open();
+    addTearDown(p.dispose);
+    agent(p, 'A');
+    expect(await p.saveMcpServer(server('A', 'A'), approveLaunch: true), isTrue);
+    expect(await p.connectMcpServer('A'), isTrue);
+    OxToolSpec tool() =>
+        p.registeredForAgent('A').singleWhere((t) => t.remoteName == 'weekday');
+    p.setSessionToolMode('first', 'A', OxToolPermissionMode.full);
+    p.setSessionToolMode('second', 'A', OxToolPermissionMode.readOnly);
+    OxToolPolicy policy(String session) =>
+        p.mcpToolApprovalFor('A', tool(), sessionId: session);
+    expect(policy('first'), OxToolPolicy.auto);
+    expect(policy('second'), OxToolPolicy.deny);
+    expect(policy('other'), OxToolPolicy.ask);
+    File('${root.path}/A.catalog').writeAsStringSync('{"schema":"reverse_array"}');
+    expect(await p.connectMcpServer('A'), isTrue);
+    expect(policy('first'), OxToolPolicy.ask);
+    expect(policy('second'), OxToolPolicy.deny);
+  });
 }
