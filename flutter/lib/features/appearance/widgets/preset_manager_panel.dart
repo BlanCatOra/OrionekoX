@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
@@ -12,6 +13,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
 import 'package:orionekox/features/appearance/widgets/sun_schedule_control.dart';
+import 'package:orionekox/features/appearance/widgets/theme_variant_miniature.dart';
 
 class PresetManagerPanel extends StatelessWidget {
   const PresetManagerPanel({
@@ -62,19 +64,6 @@ class PresetManagerPanel extends StatelessWidget {
         ),
       );
 
-  ({Color canvas, Color card, Color accent, Color ink}) _variantSwatch(
-    OxThemeVariant variant,
-    bool dark,
-  ) {
-    final tokens = OxThemes.of(variant, dark: dark);
-    return (
-      canvas: tokens.colors.canvas,
-      card: tokens.colors.surfaceElevated,
-      accent: tokens.colors.brandPrimary,
-      ink: tokens.colors.contentPrimary,
-    );
-  }
-
   void _selectTheme(OxThemeVariant variant) {
     if (onSelectVariant != null) {
       onSelectVariant!(variant);
@@ -90,75 +79,53 @@ class PresetManagerPanel extends StatelessWidget {
     required bool dark,
   }) {
     final t = OxThemeScope.of(context);
-    final swatch = _variantSwatch(variant, dark);
+    final radius = BorderRadius.circular(11);
+    void activate() => _selectTheme(variant);
+    final preview = AnimatedContainer(
+      duration: OxMotionScope.of(context).microDuration,
+      height: 52,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: t.colors.surfaceElevated,
+        borderRadius: radius,
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(
+          color: active ? t.colors.brandPrimary : t.colors.borderDefault,
+          width: active ? 2 : 1,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: ThemeVariantMiniature(variant: variant, dark: dark),
+      ),
+    );
     return Semantics(
+      container: true,
       button: true,
       selected: active,
       label: '预览主题 ${variant.label}',
-      child: OxPressScale(
-        onTap: () => _selectTheme(variant),
-        pressedScale: 0.96,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AnimatedContainer(
-              duration: OxMotionScope.of(context).microDuration,
-              height: 44,
-              padding: const EdgeInsets.all(7),
-              decoration: BoxDecoration(
-                color: swatch.canvas,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: active ? t.colors.brandPrimary : t.colors.borderDefault,
-                  width: active ? 2 : 1,
-                ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: swatch.accent,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Expanded(
-                    child: Container(
-                      height: 12,
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: swatch.card,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Container(
-                          width: 18,
-                          height: 2,
-                          color: swatch.ink.withValues(alpha: 0.55),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(height: t.spacing.xs),
-            ExcludeSemantics(
-              child: Text(
+      onTap: activate,
+      child: ExcludeSemantics(
+        child: OxPressScale(
+          onTap: activate,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              preview,
+              SizedBox(height: t.spacing.xs),
+              Text(
                 variant.label,
                 textAlign: TextAlign.center,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: t.typography.label.copyWith(
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: active ? t.colors.contentPrimary : t.colors.contentSecondary,
+                  color: t.colors.contentPrimary,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -191,22 +158,35 @@ class PresetManagerPanel extends StatelessWidget {
               SizedBox(height: sp.md),
               Text('预设主题', style: t.typography.sectionTitle),
               SizedBox(height: sp.sm),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final variant in OxThemeVariant.values) ...[
-                    if (variant != OxThemeVariant.values.first)
-                      SizedBox(width: sp.xs),
-                    Expanded(
-                      child: _buildVariantChoice(
-                        context,
-                        variant: variant,
-                        active: variant == selectedVariant,
-                        dark: isDarkActive,
-                      ),
-                    ),
-                  ],
-                ],
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final labelSize = t.typography.label.fontSize ?? 14.0;
+                  final scaledLabel = MediaQuery.textScalerOf(
+                    context,
+                  ).scale(labelSize);
+                  final minWidth = math.max(76.0, 2 * scaledLabel + 2 * sp.sm);
+                  final gap = sp.xs;
+                  final available = constraints.maxWidth;
+                  final fits = ((available + gap) / (minWidth + gap)).floor();
+                  final columns = fits >= 4 ? 4 : fits >= 2 ? 2 : 1;
+                  final width = (available - gap * (columns - 1)) / columns;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: sp.sm,
+                    children: [
+                      for (final variant in OxThemeVariant.values)
+                        SizedBox(
+                          width: width,
+                          child: _buildVariantChoice(
+                            context,
+                            variant: variant,
+                            active: variant == selectedVariant,
+                            dark: isDarkActive,
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ],
           ),
