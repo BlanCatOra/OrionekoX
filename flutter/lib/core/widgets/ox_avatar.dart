@@ -164,14 +164,16 @@ class OxAvatar extends StatelessWidget {
           errorBuilder: (_, _, _) => _buildMonogram(
             t: t,
             bg: resolveSeedColor(name, isAssistant: isAssistant),
-          ),
+          ).face,
         );
         borderColor = c.borderStrong.withValues(alpha: isDark ? 0.50 : 0.38);
       } else {
-        inner = _buildMonogram(
+        final badge = _buildMonogram(
           t: t,
           bg: resolveSeedColor(name, isAssistant: isAssistant),
         );
+        inner = badge.face;
+        borderColor = badge.edge;
       }
     } else if (spec.startsWith('emoji:') && spec.length > 6) {
       final emoji = spec.substring(6).trim();
@@ -194,8 +196,9 @@ class OxAvatar extends StatelessWidget {
       } else if (isAssistant && name.trim().toLowerCase().startsWith('ox')) {
         bg = c.brandPrimary;
       }
-      inner = _buildMonogram(t: t, bg: bg);
-      borderColor = bg.withValues(alpha: isDark ? 0.55 : 0.25);
+      final badge = _buildMonogram(t: t, bg: bg);
+      inner = badge.face;
+      borderColor = badge.edge;
     }
 
     Widget box = Container(
@@ -245,7 +248,10 @@ class OxAvatar extends StatelessWidget {
     ),
   );
 
-  Widget _buildMonogram({required OxThemeTokens t, required Color bg}) {
+  ({Widget face, Color edge}) _buildMonogram({
+    required OxThemeTokens t,
+    required Color bg,
+  }) {
     final surface = bg.a == 1.0
         ? bg
         : Color.alphaBlend(
@@ -274,18 +280,24 @@ class OxAvatar extends StatelessWidget {
           ? Colors.black
           : Colors.white;
     }
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(color: surface),
-      alignment: Alignment.center,
-      child: _badgeGlyph(
-        extractInitial(name, isAssistant: isAssistant),
-        TextStyle(
-          fontSize: (size * 0.44).clamp(11.0, 28.0),
-          fontWeight: FontWeight.w700,
-          color: foreground,
-          height: 1.0,
+    final edge = paperRatio < 1.65
+        ? Color.lerp(surface, foreground, 0.32)!
+        : bg.withValues(alpha: t.brightness == Brightness.dark ? 0.55 : 0.25);
+    return (
+      edge: edge,
+      face: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: surface),
+        alignment: Alignment.center,
+        child: _badgeGlyph(
+          extractInitial(name, isAssistant: isAssistant),
+          TextStyle(
+            fontSize: (size * 0.44).clamp(11.0, 28.0),
+            fontWeight: FontWeight.w700,
+            color: foreground,
+            height: 1.0,
+          ),
         ),
       ),
     );

@@ -66,6 +66,58 @@ void main() {
     expect(lowest, greaterThanOrEqualTo(4.5));
   });
 
+  testWidgets('贴近页面底色的头像保留轮廓，选中仍使用品牌描边', (tester) async {
+    for (final tokens in [OxThemes.paperInk, OxThemes.obsidianGlass]) {
+      final spec = tokens.brightness == Brightness.dark ? '#34251C' : '#F3EEE3';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeScope(
+            tokens: tokens,
+            child: Row(
+              children: [
+                for (final active in [false, true])
+                  OxAvatar(
+                    key: ValueKey(active),
+                    name: '白',
+                    avatarSpec: 'color:$spec',
+                    showActiveRing: active,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      for (final active in [false, true]) {
+        final boxes = tester
+            .widgetList<Container>(
+              find.descendant(
+                of: find.byKey(ValueKey(active)),
+                matching: find.byType(Container),
+              ),
+            )
+            .map((w) => w.decoration)
+            .whereType<BoxDecoration>();
+        final edge =
+            (boxes.singleWhere((box) => box.border != null).border! as Border)
+                .top;
+        if (active) {
+          expect(edge.color, tokens.colors.brandPrimary);
+          expect(edge.width, 1.8);
+        } else {
+          final ratio = OxContrastAudit.contrastRatio(
+            edge.color,
+            tokens.colors.canvas,
+          );
+          debugPrint(
+            '头像外缘 ${tokens.brightness.name} ${ratio.toStringAsFixed(2)}',
+          );
+          expect(ratio, greaterThanOrEqualTo(1.65));
+          expect(edge.width, 0.9);
+        }
+      }
+    }
+  });
+
   testWidgets('小尺寸头像保留完整字形，姓名沿用系统字号', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 2.4;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
