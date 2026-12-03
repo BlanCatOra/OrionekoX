@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
@@ -24,40 +27,70 @@ class OxNativeConversationReader extends StatefulWidget {
 }
 
 class _NativeReaderState extends State<OxNativeConversationReader> {
+  static const _pageSize = 12;
+
   final _heading = GlobalKey();
   final _input = TextEditingController();
   final _selectedRow = GlobalKey();
   final _readingFocus = FocusNode(skipTraversal: true);
-  double? _resultsOffset;
+  ({double pixels, double? rowInset})? _returnPosition;
   int? _lastMessage;
   String _query = '';
+  RegExp? _pattern;
+  List<int>? _matches;
   late int? _index = widget.initialMessage;
-  late int _visible = (widget.initialMessage ?? 0) >= 12
-      ? widget.initialMessage! + 1
-      : 12;
-  late List<({int index, String excerpt})> _hits = _find('');
+  late int _page = (widget.initialMessage ?? 0) ~/ _pageSize;
 
-  List<({int index, String excerpt})> _find(String query) {
+  int get _resultCount => _matches?.length ?? widget.messages.length;
+
+  void _changeQuery(String value) {
+    final query = value.trim();
+    if (_query == query) return;
     final pattern = query.isEmpty ? null : OxSearchText.literal(query);
-    final hits = <({int index, String excerpt})>[];
-    for (var i = 0; i < widget.messages.length; i++) {
-      final text = widget.messages[i].text;
-      final match = pattern?.firstMatch(text);
-      if (pattern != null && match == null) continue;
-      hits.add((
-        index: i,
-        excerpt: match != null
-            ? OxSearchText.snippet(text, match)
-            : text.characters.take(100).join(),
-      ));
-    }
-    return hits;
+    setState(() {
+      _query = query;
+      _pattern = pattern;
+      _matches = pattern == null
+          ? null
+          : [
+              for (var i = 0; i < widget.messages.length; i++)
+                if (pattern.hasMatch(widget.messages[i].text)) i,
+            ];
+      _page = 0;
+      _lastMessage = null;
+    });
   }
 
-  void _select(int? index) {
-    final scroll = Scrollable.maybeOf(context)?.position;
+  void _movePage(int page) {
+    _readingFocus.requestFocus();
+    setState(() => _page = page);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _page != page || _index != null) return;
+      final position = Scrollable.maybeOf(context)?.position;
+      if (position != null && position.hasContentDimensions) {
+        position.jumpTo(position.minScrollExtent);
+      }
+    });
+  }
+
+  double? _rowOffset(BuildContext? row) {
+    final render = row?.findRenderObject();
+    if (render == null || !render.attached) return null;
+    return RenderAbstractViewport.maybeOf(render)
+        ?.getOffsetToReveal(render, 0)
+        .offset;
+  }
+
+  void _select(int? index, {BuildContext? row}) {
     if (index != null) {
-      _resultsOffset = scroll?.pixels;
+      final scroll = Scrollable.maybeOf(context)?.position;
+      final anchor = _rowOffset(row);
+      _returnPosition = scroll == null
+          ? null
+          : (
+              pixels: scroll.pixels,
+              rowInset: anchor == null ? null : anchor - scroll.pixels,
+            );
       _lastMessage = index;
     } else {
       _lastMessage ??= _index;
@@ -66,22 +99,46 @@ class _NativeReaderState extends State<OxNativeConversationReader> {
     setState(() => _index = index);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _index != index) return;
+      final target = (index == null ? _selectedRow : _heading).currentContext;
       final position = Scrollable.maybeOf(context)?.position;
-      if (index == null && _resultsOffset != null && position != null) {
+      final previous = _returnPosition;
+      if (index == null &&
+          position != null &&
+          position.hasContentDimensions &&
+          previous != null) {
+        final anchor = _rowOffset(target);
+        final inset = previous.rowInset;
+        final restored = anchor == null || inset == null
+            ? previous.pixels
+            : anchor - inset;
         position.jumpTo(
-          _resultsOffset!.clamp(
-            position.minScrollExtent,
-            position.maxScrollExtent,
-          ),
+          restored.clamp(position.minScrollExtent, position.maxScrollExtent),
         );
         return;
       }
-      final target = (index == null ? _selectedRow : _heading).currentContext;
       if (target != null) Scrollable.ensureVisible(target);
     });
   }
 
   void _back() => _index == null ? widget.onBack() : _select(null);
+
+  Widget _buildResult(int index) {
+    final message = widget.messages[index];
+    final match = _pattern?.firstMatch(message.text);
+    final excerpt = match == null
+        ? message.text.characters.take(100).join()
+        : OxSearchText.snippet(message.text, match);
+    return Builder(
+      key: ValueKey(index),
+      builder: (row) => OxListTile(
+        key: index == _lastMessage ? _selectedRow : null,
+        title: '${message.isUser ? '用户' : widget.cliName} · ${index + 1}',
+        subtitle: excerpt,
+        showChevron: true,
+        onTap: () => _select(index, row: row),
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -95,6 +152,10 @@ class _NativeReaderState extends State<OxNativeConversationReader> {
     final t = OxThemeScope.of(context);
     final index = _index;
     final message = index == null ? null : widget.messages[index];
+    final count = _resultCount;
+    final lastPage = math.max(0, count - 1) ~/ _pageSize;
+    final start = math.min(_page * _pageSize, math.max(0, count - _pageSize));
+    final end = math.min(start + _pageSize, count);
     return OxSheetBackStep(
       onBack: _back,
       child: Focus(
@@ -129,33 +190,41 @@ class _NativeReaderState extends State<OxNativeConversationReader> {
                 semanticLabel: '查找对话原文',
                 prefixIcon: Icons.search,
                 showClearButton: true,
-                onChanged: (value) {
-                  final query = value.trim();
-                  if (_query == query) return;
-                  setState(() {
-                    _query = query;
-                    _hits = _find(query);
-                    _visible = 12;
-                  });
-                },
+                onChanged: _changeQuery,
               ),
               SizedBox(height: t.spacing.sm),
-              if (_hits.isEmpty) Text('没有匹配的消息', style: t.typography.bodyMuted),
-              for (final hit in _hits.take(_visible))
-                OxListTile(
-                  key: hit.index == _lastMessage ? _selectedRow : null,
-                  title:
-                      '${widget.messages[hit.index].isUser ? '用户' : widget.cliName} · ${hit.index + 1}',
-                  subtitle: hit.excerpt,
-                  showChevron: true,
-                  onTap: () => _select(hit.index),
+              if (count == 0) Text('没有匹配的消息', style: t.typography.bodyMuted),
+              if (lastPage > 0)
+                Text(
+                  '${start + 1}–$end / $count 条${_pattern == null ? '消息' : '匹配'}',
+                  style: t.typography.bodyMuted,
                 ),
-              if (_hits.length > _visible)
-                OxButton(
-                  label: '显示更多消息',
-                  tone: OxButtonTone.secondary,
-                  onPressed: () => setState(() => _visible += 12),
+              for (var slot = start; slot < end; slot++)
+                _buildResult(_matches?[slot] ?? slot),
+              if (lastPage > 0) ...[
+                SizedBox(height: t.spacing.sm),
+                Wrap(
+                  alignment: _page == 0
+                      ? WrapAlignment.end
+                      : WrapAlignment.spaceBetween,
+                  spacing: t.spacing.sm,
+                  runSpacing: t.spacing.xs,
+                  children: [
+                    if (_page > 0)
+                      OxButton(
+                        label: '上一页消息',
+                        tone: OxButtonTone.secondary,
+                        onPressed: () => _movePage(_page - 1),
+                      ),
+                    if (_page < lastPage)
+                      OxButton(
+                        label: '下一页消息',
+                        tone: OxButtonTone.secondary,
+                        onPressed: () => _movePage(_page + 1),
+                      ),
+                  ],
                 ),
+              ],
             ] else ...[
               OxTextPassage(
                 text: message.text,

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart' show OxListTile, OxSheet;
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/native_conversation_reader.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -306,6 +307,143 @@ void main() {
     expect(paths, readPaths);
     expect(chat.sessions.length, 1);
     expect(chat.currentDraft, '留在原对话里的草稿');
+  });
+
+  testWidgets('原文末条返回只挂载一页消息，分页和键盘返回保留视口锚点', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(700, 760);
+    addTearDown(tester.view.reset);
+    final messages = List<OxNativeMessage>.generate(
+      512,
+      (index) => (
+        isUser: index.isEven,
+        text: index == 511
+            ? '港湾末条锚点'
+            : '第 ${index + 1} 条 ${'潮汐路径和岸边观察' * (index.isEven ? 9 : 4)}',
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              void openReader(int? index) {
+                unawaited(
+                  OxSheet.show<void>(
+                    context,
+                    title: '会话预览',
+                    child: OxNativeConversationReader(
+                      messages: messages,
+                      cliName: 'Codex',
+                      initialMessage: index,
+                      onBack: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                );
+              }
+
+              return Column(
+                children: [
+                  TextButton(
+                    onPressed: () => openReader(messages.length - 1),
+                    child: const Text('打开末条正文'),
+                  ),
+                  TextButton(
+                    onPressed: () => openReader(null),
+                    child: const Text('打开完整列表'),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> press(Finder control) async {
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+
+    double viewportInset(Finder row) {
+      final viewport = Scrollable.of(tester.element(row)).context;
+      final origin = (viewport.findRenderObject()! as RenderBox).localToGlobal(
+        Offset.zero,
+      );
+      return tester.getTopLeft(row).dy - origin.dy;
+    }
+
+    final rows = find.byType(OxListTile);
+    final reader = find.byType(OxNativeConversationReader);
+    final previous = find.text('上一页消息');
+    final next = find.text('下一页消息');
+    final query = find.descendant(
+      of: reader,
+      matching: find.byType(EditableText),
+    );
+    await press(find.text('打开末条正文'));
+    expect(find.text('Codex · 512 / 512'), findsOneWidget);
+    expect(rows, findsNothing);
+    await press(find.text('返回消息列表'));
+    expect(rows, findsNWidgets(12));
+    expect(find.text('501–512 / 512 条消息'), findsOneWidget);
+    expect(find.text('用户 · 1'), findsNothing);
+    expect(find.text('Codex · 512').hitTestable(), findsOneWidget);
+    expect(next, findsNothing);
+    await press(previous);
+    expect(rows, findsNWidgets(12));
+    expect(find.text('493–504 / 512 条消息'), findsOneWidget);
+    expect(find.text('Codex · 512'), findsNothing);
+
+    final selected = find.text('用户 · 499');
+    final selectedContext = tester.element(selected);
+    await Scrollable.ensureVisible(selectedContext, alignment: 0.35);
+    await tester.pumpAndSettle();
+    final previousInset = viewportInset(selected);
+    final previousOffset = Scrollable.of(selectedContext).position.pixels;
+    await tester.tap(selected);
+    await tester.pumpAndSettle();
+    expect(find.text('用户 · 499 / 512'), findsOneWidget);
+    tester.view.physicalSize = const Size(400, 760);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(rows, findsNWidgets(12));
+    expect(viewportInset(selected), closeTo(previousInset, 1));
+    final restoredOffset = Scrollable.of(tester.element(selected))
+        .position
+        .pixels;
+    expect((restoredOffset - previousOffset).abs(), greaterThan(1));
+    expect(selected.hitTestable(), findsOneWidget);
+
+    await tester.ensureVisible(query);
+    await tester.enterText(query, '港湾末条锚点');
+    await tester.pumpAndSettle();
+    expect(rows, findsOneWidget);
+    await press(find.text('Codex · 512'));
+    expect(find.text('Codex · 512 / 512'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(query).controller.text, '港湾末条锚点');
+    expect(rows, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(reader, findsNothing);
+
+    await press(find.text('打开完整列表'));
+    expect(rows, findsNWidgets(12));
+    expect(find.text('1–12 / 512 条消息'), findsOneWidget);
+    await press(next);
+    expect(rows, findsNWidgets(12));
+    expect(find.text('13–24 / 512 条消息'), findsOneWidget);
+    await press(previous);
+    expect(find.text('1–12 / 512 条消息'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   Future<void> tap(WidgetTester tester, String label) async {
@@ -752,7 +890,7 @@ void main() {
     await tap(tester, '浏览完整对话');
     await tester.enterText(find.byType(EditableText), '潮汐');
     await tester.pumpAndSettle();
-    await tap(tester, '显示更多消息');
+    await tap(tester, '下一页消息');
     final hit = find.text('用户 · 21');
     await tester.ensureVisible(hit);
     await tester.pumpAndSettle();
