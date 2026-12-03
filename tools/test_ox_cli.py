@@ -63,7 +63,7 @@ event({"type": "result", "session_id": sid, "result": first + rest + "\x1b]52;c;
 
 
 class Pty:
-    def __init__(self, argv, cwd, env, cols):
+    def __init__(self, argv, cwd, env, cols, rows=45):
         import fcntl
         import pty
         import termios
@@ -76,7 +76,7 @@ class Pty:
         self.transcript = b""
         self.cursor = 0
         try:
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, cols, 0, 0))
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
             self.process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=slave,
                                             stderr=slave, preexec_fn=use_terminal)
         finally:
@@ -201,11 +201,11 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         proc.stdin = None
         return proc
 
-    def terminal_pty(self, *argv, cols=82, env=None, command=(*CLI, "chat")):
+    def terminal_pty(self, *argv, cols=82, rows=45, env=None, command=(*CLI, "chat")):
         test_env = {**self.env, "TERM": "xterm-256color", "COLORTERM": "truecolor",
                     "LC_ALL": "C.UTF-8", "INPUTRC": os.devnull}
         test_env.pop("NO_COLOR", None)
-        session = Pty([*command, *argv], self.work, {**test_env, **(env or {})}, cols)
+        session = Pty([*command, *argv], self.work, {**test_env, **(env or {})}, cols, rows)
         self.addCleanup(session.close)
         return session
 
@@ -648,6 +648,30 @@ event({"type":"result","session_id":sid,"result":text,"is_error":False})
         output, status = cli.communicate(timeout=12)
         self.assertEqual(cli.returncode, 0, status.decode())
         self.assertIn("--session-id", output.decode())
+
+    def test_first_prompt_keeps_the_project_and_model_visible_in_a_short_pane(self):
+        self.controller()
+        tui = bridge.desktop_module("ox_tui")
+        for cols, rows in [(32, 8), (32, 9), (32, 10), (32, 13), (32, 14),
+                           (80, 8), (80, 9), (80, 10), (80, 24)]:
+            with self.subTest(cols=cols, rows=rows):
+                model = "fixture/team/harbor-review" if (cols, rows) == (32, 9) else "fixture/review"
+                terminal = self.terminal_pty("-b", "claude", "--model", model,
+                                             cols=cols, rows=rows, env={"NO_COLOR": "1"})
+                terminal.expect("你 ❯ ")
+                startup = tui.display_text(terminal.transcript[:terminal.cursor].decode())
+                screen = startup.splitlines()
+                self.assertLessEqual(len(screen), rows, startup)
+                self.assertTrue(all(tui.columns(line) < cols for line in screen), startup)
+                self.assertIn("项目对话", startup)
+                self.assertIn(self.work.name, startup)
+                self.assertIn("Claude Code", startup)
+                self.assertIn(model, startup)
+                self.assertIn("Provider official", startup)
+                self.assertIn(":help", startup)
+                self.assertNotRegex(terminal.transcript, rb"\x1b\[[0-9;]*m")
+                terminal.send(":exit\r")
+                self.assertEqual(terminal.wait(), 0)
 
     def test_terminal_presentation_streams_safely_and_retains_command_history(self):
         self.executable("claude", DISPLAY_FIXTURE)

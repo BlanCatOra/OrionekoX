@@ -415,15 +415,22 @@ class TerminalView:
         self.status.write(text)
         self.status.flush()
 
+    @property
+    def short_intro(self):
+        # 窄栏的细节和快捷键会多占几行，给首个输入提示留一行。
+        return self.terminal_size.lines < (14 if self.width < 60 else 10)
+
     def title(self):
         heading = self.ink("▌") + "  " + styled("Ox", "1") + "   项目对话"
-        self.write("\n  " + heading + "\n" + "  " + self.ink("─" * (self.width - 4)) + "\n")
+        if self.short_intro:
+            self.write("  " + heading + "\n")
+        else:
+            self.write("\n  " + heading + "\n" + "  " + self.ink("─" * (self.width - 4)) + "\n")
 
     def context(self, cwd, *, backend, model, profile, route, sid, turns, attachments, approvals):
         path = Path(cwd)
         if path.is_relative_to(home := Path.home()):
             path = Path("~") / path.relative_to(home)
-        self.meta((str(path),))
         backend_model = f"{backend}  /  {model}"
         provider = f"Provider {profile}"
         session = f"会话 {sid}" if sid else "新会话"
@@ -436,32 +443,46 @@ class TerminalView:
             extras.append(f"首条消息附带 {attachments} 个文件")
         if approvals:
             extras.append("启用工具审批")
-        if self.width >= 60:
-            self.meta((backend_model, provider))
-        else:
-            self.meta((backend_model,))
-            extras.insert(0, provider)
+        short = self.short_intro
+        if short or self.width < 60:
+            location = display_text(str(path)).replace("\n", " ").expandtabs(4)
+            width = self.width - 2
+            if short and columns(location) > width:
+                leaf = display_text(path.name).replace("\n", " ").expandtabs(4)
+                location = fit(f"…/{leaf}", width)
+            identity = display_text(f"{backend} / {model}").replace("\n", " ").expandtabs(4)
+            identities = (identity,) if columns(identity) <= width else (backend, model)
+            self.meta((location,), indent="  ")
+            self.meta(identities, indent="  ")
+            self.meta((provider, *extras), indent="  ")
+            return
+
+        self.meta((str(path),))
+        self.meta((backend_model, provider))
         self.meta(extras)
 
-    def meta(self, items):
-        width = self.width - 5
+    def meta(self, items, *, indent="     "):
+        width = self.width - len(indent)
         row = ""
         for value in items:
             value = display_text(value).replace("\n", " ").expandtabs(4)
             combined = row + "   ·   " + value if row else value
             if row and columns(combined) > width:
-                self.write("     " + row + "\n")
+                self.write(indent + row + "\n")
                 row = ""
             elif row:
                 row = combined
                 continue
             *extra, row = wrapped(value, width)
             for line in extra:
-                self.write("     " + line + "\n")
+                self.write(indent + line + "\n")
         if row:
-            self.write("     " + row + "\n")
+            self.write(indent + row + "\n")
 
     def hints(self, editing):
+        if self.short_intro:
+            self.write("  " + styled(":help", "1") + " 命令   " + styled(":context", "1") + "\n")
+            return
         items = [(":help", "命令"), (":multi", "多行")]
         if editing:
             items.extend((("Tab", "补全"), ("↑↓", "历史")))
