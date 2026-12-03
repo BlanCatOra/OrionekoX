@@ -2594,8 +2594,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ),
       );
     }
-    final showAvatars = widget.providers.showChatAvatars && showSenderHeader;
-    final showTimestamps = widget.providers.showChatTimestamps;
+    final avatarsEnabled = widget.providers.showChatAvatars;
+    final showAvatars = avatarsEnabled && showSenderHeader;
+    final timestamp = widget.providers.showChatTimestamps ? m.timestampLabel : '';
+    final showTimeOnly = !avatarsEnabled && timestamp.isNotEmpty;
     final bubbleStyle = widget.providers.chatBubbleStyle;
     final activeAgent = _messageAgent(m);
     final userNick = m.sourceAuthorLabel ?? widget.providers.userNickname;
@@ -2608,6 +2610,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         !_runtime.multiSelect && widget.chatVisible && !m.fromTranscript;
     final double bodySize = t.typography.body.fontSize ?? 15.0;
     final double metaSize = (bodySize * 0.78).clamp(11.0, 16.0);
+    Widget messageTime() => Text(
+      timestamp,
+      style: t.typography.mono.copyWith(
+        fontSize: (metaSize * 0.90).clamp(10.0, 14.0),
+        color: c.contentSecondary,
+      ),
+    );
     final controller = widget.providers.themeController;
     final themeAppearance = controller.appearanceFor(t.brightness);
     final themeBubble = OxSkinProjection.chatBubble(
@@ -2682,14 +2691,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (showTimestamps && m.timestampLabel.isNotEmpty) ...[
-                    Text(
-                      m.timestampLabel,
-                      style: t.typography.mono.copyWith(
-                        fontSize: (metaSize * 0.92).clamp(10.0, 14.5),
-                        color: c.contentSecondary,
-                      ),
-                    ),
+                  if (timestamp.isNotEmpty) ...[
+                    messageTime(),
                     const SizedBox(width: 6),
                   ],
                   Flexible(
@@ -2713,7 +2716,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     onPat: canPat ? () => _patMessageAvatar(m) : null,
                   ),
                 ],
-              ),
+              )
+            else if (showTimeOnly)
+              messageTime(),
             Align(
               alignment: Alignment.centerRight,
               child: ConstrainedBox(
@@ -2962,19 +2967,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                             ),
                           ),
                         ),
-                      if (showTimestamps && m.timestampLabel.isNotEmpty)
-                        Text(
-                          m.timestampLabel,
-                          style: t.typography.mono.copyWith(
-                            fontSize: (metaSize * 0.90).clamp(10.0, 14.0),
-                            color: c.contentSecondary,
-                          ),
-                        ),
+                      if (timestamp.isNotEmpty) messageTime(),
                     ],
                   ),
                 ),
               ],
-            ),
+            )
+          else if (showTimeOnly)
+            messageTime(),
           if (hasThinking)
             OxThinkingCard(
               key: const ValueKey('reasoning'),
@@ -3130,9 +3130,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             OxMessageActionBar(
               textToCopy: '',
               showCopyAction: false,
-              timestampLabel: showTimestamps && !showAvatars
-                  ? m.timestampLabel
-                  : '',
+              timestampLabel: avatarsEnabled && !showAvatars ? timestamp : '',
               statusLabel: parkedTerminalReply == null
                   ? _replyEndLabel(m)
                   : null,

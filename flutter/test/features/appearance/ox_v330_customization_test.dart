@@ -1,13 +1,18 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
 import 'package:orionekox/features/appearance/widgets/chat_style_panel.dart';
 import 'package:orionekox/features/appearance/widgets/theme_editor_panel.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 
 Widget _host(Widget child, {bool dark = false}) {
@@ -25,6 +30,81 @@ Widget _host(Widget child, {bool dark = false}) {
 }
 
 void main() {
+  testWidgets('消息时间独立于头像，预览和冷开的聊天都保留两侧时间', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('ox-message-time-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${folder.path}/state.json');
+    final providers = OxAppProviders(persistence: disk)..updateUserNickname('书页访客');
+    final chat = OxChatRuntimeController(
+      appProviders: providers, seedInitialDemo: false, resumeHarness: false,
+    );
+    addTearDown(chat.dispose);
+    addTearDown(providers.dispose);
+    chat.messages.addAll([
+      OxChatMessage(id: 'ask', isUser: true, text: '打开第一册。', timestampLabel: '10:41'),
+      OxChatMessage(id: 'reply', isUser: false, text: '图册已打开。', timestampLabel: '10:42'),
+    ]);
+    chat.saveDraft('封底');
+    chat.flushDraftNow();
+    await tester.pumpWidget(_host(ChatStylePanel(providers: providers)));
+    await tester.pumpAndSettle();
+    Future<void> toggle(String name) async {
+      final action = find.bySemanticsLabel(name).last;
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('书页访客'), findsOneWidget);
+    await toggle('显示头像与昵称');
+    expect(find.text('书页访客'), findsNothing);
+    expect(find.text('18:30'), findsOneWidget);
+    expect(find.text('18:31'), findsOneWidget);
+    await toggle('显示消息时间戳');
+    expect(find.text('18:30'), findsNothing);
+    expect(find.text('18:31'), findsNothing);
+    await toggle('显示消息时间戳');
+
+    final restored = OxAppProviders(persistence: disk)..restoreFromDisk();
+    final history = OxChatRuntimeController(
+      appProviders: restored, seedInitialDemo: false, resumeHarness: false,
+    );
+    addTearDown(history.dispose);
+    addTearDown(restored.dispose);
+    final tokens = OxThemes.paperInk;
+    await tester.pumpWidget(MaterialApp(
+      theme: OxThemes.toMaterialTheme(tokens),
+      home: OxThemeScope(
+        tokens: tokens,
+        child: Scaffold(body: ChatWorkbenchPage(
+          providers: restored, runtime: history, showTopBar: false,
+        )),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(restored.showChatAvatars, isFalse);
+    expect(restored.showChatTimestamps, isTrue);
+    expect(find.text('书页访客'), findsNothing);
+    final userTime = find.text('10:41');
+    final replyTime = find.text('10:42');
+    expect(userTime, findsOneWidget);
+    expect(replyTime, findsOneWidget);
+    expect(tester.getCenter(userTime).dx, greaterThan(tester.getCenter(replyTime).dx));
+    expect(tester.getTopLeft(replyTime).dy,
+        lessThan(tester.getTopLeft(find.text('图册已打开。', findRichText: true)).dy));
+    restored.updateShowChatTimestamps(false);
+    await tester.pumpAndSettle();
+    expect(userTime, findsNothing);
+    expect(replyTime, findsNothing);
+    restored.updateShowChatAvatars(true);
+    restored.updateShowChatTimestamps(true);
+    await tester.pumpAndSettle();
+    expect(find.text('书页访客'), findsOneWidget);
+    expect(userTime, findsOneWidget);
+    expect(replyTime, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   group('v3.3.0 深度自定义、渐变取色器与参数控制套件', () {
     testWidgets('ChatStylePanel 支持切换气泡风格、消息密度与信息显示开关', (tester) async {
       final providers = OxAppProviders();

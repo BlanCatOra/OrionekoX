@@ -51,6 +51,13 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
             providers.themeController.appearanceFor(t.brightness);
         final skin =
             widget.document ?? providers.themeController.committedDocument;
+        Widget previewTime(String value) => Text(
+          value,
+          style: t.typography.mono.copyWith(
+            fontSize: t.typography.sp(10.0, max: 13.5),
+            color: c.inkMuted,
+          ),
+        );
         Widget bubble(String text, {required bool outgoing}) {
           final imported = OxSkinProjection.chatBubble(
             config: appearance,
@@ -111,16 +118,7 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
                                 if (providers.showChatTimestamps) ...<Widget>[
-                                  Text(
-                                    '18:30',
-                                    style: t.typography.mono.copyWith(
-                                      fontSize: t.typography.sp(
-                                        10.0,
-                                        max: 13.5,
-                                      ),
-                                      color: c.inkMuted,
-                                    ),
-                                  ),
+                                  previewTime('18:30'),
                                   const SizedBox(width: 5),
                                 ],
                                 Flexible(
@@ -146,6 +144,11 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                                 ),
                               ],
                             ),
+                          )
+                        else if (providers.showChatTimestamps)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: previewTime('18:30'),
                           ),
                         bubble('帮我整理一下今天的安排。', outgoing: true),
                       ],
@@ -185,19 +188,15 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                                 ),
                                 if (providers.showChatTimestamps) ...<Widget>[
                                   const SizedBox(width: 5),
-                                  Text(
-                                    '18:31',
-                                    style: t.typography.mono.copyWith(
-                                      fontSize: t.typography.sp(
-                                        10.0,
-                                        max: 13.5,
-                                      ),
-                                      color: c.inkMuted,
-                                    ),
-                                  ),
+                                  previewTime('18:31'),
                                 ],
                               ],
                             ),
+                          )
+                        else if (providers.showChatTimestamps)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: previewTime('18:31'),
                           ),
                         bubble('下午三点开会，出门前记得带上电脑。', outgoing: false),
                         if (providers.showChatTokenStats) ...<Widget>[
