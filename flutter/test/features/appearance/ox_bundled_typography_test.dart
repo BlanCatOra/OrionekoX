@@ -142,6 +142,8 @@ void main() {
     }
     expect(notices['Flexoki'], contains('Copyright (c) 2023 Steph Ango'));
     expect(notices['Flexoki'], contains('DEALINGS IN THE SOFTWARE'));
+    expect(notices['Unicode Character Database'], contains('UNICODE LICENSE V3'));
+    expect(notices['Unicode Character Database'], contains('Unicode, Inc.'));
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -269,6 +269,7 @@ class _OxAppState extends State<OxApp> with WidgetsBindingObserver {
           'IBM Plex Sans': 'assets/fonts/IBM-Plex-LICENSE.txt',
           'JetBrains Mono': 'assets/fonts/JetBrains-Mono-OFL.txt',
           'Flexoki': 'assets/licenses/Flexoki-MIT.txt',
+          'Unicode Character Database': 'assets/licenses/Unicode-License-v3.txt',
         };
         for (final asset in licenses.entries) {
           yield LicenseEntryWithLineBreaks(
