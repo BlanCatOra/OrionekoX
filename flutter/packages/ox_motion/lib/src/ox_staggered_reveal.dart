@@ -2,10 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'ox_motion_spec.dart';
 
-/// 标题逐行错峰升起/沉降转场控件（行间错峰约 50ms）。
-///
-/// 切换 [transitionKey] 时，旧标题逐行沉入基线裁切区，新标题以 50ms 节拍逐行升起，
-/// 避免整块硬闪；减弱动态模式下退化为 100ms 轻柔淡入。
+/// 标题逐行升起。关闭或减少动态效果时直接显示全部文字。
 class OxStaggeredTitleReveal extends StatefulWidget {
   const OxStaggeredTitleReveal({
     super.key,
@@ -49,33 +46,40 @@ class _OxStaggeredTitleRevealState extends State<OxStaggeredTitleReveal>
       vsync: this,
       duration: const Duration(milliseconds: 360),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final motion = OxMotionScope.of(context);
-      final dur = _totalDuration(motion);
-      if (dur == Duration.zero) {
-        _ctrl.value = 1.0;
-      } else {
-        _ctrl.duration = dur;
-        _ctrl.forward(from: 0.0);
-      }
-    });
+  }
+
+  bool _started = false;
+
+  void _sync(OxMotionConfig motion, {required bool restart}) {
+    final duration = _totalDuration(motion);
+    final changed = duration != _ctrl.duration;
+    _ctrl.duration = duration;
+    if (duration <= Duration.zero) {
+      _ctrl.value = 1;
+    } else if (restart) {
+      _ctrl.forward(from: 0);
+    } else if (changed && _ctrl.isAnimating) {
+      _ctrl.forward();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync(OxMotionScope.of(context), restart: !_started);
+    _started = true;
   }
 
   @override
   void didUpdateWidget(OxStaggeredTitleReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final changed =
+    final restart =
         widget.transitionKey != oldWidget.transitionKey ||
         !_sameLines(widget.lines, oldWidget.lines);
-    if (!changed) return;
-    final motion = OxMotionScope.of(context);
-    final dur = _totalDuration(motion);
-    if (dur == Duration.zero) {
-      _ctrl.value = 1.0;
-    } else {
-      _ctrl.duration = dur;
-      _ctrl.forward(from: 0.0);
+    if (restart ||
+        oldWidget.lineDuration != widget.lineDuration ||
+        oldWidget.lineStagger != widget.lineStagger) {
+      _sync(OxMotionScope.of(context), restart: restart);
     }
   }
 
@@ -101,51 +105,51 @@ class _OxStaggeredTitleRevealState extends State<OxStaggeredTitleReveal>
         widget.lineDuration.inMilliseconds +
         (count > 1 ? (count - 1) * widget.lineStagger.inMilliseconds : 0);
 
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: switch (widget.textAlign) {
-            TextAlign.center => CrossAxisAlignment.center,
-            TextAlign.right || TextAlign.end => CrossAxisAlignment.end,
-            _ => CrossAxisAlignment.start,
-          },
-          children: <Widget>[
-            for (var i = 0; i < count; i++) ...<Widget>[
-              if (i > 0 && widget.lineGap > 0) SizedBox(height: widget.lineGap),
-              _buildLine(i, totalMs, motion.physicsEnabled),
-            ],
-          ],
-        );
+    final animate =
+        motion.scale(Duration(milliseconds: totalMs)) > Duration.zero;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: switch (widget.textAlign) {
+        TextAlign.center => CrossAxisAlignment.center,
+        TextAlign.right || TextAlign.end => CrossAxisAlignment.end,
+        _ => CrossAxisAlignment.start,
       },
+      children: [
+        for (var i = 0; i < count; i++) ...[
+          if (i > 0 && widget.lineGap > 0) SizedBox(height: widget.lineGap),
+          _line(i, totalMs, animate),
+        ],
+      ],
     );
   }
 
-  Widget _buildLine(int index, int totalMs, bool physicsEnabled) {
-    final double start = totalMs <= 0
-        ? 0.0
-        : (index * widget.lineStagger.inMilliseconds) / totalMs;
-    final double end = totalMs <= 0
-        ? 1.0
-        : ((index * widget.lineStagger.inMilliseconds +
-                    widget.lineDuration.inMilliseconds) /
-                totalMs)
-            .clamp(start + 0.01, 1.0);
-    final raw = ((_ctrl.value - start) / (end - start)).clamp(0.0, 1.0);
-    final t = Curves.easeOutCubic.transform(raw);
-
+  Widget _line(int index, int totalMs, bool animate) {
+    final text = Text(
+      widget.lines[index],
+      textAlign: widget.textAlign,
+      style: widget.style,
+    );
+    if (!animate) return text;
+    final start = index * widget.lineStagger.inMilliseconds;
+    final length = widget.lineDuration.inMilliseconds;
     return ClipRect(
-      child: Opacity(
-        opacity: t,
-        child: Transform.translate(
-          offset: Offset(0, physicsEnabled ? (1.0 - t) * 16.0 : 0.0),
-          child: Text(
-            widget.lines[index],
-            textAlign: widget.textAlign,
-            style: widget.style,
-          ),
-        ),
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        child: text,
+        builder: (_, child) {
+          final elapsed = _ctrl.value * totalMs - start;
+          final raw = length <= 0
+              ? (elapsed >= 0 ? 1.0 : 0.0)
+              : (elapsed / length).clamp(0.0, 1.0);
+          final t = Curves.easeOutCubic.transform(raw);
+          return Opacity(
+            opacity: t,
+            child: Transform.translate(
+              offset: Offset(0, (1.0 - t) * 16),
+              child: child,
+            ),
+          );
+        },
       ),
     );
   }
