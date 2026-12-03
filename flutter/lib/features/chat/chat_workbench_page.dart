@@ -6,7 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, listEquals, TargetPlatform, Uint8List;
 import 'package:flutter/rendering.dart'
-    show RenderAbstractViewport, ScrollDirection;
+    show FlexParentData, RenderAbstractViewport, ScrollDirection;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
@@ -255,14 +255,20 @@ class _LatestReplyScrollActivity extends ScrollActivity {
 }
 
 class _LatestReplyScrollPhysics extends ScrollPhysics {
-  const _LatestReplyScrollPhysics({required this.followsLatest, super.parent});
+  const _LatestReplyScrollPhysics({
+    required this.followsLatest,
+    required this.readingCorrection,
+    super.parent,
+  });
 
   final bool Function() followsLatest;
+  final double Function() readingCorrection;
 
   @override
   _LatestReplyScrollPhysics applyTo(ScrollPhysics? ancestor) =>
       _LatestReplyScrollPhysics(
         followsLatest: followsLatest,
+        readingCorrection: readingCorrection,
         parent: buildParent(ancestor),
       );
 
@@ -273,6 +279,16 @@ class _LatestReplyScrollPhysics extends ScrollPhysics {
     required bool isScrolling,
     required double velocity,
   }) {
+    if (!isScrolling &&
+        oldPosition.viewportDimension == newPosition.viewportDimension) {
+      final delta = readingCorrection();
+      if (delta != 0) {
+        return (newPosition.pixels + delta).clamp(
+          newPosition.minScrollExtent,
+          newPosition.maxScrollExtent,
+        );
+      }
+    }
     if (!isScrolling &&
         oldPosition.extentAfter <= 0.5 &&
         !oldPosition.outOfRange &&
@@ -363,6 +379,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   ({String session, int selection, int tray})? _keyboardAfterPicker;
   _ChatScrollMode _scrollMode = _ChatScrollMode.following;
   bool _scrollFollowScheduled = false;
+  ({OxChatMessage message, BuildContext context})? _latestReplyBody;
+  ({RenderBox box, double top})? _readingBody;
   bool _composerMeasurementScheduled = false;
   double _composerExtent = 78.0;
   int _scrollReturnEpoch = 0;
@@ -467,6 +485,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _inputCtrl = TextEditingController()..addListener(_onComposerEditingChanged);
     refreshSharedDraft(_boundSessionId);
     _runtime.addListener(_onRuntimeTick);
+    _runtime.layoutChanges.addListener(_rememberVisibleReplyBody);
     _detachChatEffects = _runtime.attachChatEffectViewport(_captureChatEffect);
     _chatEffectLifecycle = AppLifecycleListener(onStateChange: (state) {
       if (!mounted) return;
@@ -617,6 +636,40 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       ));
       return OxChatEffectStatus.shown;
     };
+  }
+
+  // 在消息重新布局前，记录视口顶部正在阅读的正文。
+  void _rememberVisibleReplyBody() {
+    _readingBody = null;
+    if (!_readingHistory || !widget.chatVisible) return;
+    final marker = _latestReplyBody;
+    if (marker == null ||
+        !marker.context.mounted ||
+        !identical(marker.message, _runtime.messages.lastOrNull)) {
+      return;
+    }
+    final position = _scrollCtrl.positions.singleOrNull;
+    if (position == null || position.isScrollingNotifier.value) return;
+    final box = marker.context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final data = box.parentData;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (data is! FlexParentData || viewport == null) return;
+    final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    if (top <= 0 && top + box.size.height > 0) {
+      _readingBody = (box: box, top: data.offset.dy);
+    }
+  }
+
+  // 视口接受新尺寸时同步补偿上方工具卡的高度变化，本帧的正文即可留在原处。
+  double _readingBodyCorrection() {
+    final saved = _readingBody;
+    if (!_readingHistory || saved == null || !saved.box.attached) return 0;
+    final data = saved.box.parentData;
+    if (data is! FlexParentData) return 0;
+    final top = data.offset.dy;
+    _readingBody = (box: saved.box, top: top);
+    return top - saved.top;
   }
 
   void _onRuntimeTick() {
@@ -1010,6 +1063,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   void _handleScroll(ScrollNotification notification) {
     if (notification.depth != 0) return;
+    if (notification is ScrollStartNotification) _readingBody = null;
     final direction = _scrollCtrl.positions.singleOrNull?.userScrollDirection;
     if (direction == null) return;
     if (notification is ScrollUpdateNotification &&
@@ -1071,6 +1125,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _cancelKeyboardHandoff();
     _detachChatEffects();
     _chatEffectLifecycle.dispose();
+    _runtime.layoutChanges.removeListener(_rememberVisibleReplyBody);
     _runtime.removeListener(_onRuntimeTick);
     widget.attachmentTrayOpen?.removeListener(_handleTrayChange);
     _inputFocusNode.removeListener(_handleFocusChange);
@@ -1108,6 +1163,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   void _syncDraftInputOnSessionChange() {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
+    _latestReplyBody = null;
+    _readingBody = null;
     if (_assistantInputSession != _boundSessionId) _assistantInputSession = null;
     if (_searchAnchor?.session != _boundSessionId) _searchAnchor = null;
     _scrollMode = _searchAnchor == null
@@ -2713,6 +2770,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         addRepaintBoundaries: false,
         physics: _LatestReplyScrollPhysics(
           followsLatest: () => _canFollowLatest,
+          readingCorrection: _readingBodyCorrection,
         ),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: padding,
@@ -2730,6 +2788,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         controller: _scrollCtrl,
         physics: _LatestReplyScrollPhysics(
           followsLatest: () => _canFollowLatest,
+          readingCorrection: _readingBodyCorrection,
         ),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         center: targetSliver,
@@ -3244,6 +3303,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       );
     }
 
+    Widget replySlot(Widget child) => Builder(
+      key: const ValueKey('reply-slot'),
+      builder: (context) {
+        if (hasReply && identical(m, _runtime.messages.lastOrNull)) {
+          _latestReplyBody = (message: m, context: context);
+        }
+        return child;
+      },
+    );
+
     final versions = _runtime.versionsForReply(m);
     final artifacts = <String, (OxWorkspaceArtifactLink, bool)>{
       for (final trace in m.toolChain)
@@ -3384,9 +3453,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               m.awaitingSegmentCommit ||
               hasReply ||
               replyStatus != null)
-            KeyedSubtree(
-              key: const ValueKey('reply-slot'),
-              child: m.isImageGenerationReply
+            replySlot(
+              m.isImageGenerationReply
                   ? IgnorePointer(
                       key: ValueKey('generated_image_${m.id}'),
                       ignoring: _runtime.multiSelect,
