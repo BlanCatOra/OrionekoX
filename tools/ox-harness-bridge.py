@@ -23,7 +23,7 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     GET    /v1/sessions/<id>/turn-requests/<request>?after=<sequence>
     DELETE /v1/sessions/<id>/turn-requests/<request>
     POST / DELETE /v1/sessions/<id>/turns/<turn>/watch   create or revoke a viewing code
-    POST   /v1/watch                       {code, after}  -> public turn events
+    POST   /v1/watch                       {code, after, final_tail?}  -> public turn events
     GET / POST / DELETE /v1/sessions/<id>/gui-share   managed project owner publication
     GET    /v1/gui-shares                      paired project discovery
     GET    /v1/gui-link                        paired device and GUI origin
@@ -5637,8 +5637,18 @@ def public_turn_event(event):
     return public
 
 
-def watch_event(line: bytes) -> bytes:
-    return (json.dumps(public_turn_event(json.loads(line)), ensure_ascii=False) + "\n").encode()
+def watch_event(line: bytes, *, streamed=None) -> bytes:
+    event = public_turn_event(json.loads(line))
+    if streamed is not None and event["type"] == "done":
+        length, digest = streamed
+        text = event.get("text", "")
+        event["final_tail"] = True
+        if text and hashlib.sha256(text[:length].encode()).digest() != digest.digest():
+            event["final_changed"] = True
+            event["text"] = ""
+        else:
+            event["text"] = text[length:]
+    return (json.dumps(event, ensure_ascii=False) + "\n").encode()
 
 
 GUI_PERMISSION_FIELDS = {
@@ -6096,6 +6106,8 @@ class TurnReplay:
         self.watch_expires = 0.0
         self.link_live_view = False
         self.watchers = 0
+        self.watch_text_length = 0
+        self.watch_text_digest = hashlib.sha256()
         self.detached_at = time.monotonic()
         self.finishing = False
         self.finished_at = None
@@ -6149,7 +6161,7 @@ class TurnReplay:
             self.changed.notify_all()
 
     @contextmanager
-    def watch(self, code, after):
+    def watch(self, code, after, *, final_tail=False):
         with self.changed:
             if not self.can_watch(code):
                 raise SessionOperationError(404, "watch_unavailable", "viewing code is no longer active")
@@ -6159,10 +6171,15 @@ class TurnReplay:
                 raise SessionOperationError(429, "watch_busy", "too many viewers")
             self.watchers += 1
         try:
-            yield (watch_event(line) if line.strip() else line for line in self._read(after, code))
+            yield self._watch_lines(code, after, final_tail=final_tail)
         finally:
             with self.changed:
                 self.watchers -= 1
+
+    def _watch_lines(self, code, after, *, final_tail):
+        for line in self._read(after, code):
+            streamed = (self.watch_text_length, self.watch_text_digest) if final_tail else None
+            yield watch_event(line, streamed=streamed) if line.strip() else line
 
     def request_stop(self):
         with self.changed:
@@ -6219,6 +6236,9 @@ class TurnReplay:
     def publish(self, event):
         with self.changed:
             self.sequence += 1
+            if event.get("type") in ("text", "delta") and isinstance(event.get("text"), str):
+                self.watch_text_length += len(event["text"])
+                self.watch_text_digest.update(event["text"].encode())
             line = (json.dumps({**event, "event_seq": self.sequence},
                                ensure_ascii=False) + "\n").encode()
             self.lines.append(line)
@@ -8182,37 +8202,57 @@ def terminal_events(response, *, include_heartbeats=False):
             yield None
 
 
-def watch_from_terminal(endpoint, token, code, output, status):
+def watch_from_terminal(endpoint, token, code, output, status, *, after=0):
     uri = validated_endpoint(endpoint, token)
     code = code.strip().upper().replace("-", "")
     if not re.fullmatch(r"[A-Z2-7]{12}", code):
         raise ValueError("请输入 12 位观看码")
-    cursor = retries = 0
+    if type(after) is not int or not 0 <= after < 10**12:
+        raise ValueError("请输入有效的观看游标")
+    cursor = after
+    retries = 0
     reply = TerminalReply(output, status)
-    while True:
-        try:
-            with terminal_request(uri, token, "POST", "/v1/watch", {"code": code, "after": cursor}) as response:
-                if response.status in TERMINAL_RETRYABLE_HTTP_STATUSES:
-                    raise ConnectionError("观看连接暂不可用")
-                if response.status != 200:
-                    message = {401: "主机令牌无效", 404: "观看码已失效或主机不支持观看",
-                               409: "较早的回复已移出主机回放", 429: "本轮的观看人数已满"}
-                    raise ValueError(message.get(response.status, f"主机返回 HTTP {response.status}"))
-                for event in terminal_events(response):
-                    if type(event.get("seq")) is not int or event["seq"] != cursor + 1:
-                        raise ValueError("主机事件序号不连续")
-                    cursor += 1
-                    retries = 0
-                    if reply.write(event):
-                        return
-        except (OSError, http.client.HTTPException):
-            pass
-        if retries >= 5:
-            raise ValueError("连接已中断，请确认主机在线后重新观看")
-        if retries == 0:
-            print("连接中断，正在重新连接主机", file=status, flush=True)
-        time.sleep(0.5 * (2 ** retries))
-        retries += 1
+    try:
+        while True:
+            try:
+                body = {"code": code, "after": cursor}
+                if after:
+                    body["final_tail"] = True
+                with terminal_request(uri, token, "POST", "/v1/watch", body) as response:
+                    if response.status in TERMINAL_RETRYABLE_HTTP_STATUSES:
+                        raise ConnectionError("观看连接暂不可用")
+                    if response.status != 200:
+                        message = {401: "主机令牌无效", 404: "观看码已失效或主机不支持观看",
+                                   409: "较早的回复已移出主机回放", 429: "本轮的观看人数已满"}
+                        raise ValueError(message.get(response.status, f"主机返回 HTTP {response.status}"))
+                    for event in terminal_events(response):
+                        if type(event.get("seq")) is not int or event["seq"] != cursor + 1:
+                            raise ValueError("主机事件序号不连续")
+                        if after and event.get("type") == "done":
+                            if event.get("final_changed") is True:
+                                print("最终回复已修订，可使用当前观看码从头查看。", file=status, flush=True)
+                            elif event.get("final_tail") is True:
+                                reply.write({"type": "text", "text": event.get("text", "")})
+                            elif event.get("text"):
+                                print("主机未提供最终回复的新增部分，可使用当前观看码查看全文。",
+                                      file=status, flush=True)
+                            event = {"type": "done"}
+                        if reply.write(event):
+                            return
+                        cursor += 1
+                        retries = 0
+            except (OSError, http.client.HTTPException):
+                pass
+            if retries >= 5:
+                raise ValueError("连接已中断，请确认主机在线后重新观看")
+            if retries == 0:
+                print("连接中断，正在重新连接主机", file=status, flush=True)
+            time.sleep(0.5 * (2 ** retries))
+            retries += 1
+    except (KeyboardInterrupt, ValueError):
+        if cursor:
+            print(f"已确认观看游标 {cursor}。同一轮可用 --watch-after {cursor} 续读。", file=status, flush=True)
+        raise
 
 
 def check_chat_response(response, *expected, retry_transient=False):
@@ -9261,12 +9301,13 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_body(1024)
                 code = body.get("code")
                 after = body.get("after", 0)
+                final_tail = body.get("final_tail", False)
                 if not isinstance(code, str) or not re.fullmatch(r"[A-Z2-7]{12}", code):
                     raise ValueError("invalid viewing code")
-                if type(after) is not int or not 0 <= after < 10**12:
+                if type(after) is not int or not 0 <= after < 10**12 or type(final_tail) is not bool:
                     raise ValueError("invalid event position")
                 replay = self.bridge.find_watch(code, shared=self.server.sharing)
-                with replay.watch(code, after) as lines:
+                with replay.watch(code, after, final_tail=final_tail) as lines:
                     self.send_event_stream(lines)
                 return
             permission = re.fullmatch(r"/v1/sessions/([^/]+)/permissions/([a-f0-9]{32})", self.path)
@@ -10607,6 +10648,8 @@ def parse_args(argv=None):
     mode.add_argument("--list-models", metavar="URL", help="list model IDs for --harness and optional --workdir")
     mode.add_argument("--watch", metavar="URL",
                         help="follow a shared turn on the specified host; enter its viewing code on stdin")
+    parser.add_argument("--watch-after", type=int, metavar="SEQUENCE",
+                        help="continue watching the same turn after a previously confirmed event")
     mode.add_argument("--project-client", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--project-daemon", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--announce-stdio", action="store_true",
@@ -10619,6 +10662,8 @@ def parse_args(argv=None):
                         help="control a separate private-network listener using launcher stdin and stdout")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
+    if args.watch_after is not None and (not args.watch or not 0 <= args.watch_after < 10**12):
+        parser.error("--watch-after requires --watch and a valid event position")
     if args.exclusive_state and (os.name not in ("posix", "nt") or args.print_token or args.pair_device or
             args.list_devices or args.revoke_device is not None or args.chat or args.watch or
             args.list_harnesses or args.list_models or args.tailscale_address or args.connection_code):
@@ -10712,7 +10757,7 @@ def main(argv=None) -> int:
                 code = getpass.getpass("观看码：")
             else:
                 code = sys.stdin.readline(64)
-            watch_from_terminal(args.watch, token, code, sys.stdout, sys.stderr)
+            watch_from_terminal(args.watch, token, code, sys.stdout, sys.stderr, after=args.watch_after or 0)
             return 0
         except KeyboardInterrupt:
             return 130

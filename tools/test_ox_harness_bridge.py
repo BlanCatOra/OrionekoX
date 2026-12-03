@@ -3675,6 +3675,48 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                 self.assertEqual(request.call_count, attempts)
                 self.assertEqual(sleep.call_count, attempts - 1)
 
+    def test_terminal_watch_resumes_a_rotated_code_and_writes_only_new_text(self):
+        endpoint = f"http://127.0.0.1:{self.port}"
+        sid = self.create()["session_id"]
+        for final, expected in (("已读首段尾段新增", "尾段新增\n"), ("修订后的正文", "尾段\n")):
+            with self.subTest(final=final):
+                replay = bridge.TurnReplay()
+                with self.bridge.replay_lock:
+                    self.bridge.replays[sid, replay.id] = replay
+                older = self.bridge.issue_watch(sid, replay.id)["code"]
+                replay.publish({"type": "text", "text": "已读首段"})
+                replay.revoke_watch()
+                newer = self.bridge.issue_watch(sid, replay.id)["code"]
+                self.assertNotEqual(older, newer)
+                replay.publish({"type": "delta", "text": "尾段"})
+                replay.publish({"type": "done", "text": final})
+                replay.finished_at = time.monotonic()
+
+                with self.assertRaisesRegex(ValueError, "观看码已失效"):
+                    bridge.watch_from_terminal(endpoint, self.token, older, io.StringIO(), io.StringIO(), after=1)
+                with self.assertRaisesRegex(ValueError, "主机令牌无效"):
+                    bridge.watch_from_terminal(endpoint, "unpaired", newer, io.StringIO(), io.StringIO(), after=1)
+                output, status = io.StringIO(), io.StringIO()
+                bridge.watch_from_terminal(endpoint, self.token, newer, output, status, after=1)
+                self.assertEqual(output.getvalue(), expected)
+                self.assertEqual("最终回复已修订" in status.getvalue(), final == "修订后的正文")
+                _, raw = self.request("POST", "/v1/watch", {"code": newer, "after": 1}, raw=True)
+                generic = [json.loads(line) for line in raw.splitlines()]
+                self.assertEqual(generic[-1], {"type": "done", "seq": 3, "text": final})
+
+    def test_terminal_watch_reports_the_last_delivered_event_on_interrupt(self):
+        def interrupted_events(_):
+            yield {"seq": 1, "type": "update"}
+            yield {"seq": 2, "type": "text", "text": "已收到"}
+            raise KeyboardInterrupt
+
+        output, status = io.StringIO(), io.StringIO()
+        with mock.patch.object(bridge, "terminal_request", return_value=nullcontext(mock.Mock(status=200))), \
+                mock.patch.object(bridge, "terminal_events", interrupted_events), self.assertRaises(KeyboardInterrupt):
+            bridge.watch_from_terminal("http://127.0.0.1", self.token, "A" * 12, output, status)
+        self.assertEqual(output.getvalue(), "已收到")
+        self.assertIn("--watch-after 2", status.getvalue())
+
     def test_terminal_attachments_keep_order_and_ownership_only_on_first_prompt(self):
         class Keyboard(io.StringIO):
             def isatty(self):
