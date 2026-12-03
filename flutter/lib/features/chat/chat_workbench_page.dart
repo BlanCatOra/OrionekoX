@@ -5427,16 +5427,45 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
-  void _previewPendingAttachment(OxChatAttachment attachment) {
+  Future<void> _previewPendingAttachment(OxChatAttachment attachment) async {
     if (!_runtime.pendingAttachments.contains(attachment)) return;
+    final resumeKeyboard =
+        defaultTargetPlatform == TargetPlatform.android &&
+        _inputFocusNode.hasPrimaryFocus &&
+        View.of(context).viewInsets.bottom > 0;
+    final owner = _runtime.activeSession;
+    final agent = owner.agentId;
+    final selectedAgent = _runtime.appProviders?.currentAgentId;
+    final selectionRevision = _runtime.sessionSelectionRevision;
+    final original = _inputCtrl.value;
     _inputFocusNode.unfocus();
-    unawaited(showChatAttachmentPreview(
+    await showChatAttachmentPreview(
       context,
       attachment,
       runtime: _runtime,
       editorDraft: visibleDraft,
       onDraftChanged: refreshSharedDraft,
-    ));
+    );
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (!resumeKeyboard ||
+        !mounted ||
+        !widget.chatVisible ||
+        !identical(_runtime.activeSession, owner) ||
+        _runtime.sessionSelectionRevision != selectionRevision ||
+        owner.agentId != agent ||
+        _runtime.appProviders?.currentAgentId != selectedAgent ||
+        _runtime.pendingUserQuestion != null ||
+        !_inputFocusNode.canRequestFocus ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
+      return;
+    }
+    if (_inputCtrl.text == original.text &&
+        original.selection.isValid &&
+        _inputCtrl.selection != original.selection) {
+      _inputCtrl.selection = original.selection;
+    }
+    _inputFocusNode.requestFocus();
   }
 
   Widget _buildPendingAttachmentChip(

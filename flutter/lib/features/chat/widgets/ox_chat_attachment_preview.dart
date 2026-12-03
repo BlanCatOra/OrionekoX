@@ -44,20 +44,27 @@ Future<void> showChatAttachmentPreview(
 
   runtime.addListener(check);
   providers?.addListener(check);
+  ModalRoute<dynamic>? previewRoute;
   try {
     await OxSheet.show<void>(
       context,
       title: '附件预览 · ${attachment.name}',
-      child: _owned(
-        current,
-        _AttachmentPreview(
-          attachment,
-          current,
-          usePassage,
-          messageId == null ? '用选区替换待发附件' : '将选区加入草稿',
-        ),
+      child: Builder(
+        builder: (context) {
+          previewRoute ??= ModalRoute.of(context);
+          return _owned(
+            current,
+            _AttachmentPreview(
+              attachment,
+              current,
+              usePassage,
+              messageId == null ? '用选区替换待发附件' : '将选区加入草稿',
+            ),
+          );
+        },
       ),
     );
+    await previewRoute?.completed;
   } finally {
     runtime.removeListener(check);
     providers?.removeListener(check);

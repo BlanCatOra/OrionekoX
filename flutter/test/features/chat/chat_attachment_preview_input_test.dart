@@ -1,0 +1,233 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart' show TextSelection;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/main.dart';
+
+const _fileName = '步道记录.txt';
+const _document = '路口向左，再沿河岸走。';
+const _draft = '先整理这一份步道记录。';
+const _otherDraft = '另一条会话的备注。';
+const _selection = TextSelection.collapsed(offset: 3);
+const _keyboard = FakeViewPadding(bottom: 280);
+final _android = TargetPlatformVariant.only(TargetPlatform.android);
+final _input = find.descendant(
+  of: find.byType(ChatWorkbenchPage),
+  matching: find.byType(EditableText),
+);
+final _preview = find.text('附件预览 · $_fileName');
+
+enum _Dismiss { button, backdrop, systemBack }
+
+class _Fixture {
+  _Fixture(this.runtime, this.disk, this.attachment, this.origin, this.other);
+
+  final OxChatRuntimeController runtime;
+  final OxPersistenceService disk;
+  final OxChatAttachment attachment;
+  final OxChatSessionMeta origin;
+  final OxChatSessionMeta other;
+
+  static Future<_Fixture> open(WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 900);
+    addTearDown(tester.view.reset);
+    final directory = Directory.systemTemp.createTempSync('ox-preview-input-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/$_fileName')
+      ..writeAsStringSync(_document);
+    final disk = OxPersistenceService(filePath: '${directory.path}/state.json');
+    disk.saveSync({'onboardingCompleted': true});
+    final providers = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(providers.dispose);
+    await tester.pumpWidget(OxApp(providers: providers, persistence: disk));
+    await tester.pumpAndSettle();
+    final runtime = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    final other = runtime.createSession('另一段步道');
+    runtime.saveDraft(_otherDraft);
+    runtime.flushDraftNow();
+    final origin = runtime.createSession('沿河步道');
+    runtime.saveDraft(_draft);
+    runtime.flushDraftNow();
+    final attachment = OxChatAttachment.local(
+      id: 'walking-notes',
+      name: _fileName,
+      path: file.path,
+      bytes: file.lengthSync(),
+    );
+    expect(
+      runtime.addPendingAttachments([attachment], session: origin),
+      isTrue,
+    );
+    runtime.switchSession(other.id);
+    runtime.switchSession(origin.id);
+    await tester.pumpAndSettle();
+    expect(_editor(tester).controller.text, _draft);
+    return _Fixture(runtime, disk, attachment, origin, other);
+  }
+
+  void expectOriginalDraft() {
+    final saved = OxPersistenceService(filePath: disk.filePath).loadSync();
+    expect(saved['chatDrafts'][origin.id], _draft);
+    expect(saved['chatDrafts'][other.id], _otherDraft);
+    final files = saved['chatPendingAttachments'][origin.id] as List;
+    expect(files, hasLength(1));
+    expect(files.single['path'], attachment.path);
+  }
+}
+
+EditableText _editor(WidgetTester tester) =>
+    tester.widget<EditableText>(_input);
+
+int _keyboardShows(WidgetTester tester) => tester.testTextInput.log
+    .where((call) => call.method == 'TextInput.show')
+    .length;
+
+Future<void> _startEditing(WidgetTester tester) async {
+  await tester.enterText(_input, _draft);
+  tester.view.viewInsets = _keyboard;
+  await tester.pumpAndSettle();
+  _editor(tester).controller.selection = _selection;
+  await tester.pumpAndSettle();
+  expect(_editor(tester).focusNode.hasPrimaryFocus, isTrue);
+  expect(tester.testTextInput.isVisible, isTrue);
+}
+
+Future<void> _openPreview(WidgetTester tester) async {
+  final attachment = find.byWidgetPredicate(
+    (widget) =>
+        widget is Semantics && widget.properties.label == '预览附件 $_fileName',
+  );
+  expect(attachment, findsOneWidget);
+  final fileName = find.descendant(
+    of: attachment,
+    matching: find.text(_fileName),
+  );
+  expect(fileName.hitTestable(), findsOneWidget);
+  await tester.tap(fileName);
+  tester.view.resetViewInsets();
+  await tester.pump();
+  expect(_preview, findsOneWidget);
+  final text = find.text(_document);
+  for (var attempt = 0; attempt < 40 && text.evaluate().isEmpty; attempt++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  expect(text, findsOneWidget);
+  await tester.pumpAndSettle();
+  expect(tester.testTextInput.isVisible, isFalse);
+  tester.testTextInput.log.clear();
+}
+
+Future<void> _dismiss(WidgetTester tester, _Dismiss method) async {
+  switch (method) {
+    case _Dismiss.button:
+      await tester.tap(find.bySemanticsLabel('关闭面板'));
+    case _Dismiss.backdrop:
+      final barrier = find.byType(ModalBarrier).last;
+      final bounds = tester.getRect(barrier);
+      await tester.tapAt(Offset(bounds.center.dx, bounds.top + 24));
+    case _Dismiss.systemBack:
+      await tester.binding.handlePopRoute();
+  }
+  await tester.pumpAndSettle();
+  expect(_preview, findsNothing);
+}
+
+Future<void> _finish(WidgetTester tester) async {
+  expect(tester.takeException(), isNull);
+  await tester.pumpWidget(const SizedBox.shrink());
+}
+
+void main() {
+  for (final (method, label) in [
+    (_Dismiss.button, '关闭按钮'),
+    (_Dismiss.backdrop, '遮罩点击'),
+    (_Dismiss.systemBack, '系统返回'),
+  ]) {
+    testWidgets('$label关闭待发附件预览后恢复原输入焦点和光标', (tester) async {
+      final fixture = await _Fixture.open(tester);
+      await _startEditing(tester);
+      await _openPreview(tester);
+      await _dismiss(tester, method);
+      final editor = _editor(tester);
+      expect(fixture.runtime.activeSession, same(fixture.origin));
+      expect(editor.focusNode.hasPrimaryFocus, isTrue);
+      expect(editor.controller.text, _draft);
+      expect(editor.controller.selection, _selection);
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(_keyboardShows(tester), greaterThan(0));
+      expect(
+        tester.testTextInput.editingState?['selectionBase'],
+        _selection.baseOffset,
+      );
+      expect(
+        tester.testTextInput.editingState?['selectionExtent'],
+        _selection.extentOffset,
+      );
+
+      tester.view.viewInsets = _keyboard;
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(_input).bottom,
+        lessThanOrEqualTo(900 - _keyboard.bottom),
+      );
+      expect(
+        fixture.runtime.pendingAttachments.single,
+        same(fixture.attachment),
+      );
+      fixture.expectOriginalDraft();
+      await _finish(tester);
+    }, variant: _android);
+  }
+
+  for (final (previouslyEdited, label) in [
+    (false, '原本未编辑'),
+    (true, '主动收起键盘后'),
+  ]) {
+    testWidgets('$label预览待发附件，关闭后不唤起输入法', (tester) async {
+      final fixture = await _Fixture.open(tester);
+      if (previouslyEdited) {
+        await _startEditing(tester);
+        tester.testTextInput.hide();
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        expect(_editor(tester).focusNode.hasPrimaryFocus, isTrue);
+      } else {
+        expect(_editor(tester).focusNode.hasPrimaryFocus, isFalse);
+      }
+      await _openPreview(tester);
+      await _dismiss(tester, _Dismiss.systemBack);
+      expect(_editor(tester).focusNode.hasPrimaryFocus, isFalse);
+      expect(_keyboardShows(tester), 0);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(_editor(tester).controller.text, _draft);
+      fixture.expectOriginalDraft();
+      await _finish(tester);
+    }, variant: _android);
+  }
+
+  testWidgets('预览期间切换会话，关闭后不接管另一会话的输入', (tester) async {
+    final fixture = await _Fixture.open(tester);
+    await _startEditing(tester);
+    await _openPreview(tester);
+    fixture.runtime.switchSession(fixture.other.id);
+    await tester.pumpAndSettle();
+    expect(find.text('已离开原会话。'), findsOneWidget);
+    await _dismiss(tester, _Dismiss.button);
+    expect(_editor(tester).controller.text, _otherDraft);
+    expect(_editor(tester).focusNode.hasPrimaryFocus, isFalse);
+    expect(_keyboardShows(tester), 0);
+    fixture.expectOriginalDraft();
+    await _finish(tester);
+  }, variant: _android);
+}
