@@ -146,7 +146,6 @@ class OxSegmentedControl<T> extends StatelessWidget {
     final double innerW =
         math.max(0.0, totalWidth - trackPad * 2 - borderW * 2);
     final double slotW = innerW / count;
-    final double targetStart = _activeIndex * slotW;
 
     final isDark = t.brightness == Brightness.dark;
     final isTerminal = t.id == 'terminal_mono';
@@ -174,16 +173,15 @@ class OxSegmentedControl<T> extends StatelessWidget {
             child: Stack(
               children: <Widget>[
                 OxLiquidIndicator(
-                  targetStart: targetStart,
-                  baseExtent: slotW,
-                  minBound: 0.0,
-                  maxBound: innerW,
+                  targetStart: _activeIndex.toDouble(),
+                  baseExtent: 1,
+                  maxBound: count.toDouble(),
                   builder: (context, span) {
-                    return Positioned(
-                      left: span.start,
+                    return PositionedDirectional(
+                      start: span.start * slotW,
                       top: trackPad,
                       bottom: trackPad,
-                      width: span.extent,
+                      width: span.extent * slotW,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: isDark

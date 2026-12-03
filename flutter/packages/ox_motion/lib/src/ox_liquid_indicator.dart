@@ -279,16 +279,15 @@ class OxLiquidTabBar extends StatelessWidget {
           return Stack(
             children: <Widget>[
               OxLiquidIndicator(
-                targetStart: safeIdx * slotW,
-                baseExtent: slotW,
-                minBound: 0.0,
-                maxBound: innerW,
+                targetStart: safeIdx.toDouble(),
+                baseExtent: 1,
+                maxBound: items.length.toDouble(),
                 builder: (context, span) {
-                  return Positioned(
-                    left: span.start,
+                  return PositionedDirectional(
+                    start: span.start * slotW,
                     top: 0,
                     bottom: 0,
-                    width: span.extent,
+                    width: span.extent * slotW,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: indicatorColor,
