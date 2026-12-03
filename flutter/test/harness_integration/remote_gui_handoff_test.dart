@@ -825,7 +825,7 @@ void main() {
       tester,
       () =>
           preview.evaluate().isEmpty &&
-          find.text('这条共享对话已结束，请回到列表。').evaluate().isNotEmpty,
+          find.text('共享已结束或更新，请刷新列表。').evaluate().isNotEmpty,
     );
     expect(preview, findsNothing);
     expect(previewCopy(folder), isNull);
@@ -1372,7 +1372,7 @@ void main() {
     recentDenied = true;
     await tester.runAsync(send(tester, '刷新历史'));
     await tester.pumpAndSettle();
-    expect(find.text('这条共享对话已结束，请回到列表。'), findsOneWidget);
+    expect(find.text('共享已结束或更新，请刷新列表。'), findsOneWidget);
     expect(find.text('备忘.txt'), findsNothing);
     expect(privateCopies(path), isEmpty);
     expect(tester.widget<EditableText>(composer()).controller.text, input);
@@ -1533,7 +1533,7 @@ void main() {
     await tester.runAsync(send(tester, '刷新历史'));
     await tester.pumpAndSettle();
     expect(recent, findsNothing);
-    expect(find.text('这条共享对话已结束，请回到列表。'), findsOneWidget);
+    expect(find.text('共享已结束或更新，请刷新列表。'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('关闭面板'));
     await tester.pumpAndSettle();
     expect(chat.sessions, hasLength(localCount));

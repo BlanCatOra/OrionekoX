@@ -6447,15 +6447,20 @@ class Bridge:
                 binding = self.gui_share_binding(sess)
                 if binding is None:
                     raise SessionOperationError(409, "gui_session_not_ready", "this GUI conversation cannot be shared")
-                previous = next((alias for alias, share in self.gui_shares.items() if share.sid == sid), None)
+                previous = next((share for share in self.gui_shares.values() if share.sid == sid), None)
+                title = title.strip() or CAPABILITIES[sess.harness]["label"]
+                if (previous is not None and previous.binding == binding and
+                        previous.title == title and previous.recent == recent):
+                    # Retries preserve the phone's conversation and original deadline.
+                    return self.gui_share_descriptor(previous, now)
                 if previous is None and len(self.gui_shares) >= GuiShare.capacity:
                     raise SessionOperationError(409, "gui_share_limit", "too many GUI conversations are shared")
-                share = GuiShare(sess, binding, title.strip(), now, recent=recent,
+                share = GuiShare(sess, binding, title, now, recent=recent,
                                  supports_approvals=self.supports_interactive_permissions(sess))
                 descriptor = self.gui_share_descriptor(share, now)
                 self.registry.restrict_gui_share(sess)
                 if previous is not None:
-                    del self.gui_shares[previous]
+                    del self.gui_shares[previous.alias]
                 self.gui_shares[share.alias] = share
                 self.notify_gui_activity()
                 return descriptor

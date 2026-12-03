@@ -352,7 +352,8 @@ void main() {
       await tester.runAsync(() => tester.tap(control));
       await tester.runAsync(() async {
         final wait = Stopwatch()..start();
-        while (done.evaluate().isEmpty &&
+        while ((done.evaluate().isEmpty ||
+                find.text('正在更新共享').evaluate().isNotEmpty) &&
             wait.elapsed < const Duration(seconds: 5)) {
           await Future<void>.delayed(const Duration(milliseconds: 15));
           await tester.pump();

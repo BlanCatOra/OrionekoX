@@ -253,7 +253,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       // 网关可能返回普通文本。
     }
     if (code == 'gui_share_unavailable') {
-      return const OxGuiShareAccessDenied('这条共享对话已结束，请回到列表。');
+      return const OxGuiShareAccessDenied('共享已结束或更新，请刷新列表。');
     }
     if (code == 'gui_link_primary_required') {
       return const OxHarnessException('请从主连接设置备用地址。');

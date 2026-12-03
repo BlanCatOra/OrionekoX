@@ -130,11 +130,17 @@ extension OxDesktopHarnessSharing on OxDesktopHarnessHost {
     final reply = await host.request('devices_list');
     final rows = reply['devices'];
     if (rows is! List) throw OxHarnessException('本机 Host 返回了无效的设备清单。');
-    return [
-      for (final row in rows)
-        if (row case {'id': final String id, 'name': final String name})
-          (id: id, name: name),
-    ];
+    final devices = <OxDesktopPairedDevice>[];
+    final ids = <String>{};
+    for (final row in rows) {
+      if (row case {'id': final String id, 'name': final String name}
+          when id.isNotEmpty && name.trim().isNotEmpty && ids.add(id)) {
+        devices.add((id: id, name: name));
+      } else {
+        throw OxHarnessException('本机 Host 返回了无效的设备清单。');
+      }
+    }
+    return devices;
   }
 
   Future<void> revokePairedDevice(String directory, String id) async {

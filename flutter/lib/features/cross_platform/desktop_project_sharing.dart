@@ -36,6 +36,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
   final _port = TextEditingController();
   List<OxDesktopShareAddress> _addresses = const [];
   List<OxDesktopPairedDevice> _devices = const [];
+  bool _devicesKnown = false;
   String? _agent;
   String? _address;
   String? _directory;
@@ -108,10 +109,10 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
   }
 
   Future<void> _read() async {
+    _devicesKnown = false;
     final directory = await _projectDirectory();
     final addresses = await oxDesktopShareAddresses();
     final status = await widget.host.shareStatus(directory);
-    final devices = await widget.host.pairedDevices(directory);
     if (!mounted) return;
     setState(() {
       final codeEndpointChanged = switch (_codeRoute) {
@@ -120,14 +121,11 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
           _tailscaleEndpoint != status.tailscaleEndpoint,
         null => false,
       };
-      if (_directory != directory ||
-          codeEndpointChanged ||
-          devices.any(
-            (device) => !_devices.any((prior) => prior.id == device.id),
-          )) {
+      if (_directory != directory || codeEndpointChanged) {
         _clearCode();
       }
       if (_directory != directory) {
+        _devices = const [];
         _route = status.lanEndpoint == null && status.tailscaleEndpoint != null
             ? OxDesktopShareRoute.tailscale
             : OxDesktopShareRoute.lan;
@@ -137,7 +135,6 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
       _tailscaleEndpoint = status.tailscaleEndpoint;
       _lastEndpoint = status.lastEndpoint;
       _lastTailscaleEndpoint = status.lastTailscaleEndpoint;
-      _devices = devices;
       _addresses = addresses;
       final available = addresses.map((item) => item.address).toSet();
       _address =
@@ -147,6 +144,15 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
             status.lastEndpoint?.host,
           ].where(available.contains).firstOrNull ??
           addresses.firstOrNull?.address;
+    });
+    final devices = await widget.host.pairedDevices(directory);
+    if (!mounted) return;
+    setState(() {
+      if (devices.any((device) => !_devices.any((d) => d.id == device.id))) {
+        _clearCode();
+      }
+      _devices = devices;
+      _devicesKnown = true;
     });
   }
 
@@ -168,6 +174,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
       _lastEndpoint = null;
       _lastTailscaleEndpoint = null;
       _devices = const [];
+      _devicesKnown = false;
       _customPort = false;
       _port.clear();
       _clearCode();
@@ -270,9 +277,25 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
       confirmLabel: '移除设备',
       destructive: true,
     );
-    if (!mounted || !confirmed || directory != _directory) return;
+    if (!mounted ||
+        !confirmed ||
+        directory != _directory ||
+        !_devicesKnown ||
+        !_devices.contains(device)) {
+      return;
+    }
     await _run(_ShareOperation.revoke, () async {
+      _devicesKnown = false;
+      if (await _projectDirectory() != directory) {
+        throw const OxHarnessException('项目已切换，请刷新设备清单。');
+      }
+      if (!mounted) return;
       await widget.host.revokePairedDevice(directory, device.id);
+      if (!mounted) return;
+      setState(() {
+        _devices = _devices.where((d) => d.id != device.id).toList();
+      });
+      OxToast.show(context, '已移除「${device.name}」。');
       await _read();
     });
   }
@@ -295,7 +318,8 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
     final endpoint = tailscale ? _tailscaleEndpoint : _lanEndpoint;
     final code = _codeRoute == _route ? _code : null;
     final sharing = _lanEndpoint != null || _tailscaleEndpoint != null;
-    final showDevices = directory != null && (sharing || _devices.isNotEmpty);
+    final showDevices =
+        directory != null && (sharing || !_devicesKnown || _devices.isNotEmpty);
     final localHarness = oxLocalHarnessLabel(oxDesktopHarnessEndpoint);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -515,7 +539,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
             SizedBox(height: theme.spacing.lg),
             OxListTile(
               title: '已配对设备',
-              subtitle: '${_devices.length} 台',
+              subtitle: _devicesKnown ? '${_devices.length} 台' : '清单待确认',
               trailing: OxButton(
                 label: '刷新',
                 busy: _pending == _ShareOperation.read,
@@ -526,18 +550,19 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
                     : () => _run(_ShareOperation.read, _read),
               ),
             ),
-            for (final device in _devices)
-              OxListTile(
-                title: device.name,
-                leading: const Icon(Icons.devices_rounded),
-                trailing: OxButton(
-                  label: '移除',
-                  size: OxButtonSize.compact,
-                  tone: OxButtonTone.ghost,
-                  semanticLabel: '移除 ${device.name}',
-                  onPressed: _busy ? null : () => _revoke(device),
+            if (_devicesKnown)
+              for (final device in _devices)
+                OxListTile(
+                  title: device.name,
+                  leading: const Icon(Icons.devices_rounded),
+                  trailing: OxButton(
+                    label: '移除',
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.ghost,
+                    semanticLabel: '移除 ${device.name}',
+                    onPressed: _busy ? null : () => _revoke(device),
+                  ),
                 ),
-              ),
           ],
         ],
       ],

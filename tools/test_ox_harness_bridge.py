@@ -1681,6 +1681,7 @@ class ManagedSharingTest(unittest.TestCase):
                          [(1, private_turn["text"], "Codex 回复"), (2, "", "")])
         self.assertNotIn("activity", finished_turn)
         self.assertNotIn("activity", owner_history["continuations"][1])
+        self.assertEqual(self.request("DELETE", sid + "/gui-share", token=self.token)[0], 200)
         _, renewed = self.request("POST", sid + "/gui-share", token=self.token)
         self.assertNotEqual(renewed["session"]["session_id"], share["session_id"])
         self.assertEqual(self.gui_activity(renewed["session"], phone)["turns"], [])
@@ -2040,7 +2041,11 @@ emit(type="result", session_id=native, result="fixture " + prompt, is_error=Fals
         self.assertEqual((original["cwd"], original["native"], original["terminal_sync"], original["turn_count"]),
                          (str(self.work), real_id, False, 5))
 
-        replacement = owner("POST", publication)[1]["session"]
+        repeated = owner("POST", publication, {"title": "研发对话", "recent_messages": recent})[1]["session"]
+        self.assertEqual((repeated["session_id"], repeated["receipt"]), (alias, receipt))
+        self.assertLessEqual(repeated["expires_in"], owner_status["share"]["expires_in"])
+        self.assertEqual(phone("POST", history, {"receipt": receipt, "after": 0})[0], 200)
+        replacement = owner("POST", publication, {"title": "研发对话"})[1]["session"]
         self.assertNotEqual(replacement["session_id"], alias)
         self.assertEqual(phone("POST", history, {"receipt": receipt, "after": 0})[0], 404)
         new_history = f"/v1/sessions/{replacement['session_id']}/gui-history"
@@ -4186,6 +4191,10 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
             self.assertEqual(full.exception.code, "gui_share_limit")
             self.bridge.gui_shares[previous["session_id"]].expires = 0
             share = self.bridge.publish_gui_share(second, {})
+            self.bridge.gui_shares[share["session_id"]].expires -= 60
+            retry = self.bridge.publish_gui_share(second, {})
+            self.assertEqual(retry["session_id"], share["session_id"])
+            self.assertLessEqual(retry["expires_in"], share["expires_in"] - 60)
         self.assertEqual([row["session_id"] for row in self.bridge.list_gui_shares()], [share["session_id"]])
         with self.assertRaises(bridge.SessionOperationError) as expired:
             self.bridge.gui_share_history(previous["session_id"], {"receipt": previous["receipt"], "after": 0})

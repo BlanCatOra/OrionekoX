@@ -25,13 +25,14 @@ class _DesktopProviders extends OxAppProviders {
 }
 
 void main() {
-  late Directory root, project;
+  late Directory root, project, other;
   late File requests, endpointReply;
   late OxDesktopHarnessHost host;
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('ox-sharing-test-');
     project = await Directory('${root.path}/project').create();
+    other = await Directory('${root.path}/other').create();
     requests = File('${root.path}/requests.jsonl');
     endpointReply = File('${root.path}/endpoint.txt');
     final script = File('${root.path}/bridge.py');
@@ -44,6 +45,8 @@ target = root / 'endpoint.txt'
 Path(sys.argv[sys.argv.index('--token-file') + 1]).write_text('fixture-owner-token')
 print(json.dumps({'port': 12345}), flush=True)
 device = {'id': 'oxd_0000000000000001', 'name': '阅读设备'}
+if Path(sys.argv[sys.argv.index('--workdir') + 1]).name == 'other':
+    device['name'] = '绘图设备'
 devices = [device]
 active = last = lan = None
 for line in sys.stdin:
@@ -70,7 +73,7 @@ for line in sys.stdin:
     elif action == 'pair_issue_lan' and lan:
         result.update(code='512546', expiresInSeconds=300)
     elif action == 'devices_list':
-        result.update(devices=devices)
+        result.update(devices=[None] if (root / 'list-unavailable').exists() else devices)
     elif action == 'device_revoke' and req['deviceId'] == device['id']:
         devices = []
     elif action != 'share_status':
@@ -89,6 +92,8 @@ for line in sys.stdin:
     // 在 widget 测试的虚拟时钟启动前建立进程管道。
     await host.resolve(project.path);
     await host.shareStatus(project.path);
+    await host.resolve(other.path);
+    await host.shareStatus(other.path);
   });
 
   tearDown(() async {
@@ -116,6 +121,16 @@ for line in sys.stdin:
       );
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      void bindOther(Directory directory) => providers.upsertAgent(
+        OxAgentSummary(
+          id: 'other',
+          name: '另一项目',
+          harness: 'claude',
+          harnessEndpoint: oxDesktopHarnessEndpoint,
+          harnessCwd: directory.path,
+        ),
+      );
+      bindOther(other);
       String? copied;
       messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
@@ -172,6 +187,7 @@ for line in sys.stdin:
       );
       await tap('打开共享');
       await waitFor(find.text(project.path));
+      await waitFor(enabledButton('刷新'));
       await tester.pumpAndSettle();
       expect(find.text('网络地址'), findsOneWidget);
       await tap('Tailscale HTTPS');
@@ -224,7 +240,16 @@ for line in sys.stdin:
       await tester.pumpAndSettle();
       await tap('移除');
       await tester.pumpAndSettle();
+      final unavailable = File('${root.path}/list-unavailable')..createSync();
       await tap('移除设备');
+      await waitFor(enabledButton('刷新'));
+      expect(find.text('阅读设备'), findsNothing);
+      expect(enabledButton('移除'), findsNothing);
+      expect(find.text('0 台'), findsNothing);
+      expect(find.text('清单待确认'), findsOneWidget);
+      expect(enabledButton('停止共享'), findsOneWidget);
+      unavailable.deleteSync();
+      await tap('刷新');
       await waitFor(find.text('0 台'));
       await waitFor(enabledButton('停止共享'));
       await tap('停止共享');
@@ -240,6 +265,21 @@ for line in sys.stdin:
       await tap('Tailscale HTTPS');
       expect(find.text(_https), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tap('本机项目');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('另一项目').last);
+      await tester.pump();
+      await waitFor(find.text('绘图设备'));
+      expect(find.text('阅读设备'), findsNothing);
+      await tap('移除');
+      await tester.pumpAndSettle();
+      bindOther(project);
+      await tap('移除设备');
+      await waitFor(find.text('项目已切换，请刷新设备清单。'));
+      expect(enabledButton('移除'), findsNothing);
+      await tap('刷新');
+      await waitFor(find.text('0 台'));
+      expect(find.text('绘图设备'), findsNothing);
       final starts = sent().where(
         (row) => row['action'] == 'share_start_tailscale',
       );
