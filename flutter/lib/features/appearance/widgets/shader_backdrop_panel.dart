@@ -68,12 +68,23 @@ class ShaderBackdropPanel extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  ColoredBox(
-                    color: c.surfaceMuted,
-                    child: OxDotGrid(
-                      color: c.contentSecondary.withValues(alpha: 0.55),
+                  ColoredBox(color: c.surfaceMuted),
+                  FractionallySizedBox(
+                    alignment: AlignmentDirectional.centerStart,
+                    widthFactor: 0.53,
+                    heightFactor: 1,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: c.brandPrimary.withValues(
+                          alpha: t.brightness == Brightness.dark ? 0.35 : 0.27,
+                        ),
+                        borderRadius: const BorderRadiusDirectional.horizontal(
+                          end: Radius.elliptical(26, 44),
+                        ),
+                      ),
                     ),
                   ),
+                  OxDotGrid(color: c.contentSecondary.withValues(alpha: 0.55)),
                   Center(
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
