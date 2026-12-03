@@ -346,8 +346,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final entry = widget.router.activeSubEntry;
     final previousEntry = _previousRouteEntry;
     final depth = widget.router.currentDepth;
-    if (!identical(entry, _previousRouteEntry) || depth != _previousRouteDepth) {
-      Tooltip.dismissAllToolTips();
+    final routeChanged =
+        !identical(entry, previousEntry) || depth != _previousRouteDepth;
+    if (routeChanged) {
       _overlayDirection = depth.compareTo(_previousRouteDepth);
       _previousRouteEntry = entry;
       _previousRouteDepth = depth;
@@ -355,9 +356,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
     final destNow = _activeDestination;
     final toolNow = _isTerminalFromToolCard;
+    final destinationChanged =
+        destNow != _lastDest || toolNow != _lastToolTerminal;
 
-    if (!overlayNow && (destNow != _lastDest || toolNow != _lastToolTerminal)) {
+    if (!overlayNow &&
+        !_wasOverlaySecondary &&
+        (routeChanged || destinationChanged)) {
       Tooltip.dismissAllToolTips();
+    }
+    if (!overlayNow && destinationChanged) {
       _lastDest = destNow;
       _lastToolTerminal = toolNow;
       if (reduce) {
@@ -482,7 +489,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             ExcludeSemantics(
               child: ExcludeFocus(
                 child: IgnorePointer(
-                  child: TickerMode(enabled: false, child: page),
+                  child: TickerMode(
+                    enabled: false,
+                    child: TooltipVisibility(visible: false, child: page),
+                  ),
                 ),
               ),
             ),
@@ -1957,6 +1967,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                 ]),
                                 builder: (context, rootChild) {
                                   final modalOpen = _navOverlayVisible.value;
+                                  final tooltipsVisible =
+                                      TooltipVisibility.of(context);
                                   final motion = OxMotionScope.of(context);
                                   final p = _subRouteCtrl.value.clamp(0.0, 1.0);
                                   // _subRouteCtrl 已由物理弹簧或 1:1 跟手拖动直接驱动，禁止再叠加二次缓动。
@@ -2036,7 +2048,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                     child: TickerMode(
                                                       enabled:
                                                           !overlaySecondary,
-                                                      child: sourcePage,
+                                                      child: TooltipVisibility(
+                                                        visible:
+                                                            !overlaySecondary &&
+                                                            tooltipsVisible,
+                                                        child: sourcePage,
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
@@ -2049,6 +2066,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                   visible: showOverlay,
                                                   active: overlaySecondary,
                                                   modalOpen: modalOpen,
+                                                  tooltipsVisible: tooltipsVisible,
                                                   child: fadeOnly || searchExpansion
                                                       ? Transform.translate(
                                                           offset: fadeOnly
@@ -4126,6 +4144,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     required bool visible,
     required bool active,
     required bool modalOpen,
+    required bool tooltipsVisible,
     required Widget child,
   }) {
     return Visibility(
@@ -4135,7 +4154,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         excluding: modalOpen || !active,
         child: ExcludeSemantics(
           excluding: !active,
-          child: IgnorePointer(ignoring: !active, child: child),
+          child: IgnorePointer(
+            ignoring: !active,
+            child: TooltipVisibility(
+              visible: active && tooltipsVisible,
+              child: child,
+            ),
+          ),
         ),
       ),
     );

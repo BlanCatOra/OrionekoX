@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -26,6 +27,7 @@ import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -218,6 +220,121 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       }
     });
+
+    testWidgets('桌面搜索切换时清除离场页的悬停提示', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1140, 780);
+      addTearDown(tester.view.reset);
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      providers.workspaceStore.upsert(const OxWorkspaceFile(
+        path: 'tide.txt',
+        content: '档案里有潮差刻度。',
+      ));
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      final chat = tester.widget<ChatWorkbenchPage>(
+        find.byType(ChatWorkbenchPage),
+      ).runtime!;
+      final origin = chat.activeSession;
+      final result = chat.createSession('巡查记录', agentId: origin.agentId);
+      chat.messages.add(OxChatMessage(
+        id: 'tide-reading',
+        isUser: true,
+        text: '今日潮位记录。',
+      ));
+      chat.switchSession(origin.id);
+      chat.saveDraft('尚未发送的巡查计划');
+      await tester.pumpAndSettle();
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      const away = Offset(700, 660);
+      await mouse.addPointer(location: away);
+      final searchButton = find.bySemanticsLabel('全局搜索');
+      final navigation = find.bySemanticsLabel('打开 OrionekoX 导航面板');
+      final search = find.byType(SearchPage);
+      final query = find.descendant(
+        of: search,
+        matching: find.byType(EditableText),
+      );
+      Finder bubble(String text) =>
+          find.text(text, findRichText: true, skipOffstage: false);
+      Future<void> hover(Finder anchor, String text) async {
+        await mouse.moveTo(tester.getCenter(anchor.hitTestable()));
+        await tester.pumpAndSettle();
+        expect(bubble(text), findsOneWidget);
+      }
+
+      const quickSearchTip = '全局搜索 (Ctrl+K)';
+      await hover(searchButton, quickSearchTip);
+      await mouse.moveTo(away);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(bubble(quickSearchTip), findsNothing);
+      await hover(searchButton, quickSearchTip);
+      await mouse.down(tester.getCenter(searchButton));
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(search, findsOneWidget);
+      expect(bubble(quickSearchTip), findsNothing);
+
+      await mouse.moveTo(away);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await hover(navigation, '打开导航');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(search, findsOneWidget);
+      expect(bubble('打开导航'), findsNothing);
+      expect(tester.widget<EditableText>(query).focusNode.hasPrimaryFocus, isTrue);
+
+      tester.testTextInput.enterText('潮位记录');
+      await tester.pumpAndSettle();
+      await hover(find.byTooltip('清空搜索'), '清空搜索');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(chat.activeSessionId, result.id);
+      expect(chat.highlightedMessageId, 'tide-reading');
+      expect(bubble('清空搜索'), findsNothing);
+      await hover(find.bySemanticsLabel('返回搜索结果'), '返回搜索结果');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+      expect(bubble('返回搜索结果'), findsNothing);
+      expect(tester.widget<EditableText>(query).controller.text, '潮位记录');
+      expect(tester.widget<EditableText>(query).focusNode.hasPrimaryFocus, isTrue);
+      expect(chat.activeSessionId, origin.id);
+      expect(chat.currentDraft, '尚未发送的巡查计划');
+
+      await mouse.moveTo(away);
+      tester.testTextInput.enterText('潮差刻度');
+      await tester.pump(const Duration(milliseconds: 180));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(WorkspacePage), findsOneWidget);
+      expect(bubble(quickSearchTip), findsNothing);
+      expect(bubble('打开导航'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(query).controller.text, '潮差刻度');
+      expect(tester.widget<EditableText>(query).focusNode.hasPrimaryFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await hover(navigation, '打开导航');
+      await mouse.removePointer();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(bubble('打开导航'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
     testWidgets('全局放大镜在原位展开为搜索框，返回收回到同一入口', (tester) async {
       tester.view.devicePixelRatio = 1;
