@@ -20,32 +20,42 @@ class OxPickedFile {
     required this.path,
     required this.name,
     required this.sizeBytes,
+    this.mime = '',
     this.releaseAfterRead,
   });
 
   final String path;
   final String name;
   final int sizeBytes;
+  final String mime;
 
   /// 平台提供私有临时副本时，在读取结束后释放它。
   final Future<void> Function()? releaseAfterRead;
 
-  Future<String> fingerprint() => readAttachmentDigest(
-    path: path,
-    expectedBytes: sizeBytes,
-    checkSize: (size) {
-      if (size > OxFilePickerService.maxAttachmentBytes) {
-        throw const FormatException('所选文件超过 16 MiB。');
-      }
-    },
-  );
+  Future<String> fingerprint() async {
+    try {
+      return await readAttachmentDigest(
+        path: path,
+        expectedBytes: sizeBytes,
+        checkSize: (size) {
+          if (size > OxFilePickerService.maxAttachmentBytes) {
+            throw const FormatException('所选文件超过 16 MiB。');
+          }
+        },
+      );
+    } on FormatException catch (e) {
+      throw FormatException('「$name」${e.message}');
+    } on FileSystemException {
+      throw FormatException('无法读取「$name」，请重新选择。');
+    }
+  }
 
   Future<String> readUtf8() async {
     var bytesRead = 0;
     final chunks = File(path).openRead().map((chunk) {
       bytesRead += chunk.length;
       if (bytesRead > OxFilePickerService.maxAttachmentBytes) {
-        throw const FormatException('所选文件超过 16 MB 上限。');
+        throw const FormatException('所选文件超过 16 MiB 上限。');
       }
       return chunk;
     });
@@ -66,7 +76,7 @@ class OxFilePickResult {
 }
 
 /// 平台文件选择器桥接：Android 通过 MethodChannel 调用 SAF，Linux 通过桌面选择器，
-/// 统一校验单文件大小上限（默认 16 MB）与取消/无权限状态。
+/// 统一校验单文件大小上限（默认 16 MiB）与取消/无权限状态。
 class OxFilePickerService {
   OxFilePickerService({bool? useDesktopPicker})
     : _useDesktopPicker = useDesktopPicker ?? Platform.isLinux;
@@ -206,39 +216,24 @@ class OxFilePickerService {
         displayName: displayName,
         releaseAfterRead: wallpaper ? release : null,
       );
-      if ((wallpaper || avatar) && checked.outcome != OxPickOutcome.selected) {
-        for (final path in paths) {
-          await release(path);
+      if (checked.outcome != OxPickOutcome.selected) {
+        if (wallpaper || avatar) {
+          for (final path in paths) {
+            await release(path);
+          }
+        } else {
+          await releaseAttachmentCopies(paths);
         }
       }
       return checked;
     } on PlatformException catch (e) {
-      if (e.code == 'FILE_TOO_LARGE') {
-        return const OxFilePickResult(
-          outcome: OxPickOutcome.overSizeLimit,
-          message: '所选文件超过 16 MB 上限。',
-        );
-      }
-      if (e.code == 'PERMISSION_DENIED') {
-        return const OxFilePickResult(
-          outcome: OxPickOutcome.permissionDenied,
-          message: '无法读取所选图片，请重新选择。',
-        );
-      }
-      return OxFilePickResult(
-        outcome: OxPickOutcome.error,
-        message: '相册选择失败：${e.message ?? e.code}',
-      );
+      return _selectionError(e);
     } on MissingPluginException {
-      return const OxFilePickResult(
-        outcome: OxPickOutcome.cancelled,
-        message: '当前运行环境未注册原生相册选择器桥接。',
-      );
-    } catch (e) {
-      return OxFilePickResult(
-        outcome: OxPickOutcome.error,
-        message: '相册选择异常：$e',
-      );
+      return _unavailable;
+    } on ProcessException {
+      return _unavailable;
+    } on FormatException catch (error) {
+      return OxFilePickResult(outcome: OxPickOutcome.error, message: error.message);
     }
   }
 
@@ -273,12 +268,34 @@ class OxFilePickerService {
 
   Future<OxFilePickResult> pickFiles({bool allowMultiple = true}) async {
     try {
-      List<String>? paths;
+      List<String> paths;
+      final types = <String, String>{};
       try {
-        paths = await _channel.invokeListMethod<String>(
+        final response = await _channel.invokeListMethod<Object?>(
           'pickFiles',
-          <String, dynamic>{'allowMultiple': allowMultiple},
+          {
+            'allowMultiple': allowMultiple,
+            if (!_useDesktopPicker && defaultTargetPlatform == TargetPlatform.android)
+              'includeMime': true,
+          },
         );
+        paths = [];
+        for (final item in response ?? const []) {
+          if (item is String) {
+            paths.add(item);
+          } else if (item is Map && item['path'] is String) {
+            final path = item['path'] as String;
+            paths.add(path);
+            final mime = item['mime'];
+            if (mime is String) types[path] = mime.trim().toLowerCase();
+          } else {
+            await releaseAttachmentCopies(paths);
+            return const OxFilePickResult(
+              outcome: OxPickOutcome.error,
+              message: '未能读取所选文件，请重新选择。',
+            );
+          }
+        }
       } on MissingPluginException {
         if (!_useDesktopPicker) rethrow;
         final result = await Process.run('zenity', <String>[
@@ -302,59 +319,83 @@ class OxFilePickerService {
             ? raw.split('|')
             : [raw];
       }
-      if (paths == null || paths.isEmpty) {
+      if (paths.isEmpty) {
         return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
       }
-      return _validatePaths(paths);
+      final checked = _validatePaths(paths, types: types);
+      if (checked.outcome != OxPickOutcome.selected) {
+        await releaseAttachmentCopies(paths);
+      }
+      return checked;
     } on PlatformException catch (e) {
-      if (e.code == 'FILE_TOO_LARGE') {
-        return const OxFilePickResult(
-          outcome: OxPickOutcome.overSizeLimit,
-          message: '所选文件超过 16 MB 上限。',
-        );
-      }
-      if (e.code == 'PERMISSION_DENIED') {
-        return const OxFilePickResult(
-          outcome: OxPickOutcome.permissionDenied,
-          message: '未获得存储读取权限，请在系统设置中授权。',
-        );
-      }
-      return OxFilePickResult(
-        outcome: OxPickOutcome.error,
-        message: '文件选择失败：${e.message ?? e.code}',
-      );
+      return _selectionError(e);
     } on MissingPluginException {
-      return const OxFilePickResult(
-        outcome: OxPickOutcome.cancelled,
-        message: '当前运行环境未注册原生文件选择器桥接。',
-      );
-    } catch (e) {
-      return OxFilePickResult(
-        outcome: OxPickOutcome.error,
-        message: '文件选择异常：$e',
-      );
+      return _unavailable;
+    } on ProcessException {
+      return _unavailable;
     }
+  }
+
+  static const _unavailable = OxFilePickResult(
+    outcome: OxPickOutcome.error,
+    message: '系统文件选择器无法打开。',
+  );
+
+  static OxFilePickResult _selectionError(PlatformException error) {
+    final details = error.details;
+    final name = details is Map ? details['name'] : null;
+    final file = name is String && name.isNotEmpty
+        ? '「${name.split(Platform.pathSeparator).last}」'
+        : '所选文件';
+    return switch (error.code) {
+      'FILE_TOO_LARGE' => OxFilePickResult(
+        outcome: OxPickOutcome.overSizeLimit,
+        message: '$file超过 16 MiB 上限。',
+      ),
+      'PERMISSION_DENIED' => OxFilePickResult(
+        outcome: OxPickOutcome.permissionDenied,
+        message: '无法读取$file，请检查原文件的访问权限后重选。',
+      ),
+      'PICKER_UNAVAILABLE' => _unavailable,
+      'ALREADY_PICKING' => const OxFilePickResult(
+        outcome: OxPickOutcome.error,
+        message: '请先完成当前选择。',
+      ),
+      _ => OxFilePickResult(
+        outcome: OxPickOutcome.error,
+        message: '无法读取$file，请重新选择。',
+      ),
+    };
   }
 
   OxFilePickResult _validatePaths(
     List<String> paths, {
     String? displayName,
+    Map<String, String> types = const {},
     Future<void> Function(String)? releaseAfterRead,
   }) {
     final picked = <OxPickedFile>[];
     for (final p in paths) {
-      final file = File(p);
-      final size = file.existsSync() ? file.lengthSync() : 0;
+      final name = displayName ?? p.split(Platform.pathSeparator).last;
+      final stat = File(p).statSync();
+      if (stat.type != FileSystemEntityType.file) {
+        return OxFilePickResult(
+          outcome: OxPickOutcome.error,
+          message: '无法读取「$name」，请重新选择。',
+        );
+      }
+      final size = stat.size;
       if (size > maxAttachmentBytes) {
         return OxFilePickResult(
           outcome: OxPickOutcome.overSizeLimit,
-          message: '${p.split(Platform.pathSeparator).last} 超过 16 MB 上限。',
+          message: '${p.split(Platform.pathSeparator).last} 超过 16 MiB 上限。',
         );
       }
       picked.add(
         OxPickedFile(
           path: p,
-          name: displayName ?? p.split(Platform.pathSeparator).last,
+          name: name,
+          mime: types[p] ?? '',
           releaseAfterRead: releaseAfterRead == null
               ? null
               : () => releaseAfterRead(p),

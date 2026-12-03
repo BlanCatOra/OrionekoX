@@ -141,11 +141,13 @@ void main() {
   group('权限拒绝', () {
     test('PERMISSION_DENIED 映射成 permissionDenied 并给可操作提示', () async {
       installFake((call) async {
-        throw PlatformException(code: 'PERMISSION_DENIED', message: '无权限');
+        throw PlatformException(code: 'PERMISSION_DENIED', details: {'name': '画稿'});
       });
       final result = await service().pickFiles();
       expect(result.outcome, OxPickOutcome.permissionDenied);
-      expect(result.message, contains('系统设置'));
+      expect(result.message, contains('画稿'));
+      expect(result.message, contains('原文件的访问权限'));
+      expect(result.message, contains('重选'));
     });
 
     test('其它 PlatformException 映射成 error', () async {
@@ -154,7 +156,7 @@ void main() {
       });
       final result = await service().pickFiles();
       expect(result.outcome, OxPickOutcome.error);
-      expect(result.message, contains('复制失败'));
+      expect(result.message, contains('请重新选择'));
     });
 
     test('ALREADY_PICKING 映射成 error 不静默', () async {
@@ -167,25 +169,27 @@ void main() {
   });
 
   group('通道缺失', () {
-    test('未注册通道时返回 cancelled 并说明原因', () async {
+    test('选择器不可用时与用户取消区分', () async {
       // 不装 handler：invokeListMethod 抛 MissingPluginException。
       final result = await service().pickFiles();
-      expect(result.outcome, OxPickOutcome.cancelled);
-      expect(result.message, contains('未注册'));
+      expect(result.outcome, OxPickOutcome.error);
+      expect(result.message, contains('无法打开'));
+      installFake((_) async => throw PlatformException(code: 'PICKER_UNAVAILABLE'));
+      expect((await service().pickFiles()).message, result.message);
     });
   });
 
   group('大小上限', () {
-    test('超过 16 MB 拒绝并说明是哪个文件', () async {
+    test('超过 16 MiB 拒绝并说明是哪个文件', () async {
       final big = await makeFile('huge.bin', 17 * 1024 * 1024);
       installFake((call) async => <String>[big.path]);
       final result = await service().pickFiles();
       expect(result.outcome, OxPickOutcome.overSizeLimit);
       expect(result.message, contains('huge.bin'));
-      expect(result.message, contains('16 MB'));
+      expect(result.message, contains('16 MiB'));
     });
 
-    test('刚好 16 MB 通过', () async {
+    test('刚好 16 MiB 通过', () async {
       final edge = await makeFile('edge.bin', 16 * 1024 * 1024);
       installFake((call) async => <String>[edge.path]);
       final result = await service().pickFiles();
@@ -201,17 +205,48 @@ void main() {
       expect(result.outcome, OxPickOutcome.overSizeLimit);
     });
 
-    test('上限常量是 16 MB', () {
+    test('上限常量是 16 MiB', () {
       expect(OxFilePickerService.maxAttachmentBytes, 16 * 1024 * 1024);
     });
   });
 
   group('文件不存在', () {
-    test('路径不存在时字节数为 0 但仍返回选中', () async {
-      installFake((call) async => <String>['/nonexistent/ghost.txt']);
-      final result = await service().pickFiles();
-      expect(result.outcome, OxPickOutcome.selected);
-      expect(result.files.first.sizeBytes, 0);
+    test('移动的原件按名称报错，重新选择空文件仍能计算摘要', () async {
+      final empty = await makeFile('empty.txt', 0);
+      final moved = await makeFile('notes.txt', 1);
+      await moved.rename('${moved.path}.bak');
+      final desktop = OxFilePickerService(useDesktopPicker: true);
+      installFake((_) async => [empty.path, moved.path]);
+      final result = await desktop.pickFiles();
+      expect(result.outcome, OxPickOutcome.error);
+      expect(result.files, isEmpty);
+      expect(result.message, contains('notes.txt'));
+      expect(result.message, contains('重新选择'));
+      installFake((_) async => [empty.path]);
+      final selected = (await desktop.pickFiles()).files.single;
+      expect(selected.sizeBytes, 0);
+      expect(await selected.fingerprint(),
+          'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+      await empty.delete();
+      await expectLater(selected.fingerprint(), throwsA(
+        isA<FormatException>().having((e) => e.message, '文件名', contains('empty.txt')),
+      ));
+    });
+
+    test('Android 文件回执兼容旧路径并保留无后缀图片的类型', () async {
+      final image = await makeFile('封面', 128);
+      final text = await makeFile('正文', 4);
+      installFake((call) async {
+        expect((call.arguments as Map)['includeMime'], isTrue);
+        return [
+          {'path': image.path, 'mime': 'image/png'},
+          text.path,
+        ];
+      });
+      final picked = (await service().pickFiles()).files;
+      expect(picked.first.name, '封面');
+      expect(picked.first.mime, 'image/png');
+      expect(picked.last.mime, isEmpty);
     });
   });
 

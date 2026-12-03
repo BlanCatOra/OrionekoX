@@ -314,7 +314,7 @@ void main() {
     await pick(tester, '相册图片');
     requests.last.result.completeError(MissingPluginException());
     await tester.pumpAndSettle();
-    expect(find.text('当前运行环境未注册原生相册选择器桥接。'), findsOneWidget);
+    expect(find.text('系统文件选择器无法打开。'), findsOneWidget);
     expect(find.text('相册图片'), findsOneWidget);
 
     await pick(tester, '相册图片');
