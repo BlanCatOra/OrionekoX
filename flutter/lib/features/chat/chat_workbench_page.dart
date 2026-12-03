@@ -2244,14 +2244,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           children: [
             OxListTile(
               title: 'Provider',
-              subtitle: '通过模型 API 连接',
               leading: const Icon(Icons.vpn_key_outlined),
               showChevron: true,
               onTap: () => Navigator.pop(sheet, _ChatConnectionSetup.provider),
             ),
             OxListTile(
               title: '本机 CLI',
-              subtitle: '配置当前 Agent 的 Harness 连接',
               leading: const Icon(Icons.terminal_rounded),
               showChevron: true,
               showDivider: false,
