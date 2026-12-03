@@ -1989,6 +1989,7 @@ class OxAppProviders extends ChangeNotifier {
     operitHandler: operitChatTools?.execute,
     agentPresence: agentPresence,
     phoneSystemApproval: phoneSystemApprovalFor,
+    autoApproveTool: hasFullToolGrant,
     mcpToolApproval: mcpToolApprovalFor,
     agentDenyReason: (name, context) {
       final id = context?.agentId ?? currentAgentId;
@@ -2040,6 +2041,7 @@ class OxAppProviders extends ChangeNotifier {
     if (agent == null || tool.disabledFor(agent.disabledTools)) {
       return OxToolPolicy.deny;
     }
+    if (hasFullToolGrant(agentId, tool)) return OxToolPolicy.auto;
     final saved = agent.mcpAutoApprovals[tool.agentPreferenceKey];
     return saved != null &&
             saved == mcpChatTools.approvalFingerprint(tool, agentId)
@@ -2083,6 +2085,9 @@ class OxAppProviders extends ChangeNotifier {
         ..remove(key);
       final approved = Map<String, String>.of(agent.mcpAutoApprovals)
         ..remove(key);
+      if (policy != OxToolPolicy.auto) {
+        _fullToolGrants[agentId]?.remove(tool.name);
+      }
       if (policy == OxToolPolicy.deny) disabled.add(key);
       if (policy == OxToolPolicy.auto) {
         final fingerprint = mcpChatTools.approvalFingerprint(tool, agentId);
@@ -2912,11 +2917,84 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
+  // 记录授权时的工具范围。第三方工具同时绑定连接或安装版本。
+  final _fullToolGrants = <String, Map<String, String>>{};
+
+  bool automaticToolsFor(String agentId) =>
+      _toolPermissionMode == OxToolPermissionMode.full &&
+      _fullToolGrants.containsKey(agentId);
+
+  String? _grantKey(String agentId, OxToolSpec tool) {
+    if (tool.source == OxToolSource.mcp) {
+      return mcpChatTools.approvalFingerprint(tool, agentId);
+    }
+    return jsonEncode([
+      tool.source.name, tool.name, tool.server, tool.remoteName,
+      tool.permissions, tool.policy.key,
+    ]);
+  }
+
+  bool hasFullToolGrant(String agentId, OxToolSpec tool) {
+    if (!automaticToolsFor(agentId)) return false;
+    final saved = _fullToolGrants[agentId]?[tool.name];
+    final agent = activeAgentById(agentId);
+    final live = toolRegistry.byName(tool.name);
+    return saved != null && agent != null && agent.allowsAppToolCalls &&
+        live != null && live.registration == tool.registration &&
+        !live.disabledFor(agent.disabledTools) &&
+        toolRegistry.denyReason(live.name) == null &&
+        saved == _grantKey(agentId, live);
+  }
+
+  bool toolNeedsConfirmation(String agentId, String name) {
+    final spec = toolRegistry.byName(name);
+    if (spec == null) return true;
+    if (spec.source == OxToolSource.mcp) {
+      return mcpToolApprovalFor(agentId, spec) != OxToolPolicy.auto;
+    }
+    return toolRegistry.needsConfirmation(name) &&
+        !hasFullToolGrant(agentId, spec);
+  }
+
+  void _grantEnabledTools(String id) {
+    final agent = activeAgentById(id);
+    if (agent == null) return;
+    _fullToolGrants[id] = {
+      for (final tool in registeredForAgent(id))
+        if (toolRegistry.denyReason(tool.name) == null &&
+            !tool.disabledFor(agent.disabledTools))
+          if (_grantKey(id, tool) case final key?) tool.name: key,
+    };
+  }
+
+  void setAutomaticTools(String id, bool enabled) {
+    if (_toolPermissionMode != OxToolPermissionMode.full) return;
+    if (enabled) {
+      _grantEnabledTools(id);
+    } else {
+      _fullToolGrants.remove(id);
+    }
+    persistNow();
+    notifyListeners();
+  }
+
+  void revokeToolGrants(String name) {
+    for (final tools in _fullToolGrants.values) {
+      tools.remove(name);
+    }
+  }
+
   void setToolPermissionMode(
     OxToolPermissionMode mode, {
     String? customProfileId,
+    String? agentId,
   }) {
     _toolPermissionMode = mode;
+    if (mode == OxToolPermissionMode.full) {
+      _grantEnabledTools(agentId ?? currentAgentId);
+    } else {
+      _fullToolGrants.clear();
+    }
     if (customProfileId != null) {
       _activeCustomPermissionProfileId = customProfileId;
     }
@@ -4707,9 +4785,7 @@ class OxAppProviders extends ChangeNotifier {
           final rules = <OxPhoneSystemApproval, OxToolPolicy>{
             for (final group in OxPhoneSystemApproval.values)
               if (groups[group.name] case final String key)
-                if (OxToolPolicy.fromKey(key) case final policy
-                    when policy != OxToolPolicy.ask)
-                  group: policy,
+                group: OxToolPolicy.fromKey(key),
           };
           if (rules.isNotEmpty) _phoneSystemApprovals[agent.id] = rules;
         }
@@ -4853,6 +4929,20 @@ class OxAppProviders extends ChangeNotifier {
         (m) => m.name == modeName,
         orElse: () => OxToolPermissionMode.workspaceFull,
       );
+    }
+    _fullToolGrants.clear();
+    if (_toolPermissionMode == OxToolPermissionMode.full &&
+        data['fullToolGrants'] is Map) {
+      final saved = data['fullToolGrants'] as Map;
+      for (final agent in _agents.where((a) => !a.archived)) {
+        if (saved[agent.id] case final Map grants) {
+          _fullToolGrants[agent.id] = {
+            for (final row in grants.entries)
+              if (row.key is String && row.value is String)
+                row.key as String: row.value as String,
+          };
+        }
+      }
     }
     if (data['activeCustomPermissionProfileId'] is String) {
       _activeCustomPermissionProfileId =
@@ -5019,6 +5109,11 @@ class OxAppProviders extends ChangeNotifier {
       'sunLongitude': themeController.sunLongitude,
       'sunLocationLabel': themeController.sunLocationLabel,
       'toolPermissionMode': _toolPermissionMode.name,
+      'fullToolGrants': {
+        for (final agent in agentsOverride ?? _agents)
+          if (!agent.archived && _fullToolGrants.containsKey(agent.id))
+            agent.id: Map<String, String>.of(_fullToolGrants[agent.id]!),
+      },
       'activeCustomPermissionProfileId': _activeCustomPermissionProfileId,
       'customPermissionProfiles':
           _customPermissionProfiles.map((p) => p.toJson()).toList(),
@@ -5363,8 +5458,14 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  OxToolPolicy phoneSystemApprovalFor(String agentId, OxPhoneSystemApproval group) =>
-      _phoneSystemApprovals[agentId]?[group] ?? OxToolPolicy.ask;
+  OxToolPolicy phoneSystemApprovalFor(String agentId, OxPhoneSystemApproval group) {
+    final explicit = _phoneSystemApprovals[agentId]?[group];
+    if (explicit != null) return explicit;
+    final tool = toolRegistry.byName(OxPhoneSystemTool.name);
+    return tool != null && hasFullToolGrant(agentId, tool)
+        ? OxToolPolicy.auto
+        : OxToolPolicy.ask;
+  }
 
   void setPhoneSystemApproval(
     String agentId,
@@ -5377,11 +5478,7 @@ class OxAppProviders extends ChangeNotifier {
     if (phoneSystemApprovalFor(agentId, group) == policy) return;
     final next = Map.of(_phoneSystemApprovals);
     final rules = {...?next[agentId]};
-    if (policy == OxToolPolicy.ask) {
-      rules.remove(group);
-    } else {
-      rules[group] = policy;
-    }
+    rules[group] = policy;
     if (rules.isEmpty) {
       next.remove(agentId);
     } else {
@@ -5884,6 +5981,7 @@ class OxAppProviders extends ChangeNotifier {
       _agents
         ..clear()
         ..addAll(next);
+      _fullToolGrants.removeWhere((id, _) => activeAgentById(id) == null);
       _currentAgentId = nextSelected;
       _lastCredentialError = svc?.lastVaultError;
       if (!_disposed) notifyListeners();

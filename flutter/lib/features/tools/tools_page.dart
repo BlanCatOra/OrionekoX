@@ -125,6 +125,7 @@ class _ToolsPageState extends State<ToolsPage> {
       }
       return;
     }
+    providers.revokeToolGrants(tool.name);
     if (enabled != null) providers.toolRegistry.setEnabled(tool.name, enabled);
     if (policy != null) providers.toolRegistry.setPolicy(tool.name, policy);
     providers.persistNow();
@@ -342,6 +343,9 @@ class _ToolsPageState extends State<ToolsPage> {
     final providers = widget.providers;
     final phoneSystem = tool.source == OxToolSource.builtin &&
         tool.name == OxPhoneSystemTool.name && OxSystemAssistant.isAndroid;
+    final displayPolicy = providers != null &&
+        providers.hasFullToolGrant(providers.currentAgentId, tool)
+        ? OxToolPolicy.auto : tool.displayPolicy;
     final systemAgent = phoneSystem
         ? providers?.activeAgentById(providers.currentAgentId)
         : null;
@@ -397,7 +401,7 @@ class _ToolsPageState extends State<ToolsPage> {
                   OxButton(
                     label: phoneSystem
                         ? '解除全局禁止'
-                        : '策略：${tool.displayPolicy.label}',
+                        : '策略：${displayPolicy.label}',
                     tone: tool.policy == OxToolPolicy.deny
                         ? OxButtonTone.secondary
                         : OxButtonTone.ghost,
@@ -407,7 +411,7 @@ class _ToolsPageState extends State<ToolsPage> {
                             tool,
                             policy: phoneSystem
                                 ? OxToolPolicy.ask
-                                : _nextPolicy(tool.displayPolicy),
+                                : _nextPolicy(displayPolicy),
                           ),
                   ),
                 if (systemAgent != null && !providers!.agentUsesHarness(systemAgent))

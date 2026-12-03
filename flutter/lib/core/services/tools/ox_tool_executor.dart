@@ -228,11 +228,13 @@ class OxToolExecutor {
     this.agentDenyReason,
     this.agentPresence,
     this.phoneSystemApproval,
+    this.autoApproveTool,
     this.mcpToolApproval,
   })  : _registry = registry,
         _mcp = mcpTools,
         _operit = operitHandler;
 
+  final bool Function(String agentId, OxToolSpec tool)? autoApproveTool;
   final OxToolRegistry _registry;
   final OxAgentPresence? agentPresence;
   final String? Function(String toolName, OxToolContext? context)? agentDenyReason;
@@ -385,9 +387,15 @@ class OxToolExecutor {
       if (spec.source == OxToolSource.mcp) {
         return mcpToolApproval?.call(context.agentId, spec);
       }
-      return actionApproval == null
-          ? null
-          : phoneSystemApproval?.call(context.agentId, actionApproval);
+      if (actionApproval != null) {
+        return phoneSystemApproval?.call(context.agentId, actionApproval);
+      }
+      if (spec.name == OxPhoneSystemTool.name || chatInvocation?.workflow == true) {
+        return null;
+      }
+      return autoApproveTool?.call(context.agentId, spec) == true
+          ? OxToolPolicy.auto
+          : null;
     }
     final policyDenied = spec.source == OxToolSource.mcp
         ? '此 Agent 已停用该 MCP 工具。'

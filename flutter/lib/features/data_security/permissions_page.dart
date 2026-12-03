@@ -1,3 +1,4 @@
+import 'package:orionekox/features/tools/agent_auto_approval.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -226,6 +227,7 @@ class _PermissionsPageState extends State<PermissionsPage>
                     p.setToolPermissionMode(mode);
                   },
                 ),
+                AgentAutoApproval(p, p.currentAgentId),
               ],
             ),
           ),

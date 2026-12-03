@@ -1,3 +1,4 @@
+import 'package:orionekox/features/tools/agent_auto_approval.dart';
 import 'package:flutter/services.dart' show TextEditingValue, TextRange;
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:material_ui/material_ui.dart';
@@ -604,11 +605,12 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                         setState(() {});
                       }
                     } else {
-                      pv.setToolPermissionMode(mode);
+                      pv.setToolPermissionMode(mode, agentId: _agentId);
                       setState(() {});
                     }
                   },
                 ),
+                AgentAutoApproval(pv, _agentId),
                 if (pv.toolPermissionMode == OxToolPermissionMode.custom ||
                     pv.customPermissionProfiles.isNotEmpty) ...[
                   SizedBox(height: sp.sm),

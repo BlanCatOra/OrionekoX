@@ -213,7 +213,7 @@ extension OxChatUserQuestion on OxChatRuntimeController {
       if (spec == null || spec.registration != entry.registration ||
           registry.denyReason(name) != null ||
           providers.toolExecutor.agentDenyReason?.call(name, owner) != null ||
-          (!entry.confirmed && registry.needsConfirmation(name))) {
+          (!entry.confirmed && providers.toolNeedsConfirmation(owner.agentId, name))) {
         throw const FormatException('结构化答复的工具授权已更改。');
       }
       final catalog = conversation.mcpElicitationCatalogs[entry.registration];

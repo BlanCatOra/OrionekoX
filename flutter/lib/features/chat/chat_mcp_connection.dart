@@ -472,7 +472,7 @@ extension OxChatMcpConnections on OxChatRuntimeController {
       if (registry.byName(name)?.registration != result.registration ||
           registry.denyReason(name) != null ||
           providers.toolExecutor.agentDenyReason?.call(name, owner) != null ||
-          (!result.confirmed && registry.needsConfirmation(name)) ||
+          (!result.confirmed && providers.toolNeedsConfirmation(owner.agentId, name)) ||
           catalog == null ||
           _mcpGrant(catalog.config) != result.grant ||
           !listEquals(catalog.tools, result.tools)) {

@@ -1,3 +1,4 @@
+import 'package:orionekox/features/tools/agent_auto_approval.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -159,6 +160,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   void _setToolPolicy(OxToolSpec spec, OxToolPolicy policy) {
     final reg = widget.providers?.toolRegistry;
     if (reg == null) return;
+    widget.providers!.revokeToolGrants(spec.name);
     reg.upsert(
       spec.copyWith(
         policy: policy,
@@ -172,6 +174,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   void _toggleTool(OxToolSpec spec, bool enabled) {
     final reg = widget.providers?.toolRegistry;
     if (reg == null) return;
+    widget.providers!.revokeToolGrants(spec.name);
     reg.upsert(
       spec.copyWith(
         enabled: enabled,
@@ -220,41 +223,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   void _applyPermissionMode(OxToolPermissionMode mode) {
     final p = widget.providers;
     if (p == null) return;
-    p.setToolPermissionMode(mode);
-    final reg = p.toolRegistry;
-    final tools = reg.tools.where((spec) => spec.source != OxToolSource.operit && spec.source != OxToolSource.mcp);
-    if (mode == OxToolPermissionMode.readOnly) {
-      for (final spec in tools) {
-        final isRead = spec.name.contains('read') ||
-            spec.name.contains('list') ||
-            spec.name.contains('search') ||
-            spec.name.contains('memory_search') ||
-            spec.name.contains('time');
-        reg.upsert(
-          spec.copyWith(
-            enabled: isRead,
-            policy: isRead ? OxToolPolicy.auto : OxToolPolicy.deny,
-          ),
-        );
-      }
-    } else if (mode == OxToolPermissionMode.workspaceFull) {
-      for (final spec in tools) {
-        final isShell = spec.name.contains('shell') ||
-            spec.name.contains('exec') ||
-            spec.name.contains('terminal');
-        reg.upsert(
-          spec.copyWith(
-            enabled: !isShell,
-            policy: isShell ? OxToolPolicy.ask : OxToolPolicy.auto,
-          ),
-        );
-      }
-    } else if (mode == OxToolPermissionMode.full) {
-      for (final spec in tools) {
-        reg.upsert(spec.copyWith(enabled: true, policy: OxToolPolicy.auto));
-      }
-    }
-    p.persistNow();
+    p.setToolPermissionMode(mode, agentId: widget.runtime?.activeSession.agentId);
     setState(() {});
   }
 
@@ -303,7 +272,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     final modeDesc = switch (mode) {
       OxToolPermissionMode.readOnly => '仅允许读取文件、检索记忆与时间等只读操作，禁止写入与命令执行。',
       OxToolPermissionMode.workspaceFull => '允许在工作区内自由读写与管理桌面卡片，终端命令默认需确认。',
-      OxToolPermissionMode.full => '自动允许全部已启用工具与本地终端执行，适合完全托管任务。',
+      OxToolPermissionMode.full => '允许文件读写、联网与终端命令。',
       OxToolPermissionMode.custom => '按下方分类逐项勾选并保存为你自定义的命名权限组。',
     };
 
@@ -338,6 +307,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 selectedValue: mode,
                 onChanged: _applyPermissionMode,
               ),
+              if (p != null)
+                AgentAutoApproval(p, widget.runtime?.activeSession.agentId ?? p.currentAgentId),
               SizedBox(height: sp.xs),
               Text(modeDesc, style: t.typography.bodyMuted),
               if (customProfiles.isNotEmpty) ...[
@@ -484,7 +455,9 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                           const OxSegmentItem(value: OxToolPolicy.deny, label: '禁止'),
                         ],
                         selectedValue:
-                            spec.enabled ? spec.policy : OxToolPolicy.deny,
+                            !spec.enabled ? OxToolPolicy.deny
+                            : p?.hasFullToolGrant(widget.runtime?.activeSession.agentId ?? p.currentAgentId, spec) == true
+                                ? OxToolPolicy.auto : spec.displayPolicy,
                         onChanged: (pol) => _setToolPolicy(spec, pol),
                       ),
                     ],

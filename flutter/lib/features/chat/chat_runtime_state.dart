@@ -3312,7 +3312,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       return reads;
     }
     final registration = providers.toolRegistry.byName(name)?.registration;
-    final needsConfirmation = providers.toolRegistry.needsConfirmation(name);
+    final needsConfirmation = providers.toolNeedsConfirmation(owner.agentId, name);
     return reads.where(
       (read) =>
           read.registration != registration ||
@@ -3352,7 +3352,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           providers.toolRegistry.denyReason(name) != null ||
           !providers.toolExecutor.hasBuiltinHandler(name) ||
           providers.toolExecutor.agentDenyReason?.call(name, owner) != null ||
-          (providers.toolRegistry.needsConfirmation(name) && !read.confirmed) ||
+          (providers.toolNeedsConfirmation(owner.agentId, name) && !read.confirmed) ||
           read.sources.any((source) {
             final file = source.file;
             return (file.ownerId.isNotEmpty && file.ownerId != owner.agentId) ||
@@ -3399,7 +3399,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       final name = result.registration.name;
       return result.sources.agent != owner ||
           available[name] != result.registration ||
-          (!result.confirmed && providers.toolRegistry.needsConfirmation(name));
+          (!result.confirmed && providers.toolNeedsConfirmation(owner, name));
     })) {
       throw noAuthorization;
     }
@@ -7641,7 +7641,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         .map((tool) => tool.registration).toSet();
                     for (final result in conversation.agentActivityResults) {
                       if (!active.contains(result.registration) ||
-                          (!result.confirmed && providers.toolRegistry.needsConfirmation(
+                          (!result.confirmed && providers.toolNeedsConfirmation(toolContext.agentId,
                             result.registration.name,
                           ))) {
                         throw changed;
@@ -7660,7 +7660,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                       toolContext.agentId, sessionId, modelOverride: model ?? '',
                     );
                     if (live == null || live != conversation.diaryShareScope) throw changed;
-                    final needsConfirmation = providers.toolRegistry.needsConfirmation(
+                    final needsConfirmation = providers.toolNeedsConfirmation(toolContext.agentId,
                       OxAgentDiaryTool.readName,
                     );
                     for (final read in conversation.sharedDiaryReads) {
@@ -7684,7 +7684,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                           tool.source == OxToolSource.builtin && tool.name == OxAgentReadingTool.name)) {
                       throw changed;
                     }
-                    final ask = providers.toolRegistry.needsConfirmation(OxAgentReadingTool.name);
+                    final ask = providers.toolNeedsConfirmation(toolContext.agentId, OxAgentReadingTool.name);
                     for (final read in conversation.readingPages) {
                       if (ask && !read.confirmed) throw changed;
                       if (!providers.agentReading.stillReadable(read.page)) {

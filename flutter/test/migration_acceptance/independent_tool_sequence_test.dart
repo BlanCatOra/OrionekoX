@@ -82,7 +82,7 @@ void main() {
           name: 'lookup',
           description: 'Lookup',
           source: OxToolSource.builtin,
-          policy: scenario == 'approval resume'
+          policy: scenario == 'long run'
               ? OxToolPolicy.ask
               : OxToolPolicy.auto,
         ),
@@ -104,6 +104,9 @@ void main() {
         await server.close(force: true);
         await dir.delete(recursive: true);
       });
+      if (scenario == 'long run') {
+        providers.setToolPermissionMode(OxToolPermissionMode.full, agentId: 'a');
+      }
       final sending = runtime.sendMessageWithActiveConfig('lookup');
       if (scenario == 'cancel during tool') {
         await started.future.timeout(const Duration(seconds: 5));
