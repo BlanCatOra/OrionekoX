@@ -2045,10 +2045,35 @@ class OxChatRuntimeController extends ChangeNotifier {
   int _messageRevealEpoch = 0;
 
   int get messageRevealEpoch => _messageRevealEpoch;
-  final Map<String, ({String message, String? userMessageId, (String, String)? attachmentOwner})> _sessionErrors =
-      {};
+  final _sessionErrors = <String, ({
+    String message,
+    String? userMessageId,
+    (String, String)? attachmentOwner,
+    bool needsModelSetup,
+  })>{};
 
   String? get lastErrorMessage => _sessionErrors[activeSessionId]?.message;
+
+  String? get threadErrorMessage {
+    final error = _sessionErrors[activeSessionId];
+    return error?.needsModelSetup == true ? null : error?.message;
+  }
+
+  String? get composerModelSetupError {
+    final error = _sessionErrors[activeSessionId];
+    final providers = _appProviders;
+    if (error == null || !error.needsModelSetup || providers == null) return null;
+    final session = activeSession;
+    final agent = providers.activeAgentById(session.agentId);
+    if (agent == null ||
+        session.usesDesktopSettings ||
+        harnessConfigForSession(session) != null) {
+      return null;
+    }
+    return _resolveConfiguredApiChatModel(providers, agent, session) == null
+        ? error.message
+        : null;
+  }
 
   set lastErrorMessage(String? message) {
     if (message == null) {
@@ -2061,11 +2086,13 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _setSessionError(String sessionId, String message, {
     String? userMessageId,
     (String, String)? attachmentOwner,
+    bool needsModelSetup = false,
   }) {
     _sessionErrors[sessionId] = (
       message: message,
       userMessageId: userMessageId,
       attachmentOwner: attachmentOwner,
+      needsModelSetup: needsModelSetup,
     );
   }
 
@@ -4153,7 +4180,11 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final destination = _resolveConfiguredApiChatModel(providersState, agent, session);
     if (destination == null) {
-      _setSessionError(session.id,'尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。');
+      _setSessionError(
+        session.id,
+        '尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。',
+        needsModelSetup: composer != null && !session.usesDesktopSettings,
+      );
       notifyListeners();
       return false;
     }

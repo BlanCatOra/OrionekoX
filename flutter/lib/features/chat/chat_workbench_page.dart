@@ -2035,12 +2035,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     style: t.typography.bodyMuted,
                   ),
                 ),
-              if (_runtime.lastErrorMessage != null)
+              if (_runtime.threadErrorMessage case final String error)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _buildErrorBanner(
                     t,
-                    _runtime.lastErrorMessage!,
+                    error,
                     showProviderAction: !_runtime.activeAgentUsesHarness &&
                         (hasMessages || !showProviderSetup),
                   ),
@@ -2073,7 +2073,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildEmptyQuickActions(OxThemeTokens t) {
     final openProviders = !_runtime.activeAgentUsesHarness &&
-            !widget.providers.hasConfiguredProvider
+            !widget.providers.hasConfiguredProvider &&
+            _runtime.composerModelSetupError == null
         ? widget.onOpenProviders
         : null;
     final openDevices = widget.onOpenDevices;
@@ -4440,6 +4441,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: sp.sm,
       children: [
+        if (_runtime.composerModelSetupError case final String error)
+          Semantics(
+            liveRegion: true,
+            child: _buildErrorBanner(t, error, showProviderAction: true),
+          ),
         if (_attachmentError case final String error when _attachmentTrayOpen)
           Semantics(
             liveRegion: true,
