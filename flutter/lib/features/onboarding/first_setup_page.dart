@@ -89,10 +89,14 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
                 children: [
                   const Center(child: OxBrandIcon(size: 72)),
                   SizedBox(height: t.spacing.lg),
-                  Text(
-                    'OrionekoX',
-                    textAlign: TextAlign.center,
-                    style: t.typography.display,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'OrionekoX',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: t.typography.display,
+                    ),
                   ),
                   SizedBox(height: t.spacing.sm),
                   Text(
