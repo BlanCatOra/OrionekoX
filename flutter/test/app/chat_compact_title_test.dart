@@ -10,6 +10,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/widgets/ox_toolbar_surface.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -165,6 +166,12 @@ void main() {
     expect(tester.element(heading), same(element));
     final middle = tester.getRect(heading);
     final middleSize = tester.widget<Text>(heading).style!.fontSize!;
+    final surface = find.descendant(
+      of: workbench,
+      matching: find.byType(OxToolbarSurface),
+    );
+    expect(tester.widget<OxToolbarSurface>(surface).scrolledUnder, isTrue);
+    expect(tester.widget<OxToolbarSurface>(surface).dividerVisibility, 0);
     expect(middle.top, lessThan(expanded.top));
     expect(middleSize, lessThan(expandedSize));
     await scroll(160);
@@ -172,6 +179,7 @@ void main() {
     expect(tester.element(heading), same(element));
     expect(tester.getRect(heading).top, lessThan(middle.top));
     expect(tester.widget<Text>(heading).style!.fontSize!, lessThan(middleSize));
+    expect(tester.widget<OxToolbarSurface>(surface).dividerVisibility, 1);
     checkCompact(firstTitle);
 
     await tester.tap(titleButton(firstTitle));

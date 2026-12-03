@@ -1987,8 +1987,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final surface = compactAttachments
         ? AbsorbPointer(child: surfaceSize)
         : surfaceSize;
-    final topBar = OxToolbarSurface(scrolledUnder: false, child: surface);
-    final glassBar = OxToolbarSurface(scrolledUnder: true, child: surface);
+    Widget toolbar(bool scrolled, double visibility) => OxToolbarSurface(
+      scrolledUnder: scrolled,
+      dividerVisibility: heading == null ? null : visibility,
+      child: surface,
+    );
+    final topBar = toolbar(false, 0);
+    final glassBar = toolbar(true, 1);
+    final crossingBar = toolbar(true, 0);
     final collapseExtent = (heading?.height ?? 0) + 18;
 
     // 玻璃背景留在标题下方，顶栏控件保持最前层。
@@ -2023,7 +2029,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         }
         if (offset >= collapseExtent) return compact;
         if (offset <= 0) return expanded;
-        return layout(offset > 2 ? glassBar : topBar, offset);
+        final edge = const Interval(0.92, 1, curve: Curves.easeOut).transform(
+          (offset / collapseExtent).clamp(0.0, 1.0),
+        );
+        return layout(
+          offset <= 2 ? topBar : (edge == 0 ? crossingBar : toolbar(true, edge)),
+          offset,
+        );
       },
     );
   }

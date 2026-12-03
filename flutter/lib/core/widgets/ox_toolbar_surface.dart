@@ -12,10 +12,14 @@ class OxToolbarSurface extends StatelessWidget {
     super.key,
     required this.scrolledUnder,
     required this.child,
+    this.dividerVisibility,
   });
 
   final bool scrolledUnder;
   final Widget child;
+
+  /// 标题经过顶栏底边时，分隔线按滚动进度显现。
+  final double? dividerVisibility;
 
   @override
   Widget build(BuildContext context) {
@@ -41,6 +45,8 @@ class OxToolbarSurface extends StatelessWidget {
       opacity: alpha,
     );
 
+    final edgeAlpha = scrolledUnder ? (opaque ? 0.65 : 0.48) : 0.0;
+    final visibility = dividerVisibility?.clamp(0.0, 1.0);
     return Stack(
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
@@ -60,20 +66,36 @@ class OxToolbarSurface extends StatelessWidget {
                   curve: OxMotionSpec.standardCurve,
                   decoration: BoxDecoration(
                     color: canvas.withValues(alpha: alpha),
-                    border: Border(
-                      bottom: BorderSide(
-                        width: theme.components.borderThin,
-                        color: colors.borderDefault.withValues(
-                          alpha: scrolledUnder ? (opaque ? 0.65 : 0.48) : 0.0,
-                        ),
-                      ),
-                    ),
+                    border: visibility != null
+                        ? null
+                        : Border(
+                            bottom: BorderSide(
+                              width: theme.components.borderThin,
+                              color: colors.borderDefault.withValues(
+                                alpha: edgeAlpha,
+                              ),
+                            ),
+                          ),
                   ),
                 ),
               ),
             ),
           ),
         ),
+        if (visibility != null && visibility > 0 && edgeAlpha > 0)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: theme.components.borderThin,
+            child: IgnorePointer(
+              child: ColoredBox(
+                color: colors.borderDefault.withValues(
+                  alpha: edgeAlpha * visibility,
+                ),
+              ),
+            ),
+          ),
         child,
       ],
     );
