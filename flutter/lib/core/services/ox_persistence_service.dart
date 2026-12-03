@@ -1861,7 +1861,6 @@ class OxPersistenceService {
   }
 
   void _replaceStateFileSync(Map<String, dynamic> diskSafeState) {
-    final file = File(_filePath);
     final temp = File(_nextTempFilePath());
     try {
       temp.writeAsStringSync(jsonEncode(diskSafeState), flush: true);

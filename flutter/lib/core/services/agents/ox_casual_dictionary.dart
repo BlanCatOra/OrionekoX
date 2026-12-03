@@ -72,10 +72,10 @@ class OxCasualDictionary {
       final meaning = fields['含义'] ?? '';
       final n = entries.length + 1;
       if (meaning.isEmpty) throw FormatException('第 $n 条缺少含义');
-      if (name!.length > 96 || fields.values.any((s) => s.length > 2000)) {
+      if (name.length > 96 || fields.values.any((s) => s.length > 2000)) {
         throw FormatException('第 $n 条过长');
       }
-      if (!names.add(name!.toLowerCase())) throw FormatException('第 $n 条名称重复');
+      if (!names.add(name.toLowerCase())) throw FormatException('第 $n 条名称重复');
       if (n > 1000) throw const FormatException('最多支持 1000 个词条');
       final keywords = (fields['关键词'] ?? '')
           .split(_keywords)
@@ -88,7 +88,7 @@ class OxCasualDictionary {
       }
       entries.add(
         OxCasualEntry._(
-          name: name!,
+          name: name,
           meaning: meaning,
           usage: fields['应用场景'] ?? '',
           mood: fields['代表情绪'] ?? '',

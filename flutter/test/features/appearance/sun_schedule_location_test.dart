@@ -46,10 +46,10 @@ class _Profile {
     expect(controller.sunLatitude, latitude);
     expect(controller.sunLongitude, longitude);
     final saved = disk.loadSync();
-    expect(saved?['themeBrightnessMode'], mode.name);
-    expect(saved?['sunLocationLabel'], label);
-    expect(saved?['sunLatitude'], latitude);
-    expect(saved?['sunLongitude'], longitude);
+    expect(saved['themeBrightnessMode'], mode.name);
+    expect(saved['sunLocationLabel'], label);
+    expect(saved['sunLatitude'], latitude);
+    expect(saved['sunLongitude'], longitude);
   }
 }
 
@@ -207,7 +207,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('正在定位…'), findsOneWidget);
     _expectCity(tester, '成都');
-    expect(profile.disk.loadSync()?['sunLocationLabel'], '成都');
+    expect(profile.disk.loadSync()['sunLocationLabel'], '成都');
 
     channel.requests[1].complete(null);
     await tester.pumpAndSettle();
@@ -244,7 +244,7 @@ void main() {
     await _tap(tester, _button('获取定位'), step: -220);
     await _tap(tester, _mode('浅色'), step: -220);
     expect(_button('取消定位'), findsNothing);
-    expect(profile.disk.loadSync()?['themeBrightnessMode'], 'light');
+    expect(profile.disk.loadSync()['themeBrightnessMode'], 'light');
 
     await _tap(tester, _mode('日出日落'));
     expect(_button('获取定位'), findsOneWidget);

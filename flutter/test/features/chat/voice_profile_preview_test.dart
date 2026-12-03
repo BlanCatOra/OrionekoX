@@ -205,7 +205,7 @@ void main() {
     await tester.pump();
     expect(_button('正在停止试听'), findsOneWidget);
     expect(cancellations.last, stopped);
-    holdCancel!.complete();
+    holdCancel.complete();
     holdCancel = null;
     await tester.pumpAndSettle();
     expect(find.text('已停止试听。'), findsOneWidget);

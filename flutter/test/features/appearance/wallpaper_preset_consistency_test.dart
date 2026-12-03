@@ -166,7 +166,7 @@ void main() {
     await _reveal(tester, _wallpaperPage, blue);
     await _tap(tester, blue);
     _expectSelection(tester, _wallpaperPage, _blue);
-    expect(profile.disk.loadSync()?['wallpaperPreset'], _blue);
+    expect(profile.disk.loadSync()['wallpaperPreset'], _blue);
 
     await _openRoute(tester, router, OxSubRouteId.appearanceCenter);
     final gray = _presetCard(_panel, _gray);
@@ -176,7 +176,7 @@ void main() {
     await _reveal(tester, _center, gray);
     _expectSelection(tester, _panel, _gray);
     expect(app.wallpaperPreset, _blue);
-    expect(profile.disk.loadSync()?['wallpaperPreset'], _blue);
+    expect(profile.disk.loadSync()['wallpaperPreset'], _blue);
     await _tap(tester, find.text('取消'));
     await _reveal(tester, _center, gray, step: -320);
     _expectSelection(tester, _panel, _blue);
@@ -184,7 +184,7 @@ void main() {
     await _tap(tester, gray);
     await _tap(tester, find.text('保存方案'));
     expect(app.wallpaperPreset, _gray);
-    expect(profile.disk.loadSync()?['wallpaperPreset'], _gray);
+    expect(profile.disk.loadSync()['wallpaperPreset'], _gray);
     await _openRoute(tester, router, OxSubRouteId.appearanceWallpaper);
     await _reveal(tester, _wallpaperPage, _presetCard(_wallpaperPage, _gray));
     _expectSelection(tester, _wallpaperPage, _gray);
@@ -224,7 +224,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(OxThemeScope.of(tester.element(solid)).brightness, Brightness.dark);
     _expectSelection(tester, _wallpaperPage, _solid);
-    expect(profile.disk.loadSync()?['wallpaperPreset'], alias);
+    expect(profile.disk.loadSync()['wallpaperPreset'], alias);
     expect(tester.takeException(), isNull);
 
     tester.view.physicalSize = const Size(760, 930);
@@ -240,7 +240,7 @@ void main() {
     await _reveal(tester, _center, gray);
     expect(OxThemeScope.of(tester.element(gray)).brightness, Brightness.light);
     _expectSelection(tester, _panel, _gray);
-    expect(profile.disk.loadSync()?['wallpaperPreset'], alias);
+    expect(profile.disk.loadSync()['wallpaperPreset'], alias);
     await _tap(tester, find.text('取消'));
     await _reveal(tester, _center, gray, step: -320);
     _expectSelection(tester, _panel, _solid);
@@ -285,7 +285,7 @@ void main() {
       isNull,
     );
     expect(app.customWallpaperPath, photo.path);
-    expect(profile.disk.loadSync()?['customWallpaperPath'], photo.path);
+    expect(profile.disk.loadSync()['customWallpaperPath'], photo.path);
     await _tap(tester, find.text('取消'));
     await _reveal(tester, _center, gray, step: -320);
     _expectSelection(tester, _panel, null);

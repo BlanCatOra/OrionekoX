@@ -140,7 +140,7 @@ void main() {
     expect(_scopeScroll(tester).pixels, closeTo(offset, 0.5));
     expect(tester.getTopLeft(_result).dy, closeTo(top, 0.5));
     expect(app.defaultStartupRoot, 'life');
-    expect(profile.disk.loadSync()?['defaultStartupRoot'], 'life');
+    expect(profile.disk.loadSync()['defaultStartupRoot'], 'life');
     final afterSave = _valueIn(
       _result,
       '应用',
@@ -153,7 +153,7 @@ void main() {
     expect(router.activeSubEntry, same(entry));
     expect(tester.widget<EditableText>(_field).controller.text, _query);
     expect(app.defaultStartupRoot, 'life');
-    expect(profile.disk.loadSync()?['defaultStartupRoot'], 'life');
+    expect(profile.disk.loadSync()['defaultStartupRoot'], 'life');
     final afterCancel = _valueIn(
       _result,
       '应用',
@@ -225,7 +225,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(workspace.hitTestable(), findsOneWidget);
     expect(app.defaultStartupRoot, 'workspace');
-    expect(profile.disk.loadSync()?['defaultStartupRoot'], 'workspace');
+    expect(profile.disk.loadSync()['defaultStartupRoot'], 'workspace');
     await _close(tester);
   }, variant: _android);
 }

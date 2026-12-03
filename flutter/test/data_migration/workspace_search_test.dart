@@ -381,7 +381,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(notes.apps.first.content, '潮汐');
     expect((notes.apps.last.content, notes.apps.last.span), ('晨雾渐散', 2));
-    final stored = (disk.loadSync()!['homeAppsStore'] as Map)['apps'] as List;
+    final stored = (disk.loadSync()['homeAppsStore'] as Map)['apps'] as List;
     expect(stored.last['content'], '晨雾渐散');
     expect(router.activeSubEntry, same(entry));
     expect(tester.element(page), same(pageElement));

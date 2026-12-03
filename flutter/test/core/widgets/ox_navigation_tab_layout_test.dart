@@ -6,7 +6,9 @@ import 'package:orionekox/core/widgets/ox_segmented_control.dart';
 class _ObservedScaler extends TextScaler {
   _ObservedScaler(this.factor);
   final double factor;
-  var calls = 0;
+  static final _counts = Expando<int>();
+  int get calls => _counts[this] ?? 0;
+  set calls(int value) => _counts[this] = value;
 
   @override
   double scale(double size) {

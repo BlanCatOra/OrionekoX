@@ -209,7 +209,7 @@ class OxAvatar extends StatelessWidget {
         border: Border.all(
           color: showActiveRing
               ? c.brandPrimary
-              : (borderColor ?? c.borderDefault),
+              : borderColor,
           width: showActiveRing ? 1.8 : 0.9,
         ),
       ),

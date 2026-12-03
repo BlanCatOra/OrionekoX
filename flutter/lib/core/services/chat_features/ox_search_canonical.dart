@@ -100,6 +100,8 @@ final class _CanonicalSource {
 }
 
 /// 保留原有的 Pattern 接口、字面量和大小写规则。
+// Preserve original offsets for callers that consume RegExp matches.
+// ignore: deprecated_implement
 final class _CanonicalLiteral implements RegExp {
   const _CanonicalLiteral(this._pattern, this._mayHaveAlternative);
 
@@ -199,6 +201,8 @@ final class _CanonicalLiteral implements RegExp {
   }
 }
 
+// Preserve original offsets for callers that consume RegExp matches.
+// ignore: deprecated_implement
 final class _OriginalMatch implements RegExpMatch {
   const _OriginalMatch({
     required this.input,
