@@ -163,6 +163,8 @@ def register_windows_command(remove):
 
 
 class History:
+    readline_bytes = 8 * 1024
+
     def __init__(self, state):
         path = state / "prompt-history.sqlite3"
         fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
@@ -172,13 +174,28 @@ class History:
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, text TEXT NOT NULL)")
 
-    def recent(self, limit=100):
+    def recent(self, *, max_bytes=None):
+        query = "SELECT id, text FROM history"
+        params = ()
+        if max_bytes is not None:
+            query += " WHERE length(CAST(text AS BLOB)) <= ?"
+            params = (max_bytes,)
         with closing(sqlite3.connect(self.path)) as db:
-            return db.execute("SELECT id, text FROM history ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            yield from db.execute(query + " ORDER BY id DESC LIMIT 100", params)
+
+    def ids(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            return [str(ident) for ident, in db.execute("SELECT id FROM history ORDER BY id DESC LIMIT 100")]
+
+    def get(self, ident):
+        if 0 < ident <= (1 << 63) - 1:
+            with closing(sqlite3.connect(self.path)) as db:
+                row = db.execute("SELECT text FROM history WHERE id = ?", (ident,)).fetchone()
+                if row is not None:
+                    return row[0]
+        return None
 
     def save(self, text):
-        if len(text.encode("utf-8")) > 8192:
-            return
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO history (text) VALUES (?)", (text,))
             db.execute("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 100)")
@@ -197,7 +214,7 @@ class History:
             return ValueError(f"{detail} 已保留草稿 {path}。{recovery}")
         return ValueError(f"{detail} 草稿文件已不可读。临时目录 {path.parent}。{recovery}")
 
-    def edit(self, prompt, read=input, terminal=nullcontext):
+    def edit(self, prompt, read, terminal, *, max_text, validate):
         editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
         if not editor:
             editor = "notepad.exe" if os.name == "nt" else "vi"
@@ -238,9 +255,12 @@ class History:
             prompt = "草稿已保留。输入 send 发送，回车放弃 › "
         try:
             with path.open(encoding="utf-8-sig") as source:
-                text = source.read(1_000_001)
+                text = source.read(max_text + 1)
+            validate(text)
         except (OSError, UnicodeError) as exc:
             raise self.draft_error(f"读取草稿失败。{exc}", path) from exc
+        except ValueError as exc:
+            raise self.draft_error(str(exc), path) from exc
         self.discard_draft()
         return text
 
@@ -275,12 +295,16 @@ def show_input_history(history, args, view, bridge):
         query = rest.strip()
     needle = query.casefold()
     matches = []
+    found = 0
+    start = (page - 1) * 10
     for ident, message in history.recent():
         lines = message.splitlines() or [""]
         excerpt = next((line for line in lines if needle in line.casefold()), None)
         if excerpt is not None:
-            matches.append((ident, excerpt, message.count("\n") + 1))
-    pages = max(1, (len(matches) + 9) // 10)
+            if start <= found < start + 10:
+                matches.append((ident, excerpt, message.count("\n") + 1))
+            found += 1
+    pages = max(1, (found + 9) // 10)
 
     def say(text):
         if view is None:
@@ -300,7 +324,7 @@ def show_input_history(history, args, view, bridge):
         say("没有匹配的输入。" if needle else "本项目暂无输入记录。")
         return
     module = bridge.desktop_module("ox_tui") if view is None else None
-    for ident, excerpt, count in reversed(matches[(page - 1) * 10:page * 10]):
+    for ident, excerpt, count in reversed(matches):
         if view is None:
             text = bridge.terminal_text(excerpt)
             print(f"{ident:4}  {module.fit(text, 96) if module else text[:96]}", file=sys.stderr)
@@ -357,14 +381,14 @@ def multiline_eof_action(view, ask, notice):
         notice("回车继续，或输入 :keep、:cancel。")
 
 
-def read_multiline(view, ask, notice, rows, max_text):
+def read_multiline(view, ask, notice, rows, max_text, validate):
     if view is not None:
         view.heading("多行草稿")
     line_number = 1 + sum(part.count("\n") + 1 for part in rows)
     if rows:
         notice(f"已恢复 {line_number - 1} 行草稿。")
     notice(":send 发送 · :cancel 放弃")
-    size = sum(len(part) + 1 for part in rows)
+    size = sum(len(part) for part in rows) + max(0, len(rows) - 1)
     try:
         while True:
             try:
@@ -384,11 +408,17 @@ def read_multiline(view, ask, notice, rows, max_text):
                 return ""
             if not literal and part in (":send", ":cancel"):
                 text = "\n".join(rows) if part == ":send" else ""
+                try:
+                    validate(text)
+                except ValueError as exc:
+                    raise ValueError(f"{exc} 输入 :multi 可回到保留的草稿。") from exc
                 rows.clear()
                 return text
-            size += len(part) + 1
-            if size > max_text:
-                raise ValueError("消息超过长度上限。")
+            next_size = size + len(part) + bool(rows)
+            if next_size > max_text:
+                notice(f"本行超过草稿的 {max_text:,} 字符上限。请缩短后重试。")
+                continue
+            size = next_size
             rows.append(part)
             line_number += part.count("\n") + 1
     except KeyboardInterrupt:
@@ -429,6 +459,7 @@ def show_input_help(bridge, view, readline, input_adapter):
 def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context):
     readline, gnu_readline, bracketed_paste = editor
     multiline_rows = []
+    validate = partial(bridge.validate_terminal_prompt_size, sync=True)
 
     def remember(entry):
         if readline is None or bridge.terminal_text(entry) != entry:
@@ -440,7 +471,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
         readline.add_history(entry)
 
     if readline is not None:
-        for _, entry in reversed(history.recent()):
+        for _, entry in reversed(list(history.recent(max_bytes=history.readline_bytes))):
             remember(entry)
     if view is not None and readline is not None:
         matches = []
@@ -450,7 +481,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
             if index == 0:
                 before = readline.get_line_buffer()[:readline.get_begidx()]
                 if before.strip() == ":edit":
-                    options = [str(ident) for ident, _ in history.recent()]
+                    options = history.ids()
                     if text in options:
                         options = [text]
                 elif not before.strip() and text.startswith(":"):
@@ -508,7 +539,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                     show_input_history(history, line[len(":history"):], view, bridge)
                     continue
                 if command == ":multi":
-                    line = read_multiline(view, ask, notice, multiline_rows, bridge.MAX_TEXT)
+                    line = read_multiline(view, ask, notice, multiline_rows, bridge.MAX_TEXT, validate)
                 elif command == ":edit":
                     index = line[5:].strip()
                     if index == "discard":
@@ -517,16 +548,24 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                     if index and history.draft is not None:
                         notice("请先用 :edit 重开保留的草稿，或用 :edit discard 放弃，再编辑历史。")
                         continue
-                    rows = dict(history.recent()) if index else {}
-                    if index and (not index.isdecimal() or int(index) not in rows):
+                    original = history.get(int(index)) if index.isdecimal() else None
+                    if index and original is None:
                         raise ValueError("找不到历史编号。")
-                    line = history.edit(rows[int(index)] if index else "", read_line, editor_terminal)
+                    line = history.edit(original or "", read_line, editor_terminal,
+                                        max_text=bridge.MAX_TEXT, validate=validate)
+                elif line.strip():
+                    validate(line)
                 if line.strip():
                     try:
                         history.save(line)
-                    except sqlite3.Error:
-                        notice("本条输入未写入历史。")
-                    remember(line)
+                    except sqlite3.Error as exc:
+                        notice(f"本条输入未写入历史。{exc}")
+                        remember(line)
+                    else:
+                        if len(line.encode("utf-8")) <= history.readline_bytes:
+                            remember(line)
+                        else:
+                            notice("长输入已写入历史。用 :history 查编号，再用 :edit 编号 打开原文。")
                     return line
             except EOFError:
                 return None

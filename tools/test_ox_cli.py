@@ -1009,6 +1009,98 @@ file.write_text("编辑后的草稿")
                 sessions = self.state / "sessions.json"
                 self.assertEqual(json.loads(sessions.read_text())["sessions"] if sessions.exists() else [], [])
 
+    def test_long_editor_input_is_saved_and_reopened_after_exit(self):
+        original = "长" * 2731 + "\n\n核对 Édit  \t"
+        seed = self.work / "editor-seed"
+        seed.write_bytes(original.encode())
+        editor = self.executable("recall-history", """
+from pathlib import Path
+import sys
+
+draft = Path(sys.argv[1])
+seed = Path("editor-seed")
+if seed.exists():
+    draft.write_bytes(seed.read_bytes())
+    seed.unlink()
+else:
+    Path("editor-capture").write_bytes(draft.read_bytes())
+""")
+        env = {"NO_COLOR": "1", "VISUAL": str(editor), "OX_NO_MASCOT": "1"}
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture-model", env=env)
+        terminal.expect("你 ❯ ")
+        terminal.send(":edit\r")
+        terminal.expect("输入 send 发送")
+        terminal.send("send\r")
+        terminal.expect("长输入已写入历史")
+        sid = terminal.expect(r"oxs_[0-9a-f]{16}")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT id, text FROM history").fetchall(), [(1, original)])
+
+        reopened = self.terminal_pty("--resume", sid, cols=50, env=env)
+        reopened.expect("你 ❯ ")
+        reopened.send(":history édit\r")
+        reopened.expect("核对 Édit")
+        reopened.expect("你 ❯ ")
+        reopened.send(":edit 1\r")
+        reopened.expect("输入 send 发送")
+        self.assertEqual((self.work / "editor-capture").read_bytes(), original.encode())
+        reopened.send("\r")
+        reopened.expect("你 ❯ ")
+        reopened.send(":exit\r")
+        self.assertEqual(reopened.wait(), 0)
+        session, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual((session["id"], session["turn_count"]), (sid, 1))
+
+    def test_oversized_editor_draft_reports_limit_and_reopens_without_sending(self):
+        exact = '"' * ((bridge.Continuations.text_limit - 2) // 2)
+        self.assertEqual(bridge.Continuations.wire_size(exact), bridge.Continuations.text_limit)
+        bridge.validate_terminal_prompt_size(exact, sync=True)
+        bridge.validate_terminal_prompt_size("x" * bridge.MAX_TEXT)
+        with self.assertRaisesRegex(ValueError, "1,000,000"):
+            bridge.validate_terminal_prompt_size("x" * (bridge.MAX_TEXT + 1), sync=True)
+        original = exact + '"'
+        self.assertLess(len(original.encode()), bridge.Continuations.text_limit)
+        (self.work / "editor-seed").write_bytes(original.encode())
+        editor = self.executable("limit-editor", """
+from pathlib import Path
+import sys
+
+draft = Path(sys.argv[1])
+seed = Path("editor-seed")
+if seed.exists():
+    draft.write_bytes(seed.read_bytes())
+    seed.unlink()
+else:
+    Path("editor-capture").write_bytes(draft.read_bytes())
+Path("editor-path").write_text(str(draft))
+""")
+        terminal = self.terminal_pty("--backend", "claude", "--model", "fixture-model",
+                                     env={"NO_COLOR": "1", "VISUAL": str(editor), "OX_NO_MASCOT": "1"})
+        terminal.expect("你 ❯ ")
+        terminal.send(":edit\r")
+        terminal.expect("输入 send 发送")
+        terminal.send("send\r")
+        terminal.expect("消息超过 512 KiB")
+        terminal.expect("已保留草稿")
+        terminal.expect("你 ❯ ")
+        path = Path((self.work / "editor-path").read_text())
+        self.assertEqual(path.read_bytes(), original.encode())
+        self.assertFalse((self.state / "sessions.json").exists())
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 0)
+        terminal.send(":edit\r")
+        terminal.expect("输入 send 发送")
+        self.assertEqual((self.work / "editor-capture").read_bytes(), original.encode())
+        terminal.send("\r")
+        terminal.expect("你 ❯ ")
+        self.assertFalse(path.exists())
+        terminal.send(":exit\r")
+        self.assertEqual(terminal.wait(), 0)
+
     def test_cancelled_multiline_command_is_absent_from_plain_and_styled_recall(self):
         for width, term_type, prompt in [(82, "xterm-256color", "你 ❯ "), (22, "xterm-256color", "发送 › "),
                                          (82, "dumb", "发送 › ")]:

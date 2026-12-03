@@ -8527,9 +8527,15 @@ def terminal_approval(uri, token, sid, event, input_stream, status, *, presentat
                 raise
 
 
+def validate_terminal_prompt_size(prompt, *, sync=False):
+    if len(prompt) > MAX_TEXT:
+        raise ValueError(f"消息超过 {MAX_TEXT:,} 字符，未发送。")
+    if sync and Continuations.wire_size(prompt) > Continuations.text_limit:
+        raise ValueError(f"消息超过 {Continuations.text_limit // 1024} KiB（按 JSON 编码计），未发送。")
+
+
 def terminal_sync_head(uri, token, sid, prompt):
-    if Continuations.wire_size(prompt) > Continuations.text_limit:
-        raise ValueError("--sync 消息超过 512 KiB，未发送")
+    validate_terminal_prompt_size(prompt, sync=True)
     with terminal_request(uri, token, "HEAD", f"/v1/sessions/{sid}/continuations") as response:
         if response.status in (404, 405, 501):
             raise ValueError("Host 未提供本次会话的终端接续，请核对会话 ID 和 Host 版本")
@@ -8742,8 +8748,7 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
             return
         if interactive and read_prompt is None:
             prompt = prompt.removesuffix("\n")
-        if len(prompt) > MAX_TEXT:
-            raise ValueError("消息超过主机长度上限")
+        validate_terminal_prompt_size(prompt)
         if prompt.strip():
             if presentation is not None:
                 presentation.begin()
