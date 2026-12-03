@@ -102,7 +102,7 @@ extension _ContactSettings on AutomationRulesPage {
           runtime.store.contactMode(rule.id) == OxContactMode.mood) {
         return '等待聊天或互动';
       }
-      return count > 0 ? '已联系 $count 次 · 下次聊天后重新计时' : '下次聊天后重新计时';
+      return count > 0 ? '已联系 $count 次 · 在此会话发言后重新计时' : '在此会话发言后重新计时';
     }
     final date = DateTime.fromMillisecondsSinceEpoch(rule.nextMs!);
     final p = runtime.automation.policy;
@@ -214,7 +214,7 @@ extension _ContactSettings on AutomationRulesPage {
   }
 
   String _cadence(int limit, int? minutes, OxWorkflowPolicy policy) {
-    const reset = '聊天后重新计时。';
+    const reset = '在收件会话发言后重新计时。';
     if (limit == 1 || minutes == null || minutes < 1 || minutes > 43200) {
       return reset;
     }

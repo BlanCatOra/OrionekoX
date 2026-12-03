@@ -10,7 +10,7 @@ abstract final class OxToolGuides {
   static const _effectSection = '<!-- chat_effect -->';
 
   static const catalog = <String, ({String description, String version})>{
-    tools: (description: '工具目录、确认与回执', version: '2'),
+    tools: (description: '工具目录、主动联系、确认与回执', version: '3'),
     memory: (description: '记忆分层、检索、写入与来源', version: '2'),
     app: (description: '应用工作区、作品与桌面卡片', version: '2'),
     'ox-container.md': (description: '本机 Ubuntu 容器与 CLI', version: '1'),
