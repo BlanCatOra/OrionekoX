@@ -73,6 +73,7 @@ struct Notices {
   FlValue *pending = nullptr;
   bool attached = true;
   bool actions = false;
+  bool save_pending = false;
 
   Notices(GtkWindow *target, FlMethodChannel *method_channel) {
     g_weak_ref_init(&window, target);
@@ -114,9 +115,10 @@ struct Request {
   guint64 generation;
   std::string daemon;
   bool actions = false;
-  Request(State state, FlMethodCall *method, FlValue *owner)
+  const bool save_pending;
+  Request(State state, FlMethodCall *method, FlValue *owner, bool save_pending)
       : state(state), call(FL_METHOD_CALL(g_object_ref(method))), task(owner),
-        generation(state->generation) {}
+        generation(state->generation), save_pending(save_pending) {}
   ~Request() {
     g_clear_pointer(&task, fl_value_unref);
     g_object_unref(call);
@@ -140,6 +142,7 @@ void notified(GObject *source, GAsyncResult *result, gpointer data) {
   if (id && req->can_post()) {
     req->state->id = id;
     req->state->actions = req->actions;
+    req->state->save_pending = req->save_pending;
     req->state->daemon = req->daemon;
     req->state->task = fl_value_ref(req->task);
     respond_bool(req->call, true);
@@ -186,7 +189,7 @@ void capabilities(GObject *source, GAsyncResult *result, gpointer data) {
                         g_variant_new_string("io.github.blancatora.orionekox"));
   auto *args = g_variant_new(
       "(susss^asa{sv}i)", "OrionekoX", 0u, "io.github.blancatora.orionekox",
-      "回复已完成",
+      req->save_pending ? "回复待保存" : "回复已完成",
       req->actions ? "点击返回所属对话" : "可在「通知与语言」的最近任务中查看",
       req->actions ? open : none, &hints, -1);
   auto *bus = req->state->bus;
@@ -276,8 +279,11 @@ void handle(FlMethodChannel *, FlMethodCall *call, gpointer data) {
              g_str_equal(name, "requestPermission") ||
              g_str_equal(name, "show")) {
     FlValue *owner = nullptr;
+    bool save_pending = false;
     if (g_str_equal(name, "show")) {
-      if (g_strcmp0(string_field(args, "status"), "sent") != 0) {
+      const char *status = string_field(args, "status");
+      save_pending = g_strcmp0(status, "save_pending") == 0;
+      if (!save_pending && g_strcmp0(status, "sent") != 0) {
         respond_bool(call, false);
         return;
       }
@@ -292,14 +298,15 @@ void handle(FlMethodChannel *, FlMethodCall *call, gpointer data) {
         }
         fl_value_set_string_take(owner, key, fl_value_new_string(value));
       }
-      if (state->id && state->task && fl_value_equal(state->task, owner)) {
+      if (state->id && state->task && state->save_pending == save_pending &&
+          fl_value_equal(state->task, owner)) {
         fl_value_unref(owner);
         respond_bool(call, true);
         return;
       }
       state->clear();
     }
-    auto req = std::make_unique<Request>(state, call, owner);
+    auto req = std::make_unique<Request>(state, call, owner, save_pending);
     if (!state->bus || (owner && !req->can_post())) {
       if (owner)
         respond_bool(call, false);

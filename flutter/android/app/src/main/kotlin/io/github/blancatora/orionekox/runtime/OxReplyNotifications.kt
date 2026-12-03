@@ -354,7 +354,13 @@ class OxReplyNotifications(
         private const val STOP = "io.github.blancatora.orionekox.STOP_REPLY"
         private const val PERMISSION_REQUEST = 0x4f52
         private val OWNER_FIELDS = listOf("agent", "session", "message", "turn")
-        private val LABELS = mapOf("running" to "正在生成回复", "sent" to "回复已完成", "failed" to "回复未完成", "interrupted" to "回复已停止")
+        private val LABELS = mapOf(
+            "running" to "正在生成回复",
+            "save_pending" to "回复待保存",
+            "sent" to "回复已完成",
+            "failed" to "回复未完成",
+            "interrupted" to "回复已停止",
+        )
         private val STAGES = mapOf("thinking" to "思考中", "tool" to "执行工具", "responding" to "生成中")
     }
 }

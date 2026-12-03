@@ -3139,10 +3139,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       ),
                     )
                   : m.awaitingSegmentCommit
-                  ? OxButton(
-                      label: '重试保存回复',
-                      tone: OxButtonTone.secondary,
-                      onPressed: _runtime.checkpointActiveReply,
+                  ? OxChatTurnStatus(
+                      label: '回复待保存',
+                      icon: Icons.save_outlined,
+                      motionVisible: widget.chatVisible,
+                      action: (
+                        label: '重试保存回复',
+                        onPressed: _runtime.checkpointActiveReply,
+                      ),
                     )
                   : hasReply && m.replySegments.isNotEmpty
                   ? OxScheduledReply(

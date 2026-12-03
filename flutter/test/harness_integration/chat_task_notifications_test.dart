@@ -1,15 +1,25 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show MaterialApp, SizedBox;
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_task_notifications.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 
 class _WaitingStream extends OxChatStreamService {
+  _WaitingStream({this.answer = '第七页已校对。'});
+
+  final String answer;
+  int count = 0;
   Completer<void>? request;
   late Future<void> Function() finish;
 
@@ -25,9 +35,10 @@ class _WaitingStream extends OxChatStreamService {
     void Function(String, String)? onThinking,
     void Function(String, OxStreamToolCallDelta)? onToolCall,
   }) {
+    count++;
     request = Completer<void>();
     finish = () async {
-      onDelta(sessionId, '第七页已校对。');
+      onDelta(sessionId, answer);
       await onDone(sessionId);
       request!.complete();
     };
@@ -40,7 +51,121 @@ class _WaitingStream extends OxChatStreamService {
   }
 }
 
+class _SegmentWrite extends OxPersistenceService {
+  _SegmentWrite({required super.filePath});
+
+  bool reject = true;
+
+  @override
+  void saveSync(Map<String, dynamic> state) {
+    final rows = (state['chatMessages'] as Map).values.expand((r) => r as List);
+    if (reject && rows.any((r) => (r as Map)['replySegments'] is List)) {
+      reject = false;
+      throw const FileSystemException('暂时无法写入');
+    }
+    super.saveSync(state);
+  }
+}
+
 void main() {
+  testWidgets('切句回复待保存，原通知和会话在重试写入后更新', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('reply_save_');
+    final disk = _SegmentWrite(filePath: '${directory.path}/state.json');
+    final providers = OxAppProviders()
+      ..upsertAgent(const OxAgentSummary(id: 'survey', name: '校对助手'));
+    final stream = _WaitingStream(answer: '海图已核对。航标已确认。记录已整理。');
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      persistence: disk,
+      streamService: stream,
+      seedInitialDemo: false,
+    )..createSession('核对航线', agentId: 'survey');
+    final posts = <Map>[];
+    final opened = <OxChatTaskRef>[];
+    Map<String, String>? event;
+    const channel = OxChatTaskNotifications.channel;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'show':
+          posts.add(call.arguments as Map);
+          return true;
+        case 'pending':
+          return event;
+        case 'acknowledge':
+          event = null;
+        case 'windowActive':
+          return false;
+      }
+      return null;
+    });
+    final notices = OxChatTaskNotifications(runtime, providers, (task) {
+      opened.add(task);
+      runtime.switchSession(task.session);
+      runtime.revealMessage(task.message);
+    })..attach();
+    addTearDown(() {
+      notices.dispose();
+      runtime.dispose();
+      providers.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
+      directory.deleteSync(recursive: true);
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: OxThemeHost(
+        controller: providers.themeController,
+        child: ChatWorkbenchPage(providers: providers, runtime: runtime),
+      ),
+    ));
+
+    final turn = runtime.sendLiveSse(
+      endpoint: Uri.parse('http://localhost/chat'),
+      headers: {},
+      prompt: '核对后分句回答。',
+      rules: OxReplyRules.parse('```ox-waifu\n{"version":1,"mode":"longform"}\n```'),
+    );
+    await tester.pump();
+    final task = runtime.runningNotificationTask!;
+    notices.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await tester.pump();
+    await stream.finish();
+    expect(await turn, isTrue);
+    await tester.pumpAndSettle();
+
+    final reply = runtime.notificationMessage(task)!;
+    expect(reply.awaitingSegmentCommit, isTrue);
+    expect(disk.reject, isFalse);
+    expect(posts.last, {...task.toFields(), 'status': 'save_pending'});
+    expect(posts.map((post) => post['status']), isNot(contains('sent')));
+    expect(providers.notificationSync.inAppTasks.single.summary, '回复待保存');
+
+    event = {...task.toFields(), 'id': 'open-pending', 'action': 'open'};
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(const MethodCall('actionAvailable')),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(opened, [task]);
+    expect(runtime.highlightedMessageId, reply.id);
+    expect(find.text('回复待保存'), findsOneWidget);
+    final retry = find.text('重试保存回复');
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+
+    final saved = disk.loadSync()['chatMessages'][task.session].last as Map;
+    expect(saved['id'], task.message);
+    expect(saved['text'], stream.answer);
+    expect(saved['replySegments'], hasLength(3));
+    expect(runtime.notificationMessage(task), same(reply));
+    expect(find.text('回复待保存'), findsNothing);
+    expect(posts.last, {...task.toFields(), 'status': 'sent'});
+    expect(providers.notificationSync.inAppTasks.single.summary, '回复已完成');
+    expect(stream.count, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.linux}));
+
   for (final (name, hour, quiet, staysBackground, staysRunning, after) in [
     ('进入安静时段时清除卡片', 22, true, true, true, 'clear'),
     ('走出安静时段时显示卡片', 6, true, true, true, 'show'),

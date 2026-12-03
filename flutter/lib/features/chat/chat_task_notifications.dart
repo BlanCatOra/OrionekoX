@@ -181,13 +181,16 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     final message = task == null ? null : runtime.notificationMessage(task);
     final status = active != null && active == task
         ? 'running'
+        : message?.awaitingSegmentCommit == true
+        ? 'save_pending'
         : message?.providerEndLabel != null
         ? 'failed'
         : message?.deliveryState;
+    final desktopStatus = status == 'sent' || status == 'save_pending';
     final hour = now.hour;
     final quiet = providers.notifyQuietHours && (hour >= 23 || hour < 7);
     if (_desktop &&
-        status == 'sent' &&
+        desktopStatus &&
         (!_background ||
             !providers.notificationsEnabled ||
             !providers.notifyTaskComplete ||
@@ -203,7 +206,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
         _reported = false;
       }
       if (status == 'running' ||
-          const {'sent', 'failed', 'interrupted'}.contains(status)) {
+          const {'sent', 'save_pending', 'failed', 'interrupted'}.contains(status)) {
         if (active == null && !_background) _sawEndInForeground = true;
         _reported = true;
         next = (
@@ -215,7 +218,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
               _background &&
               !quiet &&
               (_desktop
-                  ? status == 'sent' && !_desktopCompletionSuppressed
+                  ? desktopStatus && !_desktopCompletionSuppressed
                   : active == task ||
                         (providers.notifyTaskComplete && !_sawEndInForeground)),
         );
@@ -294,6 +297,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
       if (notice != null && !_disposed && _desired == notice) {
         final label = switch (notice.status) {
           'running' => '正在生成回复',
+          'save_pending' => '回复待保存',
           'sent' => '回复已完成',
           'interrupted' => '回复已停止',
           _ => '回复未完成',
