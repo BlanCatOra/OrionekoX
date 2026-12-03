@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
 
@@ -18,6 +21,18 @@ class ThemeEditorPanel extends StatelessWidget {
   static String _hexLabel(int argb) => (argb >>> 24) == 255
       ? OxColorParser.toHexRgb(argb)
       : OxColorParser.toHexArgb(argb);
+
+  static Color _sampleInk(Color background) {
+    const dark = Color(0xFF181714);
+    const light = Color(0xFFF7F9FC);
+    final darkRatio = OxContrastAudit.contrastRatio(dark, background);
+    final lightRatio = OxContrastAudit.contrastRatio(light, background);
+    if (darkRatio >= lightRatio && darkRatio >= 4.5) return dark;
+    if (lightRatio >= 4.5) return light;
+    return OxContrastAudit.contrastRatio(Colors.black, background) >= 4.5
+        ? Colors.black
+        : Colors.white;
+  }
 
   static Color? _readColorInput(String raw, double alpha) {
     final color = OxColorParser.tryParse(raw);
@@ -119,9 +134,7 @@ class ThemeEditorPanel extends StatelessWidget {
                       previewHex,
                       style: sheetTokens.typography.mono.copyWith(
                         fontWeight: FontWeight.w600,
-                        color: sampleBackground.computeLuminance() > 0.42
-                            ? const Color(0xFF181714)
-                            : const Color(0xFFF7F9FC),
+                        color: _sampleInk(sampleBackground),
                       ),
                     ),
                   ),
@@ -201,37 +214,52 @@ class ThemeEditorPanel extends StatelessWidget {
                     runSpacing: 8,
                     children: choices.map((c) {
                       final hex = c['hex']! as int;
+                      final color = Color(hex);
+                      final name = c['name']! as String;
+                      final ink = _sampleInk(color);
                       final active =
                           (hex & 0x00FFFFFF) ==
                           (previewColor.toARGB32() & 0x00FFFFFF);
-                      return GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => updateHsl(
-                          HSLColor.fromColor(Color(hex)).withAlpha(hsl.alpha),
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Color(hex),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: active
-                                  ? sheetTokens.colors.accent
-                                  : const Color(0x44000000),
-                              width: active ? 2 : 1,
-                            ),
-                          ),
-                          child: Text(
-                            c['name']! as String,
-                            style: TextStyle(
-                              fontSize: 12.0,
-                              fontWeight: FontWeight.w600,
-                              color: Color(hex).computeLuminance() > 0.36
-                                  ? const Color(0xFF181714)
-                                  : const Color(0xFFF7F9FC),
+                      void select() => updateHsl(
+                        HSLColor.fromColor(color).withAlpha(hsl.alpha),
+                      );
+                      return OxKeyboardAction(
+                        onActivate: select,
+                        child: Semantics(
+                          button: true,
+                          selected: active,
+                          label: name,
+                          onTap: select,
+                          child: GestureDetector(
+                            excludeFromSemantics: true,
+                            behavior: HitTestBehavior.opaque,
+                            onTap: select,
+                            child: AnimatedContainer(
+                              duration: OxMotionScope.of(sheetCtx).microDuration,
+                              curve: OxMotionSpec.microCurve,
+                              constraints: const BoxConstraints(minHeight: 44),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: sheetTokens.radius.controlBorderRadius,
+                                border: Border.all(
+                                  color: active ? ink : ink.withValues(alpha: 0.22),
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: Center(
+                                widthFactor: 1,
+                                child: ExcludeSemantics(
+                                  child: Text(
+                                    name,
+                                    style: sheetTokens.typography.label.copyWith(
+                                      fontSize: sheetTokens.typography.sp(12, max: 16),
+                                      fontWeight: FontWeight.w600,
+                                      color: ink,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),

@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
@@ -153,6 +155,70 @@ void main() {
       expect(find.text('饱和度'), findsOneWidget);
       expect(find.text('亮度'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('取色样本按实际合成颜色保持文字对比度', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 1050);
+      addTearDown(tester.view.reset);
+      var changes = 0;
+
+      Color backgroundOf(Finder label) => (tester.widgetList<DecoratedBox>(
+        find.ancestor(of: label, matching: find.byType(DecoratedBox)),
+      ).firstWhere((box) => box.decoration is BoxDecoration)
+          .decoration as BoxDecoration).color!;
+
+      void expectReadable(Finder label) {
+        final text = tester.widget<Text>(label);
+        expect(OxContrastAudit.contrastRatio(text.style!.color!, backgroundOf(label)),
+            greaterThanOrEqualTo(4.5), reason: text.data);
+      }
+
+      Finder sampleWith(String hex) =>
+          find.byWidgetPredicate((widget) => widget is Text && widget.data == hex);
+
+      for (final dark in [false, true]) {
+        await tester.pumpWidget(_host(
+          ThemeEditorPanel(
+            config: OxAppearanceConfig.forVariant(OxThemeVariant.paperInk)
+                .copyWith(accentHex: 0xFF9E3B24),
+            onChanged: (_) => changes++,
+          ),
+          dark: dark,
+        ));
+        await tester.tap(find.text('强调色'));
+        await tester.pumpAndSettle();
+        const presets = ['砖红', '浅蓝', '终端绿', '琥珀黄', '深绿'];
+        for (final preset in presets) {
+          expectReadable(find.text(preset));
+        }
+        final positions = presets.map((label) => tester.getRect(find.text(label))).toList();
+        final blueControl = find.widgetWithText(OxKeyboardAction, '浅蓝');
+        expect(tester.getSize(blueControl).height, greaterThanOrEqualTo(44));
+        await tester.tap(find.text('浅蓝'));
+        await tester.pumpAndSettle();
+        expect(presets.map((label) => tester.getRect(find.text(label))), positions);
+        final choice = find.descendant(
+          of: blueControl,
+          matching: find.byWidgetPredicate((widget) =>
+              widget is Semantics && widget.properties.label == '浅蓝'),
+        );
+        expect(tester.widget<Semantics>(choice).properties.selected, isTrue);
+        final blue = sampleWith('#6BA6FF');
+        expect(backgroundOf(blue), const Color(0xFF6BA6FF));
+        expectReadable(blue);
+
+        for (final hex in ['#777777', '#004A2525', '#809F44F0']) {
+          await tester.enterText(find.byType(TextField), hex);
+          await tester.pumpAndSettle();
+          final sample = sampleWith(hex);
+          expect(sample, findsOneWidget);
+          expectReadable(sample);
+        }
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      expect(changes, 0);
     });
 
     testWidgets('导入的半透明色可原样确认，调色保留不透明度并支持显式修改', (tester) async {
