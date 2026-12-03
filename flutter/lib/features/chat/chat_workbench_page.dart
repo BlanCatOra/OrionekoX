@@ -48,6 +48,7 @@ import 'package:orionekox/features/chat/widgets/chat_rename_dialog.dart';
 import 'package:orionekox/features/cross_platform/terminal_reconnect_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_effect_layer.dart';
+import 'package:orionekox/features/chat/widgets/ox_chat_search_match.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
@@ -337,6 +338,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   List<OxMusicInvitation> _draftInvitations = const [];
   String? _assistantInputSession;
   int _lastRevealEpoch = 0;
+  int? _positionedSearchMatchEpoch;
   int _readingViewportRevision = 0;
   static final _settledMessageChanges = Listenable.merge(const []);
   ({String session, String message, int index})? _searchAnchor;
@@ -2464,6 +2466,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       sessionId: _runtime.activeSessionId,
       agentId: _runtime.activeSession.agentId,
     );
+    final anchor = _searchAnchor;
+    final query = widget.chatVisible && anchor?.session == owner.sessionId
+        ? _runtime.messageRevealQuery
+        : null;
+    final revealEpoch = _runtime.messageRevealEpoch;
     Map<String, int>? positionsById;
     int? messagePosition(Key key) {
       if (key is! _ChatRowKey) return null;
@@ -2501,6 +2508,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           message,
           owner: owner,
           showSenderHeader: !sameSender,
+          searchMatch: query != null && message.id == anchor?.message
+              ? (query: query, insets: padding, epoch: revealEpoch)
+              : null,
         ),
       );
       final gap = switch (widget.providers.chatDensity) {
@@ -2525,7 +2535,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       );
     }
 
-    final anchor = _searchAnchor;
     final anchorIndex = anchor == null
         ? -1
         : (anchor.index < messages.length &&
@@ -2673,6 +2682,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     OxChatMessage m, {
     required ({String sessionId, String agentId}) owner,
     bool showSenderHeader = true,
+    ({String query, EdgeInsets insets, int epoch})? searchMatch,
   }) {
     final c = t.colors;
     final sp = t.spacing;
@@ -2758,6 +2768,36 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final bubbleStyleFields =
         controller.committedDocument?.components['bubble'];
     final contentInset = EdgeInsets.symmetric(horizontal: sp.md);
+    Widget matchedBody(Widget child, {required Object content}) {
+      final match = searchMatch;
+      if (match == null) return child;
+      return OxChatSearchMatch(
+        key: ValueKey((m.id, match.epoch)),
+        query: match.query,
+        layoutKey: (
+          content,
+          t.typography.resolvedBodyReading,
+          m.isUser ? null : t.typography.mono,
+        ),
+        insets: match.insets,
+        color: c.accent.withValues(alpha: 0.25),
+        takeReveal: () {
+          if (!mounted ||
+              !widget.chatVisible ||
+              _runtime.activeSessionId != owner.sessionId ||
+              _runtime.messageRevealEpoch != match.epoch ||
+              _runtime.highlightedMessageId != m.id ||
+              _runtime.messageRevealQuery != match.query ||
+              _positionedSearchMatchEpoch == match.epoch) {
+            return false;
+          }
+          _positionedSearchMatchEpoch = match.epoch;
+          return true;
+        },
+        child: child,
+      );
+    }
+
     Widget paintBubble(Widget child) {
       final surface = DecoratedBox(
         decoration: selected || isHighlighted
@@ -2877,14 +2917,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                               ),
                             if (content.text.isNotEmpty ||
                                 (quote == null && m.attachments.isEmpty))
-                              Text(
-                                content.text.isEmpty ? '…' : content.text,
-                                style: t.typography.resolvedBodyReading
-                                    .copyWith(
-                                      color: selected || isHighlighted
-                                          ? c.contentPrimary
-                                          : bubbleInk ?? c.contentPrimary,
-                                    ),
+                              matchedBody(
+                                Text(
+                                  content.text.isEmpty ? '…' : content.text,
+                                  style: t.typography.resolvedBodyReading
+                                      .copyWith(
+                                        color: selected || isHighlighted
+                                            ? c.contentPrimary
+                                            : bubbleInk ?? c.contentPrimary,
+                                      ),
+                                ),
+                                content: content.text,
                               ),
                             if (m.attachments.isNotEmpty)
                               _buildAttachmentsWrap(m),
@@ -3166,32 +3209,35 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                         onPressed: _runtime.checkpointActiveReply,
                       ),
                     )
-                  : hasReply && m.replySegments.isNotEmpty
-                  ? OxScheduledReply(
-                      key: ValueKey('segments_${m.id}'),
-                      segments: m.replySegments,
-                      onReveal: _scheduleFollowLatest,
-                      buildSegment: (text, index) => replySurface(
-                        _buildReply(
-                          t,
-                          m,
-                          text,
-                          streaming: false,
-                          segmentIndex: index,
-                          bodyColor: replyInk,
-                        ),
-                        last: index + 1 == m.replySegments.length,
-                      ),
-                    )
                   : hasReply
-                  ? replySurface(
-                      _buildReply(
-                        t,
-                        m,
-                        m.text,
-                        streaming: isStreaming,
-                        bodyColor: replyInk,
-                      ),
+                  ? matchedBody(
+                      m.replySegments.isNotEmpty
+                          ? OxScheduledReply(
+                              key: ValueKey('segments_${m.id}'),
+                              segments: m.replySegments,
+                              onReveal: _scheduleFollowLatest,
+                              buildSegment: (text, index) => replySurface(
+                                _buildReply(
+                                  t,
+                                  m,
+                                  text,
+                                  streaming: false,
+                                  segmentIndex: index,
+                                  bodyColor: replyInk,
+                                ),
+                                last: index + 1 == m.replySegments.length,
+                              ),
+                            )
+                          : replySurface(
+                              _buildReply(
+                                t,
+                                m,
+                                m.text,
+                                streaming: isStreaming,
+                                bodyColor: replyInk,
+                              ),
+                            ),
+                      content: (m.text, m.replySegments, isStreaming),
                     )
                   : Padding(padding: contentInset, child: replyStatus!),
             ),

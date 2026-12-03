@@ -4432,7 +4432,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !identical(router.memoryVisit, visit)) return;
       if (hit.matches(_chatRuntime, widget.providers)) {
-        if (hit.messageId.isNotEmpty) _chatRuntime.revealMessage(hit.messageId);
+        if (hit.messageId.isNotEmpty) {
+          _chatRuntime.revealMessage(hit.messageId, query: hit.query);
+        }
       } else {
         router.pop();
         OxToast.show(context, '原消息已变化，请查看更新后的搜索结果。');

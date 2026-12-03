@@ -2124,9 +2124,11 @@ class OxChatRuntimeController extends ChangeNotifier {
   int get requestRevision => _streamTokenCounter;
   int? _activeStreamToken;
   String? highlightedMessageId;
+  String? _messageRevealQuery;
   int _messageRevealEpoch = 0;
 
   int get messageRevealEpoch => _messageRevealEpoch;
+  String? get messageRevealQuery => _messageRevealQuery;
   final _sessionErrors = <String, ({
     String message,
     String? userMessageId,
@@ -3594,6 +3596,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (select) {
       activeSessionId = id;
       highlightedMessageId = null;
+      _messageRevealQuery = null;
       multiSelect = false;
       selectedIds.clear();
       _syncSelectionToAppProviders();
@@ -3618,6 +3621,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     activeSessionId = id;
     _checkPendingMcpConnection();
     highlightedMessageId = null;
+    _messageRevealQuery = null;
     multiSelect = false;
     selectedIds.clear();
     _syncSelectionToAppProviders();
@@ -9758,6 +9762,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _sessionMessages[id] = history;
     activeSessionId = id;
     highlightedMessageId = null;
+    _messageRevealQuery = null;
     multiSelect = false;
     selectedIds.clear();
     // 发送路径将分支、历史快照和新回复一并落盘。原对话的草稿、附件和工具授权留在原处。
@@ -9904,13 +9909,17 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void highlightMessage(String? msgId) {
     highlightedMessageId = msgId;
+    _messageRevealQuery = null;
     notifyListeners();
   }
 
-  void revealMessage(String msgId) {
+  void revealMessage(String msgId, {String? query}) {
     if (!messages.any((message) => message.id == msgId)) return;
+    final term = query?.trim();
     _messageRevealEpoch += 1;
-    highlightMessage(msgId);
+    highlightedMessageId = msgId;
+    _messageRevealQuery = term?.isNotEmpty == true ? term : null;
+    notifyListeners();
   }
 
   OxChatTranscript captureTranscript({bool selectedOnly = false}) =>
