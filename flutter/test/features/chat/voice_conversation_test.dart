@@ -515,6 +515,58 @@ void main() {
     expect(room.audio.plays, [same(speech.clip), same(speech.clip)]);
   });
 
+  testWidgets('本机转写与仅本机选项保留首次填写的语音服务', (tester) async {
+    final room = _Room('http://127.0.0.1:8020/v1', configureVoice: false);
+    _mockLocalSpeech((_) async => {'supported': true, 'installed': true});
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: VoiceCallPage(
+            chat: room.chat,
+            providers: room.providers,
+            conversation: room.conversation,
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('语音档案'));
+    final fields = find.byType(EditableText);
+    const values = ['whisper-local', 'speech-fast', 'warm'];
+    for (var i = 0; i < values.length; i++) {
+      await tester.ensureVisible(fields.at(i));
+      await tester.enterText(fields.at(i), values[i]);
+      await tester.pumpAndSettle();
+    }
+    final local = find.bySemanticsLabel('本机转写');
+    await tap(local);
+    expect(find.text('转写模型'), findsNothing);
+    expect(find.text('speech-fast'), findsOneWidget);
+    expect(find.text('warm'), findsOneWidget);
+    await tap(find.text('Speech service').last);
+    await tap(find.text('仅本机转写').last);
+    expect(find.text('音色'), findsNothing);
+    await tap(local);
+    for (final value in values) {
+      expect(find.text(value), findsOneWidget);
+    }
+    await tap(local);
+    await tap(find.text('保存语音档案'));
+    final saved = room.providers.activeAgentById('voice-agent')!.voiceProfile!;
+    expect(saved.localTranscription, isTrue);
+    expect(saved.providerId, 'voice-source');
+    expect([saved.sttModel, saved.ttsModel, saved.voice], values);
+    await tester.pumpWidget(const SizedBox.shrink());
+    room.dispose(callDisposed: true);
+  });
+
   testWidgets('在语音档案导入本机模型并完成无朗读的一轮对话', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));

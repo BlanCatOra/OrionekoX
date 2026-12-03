@@ -38,7 +38,9 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
   late final TextEditingController _stt, _tts, _voice;
   late String _providerId;
   late OxSpeechProtocol _protocol;
-  late final String? _suggestedProvider;
+  String? _lastProvider;
+  final _drafts =
+      <String, ({OxAgentVoiceProfile profile, Set<TextEditingController> manual})>{};
   late bool _localTranscription;
   bool _providerPicked = false;
   OxLocalSpeechStatus? _localStatus;
@@ -68,7 +70,7 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
     );
     _providerId = profile.providerId;
     _protocol = profile.speechProtocol;
-    _suggestedProvider = widget.agent.voiceProfile == null ? _providerId : null;
+    _providerPicked = widget.agent.voiceProfile != null;
     _localTranscription = profile.localTranscription;
     _stt = TextEditingController(text: profile.sttModel);
     _tts = TextEditingController(text: profile.ttsModel);
@@ -104,9 +106,29 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
 
   void _selectProvider(String id) {
     if (_busy || id == _providerId) return;
+    if (_providerId.isNotEmpty) {
+      _lastProvider = _providerId;
+      _drafts[_providerId] = (
+        profile: OxAgentVoiceProfile(
+          providerId: _providerId,
+          speechProtocol: _protocol,
+          sttModel: _stt.text,
+          ttsModel: _tts.text,
+          voice: _voice.text,
+        ),
+        manual: {..._manual},
+      );
+    }
     _providerId = id;
-    _protocol = OxSpeechProtocol.automatic;
+    final draft = _drafts[id];
+    _protocol = draft?.profile.speechProtocol ?? OxSpeechProtocol.automatic;
     _resetSpeechFields();
+    if (draft != null) {
+      _stt.text = draft.profile.sttModel;
+      _tts.text = draft.profile.ttsModel;
+      _voice.text = draft.profile.voice;
+      _manual.addAll(draft.manual);
+    }
   }
 
   void _resetSpeechFields() {
@@ -362,9 +384,20 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
   void _setLocalTranscription(bool enabled) {
     setState(() {
       _localTranscription = enabled;
-      final suggested = _suggestedProvider;
-      if (!_providerPicked && suggested != null) {
-        _selectProvider(enabled ? '' : suggested);
+      if (enabled && !_providerPicked) {
+        final provider = _selectedProvider;
+        final deepSeek = provider != null &&
+            _effectiveProtocol(provider) == OxSpeechProtocol.deepSeek;
+        final untouched = _protocol == OxSpeechProtocol.automatic &&
+            _voice.text.isEmpty &&
+            _stt.text == (deepSeek ? OxSpeechSettings.deepSeekAsr : '') &&
+            _tts.text == (deepSeek ? OxSpeechSettings.deepSeekTts : '');
+        if (untouched) _selectProvider('');
+      } else if (!enabled && _providerId.isEmpty) {
+        final last = _lastProvider;
+        if (last != null && widget.providers.providers.any((p) => p.id == last)) {
+          _selectProvider(last);
+        }
       }
       _error = null;
     });
