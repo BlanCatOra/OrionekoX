@@ -46,6 +46,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
 
+    Border? outline() {
+      final box = tester.widget<AnimatedContainer>(
+        find.byKey(const ValueKey('chat_composer')),
+      );
+      return (box.decoration as BoxDecoration).border as Border?;
+    }
+    final border = outline();
     double position() => tester.getCenter(editor).dy;
     try {
       await tester.showKeyboard(editor);
@@ -53,6 +60,7 @@ void main() {
       final controller = original.widget.controller;
       controller.selection = const TextSelection.collapsed(offset: 2);
       await tester.pumpAndSettle();
+      expect(outline(), border);
       final focusBuilds = rebuilds;
       rebuilds = 0;
       for (var i = 1; i <= 10; i++) {
@@ -69,6 +77,7 @@ void main() {
         expect(position(), closeTo(keyboardY, 1));
       }
       await tester.pumpAndSettle();
+      expect(outline(), border);
       final hideBuilds = rebuilds;
       rebuilds = 0;
       await tester.tap(find.bySemanticsLabel('收起附件面板'));

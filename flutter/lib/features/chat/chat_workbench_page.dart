@@ -2030,8 +2030,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
             ListenableBuilder(
               listenable: _composerControls,
-              builder: (context, _) => _buildInputAccessory(
-                t, readingWidth, context, viewport,
+              // Retain the picker while IME insets animate. When collapsed
+              // its builder is not mounted at all.
+              child: ListenableBuilder(
+                listenable: _composerControls,
+                builder: (_, _) => _buildAttachmentTrayPanel(t),
+              ),
+              builder: (context, panel) => _buildInputAccessory(
+                t, readingWidth, context, viewport, panel!,
               ),
             ),
           ],
@@ -4917,7 +4923,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final capsuleBg = liveGlass
         ? c.glassTint.withValues(alpha: c.glassTint.a * (isLight ? 0.80 : 0.86))
         : c.glassFallback.withAlpha(255);
-    final capsuleBorder = _composerFocused
+    final platform = Theme.of(context).platform;
+    final touch = platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final showFocus = !touch || widget.providers.highContrast ||
+        MediaQuery.highContrastOf(context);
+    final capsuleBorder = showFocus && _composerFocused
         ? c.brandPrimary.withValues(alpha: isLight ? 0.42 : 0.52)
         : (_readingHistory ? c.borderStrong : c.borderDefault);
 
@@ -5342,13 +5352,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
   }
 
-  double get _composerBorderWidth => _composerFocused ? 1.15 : 1.0;
+  static const _composerBorderWidth = 1.0;
 
   Widget _buildInputAccessory(
     OxThemeTokens t,
     double readingWidth,
     BuildContext context,
     BoxConstraints viewport,
+    Widget panel,
   ) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
@@ -5439,7 +5450,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 ),
               ),
             ),
-            child: _buildAttachmentTrayPanel(t),
+            child: panel,
           ),
         ),
       ),
