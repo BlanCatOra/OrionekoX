@@ -16,6 +16,7 @@ import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/widgets/chat_rename_dialog.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:ox_glass/ox_glass.dart'
     show OxFrostedSheetSurface, OxGlassScope;
@@ -585,16 +586,10 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
             showDivider: widget.chatRuntime.sessions.length > 1,
             onTap: () async {
               Navigator.of(context).pop();
-              final renamed = await OxDialog.prompt(
-                context,
-                title: '重命名对话',
-                label: '会话标题',
-                initialValue: session.title,
-                confirmLabel: '保存',
-              );
-              if (renamed != null && renamed.trim().isNotEmpty && mounted) {
+              final renamed = await showChatRenameDialog(context, session.title);
+              if (renamed != null && mounted) {
                 widget.chatRuntime.switchSession(session.id);
-                widget.chatRuntime.renameActiveSession(renamed);
+                widget.chatRuntime.renameSession(session.id, renamed);
                 setState(() {});
                 if (context.mounted) {
                   OxToast.show(context, '对话标题已更新', tone: OxToastTone.success);

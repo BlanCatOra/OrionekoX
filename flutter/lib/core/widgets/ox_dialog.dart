@@ -343,6 +343,8 @@ abstract final class OxDialog {
     );
   }
 
+  /// [selectInitialText] 打开后将焦点和选区放在输入框。
+  /// [emptyErrorText] 在提交空白内容时保留弹窗，并显示字段错误。
   static Future<String?> prompt(
     BuildContext context, {
     required String title,
@@ -351,6 +353,8 @@ abstract final class OxDialog {
     String confirmLabel = '保存',
     String cancelLabel = '取消',
     bool obscureText = false,
+    bool selectInitialText = false,
+    String? emptyErrorText,
   }) => _prompt(
     context,
     title: title,
@@ -359,6 +363,8 @@ abstract final class OxDialog {
     confirmLabel: confirmLabel,
     cancelLabel: cancelLabel,
     obscureText: obscureText,
+    selectInitialText: selectInitialText,
+    emptyErrorText: emptyErrorText,
   );
 
   static Future<String?> _prompt(
@@ -371,96 +377,25 @@ abstract final class OxDialog {
     String? detail,
     bool obscureText = false,
     bool numeric = false,
-  }) {
-    final t = OxThemeScope.of(context);
-    final motion = OxMotionScope.of(context);
-    final sp = t.spacing;
-    final radius = BorderRadius.circular((t.radius.lg + 6).clamp(8.0, 28.0));
-
-    return _showStyledDialog<String>(
-      context: context,
-      t: t,
-      motion: motion,
-      builder: (dialogContext) {
-        return OxModalControllers(
-          create: () => <TextEditingController>[
-            TextEditingController(text: initialValue),
-          ],
-          builder: (ctx, ctrls) {
-            final ctrl = ctrls.first;
-            void submit() {
-              if (ModalRoute.of(dialogContext)?.isCurrent == false) return;
-              Navigator.of(dialogContext)
-                  .pop(obscureText ? ctrl.text : ctrl.text.trim());
-            }
-
-            return Dialog(
-              insetAnimationDuration: Duration.zero,
-              backgroundColor: const Color(0x00000000),
-              elevation: 0,
-              insetPadding: const EdgeInsets.symmetric(
-                horizontal: 20,
-                vertical: 24,
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: numeric ? 380 : 420),
-                child: _wrapModalGlass(
-                  t: t,
-                  borderRadius: radius,
-                  child: SingleChildScrollView(
-                    physics: const ClampingScrollPhysics(),
-                    padding: EdgeInsets.all(sp.lg),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(title, style: t.typography.cardTitle),
-                        if (detail != null) ...[
-                          const SizedBox(height: 6),
-                          Text(detail, style: t.typography.topBarSubtitle),
-                        ],
-                        SizedBox(height: sp.md),
-                        OxTextField(
-                          label: label,
-                          controller: ctrl,
-                          obscureText: obscureText,
-                          mono: numeric,
-                          autofocus: numeric,
-                          keyboardType: numeric ? TextInputType.number : null,
-                          semanticLabel: numeric ? title : null,
-                          hint: numeric ? initialValue : null,
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => submit(),
-                        ),
-                        SizedBox(height: sp.lg),
-                        SizedBox(
-                          width: double.infinity,
-                          child: Wrap(
-                            alignment: WrapAlignment.end,
-                            spacing: sp.sm,
-                            runSpacing: sp.sm,
-                            children: <Widget>[
-                              OxButton(
-                                label: cancelLabel,
-                                tone: OxButtonTone.secondary,
-                                onPressed: () =>
-                                    Navigator.of(dialogContext).pop(null),
-                              ),
-                              OxButton(label: confirmLabel, onPressed: submit),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
+    bool selectInitialText = false,
+    String? emptyErrorText,
+  }) => _showStyledDialog<String>(
+    context: context,
+    t: OxThemeScope.of(context),
+    motion: OxMotionScope.of(context),
+    builder: (_) => _OxPrompt(
+      title: title,
+      label: label,
+      detail: detail,
+      initialValue: initialValue,
+      confirmLabel: confirmLabel,
+      cancelLabel: cancelLabel,
+      obscureText: obscureText,
+      numeric: numeric,
+      selectInitialText: selectInitialText,
+      emptyErrorText: emptyErrorText,
+    ),
+  );
 
   static Future<int?> promptInt(
     BuildContext context, {
@@ -485,6 +420,133 @@ abstract final class OxDialog {
     final parsed = int.tryParse(raw);
     if (parsed == null) return null;
     return parsed.clamp(min, max);
+  }
+}
+
+class _OxPrompt extends StatefulWidget {
+  const _OxPrompt({
+    required this.title,
+    required this.label,
+    required this.detail,
+    required this.initialValue,
+    required this.confirmLabel,
+    required this.cancelLabel,
+    required this.obscureText,
+    required this.numeric,
+    required this.selectInitialText,
+    required this.emptyErrorText,
+  });
+
+  final String title, initialValue, confirmLabel, cancelLabel;
+  final String? label, detail, emptyErrorText;
+  final bool obscureText, numeric, selectInitialText;
+
+  @override
+  State<_OxPrompt> createState() => _OxPromptState();
+}
+
+class _OxPromptState extends State<_OxPrompt> {
+  late final _controller = TextEditingController.fromValue(
+    TextEditingValue(
+      text: widget.initialValue,
+      selection: widget.selectInitialText
+          ? TextSelection(baseOffset: 0, extentOffset: widget.initialValue.length)
+          : const TextSelection.collapsed(offset: -1),
+    ),
+  );
+  late final _focus = widget.emptyErrorText == null ? null : FocusNode();
+  String? _error;
+
+  void _submit() {
+    if (ModalRoute.isCurrentOf(context) == false) return;
+    final text = _controller.text;
+    final trimmed = text.trim();
+    if (widget.emptyErrorText case final error? when trimmed.isEmpty) {
+      setState(() => _error = error);
+      _focus?.requestFocus();
+      return;
+    }
+    Navigator.of(context).pop(widget.obscureText ? text : trimmed);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final numeric = widget.numeric;
+    final detail = widget.detail;
+    return Dialog(
+      insetAnimationDuration: Duration.zero,
+      backgroundColor: const Color(0x00000000),
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: numeric ? 380 : 420),
+        child: _wrapModalGlass(
+          t: t,
+          borderRadius: BorderRadius.circular((t.radius.lg + 6).clamp(8.0, 28.0)),
+          child: SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            padding: EdgeInsets.all(sp.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.title, style: t.typography.cardTitle),
+                if (detail != null) ...[
+                  const SizedBox(height: 6),
+                  Text(detail, style: t.typography.topBarSubtitle),
+                ],
+                SizedBox(height: sp.md),
+                OxTextField(
+                  label: widget.label,
+                  controller: _controller,
+                  focusNode: _focus,
+                  errorText: _error,
+                  obscureText: widget.obscureText,
+                  mono: numeric,
+                  autofocus: numeric || widget.selectInitialText,
+                  keyboardType: numeric ? TextInputType.number : null,
+                  semanticLabel: numeric ? widget.title : null,
+                  hint: numeric ? widget.initialValue : null,
+                  textInputAction: TextInputAction.done,
+                  onChanged: (value) {
+                    if (_error != null && value.trim().isNotEmpty) {
+                      setState(() => _error = null);
+                    }
+                  },
+                  onSubmitted: (_) => _submit(),
+                ),
+                SizedBox(height: sp.lg),
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: sp.sm,
+                    runSpacing: sp.sm,
+                    children: [
+                      OxButton(
+                        label: widget.cancelLabel,
+                        tone: OxButtonTone.secondary,
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      OxButton(label: widget.confirmLabel, onPressed: _submit),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

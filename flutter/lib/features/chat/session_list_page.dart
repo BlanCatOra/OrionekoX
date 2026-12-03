@@ -12,6 +12,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 import 'transcript_import_sheet.dart';
+import 'widgets/chat_rename_dialog.dart';
 
 part 'session_history_search.dart';
 
@@ -323,15 +324,9 @@ class _SessionListPageState extends State<SessionListPage> {
   Future<void> _renameSession(String sessionId, String currentTitle) async {
     final rt = widget.runtime;
     if (rt == null) return;
-    final next = await OxDialog.prompt(
-      context,
-      title: '重命名对话',
-      label: '会话标题',
-      initialValue: currentTitle,
-      confirmLabel: '保存',
-    );
-    if (next == null || next.trim().isEmpty || !mounted) return;
-    rt.renameSession(sessionId, next.trim());
+    final next = await showChatRenameDialog(context, currentTitle);
+    if (next == null || !mounted) return;
+    rt.renameSession(sessionId, next);
     OxToast.show(context, '已更新对话标题', tone: OxToastTone.success);
   }
 

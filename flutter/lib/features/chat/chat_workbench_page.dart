@@ -44,6 +44,7 @@ import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/chat_find_page.dart';
+import 'package:orionekox/features/chat/widgets/chat_rename_dialog.dart';
 import 'package:orionekox/features/cross_platform/terminal_reconnect_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_effect_layer.dart';
@@ -1751,14 +1752,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Future<void> _renameThread() async {
     final owner = _runtime.activeSession;
-    final renamed = await OxDialog.prompt(
-      context,
-      title: '重命名对话',
-      label: '会话标题',
-      initialValue: owner.title,
-      confirmLabel: '保存',
-    );
-    if (renamed == null || renamed.trim().isEmpty || !mounted ||
+    final renamed = await showChatRenameDialog(context, owner.title);
+    if (renamed == null || !mounted ||
         owner.id != _runtime.activeSessionId) {
       return;
     }
