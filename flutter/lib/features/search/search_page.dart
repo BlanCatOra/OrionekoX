@@ -155,10 +155,13 @@ class _SearchPageState extends State<SearchPage> {
       context,
       identifier: owner,
     );
+    var documentPage = 0;
     if (saved is ({String query, SearchScope scope})) {
       _query = saved.query;
       _queryController.text = saved.query;
       _scope = saved.scope;
+      final page = history?.readState(context, identifier: (#workspaceDocumentPage, owner));
+      if (page is int) documentPage = page;
     }
     if (_android) {
       final selection = history?.readState(
@@ -167,13 +170,13 @@ class _SearchPageState extends State<SearchPage> {
       );
       if (selection is _SearchHitKey) _selection = selection;
     }
-    _syncWorkspace();
+    _syncWorkspace(initialDocumentPage: documentPage);
     _workspace.addListener(_onChanged);
     widget.providers?.addListener(_onProvidersChanged);
     widget.runtime?.addListener(_onChanged);
   }
 
-  void _syncWorkspace() => _workspace.update(
+  void _syncWorkspace({int initialDocumentPage = 0}) => _workspace.update(
     _scope == SearchScope.all || _scope == SearchScope.file
         ? widget.providers?.workspaceStore
         : null,
@@ -183,6 +186,7 @@ class _SearchPageState extends State<SearchPage> {
     vision: widget.providers?.workspaceVisionIndex,
     frames: widget.providers?.workspaceVideoFrames,
     referenceImage: _reference,
+    initialDocumentPage: initialDocumentPage,
   );
 
   @override
@@ -489,6 +493,11 @@ class _SearchPageState extends State<SearchPage> {
       query: _query,
       scope: _scope,
     ), identifier: owner);
+    widget.history?.writeState(
+      context,
+      _workspace.documentPage,
+      identifier: (#workspaceDocumentPage, owner),
+    );
     if (_android) {
       widget.history?.writeState(
         context,
@@ -672,8 +681,12 @@ class _SearchPageState extends State<SearchPage> {
       }
     }
 
-    hits.sort((a, b) => b.score.compareTo(a.score));
-    return hits;
+    final ranked = hits.indexed.toList();
+    ranked.sort((a, b) {
+      final score = b.$2.score.compareTo(a.$2.score);
+      return score == 0 ? a.$1.compareTo(b.$1) : score;
+    });
+    return [for (final (_, hit) in ranked) hit];
   }
 
   String? _agentRestriction(OxToolSpec tool) {
@@ -913,6 +926,47 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  Widget _buildDocumentPager(OxThemeTokens t, int count) {
+    final page = _workspace.documentPage;
+    final busy = _workspace.documentPaging;
+    final sp = t.spacing;
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: sp.sm,
+      runSpacing: sp.xs,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            page == 0 ? '已显示 $count 条' : '第 ${page + 1} 页 · $count 条',
+            style: t.typography.label.copyWith(color: t.colors.contentSecondary),
+          ),
+        ),
+        Wrap(
+          spacing: sp.xs,
+          runSpacing: sp.xs,
+          children: [
+            if (page > 0)
+              OxButton(
+                label: '上一页',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: busy ? null : () => _workspace.moveDocumentPage(-1),
+              ),
+            if (_workspace.hasNextDocumentPage)
+              OxButton(
+                label: '查看更多',
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: busy ? null : () => _workspace.moveDocumentPage(1),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -1019,13 +1073,18 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
       ] else if (hits.isNotEmpty) ...[
-        OxSectionHeader(
-          title: '匹配结果',
-          trailing: Text(
-            '共 ${hits.length} 条',
-            style: t.typography.label.copyWith(color: c.inkMuted),
+        if (_workspace.hasNextDocumentPage || _workspace.documentPage > 0)
+          _buildDocumentPager(t, hits.length)
+        else
+          OxSectionHeader(
+            title: '匹配结果',
+            trailing: Text(
+              '共 ${hits.length} 条',
+              style: t.typography.label.copyWith(color: c.inkMuted),
+            ),
           ),
-        ),
+        if (_workspace.documentPageError case final error?)
+          Text(error, style: t.typography.bodyMuted.copyWith(color: c.danger)),
         SizedBox(height: sp.xs),
         _buildResultList(hits, t, motion),
       ],

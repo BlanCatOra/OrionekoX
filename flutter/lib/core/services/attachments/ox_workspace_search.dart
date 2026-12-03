@@ -26,6 +26,7 @@ typedef OxWorkspaceSearchRunner = Future<List<OxWorkspaceSearchRow>> Function(
   List<OxWorkspaceSearchDocument> documents,
 );
 typedef _Input = ({String query, List<OxWorkspaceSearchDocument> documents});
+typedef _DocumentLabel = ({String title, String location});
 
 class OxWorkspaceSearchHit {
   const OxWorkspaceSearchHit(
@@ -114,20 +115,34 @@ class OxWorkspaceSearch extends ChangeNotifier {
   Timer? _debounce;
   bool _running = false, _disposed = false;
   List<OxWorkspaceSearchHit> _literalHits = const [], _imageHits = const [];
+  List<OxWorkspaceSearchHit> _documentHits = const [], _frameTextHits = const [];
+  Map<OxWorkspaceFile, _DocumentLabel> _documentLabels = const {};
+  static const _documentPageSize = 60;
+  int _initialDocumentPage = 0;
+  int _documentPage = 0;
+  bool _hasNextDocumentPage = false, _documentPaging = false;
+  String? _documentPageError;
   int _visionVersion = -1, _frameVersion = -1;
   bool _pending = false, _visionRunning = false, _visionDirty = false;
   bool get pending => _pending || _visionRunning;
+  int get documentPage => _documentPage;
+  bool get hasNextDocumentPage => _hasNextDocumentPage;
+  bool get documentPaging => _documentPaging;
+  String? get documentPageError => _documentPageError;
   List<OxWorkspaceSearchHit> get hits {
-    if (_imageHits.isEmpty) return _literalHits;
+    final literal = _documentHits.isEmpty && _frameTextHits.isEmpty
+        ? _literalHits
+        : [..._literalHits, ..._documentHits, ..._frameTextHits];
+    if (_imageHits.isEmpty) return literal;
     final literalPaths = {
-      for (final hit in _literalHits) (hit.file.ownerId, hit.file.path),
+      for (final hit in literal) (hit.file.ownerId, hit.file.path),
     };
     final literalFrames = {
-      for (final hit in _literalHits)
+      for (final hit in literal)
         if (hit.videoFrame) (hit.file.ownerId, hit.file.path, hit.audioStartMs),
     };
     return [
-      ..._literalHits,
+      ...literal,
       for (final hit in _imageHits)
         if (hit.videoFrame
             ? !literalFrames.contains((
@@ -150,6 +165,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
     OxWorkspaceVisionIndex? vision,
     OxWorkspaceVideoFrameIndex? frames,
     Float32List? referenceImage,
+    int initialDocumentPage = 0,
   }) {
     query = query.trim();
     if (identical(store, _store) &&
@@ -180,13 +196,18 @@ class OxWorkspaceSearch extends ChangeNotifier {
       _store?.addListener(_queue);
       if (referenceImage == null) _documentIndex?.addListener(_queue);
     }
-    _queue();
+    _queue(initialDocumentPage: initialDocumentPage);
   }
 
-  void _queue() {
+  void _queue({int initialDocumentPage = 0}) {
     _generation++;
     _debounce?.cancel();
-    _literalHits = _imageHits = const [];
+    _literalHits = _imageHits = _documentHits = _frameTextHits = const [];
+    _documentLabels = const {};
+    _initialDocumentPage = initialDocumentPage;
+    _documentPage = 0;
+    _hasNextDocumentPage = _documentPaging = false;
+    _documentPageError = null;
     error = null;
     _visionVersion = _vision?.resultsVersion ?? -1;
     _frameVersion = _frames?.revision ?? -1;
@@ -215,6 +236,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
     final generation = _generation;
     final query = _query;
     final index = _documentIndex;
+    final initialDocumentPage = _initialDocumentPage;
     final files = _files;
     final docs = <OxWorkspaceSearchDocument>[];
     final counts = <(String, String), int>{};
@@ -238,16 +260,19 @@ class OxWorkspaceSearch extends ChangeNotifier {
     try {
       final rows = await _runSearch(query, docs);
       if (_disposed || generation != _generation) return;
+      final labels = [
+        for (final (i, doc) in docs.indexed)
+          (
+            title: doc.name,
+            location: _location(doc, ordinals[i], counts[(doc.name, doc.keyName)]!),
+          ),
+      ];
       _literalHits = [
         for (final row in rows)
           OxWorkspaceSearchHit(
             files[row.index],
-            docs[row.index].name,
-            _location(
-              docs[row.index],
-              ordinals[row.index],
-              counts[(docs[row.index].name, docs[row.index].keyName)]!,
-            ),
+            labels[row.index].title,
+            labels[row.index].location,
             row.snippet,
             row.readable,
             row.start,
@@ -256,29 +281,17 @@ class OxWorkspaceSearch extends ChangeNotifier {
           ),
       ];
       if (index != null && files.any(OxWorkspaceDocumentIndex.supports)) {
+        _documentLabels = {
+          for (final (i, file) in files.indexed)
+            if (OxWorkspaceDocumentIndex.supports(file)) file: labels[i],
+        };
         if (_literalHits.isNotEmpty) notifyListeners();
-        final documentHits = await index.search(files, query);
+        await _loadDocumentPage(initialDocumentPage, generation);
         if (_disposed || generation != _generation) return;
-        final positions = {for (final (i, file) in files.indexed) file: i};
-        _literalHits = [
-          ..._literalHits,
-          for (final hit in documentHits)
-            if (positions[hit.file] case final i?)
-              OxWorkspaceSearchHit(
-                hit.file,
-                docs[i].name,
-                '${_location(docs[i], ordinals[i], counts[(docs[i].name, docs[i].keyName)]!)} · ${hit.location}',
-                hit.snippet,
-                true,
-                null,
-                null,
-                query: query,
-                documentSection: hit.section,
-                documentPage: hit.page,
-                audioStartMs: hit.audioStartMs,
-                subtitleTrackId: hit.subtitleTrackId,
-              ),
-        ];
+        if (initialDocumentPage != 0 && _documentHits.isEmpty) {
+          await _loadDocumentPage(0, generation);
+          if (_disposed || generation != _generation) return;
+        }
       }
       if (_frames case final index?) {
         final visualText = await index.search(
@@ -287,8 +300,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
           query: query,
         );
         if (_disposed || generation != _generation) return;
-        _literalHits = [
-          ..._literalHits,
+        _frameTextHits = [
           for (final hit in visualText) _frameHit(hit, query: query),
         ];
       }
@@ -305,6 +317,62 @@ class OxWorkspaceSearch extends ChangeNotifier {
         } else if (_pending && _debounce?.isActive != true) {
           unawaited(_scan());
         }
+      }
+    }
+  }
+
+  Future<void> _loadDocumentPage(int page, int generation) async {
+    final labels = _documentLabels;
+    final query = _query;
+    final result = await _documentIndex!.searchPage(
+      labels.keys.toList(growable: false),
+      query,
+      offset: page * _documentPageSize,
+      limit: _documentPageSize,
+    );
+    if (_disposed || generation != _generation) return;
+    _documentHits = [
+      for (final hit in result.hits)
+        if (labels[hit.file] case final label?)
+          OxWorkspaceSearchHit(
+            hit.file,
+            label.title,
+            '${label.location} · ${hit.location}',
+            hit.snippet,
+            true,
+            null,
+            null,
+            query: query,
+            documentSection: hit.section,
+            documentPage: hit.page,
+            audioStartMs: hit.audioStartMs,
+            subtitleTrackId: hit.subtitleTrackId,
+          ),
+    ];
+    _documentPage = page;
+    _hasNextDocumentPage = result.hasMore;
+  }
+
+  Future<void> moveDocumentPage(int direction) async {
+    if (_disposed || _pending || _documentPaging || _documentIndex == null ||
+        (direction != -1 && direction != 1) ||
+        (direction < 0 ? _documentPage == 0 : !_hasNextDocumentPage)) {
+      return;
+    }
+    final generation = _generation;
+    _documentPaging = true;
+    _documentPageError = null;
+    notifyListeners();
+    try {
+      await _loadDocumentPage(_documentPage + direction, generation);
+    } catch (_) {
+      if (!_disposed && generation == _generation) {
+        _documentPageError = '无法加载这一页正文，请重试。';
+      }
+    } finally {
+      if (!_disposed && generation == _generation) {
+        _documentPaging = false;
+        notifyListeners();
       }
     }
   }

@@ -64,6 +64,11 @@ typedef OxWorkspaceDocumentHit = ({
   String snippet,
 });
 
+typedef OxWorkspaceDocumentSearchPage = ({
+  List<OxWorkspaceDocumentHit> hits,
+  bool hasMore,
+});
+
 typedef _Source = ({
   String key,
   String digest,
@@ -79,7 +84,7 @@ typedef _Source = ({
 });
 
 typedef _Match = ({
-  String key,
+  int fileIndex,
   int section,
   int? page,
   String? memberPath,
@@ -212,16 +217,26 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
   Future<List<OxWorkspaceDocumentHit>> search(
     List<OxWorkspaceFile> files,
     String query,
-  ) => _serialize(() async {
+  ) async => (await searchPage(files, query)).hits;
+
+  Future<OxWorkspaceDocumentSearchPage> searchPage(
+    List<OxWorkspaceFile> files,
+    String query, {
+    int offset = 0,
+    int limit = 240,
+  }) => _serialize(() async {
+    RangeError.checkNotNegative(offset, 'offset');
+    RangeError.checkValueInInterval(limit, 1, 240, 'limit');
+    const empty = (hits: <OxWorkspaceDocumentHit>[], hasMore: false);
     if (query.isEmpty || query.length > 512 || query.contains('\u0000')) {
-      return [];
+      return empty;
     }
     final byFile = <OxWorkspaceFile, _Source>{};
     for (final file in files) {
       final source = await _source(file);
       if (source != null) byFile[file] = source;
     }
-    if (byFile.isEmpty) return [];
+    if (byFile.isEmpty) return empty;
     final path = _dbPath;
     final sources = {for (final source in byFile.values) source.key: source};
     final ready = await compute(_indexed, (
@@ -235,33 +250,36 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       await compute(_write, (path: path, source: source, preview: preview));
       ready.add(source.key);
     }
+    final scope = [
+      for (final entry in byFile.entries)
+        if (ready.contains(entry.value.key)) entry,
+    ];
     final matches = await compute(_matches, (
       path: path,
-      keys: ready,
+      keys: [for (final entry in scope) entry.value.key],
       query: query,
+      offset: offset,
+      limit: limit,
     ));
-    final grouped = <String, List<OxWorkspaceFile>>{};
-    for (final entry in byFile.entries) {
-      (grouped[entry.value.key] ??= []).add(entry.key);
-    }
-    return [
-      for (final match in matches)
-        for (final file in grouped[match.key] ?? const <OxWorkspaceFile>[])
-          (
-            file: file,
-            section: match.section,
-            page: file.displayKind == OxWorkspaceFileKind.pdf
-                ? match.page
-                : null,
-            sourcePage: match.page,
-            memberPath: match.memberPath,
-            hasText: match.hasText,
-            audioStartMs: match.audioStartMs,
-            subtitleTrackId: match.subtitleTrackId,
-            location: match.location,
-            snippet: match.snippet,
-          ),
-    ];
+    return (
+      hits: [
+        for (final match in matches.hits)
+          if (scope[match.fileIndex].key case final file)
+            (
+              file: file,
+              section: match.section,
+              page: file.displayKind == OxWorkspaceFileKind.pdf ? match.page : null,
+              sourcePage: match.page,
+              memberPath: match.memberPath,
+              hasText: match.hasText,
+              audioStartMs: match.audioStartMs,
+              subtitleTrackId: match.subtitleTrackId,
+              location: match.location,
+              snippet: match.snippet,
+            ),
+      ],
+      hasMore: matches.hasMore,
+    );
   });
 
   Future<void> forget(OxWorkspaceOriginal source) => _serialize(() async {
@@ -618,18 +636,29 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
         }
       });
 
-  static List<_Match> _matches(
-    ({String path, Set<String> keys, String query}) input,
+  static ({List<_Match> hits, bool hasMore}) _matches(
+    ({String path, List<String> keys, String query, int offset, int limit}) input,
   ) {
     final keys = input.keys;
     final query = input.query;
-    if (keys.isEmpty) return [];
+    if (keys.isEmpty) return (hits: [], hasMore: false);
     final pattern = OxSearchText.literal(query);
-    final phrase = '"${query.replaceAll('"', '""')}"';
-    final literalScan =
-        query.runes.length < 3 || OxSearchText.needsLiteralCandidates(query);
-    final scope = keys.toList(growable: false);
+    final phrase = query.runes.length < 3 || OxSearchText.needsLiteralCandidates(query)
+        ? null
+        : '"${query.replaceAll('"', '""')}"';
     return _database(input.path, (db) {
+      db.execute('''
+        CREATE TEMP TABLE search_files (file_index INTEGER PRIMARY KEY, document_key TEXT NOT NULL);
+        CREATE INDEX search_files_key ON search_files(document_key);
+      ''');
+      final insertFile = db.prepare('INSERT INTO search_files VALUES (?, ?)');
+      try {
+        for (final (fileIndex, key) in keys.indexed) {
+          insertFile.execute([fileIndex, key]);
+        }
+      } finally {
+        insertFile.close();
+      }
       db.createFunction(
         functionName: 'ox_workspace_contains',
         argumentCount: const AllowedArgumentCount(1),
@@ -642,49 +671,44 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       const matchesOriginal =
           '(ox_workspace_contains(text) OR ox_workspace_contains(member) '
           'OR ox_workspace_contains(location))';
+      final predicate = phrase == null
+          ? matchesOriginal
+          : 'sections MATCH ? AND $matchesOriginal';
+      final rows = db.select('''
+        WITH ranked AS (
+          SELECT sections.rowid AS section_row, sections.document_key, search_files.file_index,
+                 ROW_NUMBER() OVER (PARTITION BY search_files.file_index
+                                    ORDER BY sections.ordinal, sections.rowid) AS hit_order
+          FROM sections JOIN search_files ON search_files.document_key = sections.document_key
+          WHERE $predicate
+        ), page_rows AS (
+          SELECT section_row, document_key, file_index, hit_order FROM ranked
+          ORDER BY hit_order, document_key, file_index LIMIT ? OFFSET ?
+        )
+        SELECT page_rows.file_index, sections.document_key, sections.ordinal, page, location, member, text,
+               audio_sections.start_ms, audio_sections.track_id
+        FROM page_rows JOIN sections ON sections.rowid = page_rows.section_row
+        LEFT JOIN audio_sections ON audio_sections.document_key = sections.document_key
+                                 AND audio_sections.ordinal = sections.ordinal
+        ORDER BY page_rows.hit_order, page_rows.document_key, page_rows.file_index
+      ''', [if (phrase != null) phrase, input.limit + 1, input.offset]);
       final found = <_Match>[];
-      const limit = 240;
-      for (
-        var start = 0;
-        start < scope.length && found.length < limit;
-        start += 400
-      ) {
-        final batch = scope.skip(start).take(400).toList(growable: false);
-        final slots = List.filled(batch.length, '?').join(',');
-        final predicate = literalScan
-            ? matchesOriginal
-            : 'sections MATCH ? AND $matchesOriginal';
-        final rows = db.select(
-          'SELECT sections.document_key, sections.ordinal, page, location, member, text, '
-          'audio_sections.start_ms, audio_sections.track_id FROM sections LEFT JOIN audio_sections '
-          'ON audio_sections.document_key = sections.document_key AND audio_sections.ordinal = sections.ordinal '
-          'WHERE $predicate AND sections.document_key IN ($slots) '
-          'ORDER BY sections.document_key, sections.ordinal LIMIT ?',
-          [
-            if (!literalScan) phrase,
-            ...batch,
-            limit - found.length,
-          ],
-        );
-        for (final row in rows) {
-          final section = _section(row);
-          final match = pattern.firstMatch(section.text);
-          found.add((
-            key: row['document_key'] as String,
-            section: row['ordinal'] as int,
-            page: section.page,
-            memberPath: section.memberPath,
-            hasText: section.text.trim().isNotEmpty,
-            audioStartMs: row['start_ms'] as int?,
-            subtitleTrackId: section.subtitleTrackId,
-            location: sectionLocation(section),
-            snippet: match != null
-                ? OxSearchText.snippet(section.text, match)
-                : '',
-          ));
-        }
+      for (final row in rows.take(input.limit)) {
+        final section = _section(row);
+        final match = pattern.firstMatch(section.text);
+        found.add((
+          fileIndex: row['file_index'] as int,
+          section: row['ordinal'] as int,
+          page: section.page,
+          memberPath: section.memberPath,
+          hasText: section.text.trim().isNotEmpty,
+          audioStartMs: row['start_ms'] as int?,
+          subtitleTrackId: section.subtitleTrackId,
+          location: sectionLocation(section),
+          snippet: match == null ? '' : OxSearchText.snippet(section.text, match),
+        ));
       }
-      return found;
+      return (hits: found, hasMore: rows.length > input.limit);
     });
   }
 
