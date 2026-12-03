@@ -568,6 +568,37 @@ class OxToolCallCard extends StatelessWidget {
         _ => null,
       };
 
+  // Only the summary can recover. Keep every individual tool receipt intact.
+  static Set<int> _recoveredContactSteps(List<OxToolCallTrace> steps) {
+    const stale = '计划或授权已变更，请重新查看。';
+    final completed = <String>{};
+    final recovered = <int>{};
+    for (var i = steps.length - 1; i >= 0; i--) {
+      final step = steps[i];
+      if (step.toolName != OxAgentContactTool.name || step.mcpLabel.isNotEmpty) {
+        continue;
+      }
+      final success = step.resolvedOutcome == OxToolCallOutcome.success &&
+          step.success && !step.isError;
+      final expired = step.resolvedOutcome == OxToolCallOutcome.failed &&
+          step.outputSummary == stale;
+      if (!success && !expired) continue;
+      try {
+        final args = jsonDecode(step.argsSummary);
+        final action = args is Map ? args['action'] : null;
+        if (action is! String || (action != 'plan' && action != 'feel')) continue;
+        if (success) {
+          completed.add(action);
+        } else if (completed.contains(action)) {
+          recovered.add(i);
+        }
+      } on FormatException {
+        // Without the original action the failure cannot be matched.
+      }
+    }
+    return recovered;
+  }
+
   VoidCallback? _followUpAction(OxToolCallTrace step) {
     final id = step.followUpRuleId;
     if (!_isFollowUp(step) ||
@@ -650,7 +681,20 @@ class OxToolCallCard extends StatelessWidget {
                   .showIdentifier(steps.first.toolName)
         : steps.isNotEmpty || approvalReceipt != null;
     final detailsExpanded = expanded && canExpand;
-    final failures = outcomes.where((outcome) => outcome.isFailure).toList();
+    final recovered = !summarized &&
+            !message.fromTranscript &&
+            message.backend.isEmpty &&
+            statusSteps.length > 1 &&
+            outcomes.contains(OxToolCallOutcome.failed) &&
+            (message.approvalStatus == null ||
+                message.approvalStatus == OxApprovalStatus.approved)
+        ? _recoveredContactSteps(statusSteps)
+        : const <int>{};
+    final failures = [
+      for (final (index, step) in statusSteps.indexed)
+        if (step.resolvedOutcome.isFailure && !recovered.contains(index))
+          step.resolvedOutcome,
+    ];
     final failure =
         failures
             .where((outcome) => outcome != OxToolCallOutcome.cancelled)
@@ -698,7 +742,11 @@ class OxToolCallCard extends StatelessWidget {
         '结果晚到',
         contrastInk,
       ),
-      (false, true) => (OxStatusPhase.success, '已完成', c.statusSuccess),
+      (false, true) => (
+        OxStatusPhase.success,
+        recovered.isEmpty ? '已完成' : '已重试成功',
+        c.statusSuccess,
+      ),
     };
     final durationMs = steps.length == 1 ? steps.single.durationMs : 0;
     final progress = !summarized && steps.length > 1 && settled < steps.length
