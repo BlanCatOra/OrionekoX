@@ -69,10 +69,9 @@ void main() {
       await tester.tap(find.text('复位'));
       await tester.pump(const Duration(milliseconds: 120));
 
-      // 开启减弱动态后实验室同步进入瞬时降级提示。
       providers.updateMotion(const OxMotionConfig(reduceMotion: true));
       await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('瞬时降级模式'), findsOneWidget);
+      expect(find.text('弹簧已关闭'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
