@@ -3695,11 +3695,16 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       if (!mounted || !visible()) return;
       final ubuntu = target.endpoint == oxContainerHarnessEndpoint;
       final source = ubuntu ? 'Ubuntu 终端' : '电脑';
-      final detail = result.awaitingReply ? '$source还有提问正在等待回复' : '已同步至最新';
       final added = ubuntu
           ? '已接收 ${result.added} 条 Ubuntu 消息'
           : '已接收 ${result.added} 条电脑消息';
-      OxToast.show(context, result.added == 0 ? detail : added);
+      final notice = switch ((result.added, result.awaitingReply)) {
+        (0, false) => '已同步至最新',
+        (0, true) => '$source还有提问正在等待回复',
+        (_, false) => added,
+        (_, true) => '已同步 ${result.added} 条，末条待回复',
+      };
+      OxToast.show(context, notice);
     } on OxNativeHistoryDifference catch (difference) {
       if (mounted && visible()) await _reviewNativeDifference(difference, visible);
     } on OxHarnessCancelledException {

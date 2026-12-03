@@ -1106,6 +1106,57 @@ void main() {
     expect(live.currentDraft, '稍后核对章节');
   });
 
+  testWidgets('Android 同步电脑消息同时报告新增问答和末尾待答', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    addTearDown(tester.view.reset);
+    providers.completeOnboarding();
+    final owner = (await tester.runAsync(adoptAndOpen))!;
+    const draft = '手机上未发送的补充';
+    await tester.runAsync(() async {
+      chat.saveDraft(draft);
+      chat.flushDraftNow();
+      await providers.persistence!.flush(throwOnError: true);
+    });
+    await tester.pumpWidget(OxApp(providers: providers, persistence: providers.persistence));
+    await tester.pumpAndSettle();
+    final live = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    final original = live.messages.map((m) => m.text).toList();
+
+    Future<void> checkSync(String notice, List<String> appended) async {
+      await tester.tap(find.bySemanticsLabel('更多操作'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tap(tester, '同步电脑消息'));
+      await awaitLabel(tester, notice);
+      expect(find.descendant(of: find.byType(SnackBar), matching: find.text(notice)), findsOneWidget);
+      expect(live.messages.map((m) => m.text), [...original, ...appended]);
+      expect(live.activeSessionId, owner);
+      expect(live.nativeHistoryTarget?.native, native);
+      expect(live.currentDraft, draft);
+      expect(turns, isEmpty);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    }
+
+    const pair = ['核对月份', '六月归档'];
+    const next = '核对日期';
+    nativeRows.addAll([
+      {'role': 'user', 'text': pair.first},
+      {'role': 'assistant', 'text': pair.last},
+      {'role': 'user', 'text': next},
+    ]);
+    await checkSync('已同步 2 条，末条待回复', pair);
+    await checkSync('电脑还有提问正在等待回复', pair);
+    nativeRows.add({'role': 'assistant', 'text': '六月三日'});
+    const complete = [...pair, next, '六月三日'];
+    await checkSync('已接收 2 条电脑消息', complete);
+    await checkSync('已同步至最新', complete);
+  });
+
   testWidgets('聊天同步分歧时对照两端原文，经归属确认另存副本，重复导入打开已有会话', (tester) async {
     providers.completeOnboarding();
     final owner = (await tester.runAsync(adoptAndOpen))!;
