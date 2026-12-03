@@ -16,6 +16,8 @@ internal object OxIncomingShares {
     const val OPEN = "io.github.blancatora.orionekox.OPEN_SHARED_DRAFT"
     // 与消息的附件数量上限一致。每个文件由 OxPickedAttachment 按读到的字节限量。
     const val MAX_FILES = 8
+    private const val ASSISTANT_DRAFT = "assistantDraft"
+    private const val DEFERRED = "deferredAssistantDrafts"
     private const val MAX_FINISHED_SHARES = 64
     enum class Admission { Added, Duplicate, Full }
 
@@ -39,7 +41,7 @@ internal object OxIncomingShares {
         }
     }
 
-    private fun findFinished(history: JSONArray, id: String): JSONObject? =
+    private fun findById(history: JSONArray, id: String): JSONObject? =
         (history.length() - 1 downTo 0).firstNotNullOfOrNull { index ->
             history.optJSONObject(index)?.takeIf { it.optString("id") == id }
         }
@@ -47,10 +49,16 @@ internal object OxIncomingShares {
     private fun finishedHistory(state: JSONObject): JSONArray {
         val history = state.optJSONArray("finishedShares") ?: JSONArray()
         val previous = state.optString("finished")
-        if (previous.isNotEmpty() && findFinished(history, previous) == null) {
+        if (previous.isNotEmpty() && findById(history, previous) == null) {
             history.put(JSONObject().put("id", previous))
         }
         return history
+    }
+
+    fun addAssistantDraft(context: Context, id: String, sessionId: String?, text: String): Admission {
+        require(text.isNotBlank() && text.length <= 8000)
+        return add(context, JSONObject().put("id", id).put("source", ASSISTANT_DRAFT)
+            .put("sessionId", sessionId).put("text", text).put("createdAt", System.currentTimeMillis()))
     }
 
     @Synchronized
@@ -66,12 +74,20 @@ internal object OxIncomingShares {
                 return Admission.Duplicate
             }
         }
-        val finished = findFinished(finishedHistory(state), id)
+        val finished = findById(finishedHistory(state), id)
         if (finished != null) {
             val paths = finished.optJSONArray("keptPaths")
             val kept = if (paths == null) emptySet() else List(paths.length(), paths::getString).toSet()
             discardFiles(context, share, kept)
             return Admission.Duplicate
+        }
+        if (share.optString("source") == ASSISTANT_DRAFT) {
+            val deferred = state.optJSONArray(DEFERRED) ?: JSONArray()
+            if (findById(deferred, id) != null) return Admission.Duplicate
+            val ready = (0 until items.length()).count {
+                items.getJSONObject(it).optString("source") == ASSISTANT_DRAFT
+            }
+            if (ready + deferred.length() >= 8) return Admission.Full
         }
         if (items.length() >= 8) return Admission.Full
         write(context, state, items.put(share))
@@ -79,9 +95,31 @@ internal object OxIncomingShares {
     }
 
     @Synchronized
-    fun next(context: Context): Map<String, Any>? {
-        val item = read(context).optJSONArray("queue")?.optJSONObject(0) ?: return null
-        return channelRecord(item)
+    fun next(context: Context, resumeAssistantDraft: Boolean = false): Map<String, Any>? {
+        val state = read(context)
+        val items = state.optJSONArray("queue") ?: JSONArray()
+        val deferred = state.optJSONArray(DEFERRED) ?: JSONArray()
+        if (resumeAssistantDraft && deferred.length() > 0 && items.length() < 8) {
+            items.put(deferred.remove(0))
+            write(context, state, items)
+        }
+        val item = items.optJSONObject(0)
+        if (item == null && deferred.length() == 0) return null
+        return (item?.let(::channelRecord) ?: emptyMap()) +
+            mapOf(DEFERRED to deferred.length())
+    }
+
+    @Synchronized
+    fun deferAssistantDraft(context: Context, id: String?): Boolean {
+        val state = read(context)
+        val items = state.optJSONArray("queue") ?: return false
+        val item = items.optJSONObject(0) ?: return false
+        if (item.getString("id") != id || item.optString("source") != ASSISTANT_DRAFT) return false
+        val deferred = state.optJSONArray(DEFERRED) ?: JSONArray()
+        state.put(DEFERRED, deferred.put(item.put("reviewDraft", true)))
+        items.remove(0)
+        write(context, state, items)
+        return true
     }
 
     @Synchronized

@@ -43,6 +43,8 @@
     <string name="ox_assistant_control_recents">最近任务</string>
     <string name="ox_assistant_control_quick_settings">快捷设置</string>
     <string name="ox_assistant_control_unavailable">当前设备无法执行此操作</string>
+    <string name="ox_assistant_draft_save_failed">草稿未保存。请检查存储空间，或先在应用中处理暂存的助手草稿。</string>
+    <string name="ox_assistant_draft_saved">草稿已保存，请打开 OrionekoX 继续编辑。</string>
     <string name="ox_assistant_open_failed">无法打开聊天，请重试。</string>
     <string name="ox_assistant_screen">问当前屏幕</string>
     <string name="ox_assistant_screen_disabled">请在 Android 助手设置中开启屏幕访问。</string>

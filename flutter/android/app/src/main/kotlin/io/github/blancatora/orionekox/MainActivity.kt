@@ -250,7 +250,12 @@ class MainActivity : FlutterActivity() {
             channel.setMethodCallHandler { call, result ->
                 try {
                     when (call.method) {
-                        "next" -> result.success(OxIncomingShares.next(applicationContext))
+                        "next" -> result.success(OxIncomingShares.next(
+                            applicationContext, call.argument<Boolean>("resumeAssistantDraft") == true,
+                        ))
+                        "deferAssistantDraft" -> result.success(OxIncomingShares.deferAssistantDraft(
+                            applicationContext, call.argument<String>("id"),
+                        ))
                         "finish" -> result.success(OxIncomingShares.finish(
                             applicationContext, call.argument<String>("id"), call.argument<Boolean>("keepFile") == true,
                         ))

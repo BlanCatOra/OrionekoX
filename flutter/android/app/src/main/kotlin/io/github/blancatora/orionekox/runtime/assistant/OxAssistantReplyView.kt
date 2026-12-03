@@ -103,6 +103,13 @@ internal class OxAssistantReplyView(
         }
     }
 
+    fun unsentText(): String = prompt.text.toString()
+
+    fun setTransferring(active: Boolean) {
+        prompt.isEnabled = !active && request == null
+        send.isEnabled = prompt.isEnabled
+    }
+
     fun handoff(toChat: Boolean) {
         request?.let { OxWorkflowJob.handoffAssistantReply(it, toChat) }
         request = null

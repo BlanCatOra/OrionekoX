@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.net.Uri
 import android.os.CancellationSignal
+import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -14,10 +15,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
 
 class OxIncomingSharesTest {
@@ -53,6 +56,44 @@ class OxIncomingSharesTest {
 
     private fun batch(files: List<JSONObject>) = JSONObject().put("id", "batch").put("batch", true)
         .put("files", JSONArray(files))
+
+    @Test fun deferredAssistantTextSurvivesOtherSharesAndLeavesOnlyAReceipt() {
+        val context = mock(Context::class.java)
+        val root = folder.newFolder("private")
+        `when`(context.noBackupFilesDir).thenReturn(root)
+        mockConstruction(AtomicFile::class.java) { file, construction ->
+            val path = construction.arguments().first() as File
+            `when`(file.openRead()).thenAnswer { path.inputStream() }
+            `when`(file.startWrite()).thenAnswer { path.outputStream() }
+            org.mockito.Mockito.doAnswer { invocation ->
+                invocation.getArgument<FileOutputStream>(0).close()
+                null
+            }.`when`(file).finishWrite(org.mockito.ArgumentMatchers.any())
+        }.use {
+            val draft = "  notes\nfor later  "
+            val queue = OxIncomingShares
+            fun add() = queue.addAssistantDraft(context, "draft", "room", draft)
+            assertEquals(OxIncomingShares.Admission.Added, add())
+            assertEquals(OxIncomingShares.Admission.Duplicate, add())
+            assertEquals(draft, queue.next(context)?.get("text"))
+            assertFalse(queue.deferAssistantDraft(context, "other"))
+            assertTrue(queue.deferAssistantDraft(context, "draft"))
+            assertEquals(OxIncomingShares.Admission.Duplicate, add())
+            assertEquals(mapOf("deferredAssistantDrafts" to 1), queue.next(context))
+            queue.add(context, JSONObject().put("id", "ordinary").put("text", "plain"))
+            assertEquals("ordinary", queue.next(context)?.get("id"))
+            assertFalse(queue.deferAssistantDraft(context, "ordinary"))
+            assertTrue(queue.finish(context, "ordinary", false))
+            val item = queue.next(context, resumeAssistantDraft = true)!!
+            assertEquals("room", item["sessionId"])
+            assertEquals(true, item["reviewDraft"])
+            assertEquals(draft, item["text"])
+            assertTrue(queue.finish(context, "draft", false))
+            assertEquals(null, queue.next(context))
+            assertEquals(OxIncomingShares.Admission.Duplicate, add())
+            assertFalse(root.listFiles()!!.single().readText().contains("for later"))
+        }
+    }
 
     @Test fun copiesInOrderAndDiscardsOnlyPrivateBatchFiles() {
         val provider = ProviderFixture(folder.newFolder("cache"))

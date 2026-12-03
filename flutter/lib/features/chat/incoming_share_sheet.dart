@@ -19,6 +19,10 @@ class OxIncomingShare {
       error = data['error'] as String?,
       batch = data['batch'] == true,
       isAssistantScreen = data['source'] == 'assistantScreen',
+      isAssistantDraft = data['source'] == 'assistantDraft',
+      assistantSessionId = data['sessionId'] as String?,
+      _reviewDraft = data['reviewDraft'] == true,
+      _createdAt = data['createdAt'] as int?,
       attachments = [
         for (final (i, file) in _files(data).indexed)
           OxChatAttachment.local(
@@ -57,9 +61,21 @@ class OxIncomingShare {
   final String? error;
   final bool batch;
   final bool isAssistantScreen;
+  final bool isAssistantDraft;
+  final String? assistantSessionId;
+  final bool _reviewDraft;
+  final int? _createdAt;
+
+  bool get needsDraftReview {
+    final created = _createdAt;
+    if (_reviewDraft || created == null) return true;
+    final age = DateTime.now().millisecondsSinceEpoch - created;
+    return age < 0 || age >= const Duration(minutes: 2).inMilliseconds;
+  }
+
   final List<OxChatAttachment> attachments;
   final Map<String, int> _changed;
-  late final String? musicDraft = !isAssistantScreen && error == null
+  late final String? musicDraft = !isAssistantScreen && !isAssistantDraft && error == null
       ? OxMusicInvitation.encodeShare(text)
       : null;
 
@@ -97,10 +113,23 @@ class OxIncomingShareInbox with WidgetsBindingObserver {
     required this.canReview,
     required this.review,
     required this.onError,
+    this.onDraftDeferred,
   });
   static const _channel = MethodChannel('orionekox/incoming_share');
   final bool Function() canReview;
-  final Future<bool> Function(OxIncomingShare) review;
+  final VoidCallback? onDraftDeferred;
+
+  /// 助手草稿返回 null 表示暂存，其他结果沿用附件保留规则。
+  final Future<bool?> Function(OxIncomingShare) review;
+  final deferredAssistantDrafts = ValueNotifier<int>(0);
+  bool _resumeDraft = false;
+
+  void resumeAssistantDraft() {
+    if (!_attached || _resumeDraft || deferredAssistantDrafts.value == 0) return;
+    _resumeDraft = true;
+    wake();
+  }
+
   final VoidCallback onError;
   bool _attached = false;
   bool _waiting = false;
@@ -137,8 +166,15 @@ class OxIncomingShareInbox with WidgetsBindingObserver {
     try {
       if (!_attached || !canReview()) return;
       _waiting = false;
-      final data = await _channel.invokeMapMethod<Object?, Object?>('next');
-      if (!_attached || data == null) return;
+      final resume = _resumeDraft;
+      _resumeDraft = false;
+      final data = await _channel.invokeMapMethod<Object?, Object?>(
+        'next',
+        resume ? {'resumeAssistantDraft': true} : null,
+      );
+      if (!_attached) return;
+      deferredAssistantDrafts.value = data?['deferredAssistantDrafts'] as int? ?? 0;
+      if (data == null || data['id'] == null) return;
       if (!canReview()) {
         _waiting = true;
         return;
@@ -149,12 +185,23 @@ class OxIncomingShareInbox with WidgetsBindingObserver {
         _waiting = true;
         return;
       }
+      if (item.isAssistantDraft &&
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
       final keep = await review(item);
       if (!_attached) return;
-      await _channel.invokeMethod<bool>('finish', {
-        'id': item.id,
-        'keepFile': keep,
-      });
+      final defer = item.isAssistantDraft && keep == null;
+      final updated = await _channel.invokeMethod<bool>(
+        defer ? 'deferAssistantDraft' : 'finish',
+        {'id': item.id, if (!defer) 'keepFile': keep},
+      );
+      if (updated == false || (item.isAssistantDraft && updated != true)) {
+        _waiting = false;
+        if (_attached) onError();
+        return;
+      }
+      if (_attached && defer) onDraftDeferred?.call();
       _waiting = true;
     } on MissingPluginException {
       _waiting = false;
@@ -171,6 +218,7 @@ class OxIncomingShareInbox with WidgetsBindingObserver {
     if (_attached) {
       WidgetsBinding.instance.removeObserver(this);
       _channel.setMethodCallHandler(null);
+      deferredAssistantDrafts.dispose();
     }
     _attached = false;
   }
@@ -199,6 +247,7 @@ Future<OxShareDestination?> chooseOxDraftDestination(
   OxChatRuntimeController runtime, {
   OxShareDestination? selected,
   bool showImageSupport = false,
+  bool localOnly = false,
   PageStorageBucket? listStorage,
 }) => OxSheet.show<OxShareDestination>(
   context,
@@ -210,6 +259,7 @@ Future<OxShareDestination?> chooseOxDraftDestination(
       runtime: runtime,
       selected: selected,
       showImageSupport: showImageSupport,
+      localOnly: localOnly,
     ),
   ),
 );
@@ -219,10 +269,12 @@ class _ShareDestinationPicker extends StatefulWidget {
     required this.runtime,
     required this.selected,
     required this.showImageSupport,
+    required this.localOnly,
   });
   final OxChatRuntimeController runtime;
   final OxShareDestination? selected;
   final bool showImageSupport;
+  final bool localOnly;
 
   @override
   State<_ShareDestinationPicker> createState() =>
@@ -261,9 +313,10 @@ class _ShareDestinationPickerState extends State<_ShareDestinationPicker> {
             agentNames.putIfAbsent(id, () => runtime.agentLabelOf(id));
         final matches = [
           for (final session in runtime.shareDestinations)
-            if (pattern == null ||
-                pattern.hasMatch(session.title) ||
-                pattern.hasMatch(agentName(session.agentId)))
+            if ((!widget.localOnly || !session.usesDesktopSettings) &&
+                (pattern == null ||
+                    pattern.hasMatch(session.title) ||
+                    pattern.hasMatch(agentName(session.agentId))))
               session,
         ];
         Widget search(bool compact) => OxTextField(
@@ -357,11 +410,15 @@ class OxIncomingShareSheet extends StatefulWidget {
     required this.runtime,
     required this.editorDraft,
     this.assistantTarget,
+    this.onDiscardDraft,
+    this.initialError,
   });
   final OxIncomingShare share;
   final OxChatRuntimeController runtime;
   final String? Function(String session) editorDraft;
   final OxShareDestination? assistantTarget;
+  final VoidCallback? onDiscardDraft;
+  final String? initialError;
 
   @override
   State<OxIncomingShareSheet> createState() => _OxIncomingShareSheetState();
@@ -380,9 +437,10 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
 
   OxShareDestination? get _reviewTarget {
     final target = _target;
-    if (widget.share.isAssistantScreen &&
+    if ((widget.share.isAssistantScreen || widget.share.isAssistantDraft) &&
         target != null &&
-        (target.session.agentId != target.agent ||
+        ((widget.share.isAssistantDraft && target.session.usesDesktopSettings) ||
+            target.session.agentId != target.agent ||
             !widget.runtime.canReceiveShare(target.session))) {
       return null;
     }
@@ -394,7 +452,8 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       OxChatRuntimeController.maxDraftChars;
 
   bool get _canOpenTarget =>
-      !widget.share.isAssistantScreen || _canLeaveCurrentDraft;
+      (!widget.share.isAssistantScreen && !widget.share.isAssistantDraft) ||
+      _canLeaveCurrentDraft;
 
   bool get _previewReady =>
       !widget.share.isAssistantScreen || _screenReady == true;
@@ -422,7 +481,8 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   void initState() {
     super.initState();
     final active = widget.runtime.activeSession;
-    if (widget.share.isAssistantScreen) {
+    _error = widget.initialError;
+    if (widget.share.isAssistantScreen || widget.share.isAssistantDraft) {
       _target = widget.assistantTarget;
     } else if (widget.runtime.canReceiveShare(active)) {
       _target = (session: active, agent: active.agentId);
@@ -477,6 +537,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       selected: _reviewTarget,
       listStorage: _listStorage,
       showImageSupport: _showImageSupport,
+      localOnly: widget.share.isAssistantDraft,
     );
     if (mounted && result != null) {
       setState(() {
@@ -521,7 +582,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => _showImageSupport
+  Widget build(BuildContext context) => _showImageSupport || widget.share.isAssistantDraft
       ? ListenableBuilder(
           listenable: Listenable.merge([
             widget.runtime,
@@ -594,12 +655,12 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
               size: OxButtonSize.compact,
               onPressed: () => OxSheet.show<void>(
                 context,
-                title: '分享正文',
+                title: widget.share.isAssistantDraft ? '助手草稿' : '分享正文',
                 bodyHandlesScroll: true,
                 child: OxExcerptReader(
                   text: text,
                   style: style,
-                  searchLabel: '查找分享正文',
+                  searchLabel: widget.share.isAssistantDraft ? '查找草稿正文' : '查找分享正文',
                 ),
               ),
             ),
@@ -607,6 +668,19 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
         );
       },
     );
+  }
+
+  Future<void> _discardDraft() async {
+    final discard = await OxDialog.confirm(
+      context,
+      title: '放弃助手草稿？',
+      message: '只移除这份助手草稿，已有会话和附件保留。',
+      confirmLabel: '放弃',
+      destructive: true,
+    );
+    if (!mounted || !discard) return;
+    widget.onDiscardDraft?.call();
+    Navigator.of(context).pop();
   }
 
   Widget _buildReview(BuildContext context) {
@@ -641,6 +715,27 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
           const OxMusicInvitationCard()
         else if (!share.isAssistantScreen && share.text.isNotEmpty)
           _textPreview(share.text, theme.typography.body),
+        if (share.isAssistantDraft)
+          Wrap(
+            spacing: theme.spacing.sm,
+            children: [
+              OxButton(
+                label: '复制原文',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: share.text));
+                  if (context.mounted) OxToast.show(context, '已复制助手草稿');
+                },
+              ),
+              OxButton(
+                label: '放弃助手草稿',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: _discardDraft,
+              ),
+            ],
+          ),
         if (share.isAssistantScreen && content)
           if (_screenReady == true)
             OxExpandableImage(
@@ -739,7 +834,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
           runSpacing: theme.spacing.sm,
           children: [
             OxButton(
-              label: '取消',
+              label: share.isAssistantDraft ? '稍后处理' : '取消',
               tone: OxButtonTone.secondary,
               onPressed: () => Navigator.of(context).pop(),
             ),

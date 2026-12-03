@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/chat/voice_profile_sheet.dart';
 import 'package:orionekox/features/settings/assistant_wake_controls.dart';
 import 'package:orionekox/features/settings/phone_system_approval_sheet.dart';
@@ -20,12 +21,14 @@ class SystemAssistantPage extends StatefulWidget {
     required this.providers,
     required this.chat,
     this.initialSection,
+    this.draftInbox,
   });
 
   static const title = 'Android 助手';
   final OxAppProviders providers;
   final OxChatRuntimeController chat;
   final OxSearchSetting? initialSection;
+  final OxIncomingShareInbox? draftInbox;
 
   @override
   State<SystemAssistantPage> createState() => _SystemAssistantPageState();
@@ -272,7 +275,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
       _ => '当前无法打开系统助手设置',
     };
     return ListenableBuilder(
-      listenable: Listenable.merge([chat, providers]),
+      listenable: Listenable.merge([chat, providers, widget.draftInbox?.deferredAssistantDrafts]),
       builder: (context, _) {
         final binding = providers.systemAssistantBinding;
         final current = chat.activeSession;
@@ -309,6 +312,14 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
               padding: EdgeInsets.zero,
               child: Column(
                 children: [
+                  if (widget.draftInbox case final inbox?
+                      when inbox.deferredAssistantDrafts.value > 0)
+                    OxListTile(
+                      title: '继续助手草稿',
+                      subtitle: '${inbox.deferredAssistantDrafts.value} 份待处理',
+                      showChevron: true,
+                      onTap: inbox.resumeAssistantDraft,
+                    ),
                   OxListTile(
                     title: '默认数字助理',
                     subtitle: statusText,

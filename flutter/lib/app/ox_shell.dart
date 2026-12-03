@@ -258,6 +258,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       _incomingShares = OxIncomingShareInbox(
         canReview: () => mounted && ModalRoute.isCurrentOf(context) != false && !_popGuardCtrl.hasGuards,
         review: _reviewSystemShare,
+        onDraftDeferred: () => OxToast.show(
+          context, '可在「设置 → Android 助手」继续处理草稿',
+        ),
         onError: () => OxToast.show(context, '无法读取待处理的分享，请重新打开应用。'),
       )..attach();
       _popGuardCtrl.addListener(_scheduleSystemShare);
@@ -1255,8 +1258,89 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     binding.ensureVisualUpdate();
   }
 
-  Future<bool> _reviewSystemShare(OxIncomingShare share) async {
+  Future<bool?> _reviewAssistantDraft(OxIncomingShare share) async {
+    final chat = _chatRuntime;
+    String? visible(String id) => _chatPageKey.currentState?.visibleDraft(id);
+    final review = share.needsDraftReview;
+    final destination = review && share.assistantSessionId == null
+        ? null
+        : chat.systemAssistantDestination(sessionId: share.assistantSessionId);
+    OxShareDestination? target;
+    String? error;
+    if (destination != null) {
+      try {
+        final session = destination.session ??
+            chat.createSession('助手对话', agentId: destination.agent, select: false);
+        target = (session: session, agent: destination.agent);
+      } on Exception {
+        error = '无法新建助手会话，请检查存储空间或选择其他会话。';
+      }
+    }
+
+    OxShareReview? result;
+    if (!review && target != null) {
+      final id = target.session.id;
+      final original = visible(id) ?? chat.savedDraftOf(id);
+      final canLeave = (visible(chat.activeSessionId)?.length ?? 0) <=
+          OxChatRuntimeController.maxDraftChars;
+      if (original.isEmpty && (id == chat.activeSessionId || canLeave)) {
+        error = chat.appendSystemShare(
+          id: share.id,
+          session: target.session,
+          agent: target.agent,
+          text: share.text,
+          visibleDraft: original,
+        );
+        if (error == null) {
+          result = (target: target, keepFile: false, openChat: true);
+        }
+      }
+    }
+    if (result == null) {
+      var discarded = false;
+      result = await OxSheet.show<OxShareReview>(
+        context,
+        title: '助手草稿',
+        child: OxIncomingShareSheet(
+          share: share,
+          runtime: chat,
+          editorDraft: visible,
+          assistantTarget: target,
+          initialError: error,
+          onDiscardDraft: () => discarded = true,
+        ),
+      );
+      if (result == null) return discarded ? false : null;
+    }
+    if (!mounted) return false;
+    final saved = result.target;
+    final id = saved.session.id;
+    if (!chat.canReceiveShare(saved.session) || saved.session.agentId != saved.agent) {
+      return false;
+    }
+    try {
+      if (destination?.saveSession == true && saved == target &&
+          widget.providers.systemAssistantBinding == (agent: saved.agent, session: null)) {
+        widget.providers.setSystemAssistantBinding((agent: saved.agent, session: id));
+      }
+      if (result.openChat) {
+        _selectChatSession(id);
+        _chatPageKey.currentState?.refreshSharedDraft(id);
+        _chatAttachmentTrayOpen.value = false;
+        _assistantInputTarget = id;
+        _scheduleAssistantInputFocus();
+      } else {
+        OxToast.show(context, '已加入「${saved.session.title}」草稿');
+      }
+    } on Exception {
+      OxToast.show(context, '草稿已保存，请打开「${saved.session.title}」继续编辑。');
+    }
+    return false;
+  }
+
+  Future<bool?> _reviewSystemShare(OxIncomingShare share) async {
     if (_chatRuntime.hasAcceptedShare(share.id)) return true;
+    if (share.isAssistantDraft) return _reviewAssistantDraft(share);
     final binding = widget.providers.systemAssistantBinding;
     final assistantSession = share.isAssistantScreen && binding != null
         ? _chatRuntime.sessions
@@ -4977,6 +5061,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           providers: widget.providers,
           chat: _chatRuntime,
           initialSection: OxSearchSetting.assistantSectionOf(entry.params),
+          draftInbox: _incomingShares,
         );
       case OxSubRouteId.search:
         final origin = identical(_searchExpansion?.$1, entry)

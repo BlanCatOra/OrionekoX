@@ -94,6 +94,7 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
             }, dismiss = ::hide,
             openSystem = { target -> OxSystemAssistant.tryStart { startAssistantActivity(target) } },
             askScreen = ::askScreen,
+            draftHost = OxAssistantLaunchActivity::class.java,
         )
         panel = assistant
         return assistant.view

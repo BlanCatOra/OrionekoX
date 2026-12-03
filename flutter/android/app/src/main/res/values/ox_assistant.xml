@@ -45,6 +45,8 @@
     <string name="ox_assistant_control_recents">Recents</string>
     <string name="ox_assistant_control_quick_settings">Quick Settings</string>
     <string name="ox_assistant_control_unavailable">This action is unavailable on the device.</string>
+    <string name="ox_assistant_draft_save_failed">Couldn’t save this draft. Check storage or review pending assistant drafts in OrionekoX.</string>
+    <string name="ox_assistant_draft_saved">Draft saved. Open OrionekoX to continue.</string>
     <string name="ox_assistant_open_failed">Couldn’t open chat. Try again.</string>
     <string name="ox_assistant_screen">Ask about this screen</string>
     <string name="ox_assistant_screen_disabled">Screen access is off in Android’s assistant settings.</string>

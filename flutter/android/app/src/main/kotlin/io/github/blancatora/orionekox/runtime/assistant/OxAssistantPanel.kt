@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.transition.AutoTransition
 import android.transition.TransitionManager
 import android.view.Gravity
@@ -23,8 +25,11 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.blancatora.orionekox.MainActivity
 import io.github.blancatora.orionekox.R
+import io.github.blancatora.orionekox.runtime.OxIncomingShares
 import io.github.blancatora.orionekox.runtime.OxWorkflowJob
+import java.util.UUID
 import java.util.function.Consumer
 import kotlin.math.roundToInt
 
@@ -41,6 +46,7 @@ internal class OxAssistantPanel(
     private val dismiss: () -> Unit,
     private val openSystem: (Intent) -> Boolean,
     askScreen: (() -> Unit)? = null,
+    private val draftHost: Class<out Activity> = MainActivity::class.java,
 ) {
     val view = LayoutInflater.from(context).inflate(R.layout.ox_assistant_panel, null) as FrameLayout
     private val surface = view.findViewById<ScrollView>(R.id.ox_assistant_surface)
@@ -54,6 +60,7 @@ internal class OxAssistantPanel(
     private val controls = view.findViewById<LinearLayout>(R.id.ox_assistant_controls)
     private val entryActions = view.findViewById<View>(R.id.ox_assistant_entry_actions)
     private var opening = false
+    private var transferId: String? = null
     private var presentation = OxAssistantPresentation.Floating
     private var hostWindow: Window? = null
     private var canBlur = false
@@ -130,9 +137,14 @@ internal class OxAssistantPanel(
     }
 
     private fun launch(mode: OxAssistantMode, sessionId: String? = null) {
-        if (opening) return
+        if (opening || transferId != null) return
         if (!OxSystemAssistant.canOpen(view.context, source)) {
             dismiss()
+            return
+        }
+        val draft = reply.unsentText()
+        if (mode == OxAssistantMode.Text && draft.isNotBlank()) {
+            transferDraft(sessionId, draft)
             return
         }
         opening = true
@@ -143,6 +155,37 @@ internal class OxAssistantPanel(
             opening = false
             showError(R.string.ox_assistant_open_failed)
         }
+    }
+
+    private fun transferDraft(sessionId: String?, draft: String) {
+        val id = UUID.randomUUID().toString()
+        transferId = id
+        reply.setTransferring(true)
+        val app = context.applicationContext
+        val main = Handler(Looper.getMainLooper())
+        Thread({
+            val admission = runCatching {
+                OxIncomingShares.addAssistantDraft(app, id, sessionId, draft)
+            }.getOrNull()
+            main.post {
+                if (transferId != id) return@post
+                transferId = null
+                if (admission == null || admission == OxIncomingShares.Admission.Full) {
+                    reply.setTransferring(false)
+                    showError(R.string.ox_assistant_draft_save_failed)
+                    return@post
+                }
+                // 正文已存入应用私有队列。启动失败时，下次打开应用仍可处理。
+                opening = true
+                reply.handoff(toChat = true)
+                val intent = Intent(context, draftHost).setAction(OxIncomingShares.OPEN)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (OxSystemAssistant.canOpen(context, source) && !openSystem(intent)) {
+                    android.widget.Toast.makeText(context, R.string.ox_assistant_draft_saved, android.widget.Toast.LENGTH_LONG).show()
+                }
+                dismiss()
+            }
+        }, "ox-assistant-draft").start()
     }
 
     private fun openReplySystemScreen(intent: Intent): Boolean {
@@ -180,6 +223,7 @@ internal class OxAssistantPanel(
     fun detachWindow() {
         val window = hostWindow
         hostWindow = null
+        transferId = null
         reply.reset()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             window?.windowManager?.removeCrossWindowBlurEnabledListener(blurChanged)

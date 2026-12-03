@@ -920,6 +920,164 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  const shares = MethodChannel('orionekox/incoming_share');
+
+  List<String> assistantDraft(
+    String? sessionId,
+    String body, {
+    bool repeat = false,
+    Duration age = Duration.zero,
+  }) {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <String>[];
+    var pending = true;
+    var deferred = false;
+    var review = false;
+    final created = DateTime.now().subtract(age).millisecondsSinceEpoch;
+    messenger.setMockMethodCallHandler(shares, (call) async {
+      final args = call.arguments as Map?;
+      switch (call.method) {
+        case 'next':
+          if (deferred && args?['resumeAssistantDraft'] == true) {
+            pending = true;
+            deferred = false;
+            review = true;
+          }
+          if (!pending) return deferred ? {'deferredAssistantDrafts': 1} : null;
+          return {
+            'id': 'assistant-text',
+            'source': 'assistantDraft',
+            'sessionId': ?sessionId,
+            'createdAt': created,
+            'reviewDraft': review,
+            'text': body,
+          };
+        case 'deferAssistantDraft':
+          expect(args?['id'], 'assistant-text');
+          calls.add('defer');
+          pending = false;
+          deferred = true;
+          return true;
+        case 'finish':
+          expect(args?['id'], 'assistant-text');
+          calls.add('finish');
+          pending = repeat;
+          repeat = false;
+          return true;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(shares, null));
+    return calls;
+  }
+
+  testWidgets('预览助手草稿首次打字跟随当前会话，保留附件与完整原文', (tester) async {
+    final state = storage.loadSync();
+    (state['chatDrafts'] as Map).remove('notes');
+    storage.saveSync(state);
+    const body = '  首次输入  ';
+    final calls = assistantDraft(null, body);
+    await launch(tester);
+    final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    expect(chat.activeSessionId, 'notes');
+    expect(chat.currentDraft, body);
+    expect(chat.draftAttachmentCount('notes'), 1);
+    expect(chat.messages, isEmpty);
+    expect(tester.widget<EditableText>(find.byType(EditableText).last).controller.text, body);
+    expect(calls, ['finish']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('迟到的助手草稿不自动写入当前会话', (tester) async {
+    final calls = assistantDraft(null, '稍早的文字', age: const Duration(minutes: 3));
+    await launch(tester);
+    expect(label('选择会话'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tapVisible(tester, label('稍后处理'));
+    expect(calls, ['defer']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('助手草稿打开空会话继续编辑，重复交付不重复追加', (tester) async {
+    const body = '  下次讨论\n第二段  ';
+    final calls = assistantDraft('reading', body, repeat: true);
+    await launch(tester);
+    final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    expect(chat.activeSessionId, 'reading');
+    final input = tester.widget<EditableText>(find.byType(EditableText).last);
+    expect(input.controller.text, body);
+    expect(input.focusNode.hasFocus, isTrue);
+    expect(chat.messages, isEmpty);
+    expect(chat.savedDraftOf('notes'), '笔记旧稿');
+    expect(chat.draftAttachmentCount('notes'), 1);
+    expect((storage.loadSync()['chatDrafts'] as Map)['reading'], body);
+    expect(calls, ['finish', 'finish']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('助手草稿冲突可暂缓，后台返回不弹窗，从助手设置恢复后保留附件', (tester) async {
+    final calls = assistantDraft('notes', '随身记录');
+    await launch(tester);
+    expect(label('助手草稿'), findsOneWidget);
+    expect(label('已有草稿 · 1 个附件'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(label('助手草稿'), findsNothing);
+    expect(calls, ['defer']);
+    final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    expect(chat.currentDraft, '笔记旧稿');
+    router.switchTab(OxMainTab.settings);
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    await tapVisible(tester, label('继续助手草稿'));
+    expect(label('助手草稿'), findsOneWidget);
+    await tapVisible(tester, label('追加到草稿'));
+    expect(chat.currentDraft, '笔记旧稿\n\n随身记录');
+    expect(chat.draftAttachmentCount('notes'), 1);
+    expect(chat.messages, isEmpty);
+    expect(calls, ['defer', 'finish']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('助手草稿超过合并上限时可改选会话，原稿保持不变', (tester) async {
+    final body = '文' * OxChatRuntimeController.maxDraftChars;
+    final calls = assistantDraft('notes', body);
+    await launch(tester);
+    await tapVisible(tester, label('追加到草稿'));
+    expect(find.textContaining('字符上限'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tapVisible(tester, choice('草稿笔记').last);
+    await tapVisible(tester, choice('检索对话').last);
+    await tapVisible(tester, label('加入草稿'));
+    final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    expect(chat.activeSessionId, 'reading');
+    expect(chat.currentDraft, body);
+    expect(chat.savedDraftOf('notes'), '笔记旧稿');
+    expect(chat.draftAttachmentCount('notes'), 1);
+    expect(chat.messages, isEmpty);
+    expect(calls, ['finish']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('助手草稿目标不存在时需重新选择，放弃需要确认', (tester) async {
+    final calls = assistantDraft('removed', '尚未发送');
+    await launch(tester);
+    expect(label('选择会话'), findsOneWidget);
+    await tapVisible(tester, label('放弃助手草稿'));
+    await tapVisible(tester, label('取消').last);
+    expect(calls, isEmpty);
+    await tapVisible(tester, label('放弃助手草稿'));
+    await tapVisible(tester, label('放弃').last);
+    final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    expect(chat.currentDraft, '笔记旧稿');
+    expect(chat.messages, isEmpty);
+    expect(calls, ['finish']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('冷启动聚焦绑定会话，热调用区分外部语音和可收起的系统语音', (tester) async {
     storage.saveSync(
       storage.loadSync()
