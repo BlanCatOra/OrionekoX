@@ -2,16 +2,29 @@ import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
+
+part 'ox_search_canonical.dart';
+part 'ox_search_normalization_data.dart';
 
 /// 在原文匹配并返回 UTF-16 偏移，供 Flutter 文本选区和高亮共同使用。
 abstract final class OxSearchText {
   // 沿用原生搜索对 I、i 与 İ 的等价处理，位置仍取自原文。
   static final _dottedI = RegExp('[iIİ]');
-  static RegExp literal(String query) => RegExp(
-    RegExp.escape(query).replaceAll(_dottedI, '[iİ]'),
-    caseSensitive: false,
-    unicode: true,
-  );
+  static RegExp literal(String query) {
+    final pattern = RegExp(
+      RegExp.escape(_canonicalForm(query)).replaceAll(_dottedI, '[iİ]'),
+      caseSensitive: false,
+      unicode: true,
+    );
+    return query.isEmpty
+        ? pattern
+        : _CanonicalLiteral(pattern, needsLiteralCandidates(query));
+  }
+
+  /// 原字段可能采用另一种写法时，词面索引不足以排除候选。
+  static bool needsLiteralCandidates(String query) =>
+      _alternativeCanonicalSpelling.hasMatch(query);
 
   static int codePointBoundary(String text, int offset) {
     if (offset > 0 && offset < text.length) {
@@ -69,22 +82,34 @@ abstract final class OxSearchText {
 
 /// 密集命中按序号稀疏存储，间隔较远的命中直接记录位置。
 class OxTextMatches {
-  const OxTextMatches._(this.count, this._anchors);
+  const OxTextMatches._(this.count, this._anchors, [this._canonical]);
   static const empty = OxTextMatches._(0, []);
   static const backgroundThreshold = 48 * 1024;
   final int count;
   final List<({int index, int start})> _anchors;
+  final _CanonicalSource? _canonical;
 
   static OxTextMatches scan(String text, String query) {
+    final pattern = OxSearchText.literal(query);
+    final canonical = pattern is _CanonicalLiteral
+        ? _CanonicalSource(text)
+        : null;
+    final matches = canonical == null
+        ? pattern.allMatches(text)
+        : (pattern as _CanonicalLiteral)._matches(canonical, 0);
     final anchors = <({int index, int start})>[];
     var count = 0;
-    for (final match in OxSearchText.literal(query).allMatches(text)) {
+    for (final match in matches) {
       if (count % 32 == 0 || match.start - anchors.last.start >= 1024) {
         anchors.add((index: count, start: match.start));
       }
       count++;
     }
-    return OxTextMatches._(count, anchors);
+    return OxTextMatches._(
+      count,
+      anchors,
+      count != 0 && canonical?.changed == true ? canonical : null,
+    );
   }
 
   static Future<OxTextMatches> scanLong(String text, String query) =>
@@ -102,8 +127,13 @@ class OxTextMatches {
       }
     }
     final anchor = _anchors[left];
-    return pattern
-        .allMatches(text, anchor.start)
-        .elementAt(index - anchor.index);
+    final source = _canonical;
+    final matches =
+        source != null &&
+            pattern is _CanonicalLiteral &&
+            source.original == text
+        ? pattern._matches(source, anchor.start)
+        : pattern.allMatches(text, anchor.start);
+    return matches.elementAt(index - anchor.index);
   }
 }

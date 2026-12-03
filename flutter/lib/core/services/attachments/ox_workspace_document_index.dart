@@ -626,20 +626,22 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
     if (keys.isEmpty) return [];
     final pattern = OxSearchText.literal(query);
     final phrase = '"${query.replaceAll('"', '""')}"';
-    final short = query.runes.length < 3;
+    final literalScan =
+        query.runes.length < 3 || OxSearchText.needsLiteralCandidates(query);
     final scope = keys.toList(growable: false);
     return _database(input.path, (db) {
-      if (short) {
-        db.createFunction(
-          functionName: 'ox_workspace_contains',
-          argumentCount: const AllowedArgumentCount(1),
-          deterministic: true,
-          function: (args) => switch (args[0]) {
-            final String text when pattern.hasMatch(text) => 1,
-            _ => 0,
-          },
-        );
-      }
+      db.createFunction(
+        functionName: 'ox_workspace_contains',
+        argumentCount: const AllowedArgumentCount(1),
+        deterministic: true,
+        function: (args) => switch (args[0]) {
+          final String text when pattern.hasMatch(text) => 1,
+          _ => 0,
+        },
+      );
+      const matchesOriginal =
+          '(ox_workspace_contains(text) OR ox_workspace_contains(member) '
+          'OR ox_workspace_contains(location))';
       final found = <_Match>[];
       const limit = 240;
       for (
@@ -649,9 +651,9 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
       ) {
         final batch = scope.skip(start).take(400).toList(growable: false);
         final slots = List.filled(batch.length, '?').join(',');
-        final predicate = short
-            ? '(ox_workspace_contains(text) OR ox_workspace_contains(member) OR ox_workspace_contains(location))'
-            : 'sections MATCH ?';
+        final predicate = literalScan
+            ? matchesOriginal
+            : 'sections MATCH ? AND $matchesOriginal';
         final rows = db.select(
           'SELECT sections.document_key, sections.ordinal, page, location, member, text, '
           'audio_sections.start_ms, audio_sections.track_id FROM sections LEFT JOIN audio_sections '
@@ -659,7 +661,7 @@ final class OxWorkspaceDocumentIndex extends ChangeNotifier {
           'WHERE $predicate AND sections.document_key IN ($slots) '
           'ORDER BY sections.document_key, sections.ordinal LIMIT ?',
           [
-            if (!short) phrase,
+            if (!literalScan) phrase,
             ...batch,
             limit - found.length,
           ],

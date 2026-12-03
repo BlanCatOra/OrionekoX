@@ -56,6 +56,8 @@ License texts ship with the corresponding application assets.
 | TypeScript 5.9.3 | Apache-2.0 | [Operit TypeScript compilation](https://github.com/microsoft/TypeScript/tree/v5.9.3) |
 | ONNX Runtime CPU | MIT | [Sentence embedding runtime and component notices](https://github.com/microsoft/onnxruntime/tree/v1.23.2) |
 | Unicode Character Database 16.0.0 | Unicode License v3 | [Granite tokenizer character classes](https://www.unicode.org/Public/16.0.0/ucd/) |
+| [Unicode Character Database 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/) | [Unicode License v3](flutter/assets/licenses/Unicode-License-v3.txt) | Search normalization quick checks |
+| [unorm_dart 0.3.4](https://github.com/yshrsmz/unorm-dart/releases/tag/v0.3.4) | MIT | Search normalization |
 | Shizuku API | MIT | [Android secondary display authorization](https://github.com/RikkaApps/Shizuku-API/blob/master/LICENSE) |
 | [LibADB Android 3.1.1](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1) | GPL-3.0-or-later or Apache-2.0 | Android wireless ADB discovery and pairing |
 | [SPAKE2 Java 2.2.1](https://github.com/MuntashirAkon/spake2-java) | LGPL-3.0 | ADB pairing key agreement |

@@ -20,6 +20,7 @@ dependencies:
   flutter_svg: ^2.4.0
   cupertino_ui: ^1.1.6
   characters: 1.4.1
+  unorm_dart: 0.3.4
   flutter_riverpod: ^3.5.0
   go_router: ^18.1.4
   gpt_markdown: ^1.4.1
@@ -60,6 +61,7 @@ flutter:
     - assets/fonts/Noto-Serif-SC-OFL.txt
     - assets/tutorial/
     - assets/licenses/Flexoki-MIT.txt
+    - assets/licenses/Unicode-License-v3.txt
     - assets/ox-guides/
     - assets/skills/ox-document-review/
     - assets/skills/ox-reading-notes/
