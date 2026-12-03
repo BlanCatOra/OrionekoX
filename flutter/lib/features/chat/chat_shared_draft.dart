@@ -151,7 +151,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     final separatorLength = original.isNotEmpty && text.isNotEmpty ? 2 : 0;
     if (original.length + separatorLength + text.length >
         OxChatRuntimeController.maxDraftChars) {
-      return '加入后将超过草稿的 ${OxChatRuntimeController.maxDraftChars} 字符上限。';
+      return '合并后会超过直接加入的 ${OxChatRuntimeController.maxDraftChars} 字符上限。';
     }
     final combined = text.isEmpty
         ? original

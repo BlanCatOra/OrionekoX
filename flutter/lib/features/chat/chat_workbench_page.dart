@@ -3537,10 +3537,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         return null;
       }
       return () {
-        if (_draftText.length > OxChatRuntimeController.maxDraftChars) {
-          OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
-          return;
-        }
         _runtime.switchSession(source.sessionId);
         if (_runtime.activeSessionId == source.sessionId &&
             _runtime.activeSession.agentId == source.agentId &&
@@ -4391,10 +4387,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 widget.providers.activeAgentById(session.agentId) == null) {
               return;
             }
-            if (_draftText.length > OxChatRuntimeController.maxDraftChars) {
-              OxToast.show(context, '草稿超过保存长度，请缩短后切换会话。');
-              return;
-            }
             try {
               _runtime.switchSession(session.id);
             } on Exception {
@@ -4766,7 +4758,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final followUpAction = _resolveFollowUpAction();
     final slashMatches = _matchingSlashCommands();
     final charCount = _countDraft(_inputCtrl.text);
-    final exceedsSavedDraft = _draftText.length > OxChatRuntimeController.maxDraftChars;
     final quote = _pendingQuote;
     final labelSize = t.typography.label.fontSize ?? 14;
     final labelScale = MediaQuery.textScalerOf(context).scale(labelSize) / labelSize;
@@ -4855,7 +4846,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               if (error != null) OxToast.show(context, error);
             },
           ),
-        if (charCount > 120 || exceedsSavedDraft)
+        if (charCount > 120)
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: DecoratedBox(
@@ -4866,9 +4857,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 child: Text(
-                  exceedsSavedDraft ? '$charCount 字 · 超出本机草稿保存上限' : '$charCount 字',
+                  '$charCount 字',
                   style: t.typography.mono.copyWith(
-                    color: exceedsSavedDraft ? c.accentInk : c.inkMuted,
+                    color: c.inkMuted,
                     fontFeatures: const <FontFeature>[
                       FontFeature.tabularFigures(),
                     ],

@@ -1704,12 +1704,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   void resumeRetainedHarnessTurn() {
     _resumeSavedHarnessTurn();
   }
-  // 持久化沿用 UTF-16 容量，边界保留完整的用户可见字符。
+  // 外部内容直接合入草稿时沿用原有的 UTF-16 长度限制。
   static const int maxDraftChars = 8000;
-
-  static String _storedDraft(String text) => text.length <= maxDraftChars
-      ? text
-      : CharacterRange.at(text, maxDraftChars).stringBefore;
 
   /// 单轮对话中允许连续执行工具调用的最大轮次（与原生 OxAgentRuntime 对齐）。
   static const int _maxToolRounds = 6;
@@ -2467,7 +2463,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final nonEmptyDrafts = <String, String>{};
     _drafts.forEach((k, v) {
       if (v.trim().isNotEmpty) {
-        nonEmptyDrafts[k] = _storedDraft(v);
+        nonEmptyDrafts[k] = v;
       }
     });
     final messages = _sessionMessages.map(
@@ -2503,14 +2499,16 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (reply.awaitingSegmentCommit) _uncommittedReplies.add(reply);
   }
 
-  /// 应用退到后台时保存已经收到的回复。恢复后按中断的消息显示。
+  /// 应用退到后台时保存刚编辑的草稿和已经收到的回复。
   void checkpointActiveReply() {
-    if (phase == OxStreamPhase.streaming ||
+    if (_draftPersistTimer?.isActive == true ||
+        phase == OxStreamPhase.streaming ||
         phase == OxStreamPhase.reconnecting ||
         _dirtyHarnessTerminal ||
         _uncommittedReplies.isNotEmpty) {
       final awaiting = _uncommittedReplies.isNotEmpty;
       if (_persistSafely()) {
+        _draftPersistTimer?.cancel();
         _cancelContainerReplySave();
         _dirtyHarnessTerminal = false;
         if (awaiting) _notifySafely();
@@ -3379,12 +3377,12 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 当前会话绑定的智能体是否使用外部 Harness 桥接。
   bool get activeAgentUsesHarness => harnessConfigForSession(activeSession) != null;
 
-  /// 对齐 Java OxDrafts.save：上限 8000 字符，空内容直接移除记录，300ms 节流写盘。
+  /// 按会话保留完整草稿，空内容移除记录，停止编辑 300 毫秒后写盘。
   void saveDraft(String text) {
     if (text.trim().isEmpty) {
       _drafts.remove(activeSessionId);
     } else {
-      _drafts[activeSessionId] = _storedDraft(text);
+      _drafts[activeSessionId] = text;
     }
     _draftPersistTimer?.cancel();
     _draftPersistTimer = Timer(const Duration(milliseconds: 300), _persistSafely);
@@ -9975,17 +9973,18 @@ class OxChatRuntimeController extends ChangeNotifier {
     for (final pending in _pendingApprovals.values) {
       pending.conversation.pet?.onRevoked = null;
     }
-    _draftPersistTimer?.cancel();
     _streamTimer?.cancel();
     _streamService.stop();
     _activeImageGeneration?.cancel();
     _activeImageGeneration = null;
-    if (_harnessReplay != null ||
+    if (_draftPersistTimer?.isActive == true ||
+        _harnessReplay != null ||
         _containerReplySave != null ||
         _dirtyHarnessTerminal ||
         _uncommittedReplies.isNotEmpty) {
       checkpointActiveReply();
     }
+    _draftPersistTimer?.cancel();
     _cancelContainerReplySave();
     if (_harnessReplay != null) {
       _activeHarnessCall?.detach();

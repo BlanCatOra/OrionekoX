@@ -8,7 +8,7 @@ import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
-  testWidgets('草稿按可见字符计数，保存边界保留完整字符', (tester) async {
+  testWidgets('草稿按可见字符计数，旧保存边界两侧的文字均可冷开恢复', (tester) async {
     final dir = Directory.systemTemp.createTempSync('ox-draft-text-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
@@ -37,24 +37,44 @@ void main() {
     }
     final prefix = 'a' * 7999;
     const family = '👨‍👩‍👧‍👦';
-    await tester.enterText(input, '$prefix$family');
+    final combined = '$prefix$family';
+    await tester.enterText(input, combined);
     await tester.pump();
-    expect(find.text('8000 字 · 超出本机草稿保存上限'), findsOneWidget);
+    expect(find.text('8000 字'), findsOneWidget);
     expect(
-      tester.widget<EditableText>(input).controller.text,
-      '$prefix$family',
+      tester.widget<EditableText>(input).controller.text == combined,
+      isTrue,
+      reason: '编辑器保留位于旧边界的家庭表情',
     );
     runtime.flushDraftNow();
-    expect(runtime.currentDraft, prefix);
-    await tester.enterText(input, '${'a' * 7998}🙂x');
+    final reopened = OxPersistenceService(filePath: disk.filePath);
+    final session = runtime.activeSessionId;
+    expect(
+      reopened.loadSync()['chatDrafts'][session] == combined,
+      isTrue,
+      reason: '重新读盘后完整恢复家庭表情',
+    );
+    final afterBoundary = '${'a' * 7998}🙂x';
+    await tester.enterText(input, afterBoundary);
     await tester.pump();
-    runtime.flushDraftNow();
-    expect(runtime.currentDraft, '${'a' * 7998}🙂');
-    await tester.enterText(input, '短文');
-    await tester.pump();
-    expect(find.textContaining('草稿保存上限'), findsNothing);
+    expect(find.text('8000 字'), findsOneWidget);
+    expect(
+      runtime.currentDraft == afterBoundary,
+      isTrue,
+      reason: '单表情之后的尾字仍在当前草稿',
+    );
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(
+      OxApp(persistence: OxPersistenceService(filePath: disk.filePath)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('8000 字'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(input).controller.text == afterBoundary,
+      isTrue,
+      reason: '冷开后恢复表情及其后面的尾字',
+    );
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

@@ -14,7 +14,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 ///
 /// 审计发现「长内容」是 11 类里唯一没有测试文件的。这组补上。
 ///
-/// 验的是：超长草稿被截断、超长消息能真实发送、长内容持久化与恢复。
+/// 验证长草稿的完整保存与恢复，以及长消息的真实发送。
 void main() {
   late _LongBridge bridge;
   late Directory tempDir;
@@ -60,12 +60,12 @@ void main() {
     return c;
   }
 
-  group('草稿上限', () {
-    test('上限是 8000 字符', () {
+  group('草稿长度', () {
+    test('草稿可保留 8500 字符', () {
       final c = build();
       addTearDown(c.dispose);
       c.saveDraft('x' * 8500);
-      expect(c.currentDraft.length, 8000);
+      expect(c.currentDraft.length, 8500);
     });
 
     test('刚好 8000 字符不被截断', () {
@@ -75,26 +75,30 @@ void main() {
       expect(c.currentDraft.length, 8000);
     });
 
-    test('8001 字符被截断到 8000', () {
+    test('8001 字符保留到末尾', () {
       final c = build();
       addTearDown(c.dispose);
       c.saveDraft('z' * 8001);
-      expect(c.currentDraft.length, 8000);
+      expect(c.currentDraft.length, 8001);
     });
 
-    test('截断保留前 8000 字符，内容不变', () {
+    test('旧长度边界后的文字保留', () {
       final c = build();
       addTearDown(c.dispose);
       final head = 'A' * 8000;
       c.saveDraft('${head}TAIL');
-      expect(c.currentDraft, head);
+      expect(
+        c.currentDraft == '${head}TAIL',
+        isTrue,
+        reason: '原草稿和尾标均保持完整',
+      );
     });
 
-    test('10 万字符不崩', () {
+    test('10 万字符完整保留', () {
       final c = build();
       addTearDown(c.dispose);
       expect(() => c.saveDraft('q' * 100000), returnsNormally);
-      expect(c.currentDraft.length, 8000);
+      expect(c.currentDraft.length, 100000);
     });
 
     test('空串清空草稿', () {
@@ -128,26 +132,31 @@ void main() {
       final drafts = reloaded['chatDrafts'] as Map<String, dynamic>?;
       expect(drafts, isNotNull);
       // createSession 生成的 id 不是 s_main，要按 activeSessionId 读。
-      expect(drafts![c.activeSessionId], draft);
+      expect(
+        drafts![c.activeSessionId] == draft,
+        isTrue,
+        reason: '定时保存写下完整草稿',
+      );
     });
 
-    test('超长草稿落盘时也被截断', () async {
+    test('保存 20000 字符时尾部保持完整', () async {
       final c = build();
       addTearDown(c.dispose);
-      c.saveDraft('M' * 20000);
+      final draft = '${'M' * 19994}尾标TAIL';
+      c.saveDraft(draft);
       await Future<void>.delayed(const Duration(milliseconds: 400));
 
       final reloaded = OxPersistenceService(
         filePath: '${tempDir.path}${Platform.pathSeparator}state.json',
       ).loadSync();
       final drafts = reloaded['chatDrafts'] as Map<String, dynamic>?;
-      expect(drafts![c.activeSessionId].toString().length, 8000);
+      expect(drafts![c.activeSessionId] == draft, isTrue, reason: '定时保存写下尾标');
     });
 
-    test('重启后长草稿恢复', () async {
+    test('退出时仍在等待定时保存的长草稿可冷读', () {
       final c1 = build();
-      c1.saveDraft('R' * 8000);
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final draft = '${'R' * 7999}👨‍👩‍👧‍👦尾';
+      c1.saveDraft(draft);
       c1.dispose();
 
       final c2 = OxChatRuntimeController(
@@ -158,7 +167,11 @@ void main() {
         seedInitialDemo: false,
       );
       addTearDown(c2.dispose);
-      expect(c2.currentDraft.length, 8000);
+      expect(
+        c2.currentDraft == draft,
+        isTrue,
+        reason: '退出前完整写下组合表情和尾字',
+      );
     });
   });
 

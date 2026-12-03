@@ -1175,7 +1175,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final destination = _chatRuntime.systemAssistantDestination(
       sessionId: activation.sessionId,
     );
-    final active = _chatRuntime.activeSession;
     if (destination == null) {
       _openSystemAssistantSettings();
       OxToast.show(context, '助手的 Agent 或会话已不可用，请重新选择。');
@@ -1183,12 +1182,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     final agent = destination.agent;
     final target = destination.session;
-    final draft = _chatPageKey.currentState?.visibleDraft(active.id);
-    if (target != active &&
-        (draft?.length ?? 0) > OxChatRuntimeController.maxDraftChars) {
-      OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
-      return;
-    }
 
     final String sessionId;
     try {
@@ -1475,14 +1468,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       OxToast.show(context, '请先完成当前编辑，再打开会话。');
       return;
     }
-    final active = _chatRuntime.activeSessionId;
-    if (active != sessionId &&
-        (_chatPageKey.currentState?.visibleDraft(active)?.length ?? 0) >
-            OxChatRuntimeController.maxDraftChars) {
-      OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
-      return;
-    }
-
     final shellRoute = ModalRoute.of(context);
     if (shellRoute == null || !shellRoute.isActive) return;
     Navigator.of(context).popUntil(
@@ -1525,13 +1510,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           }
           if (_popGuardCtrl.hasGuards) {
             OxToast.show(context, '请先完成当前操作，再打开授权对话。');
-            return;
-          }
-          final active = _chatRuntime.activeSessionId;
-          if (active != conversation.sessionId &&
-              (_chatPageKey.currentState?.visibleDraft(active)?.length ?? 0) >
-                  OxChatRuntimeController.maxDraftChars) {
-            OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
             return;
           }
           _selectChatSession(conversation.sessionId);
