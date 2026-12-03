@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
@@ -14,9 +15,10 @@ import 'package:ox_glass/ox_glass.dart';
 /// 顶部以 [OxScrollFocusStrip] 横向轮播展示全部内置主题的真实令牌微缩标本，
 /// 居中项自动平滑放大聚焦；下方保留完整索引列表便于快速对比与一键切换。
 class ThemePresetsPage extends StatefulWidget {
-  const ThemePresetsPage({super.key, required this.controller});
+  const ThemePresetsPage({super.key, required this.controller, this.providers});
 
   final OxThemeController controller;
+  final OxAppProviders? providers;
 
   @override
   State<ThemePresetsPage> createState() => _ThemePresetsPageState();
@@ -24,18 +26,44 @@ class ThemePresetsPage extends StatefulWidget {
 
 class _ThemePresetsPageState extends State<ThemePresetsPage> {
   late final PageController _pages;
-  late int _visiblePage;
+  late final ValueNotifier<int> _visiblePage;
   bool _details = false;
 
   @override
   void initState() {
     super.initState();
-    _visiblePage = widget.controller.value.index;
-    _pages = PageController(initialPage: _visiblePage, viewportFraction: .86);
+    final initial = widget.controller.value.index;
+    _visiblePage = ValueNotifier(initial);
+    _pages = PageController(initialPage: initial, viewportFraction: .86);
   }
 
-  void _select(OxThemeVariant v) {
-    widget.controller.select(v);
+  bool _isActive(OxThemeVariant variant) =>
+      !widget.controller.hasCommittedSkin && widget.controller.value == variant;
+
+  void _select(OxThemeVariant variant) {
+    final providers = widget.providers;
+    if (!_isActive(variant)) {
+      if (providers == null) {
+        widget.controller.select(variant);
+      } else if (!providers.applyThemePreset(variant)) {
+        OxToast.show(context, '主题切换失败，请重试。', tone: OxToastTone.error);
+        return;
+      }
+      setState(() {});
+    }
+    _focusPreset(variant);
+  }
+
+  void _restoreCustom() {
+    if (widget.providers?.applyThemePreset(null) != true) {
+      OxToast.show(context, '自定义主题切换失败，请重试。', tone: OxToastTone.error);
+      return;
+    }
+    setState(() {});
+    _focusPreset(widget.controller.value);
+  }
+
+  void _focusPreset(OxThemeVariant v) {
     if (!_pages.hasClients || _pages.page == v.index.toDouble()) return;
     final motion = OxMotionScope.of(context);
     if (motion.isReduced || MediaQuery.disableAnimationsOf(context)) {
@@ -52,6 +80,7 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
   @override
   void dispose() {
     _pages.dispose();
+    _visiblePage.dispose();
     super.dispose();
   }
 
@@ -77,7 +106,7 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
         OxScrollFocusStrip(
           itemCount: variants.length,
           controller: _pages,
-          onSelectedChanged: (page) => setState(() => _visiblePage = page),
+          onSelectedChanged: (page) => _visiblePage.value = page,
           padEnds: false,
           minScale: 0.94,
           minOpacity: 0.80,
@@ -88,7 +117,7 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
                           1.0)
                       .clamp(0.0, 0.8) *
                   78.0,
-          itemBuilder: (ctx, index, focus) {
+          listenableItemBuilder: (_, index, focus) {
             final v = variants[index];
             final preview = OxThemes.of(
               v,
@@ -96,11 +125,14 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
             );
             final pc = preview.colors;
             final meta = _metaOf(v);
-            final active = widget.controller.value == v;
+            final active = _isActive(v);
             final isDarkPreview = preview.brightness == Brightness.dark;
-            final parallaxShift = Offset(
-              (1.0 - focus) * (index.isEven ? 0.55 : -0.55),
-              0.0,
+            final grain = SizedBox.expand(
+              child: OxPaperNoiseOverlay(
+                opacity: isDarkPreview ? 0.024 : 0.034,
+                grainColor: pc.contentPrimary,
+                density: 110,
+              ),
             );
 
             return Padding(
@@ -125,20 +157,21 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
                     ),
                     boxShadow: preview.resolvedCardShadows,
                   ),
-                  child: OxLayeredParallax(
-                    interactive: false,
-                    externalOffset: parallaxShift,
-                    maxShift: 8.0,
-                    borderRadius: preview.radius.cardBorderRadius,
-                    backLayer: SizedBox.expand(
-                      child: OxPaperNoiseOverlay(
-                        opacity: isDarkPreview ? 0.024 : 0.034,
-                        grainColor: pc.contentPrimary,
-                        density: 110,
+                  child: AnimatedBuilder(
+                    animation: focus,
+                    builder: (context, specimen) => OxLayeredParallax(
+                      interactive: false,
+                      externalOffset: Offset(
+                        (1.0 - focus.value) * (index.isEven ? 0.55 : -0.55),
+                        0.0,
                       ),
+                      maxShift: 8.0,
+                      borderRadius: preview.radius.cardBorderRadius,
+                      backLayer: grain,
+                      midLayer: const SizedBox.expand(),
+                      frontLayer: specimen!,
                     ),
-                    midLayer: const SizedBox.expand(),
-                    frontLayer: Padding(
+                    child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -305,17 +338,33 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
                 ),
               ),
             ),
-            Text(
-              '${_visiblePage + 1} / ${variants.length}',
-              semanticsLabel:
-                  '预览第 ${_visiblePage + 1} 款，共 ${variants.length} 款',
-              style: t.typography.mono.copyWith(color: c.contentSecondary),
+            ValueListenableBuilder<int>(
+              valueListenable: _visiblePage,
+              builder: (context, page, _) => Text(
+                '${page + 1} / ${variants.length}',
+                semanticsLabel: '预览第 ${page + 1} 款，共 ${variants.length} 款',
+                style: t.typography.mono.copyWith(color: c.contentSecondary),
+              ),
             ),
           ],
         ),
         SizedBox(height: sp.sm),
+        if (widget.providers?.themeSkinService.hasSavedCustomSkin == true) ...[
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: widget.controller.hasCommittedSkin
+                ? Text('当前为自定义主题', style: t.typography.bodyMuted)
+                : OxButton(
+                    label: '切回自定义主题',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
+                    onPressed: _restoreCustom,
+                  ),
+          ),
+          SizedBox(height: sp.sm),
+        ],
         ...variants.map((v) {
-          final active = widget.controller.value == v;
+          final active = _isActive(v);
           final meta = _metaOf(v);
           final preview = OxThemes.of(v, dark: t.brightness == Brightness.dark);
           return Padding(

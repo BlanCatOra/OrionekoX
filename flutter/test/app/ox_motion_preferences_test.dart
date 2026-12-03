@@ -11,6 +11,7 @@ import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/appearance/widgets/typography_motion_panel.dart';
@@ -250,9 +251,11 @@ void main() {
     router.switchTab(OxMainTab.settings);
     await tester.pumpAndSettle();
     final providers = tester.widget<OxShell>(find.byType(OxShell)).providers;
-    Finder toggle(String label) => find.byWidgetPredicate(
-      (widget) => widget is OxSwitch && widget.semanticLabel == label,
+    Finder row(String label) => find.byWidgetPredicate(
+      (widget) => widget is OxListTile && widget.title == label,
     );
+    Finder toggle(String label) =>
+        find.descendant(of: row(label), matching: find.byType(OxSwitch));
     expect(tester.widget<OxSwitch>(toggle('减弱动效')).value, isFalse);
     expect(
       OxMotionScope.of(tester.element(toggle('减弱动效'))).reduceMotion,
@@ -262,7 +265,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(providers.motion, personal.copyWith(reduceMotion: true));
 
-    await tester.tap(find.text('减弱动效'));
+    expect(row('减弱动效').hitTestable(), findsOneWidget);
+    await tester.tap(row('减弱动效'));
     await tester.pumpAndSettle();
     expect(tester.widget<OxSwitch>(toggle('界面过渡动画')).value, isFalse);
     expect(tester.widget<OxSwitch>(toggle('减弱动态效果')).value, isTrue);

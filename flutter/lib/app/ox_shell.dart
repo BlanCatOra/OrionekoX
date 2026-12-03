@@ -4512,7 +4512,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           runtime: _chatRuntime,
         );
       case OxSubRouteId.themePresets:
-        return ThemePresetsPage(controller: widget.providers.themeController);
+        return ThemePresetsPage(
+          controller: widget.providers.themeController,
+          providers: widget.providers,
+        );
       case OxSubRouteId.chatDetail:
         return MessageDetailPage(
           runtime: _chatRuntime,

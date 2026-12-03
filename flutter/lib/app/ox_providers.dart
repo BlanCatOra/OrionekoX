@@ -4318,7 +4318,46 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 应用内置预设，或在未指定预设时切回已保存的自定义方案。
+  bool applyThemePreset(OxThemeVariant? variant) {
+    final service = themeSkinService;
+    final target = variant ?? service.savedSnapshot?.baseVariant;
+    if (target == null) return false;
+    try {
+      persistence?.saveThemePreferenceSync(
+        target.name,
+        parkedSkinFingerprint: variant == null
+            ? null
+            : service.savedFingerprint,
+      );
+    } on OxVaultException catch (e) {
+      _handleVaultErrorChanged(e.message);
+      return false;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    } on StateError {
+      return false;
+    }
+
+    _suppressThemeSave = true;
+    try {
+      if (variant == null) {
+        service.activateSavedCustomSkin(controller: themeController);
+      } else {
+        service.activateBuiltInPreset(variant, controller: themeController);
+      }
+    } finally {
+      _suppressThemeSave = false;
+    }
+    _restoreCommittedChatStyle();
+    notifyListeners();
+    return true;
+  }
+
   void _restoreCommittedChatStyle() {
+    if (!themeController.hasCommittedSkin) return;
     final snapshot = OxThemeSkinService.ofController(themeController)?.savedSnapshot;
     if (snapshot == null) return;
     final selected = snapshot.chatStyle;
@@ -4481,6 +4520,8 @@ class OxAppProviders extends ChangeNotifier {
       themeSkinService.restore(
         controller: themeController,
         legacyPresets: data?[OxLegacySkinPresets.stateKey],
+        parkedSkinFingerprint: data?[OxPersistenceService.parkedCustomSkinKey]
+            ?.toString(),
       );
       if (!motionOnly && data != null) _restoreFontScale(data);
       if (!motionOnly) {
@@ -4882,6 +4923,9 @@ class OxAppProviders extends ChangeNotifier {
     final existing = persistence?.loadSync() ?? <String, dynamic>{};
     if (existing[OxWorkflowBackup.pendingKey] case final Map pending) {
       if (pending['id'] == _appliedWorkflowImport) existing.remove(OxWorkflowBackup.pendingKey);
+    }
+    if (themeController.hasCommittedSkin) {
+      existing.remove(OxPersistenceService.parkedCustomSkinKey);
     }
     final effectiveProviders = providersOverride ?? _providers;
     final effectiveAgents = agentsOverride ?? _agents;
@@ -6173,6 +6217,8 @@ class OxAppProviders extends ChangeNotifier {
     } on FileSystemException {
       return false;
     } on FormatException {
+      return false;
+    } on StateError {
       return false;
     }
   }

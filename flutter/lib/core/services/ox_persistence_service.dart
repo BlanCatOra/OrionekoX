@@ -58,6 +58,7 @@ class OxPersistenceService {
   static const legacyAndroidImportKey = 'legacyAndroidImport';
   static const groupConversationsKey = 'groupConversations';
   static const desktopProjectRoutesKey = 'chatDesktopProjectRoutes';
+  static const parkedCustomSkinKey = 'parkedCustomSkin';
 
   static Map<String, String> legacyAndroidAgentIds(Object? receipt) {
     if (receipt is! Map || receipt['version'] != 1) return const {};
@@ -327,11 +328,37 @@ class OxPersistenceService {
 
   void _savePreferenceFieldSync(String key, Object? value) {
     final raw = _readRawDiskMapSync(strict: true);
+    if (_stateNeedsRecovery &&
+        FileSystemEntity.typeSync(_filePath, followLinks: false) ==
+            FileSystemEntityType.file) {
+      _inspectStateOnDisk();
+    }
     _ensureDiskStateInitializedSync(raw);
     raw[key] = value;
     _writeAtomicSync(raw);
     _committedLogicalBase[key] = OxStateSecretCodec.deepCopyValue(value);
     _keyRevision[key] = ++_revision;
+  }
+
+  void saveThemePreferenceSync(
+    String variant, {
+    String? parkedSkinFingerprint,
+  }) {
+    final selection = <String, dynamic>{
+      'theme': variant,
+      parkedCustomSkinKey: parkedSkinFingerprint,
+    };
+    final raw = <String, dynamic>{};
+    _writeAtomicSync(raw, beforeWrite: () {
+      raw.addAll(_readRawDiskMapSync(strict: true));
+      _ensureDiskStateInitializedSync(raw);
+      raw.addAll(selection);
+    });
+    _committedLogicalBase.addAll(selection);
+    final revision = ++_revision;
+    for (final key in selection.keys) {
+      _keyRevision[key] = revision;
+    }
   }
 
   /// 原子提交聊天记录与草稿，通过写盘后才发布新的摘要或恢复原文。

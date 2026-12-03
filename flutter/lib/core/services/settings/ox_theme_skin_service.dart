@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_chat_style_settings.dart';
@@ -418,6 +419,8 @@ class OxThemeSkinService extends ChangeNotifier {
   bool _disposed = false;
 
   OxSkinSavedSnapshot? _savedSnapshot;
+  String? _savedFingerprint;
+  bool _savedSkinActive = true;
   final List<OxAppearancePreset> _presets = <OxAppearancePreset>[];
   final _legacyPresetIds = <String>{};
   static const _deletedLegacyPreset = 'deletedLegacyPreset';
@@ -429,6 +432,8 @@ class OxThemeSkinService extends ChangeNotifier {
   OxSkinStore get store => _store;
 
   OxSkinSavedSnapshot? get savedSnapshot => _savedSnapshot;
+
+  String? get savedFingerprint => _savedFingerprint;
 
   bool get hasSavedCustomSkin => _savedSnapshot?.isCustomized ?? false;
 
@@ -446,13 +451,34 @@ class OxThemeSkinService extends ChangeNotifier {
     _boundController = controller;
     _controllerBindings[controller] = this;
     final snap = _savedSnapshot;
-    if (snap != null && snap.isCustomized) {
-      controller.applyCommittedSkin(
-        variant: snap.baseVariant,
-        config: snap.config,
-        document: snap.document,
-      );
+    if (_savedSkinActive && snap != null && snap.isCustomized) {
+      _applySavedSkin(snap);
     }
+  }
+
+  void activateBuiltInPreset(
+    OxThemeVariant variant, {
+    required OxThemeController controller,
+  }) {
+    _savedSkinActive = false;
+    bindController(controller);
+    controller.select(variant);
+    notifyListeners();
+  }
+
+  void activateSavedCustomSkin({required OxThemeController controller}) {
+    _savedSkinActive = true;
+    bindController(controller);
+    notifyListeners();
+  }
+
+  void _applySavedSkin(OxSkinSavedSnapshot snapshot) {
+    _boundController?.applyCommittedSkin(
+      variant: snapshot.baseVariant,
+      config: snapshot.config,
+      document: snapshot.document,
+    );
+    _activateCommittedFonts(snapshot);
   }
 
   OxSkinSavedSnapshot effectiveSaved({
@@ -461,17 +487,20 @@ class OxThemeSkinService extends ChangeNotifier {
     OxMotionConfig fallbackMotion = const OxMotionConfig(),
   }) {
     final snap = _savedSnapshot;
-    if (snap != null) return snap;
+    if (_savedSkinActive && snap != null) return snap;
+    final variant = _savedSkinActive
+        ? fallbackVariant
+        : _boundController?.value ?? fallbackVariant;
     final cfg = OxAppearanceConfig.forVariant(
-      fallbackVariant,
+      variant,
       fontScale: fallbackFontScale,
     ).withMotion(fallbackMotion);
     final doc = OxSkinProjection.syncConfigToDocument(
       cfg,
-      baseVariant: fallbackVariant,
+      baseVariant: variant,
     );
     return OxSkinSavedSnapshot(
-      baseVariant: fallbackVariant,
+      baseVariant: variant,
       config: cfg,
       document: doc,
       revision: _revision,
@@ -480,7 +509,11 @@ class OxThemeSkinService extends ChangeNotifier {
   }
 
   /// 从持久化存储恢复已保存的当前皮肤与自定义改版预设。
-  void restore({OxThemeController? controller, Object? legacyPresets}) {
+  void restore({
+    OxThemeController? controller,
+    Object? legacyPresets,
+    String? parkedSkinFingerprint,
+  }) {
     if (controller != null) {
       _boundController = controller;
       _controllerBindings[controller] = this;
@@ -488,6 +521,8 @@ class OxThemeSkinService extends ChangeNotifier {
     _store.discardInterruptedWrites();
     _lastRestoreWarning = null;
     _lastRestoreAssetNotices = const <OxSkinAssetNotice>[];
+    _savedFingerprint = null;
+    _savedSkinActive = true;
 
     // 恢复预设列表
     _presets.clear();
@@ -526,9 +561,13 @@ class OxThemeSkinService extends ChangeNotifier {
         _boundController?.clearCommittedSkin();
       case OxSkinLoadStatus.found:
         try {
-          final (snap, notices) = _parseSavedEnvelope(currentRec.data!);
+          final envelope = currentRec.data!;
+          final (snap, notices) = _parseSavedEnvelope(envelope);
           _revision = snap.revision > _revision ? snap.revision : _revision + 1;
           _savedSnapshot = snap;
+          _savedFingerprint = _fingerprint(envelope);
+          // 停用标记仅匹配当时保留的方案。之后保存的新版本仍按原流程启用。
+          _savedSkinActive = _savedFingerprint != parkedSkinFingerprint;
           _lastRestoreAssetNotices = List<OxSkinAssetNotice>.unmodifiable(
             notices,
           );
@@ -538,12 +577,11 @@ class OxThemeSkinService extends ChangeNotifier {
                 .map((n) => n.message)
                 .join('；');
           }
-          _boundController?.applyCommittedSkin(
-            variant: snap.baseVariant,
-            config: snap.config,
-            document: snap.document,
-          );
-          _activateCommittedFonts(snap);
+          if (_savedSkinActive) {
+            _applySavedSkin(snap);
+          } else {
+            _boundController?.clearCommittedSkin();
+          }
         } catch (_) {
           _savedSnapshot = null;
           _lastRestoreWarning = '皮肤数据格式异常，已安全回退至默认主题';
@@ -552,6 +590,9 @@ class OxThemeSkinService extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  static String _fingerprint(Map<String, dynamic> data) =>
+      sha256.convert(utf8.encode(jsonEncode(data))).toString();
 
   Future<String?> pickImportJson([OxFilePickerService? picker]) =>
       OxSkinDocuments.open(picker);
@@ -733,15 +774,25 @@ class OxThemeSkinService extends ChangeNotifier {
   }
 
   void _activateCommittedFonts(OxSkinSavedSnapshot snapshot) {
-    unawaited(activateFonts(snapshot.config).then((changed) {
-      if (!changed || _disposed || !identical(_savedSnapshot, snapshot)) return;
-      _boundController?.applyCommittedSkin(
-        variant: snapshot.baseVariant,
-        config: snapshot.config,
-        document: snapshot.document,
-      );
-      notifyListeners();
-    }));
+    unawaited(
+      activateFonts(snapshot.config).then((changed) {
+        final controller = _boundController;
+        if (!changed ||
+            _disposed ||
+            !_savedSkinActive ||
+            !identical(_savedSnapshot, snapshot) ||
+            (controller != null &&
+                !identical(controller.committedConfig, snapshot.config))) {
+          return;
+        }
+        controller?.applyCommittedSkin(
+          variant: snapshot.baseVariant,
+          config: snapshot.config,
+          document: snapshot.document,
+        );
+        notifyListeners();
+      }),
+    );
   }
 
   /// 确认保存当前皮肤：通过原子写入持久化屏障后，再更新已保存快照与全局控制器。
@@ -792,17 +843,12 @@ class OxThemeSkinService extends ChangeNotifier {
       chatStyle: selectedStyle,
     );
     _savedSnapshot = snap;
-    _activateCommittedFonts(snap);
-
-    final targetCtrl = controller ?? _boundController;
-    if (targetCtrl != null) {
-      _boundController = targetCtrl;
-      _controllerBindings[targetCtrl] = this;
-      targetCtrl.applyCommittedSkin(
-        variant: variant,
-        config: storedConfig,
-        document: syncedDoc,
-      );
+    _savedFingerprint = _fingerprint(envelope);
+    _savedSkinActive = true;
+    if (controller != null) {
+      bindController(controller);
+    } else {
+      _applySavedSkin(snap);
     }
 
     notifyListeners();
@@ -924,6 +970,8 @@ class OxThemeSkinService extends ChangeNotifier {
     final resolvedVariant =
         variant ?? targetCtrl?.value ?? OxThemeVariant.paperInk;
     _savedSnapshot = null;
+    _savedFingerprint = null;
+    _savedSkinActive = true;
     _revision++;
     targetCtrl?.clearCommittedSkin(variant: resolvedVariant);
     notifyListeners();
@@ -976,6 +1024,7 @@ class OxThemeSkinService extends ChangeNotifier {
     final snap = _savedSnapshot;
     return <String, dynamic>{
       'revision': _revision,
+      if (!_savedSkinActive) 'customSkinActive': false,
       if (snap != null && snap.isCustomized)
         'current': <String, dynamic>{
           'format': 'oxskin.envelope/1',
@@ -1020,16 +1069,17 @@ class OxThemeSkinService extends ChangeNotifier {
         };
         final (snap, notices) = _parseSavedEnvelope(map);
         _savedSnapshot = snap;
+        _savedFingerprint = _fingerprint(map);
+        _savedSkinActive = json['customSkinActive'] != false;
         _revision = snap.revision;
         _lastRestoreAssetNotices = List<OxSkinAssetNotice>.unmodifiable(
           notices,
         );
-        _boundController?.applyCommittedSkin(
-          variant: snap.baseVariant,
-          config: snap.config,
-          document: snap.document,
-        );
-        _activateCommittedFonts(snap);
+        if (_savedSkinActive) {
+          _applySavedSkin(snap);
+        } else {
+          _boundController?.clearCommittedSkin();
+        }
       } catch (_) {}
     }
     notifyListeners();
