@@ -1,5 +1,6 @@
 """Inline presentation for the Ox project terminal."""
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -53,6 +54,7 @@ class ReadlineInput:
         self.fd = fd
         self.limit = max_text * 4 + len(self.end)
         self.keymaps = ()
+        self.complete = None
         if not bracketed:
             return
 
@@ -66,6 +68,7 @@ class ReadlineInput:
         native.rl_variable_value.argtypes = (ctypes.c_char_p,)
         native.rl_variable_value.restype = ctypes.c_char_p
         self.default = ctypes.cast(native.rl_bracketed_paste_begin, pointer).value
+        self.complete = ctypes.cast(native.rl_complete, pointer).value
         self.done = ctypes.c_int.in_dll(native, "rl_done")
         self.mark = ctypes.c_int.in_dll(native, "rl_mark")
         self.point = ctypes.c_int.in_dll(native, "rl_point")
@@ -81,27 +84,39 @@ class ReadlineInput:
         self.keymaps = tuple(filter(None, (native.rl_get_keymap_by_name(name)
                                            for name in (b"emacs", b"vi-insert", b"vi-move"))))
 
-    def matches(self, keymap, binding):
-        address = self.native.rl_function_of_keyseq(self.start, keymap, self.kind_pointer)
-        return self.kind.value == 0 and address == binding  # Readline's ISFUNC
+    def key_function(self, keymap, key):
+        address = self.native.rl_function_of_keyseq(key, keymap, self.kind_pointer)
+        return address if self.kind.value == 0 else None  # Readline's ISFUNC
 
     def supports_paste(self):
-        return any(self.matches(keymap, self.default) for keymap in self.keymaps)
+        return any(self.key_function(keymap, self.start) == self.default for keymap in self.keymaps)
+
+    @contextmanager
+    def bind_key(self, key, replacement, *, original=None):
+        modified = []
+        try:
+            for keymap in self.keymaps:
+                previous = self.key_function(keymap, key)
+                if (previous is not None and previous != replacement and original in (None, previous)
+                        and self.native.rl_bind_keyseq_in_map(key, replacement, keymap) == 0):
+                    modified.append((keymap, previous))
+            yield
+        finally:
+            for keymap, previous in modified:
+                if self.key_function(keymap, key) == replacement:
+                    self.native.rl_bind_keyseq_in_map(key, previous, keymap)
+
+    def selection_tab(self):
+        return self.bind_key(b"\t", self.complete)
 
     def read(self, reader, prefix):
         self.pasted = False
         self.error = None
-        modified = []
-        try:
-            for keymap in self.keymaps:
-                if (self.matches(keymap, self.default)
-                        and self.native.rl_bind_keyseq_in_map(self.start, self.binding, keymap) == 0):
-                    modified.append(keymap)
+        if self.keymaps:
+            with self.bind_key(self.start, self.binding, original=self.default):
+                line = reader(prefix)
+        else:
             line = reader(prefix)
-        finally:
-            for keymap in modified:
-                if self.matches(keymap, self.binding):
-                    self.native.rl_bind_keyseq_in_map(self.start, self.default, keymap)
         if self.error is not None:
             raise self.error
         return line, self.pasted or self.native.where_history() < self.history_length()

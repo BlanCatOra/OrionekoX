@@ -726,6 +726,41 @@ file.write_text("编辑后的草稿")
         terminal.send(":exit\r")
         self.assertEqual(terminal.wait(), 0)
 
+    def test_terminal_selectors_complete_catalog_ids_and_restore_chat_completion(self):
+        try:
+            import readline
+        except ImportError:
+            self.skipTest("requires GNU Readline")
+        if "libedit" in (readline.__doc__ or "").lower():
+            self.skipTest("requires GNU Readline")
+
+        for name in ("claude-local.txt", "tab-fixture-only.txt", "fixture/review-local.txt"):
+            path = self.work / name
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+        terminal = self.terminal_pty(env={"NO_COLOR": "1"})
+        terminal.expect("后端 ❯ ")
+        terminal.send("tab-fi\t\r")
+        terminal.expect("请输入列表中的编号或名称")
+        terminal.expect("后端 ❯ ")
+        terminal.send("CLAU\t\r")
+        terminal.expect("模型 ❯ ")
+        terminal.send("fixture/re\t\r")
+        terminal.expect("Claude Code  /  fixture/review")
+        terminal.expect("你 ❯ ")
+        terminal.send(":he\t\r")
+        terminal.expect("输入帮助")
+        terminal.expect("你 ❯ ")
+        terminal.send("catalog choice\r")
+        terminal.expect("工程 文件 --session-id")
+        terminal.expect("你 ❯ ")
+        terminal.send(":edit \t")
+        terminal.expect(":edit 1")
+        terminal.send("\x15:exit\r")
+        self.assertEqual(terminal.wait(), 0)
+        self.assertNotIn(b"local.txt", terminal.transcript)
+        self.assertNotIn(b"xture-only.txt", terminal.transcript)
+
     def test_terminal_can_browse_saved_routes_or_choose_a_backend(self):
         gui, port = self.controller()
         for index in range(1, 12):

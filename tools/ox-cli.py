@@ -2,7 +2,8 @@
 """OrionekoX's project terminal."""
 
 import argparse
-from contextlib import closing, suppress
+from contextlib import closing, nullcontext, suppress
+from functools import partial
 import hashlib
 import http.client
 import importlib.util
@@ -409,7 +410,38 @@ def doctor(bridge):
     return 0
 
 
-def select_model(bridge, uri, token, name, cwd, view=None):
+def read_choice(readline, input_adapter, view, prompt, options, *, case_insensitive=False):
+    read = input if view is None else view.prompt
+    if readline is None:
+        return read(prompt)
+
+    matches = []
+
+    def complete(text, index):
+        nonlocal matches
+        if index == 0:
+            prefix = text.lstrip()
+            if case_insensitive:
+                prefix = prefix.lower()
+                matches = [option for option in options if option.lower().startswith(prefix)]
+            else:
+                matches = [option for option in options if option.startswith(prefix)]
+        return matches[index] if index < len(matches) else None
+
+    previous = readline.get_completer()
+    delimiters = readline.get_completer_delims()
+    try:
+        # A provider-qualified model ID is a single candidate.
+        readline.set_completer_delims("")
+        readline.set_completer(complete)
+        with input_adapter.selection_tab() if input_adapter is not None else nullcontext():
+            return read(prompt)
+    finally:
+        readline.set_completer(previous)
+        readline.set_completer_delims(delimiters)
+
+
+def select_model(bridge, uri, token, name, cwd, view=None, *, readline=None, input_adapter=None):
     if name not in bridge.MODEL_CATALOGS:
         return ""
     if view is not None:
@@ -426,12 +458,13 @@ def select_model(bridge, uri, token, name, cwd, view=None):
     if view is not None:
         view.notice("输入编号或模型 ID。回车使用 CLI 默认模型。" if models else "输入模型 ID。回车使用 CLI 默认模型。")
     while True:
+        if view is None:
+            label = "模型编号或 ID" if models else "模型 ID"
+            prompt = f"{label}（回车使用 CLI 默认模型） › "
+        else:
+            prompt = "  模型 ❯ "
         try:
-            if view is None:
-                label = "模型编号或 ID" if models else "模型 ID"
-                response = input(f"{label}（回车使用 CLI 默认模型） › ").strip()
-            else:
-                response = view.prompt("  模型 ❯ ").strip()
+            response = read_choice(readline, input_adapter, view, prompt, models).strip()
         except EOFError:
             return ""
         if response and not response.isprintable():
@@ -856,12 +889,14 @@ def main(argv=None):
             if args.harness and args.harness not in bridge.terminal_backends(uri, token):
                 raise ValueError("项目 Host 找不到所选 CLI。请运行 ox doctor 检查安装和 PATH。")
             if interactive and not args.resume:
-                args.harness = args.harness or bridge.select_terminal_backend(uri, token, sys.stdin, sys.stderr,
-                                                                               presentation=view)
+                args.harness = args.harness or bridge.select_terminal_backend(
+                    uri, token, sys.stdin, sys.stderr, presentation=view,
+                    read_choice=partial(read_choice, readline, input_adapter, view, case_insensitive=True))
                 if not args.harness:
                     return 0
                 if args.model is None and args.profile in (None, "official"):
-                    args.model = select_model(bridge, uri, token, args.harness, cwd, view)
+                    args.model = select_model(bridge, uri, token, args.harness, cwd, view,
+                                              readline=readline, input_adapter=input_adapter)
             if args.profile not in (None, "official") and args.harness:
                 profiles = request_route(bridge, uri, token, lease, {
                     "action": "route.profiles", "backend": args.harness,

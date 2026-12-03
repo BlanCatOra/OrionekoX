@@ -8410,7 +8410,7 @@ def terminal_models(uri, token, harness, cwd):
     return ids
 
 
-def select_terminal_backend(uri, token, input_stream, status, *, presentation=None):
+def select_terminal_backend(uri, token, input_stream, status, *, presentation=None, read_choice=None):
     options = terminal_backends(uri, token)
     if not options:
         raise ValueError("这台主机尚未发现受支持的 CLI，请先在主机安装并登录")
@@ -8427,12 +8427,18 @@ def select_terminal_backend(uri, token, input_stream, status, *, presentation=No
     while True:
         if presentation is None:
             print("选择 CLI（编号或名称，回车退出） › ", end="", file=status, flush=True)
-            selection = input_stream.readline()
+            prompt = ""
         else:
-            try:
-                selection = presentation.prompt("  后端 ❯ ")
-            except EOFError:
-                return None
+            prompt = "  后端 ❯ "
+        try:
+            if read_choice is not None:
+                selection = read_choice(prompt, options)
+            elif presentation is None:
+                selection = input_stream.readline()
+            else:
+                selection = presentation.prompt(prompt)
+        except EOFError:
+            return None
         selection = selection.strip().lower()
         if not selection:
             return None
