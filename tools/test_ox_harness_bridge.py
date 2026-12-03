@@ -5021,6 +5021,79 @@ send(type='result', subtype='success', session_id=native, result='Fixture answer
                 ["--resume", native], ["--resume", native], ["--resume", native],
             ])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_claude_provider_retry_checks_for_a_saved_or_late_native_record(self):
+        fixture = r"""
+import json, os, sys, uuid
+from pathlib import Path
+
+args = sys.argv[1:]
+flag = '--resume' if '--resume' in args else '--session-id'
+native = args[args.index(flag) + 1]
+prompt = args[-1]
+folder = Path(os.environ['CLAUDE_CONFIG_DIR']) / 'projects' / 'fixture-project'
+folder.mkdir(parents=True, exist_ok=True)
+transcript = folder / (native + '.jsonl')
+with Path('claude-retry.jsonl').open('a') as log:
+    print(json.dumps([flag, native]), file=log)
+assert transcript.is_file() == (flag == '--resume')
+print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': native}), flush=True)
+if flag == '--session-id' and prompt != 'Fail before saving':
+    record = {'type': 'user', 'sessionId': native, 'cwd': os.getcwd(), 'uuid': str(uuid.uuid4()),
+              'parentUuid': None, 'message': {'role': 'user', 'content': prompt}}
+    transcript.write_text(json.dumps(record) + '\n')
+print(json.dumps({'type': 'result', 'session_id': native, 'result': 'Fixture response',
+                  'is_error': prompt.startswith('Fail')}), flush=True)
+"""
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as directory, \
+                self.executable_fixture("claude-provider-retry", fixture), \
+                mock.patch.object(bridge, "claude_history_sdk", return_value=None), \
+                mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": directory, "CLAUDE_CONFIG_DIR": directory,
+                                             "CLAUDE_CODE_PROJECT_DIR_NAME": "", "CLAUDE_CODE_SKIP_PROMPT_HISTORY": ""}):
+            root = Path(directory)
+            profile = root / "orionekox" / "harness-profiles" / "claude" / "fixture.json"
+            profile.parent.mkdir(parents=True)
+            profile.write_text("{}")
+            stamp = hashlib.sha256(profile.read_bytes()).hexdigest()
+            for state in ("saved", "missing", "late"):
+                with self.subTest(state=state):
+                    cwd = root / state
+                    cwd.mkdir()
+                    session = self.bridge.registry.create("claude", str(cwd), "fixture-model", "", "", "",
+                                                          provider_profile="fixture", provider_stamp=stamp)
+                    seed = "Fail after saving" if state == "saved" else "Fail before saving"
+                    first = self.turn(session.id, seed)[-1]
+                    self.assertEqual(first["type"], "error")
+                    persisted = bridge.Registry(self.bridge.registry.path).get(session.id)
+                    self.assertEqual(persisted.native, session.native)
+                    self.assertTrue(persisted.claude_native_pending)
+                    self.assertFalse(persisted.native_ready)
+
+                    log = cwd / "claude-retry.jsonl"
+                    if state == "late":
+                        transcript = root / "projects" / "fixture-project" / (session.native + ".jsonl")
+                        row = {"type": "user", "sessionId": session.native, "cwd": str(root),
+                               "uuid": str(bridge.uuid.uuid4()), "parentUuid": None,
+                               "message": {"role": "user", "content": seed}}
+                        transcript.write_text(json.dumps(row) + "\n")
+                        rejected = self.turn(session.id, "Attempt with unrelated record")[-1]
+                        self.assertEqual((rejected["type"], rejected["code"]), ("error", "native_state_unavailable"))
+                        self.assertEqual(len(log.read_text().splitlines()), 1)
+                        row["cwd"] = str(cwd)
+                        transcript.write_text(json.dumps(row) + "\n")
+
+                    events = self.turn(session.id, "Retry original conversation")
+                    self.assertEqual((events[-1]["type"], events[-1]["native_session"]), ("done", session.native))
+                    self.assertEqual(any(event.get("state") == "native_session_retry" for event in events), state == "missing")
+                    later = self.turn(session.id, "Fail after confirmation")[-1]
+                    self.assertEqual(later["type"], "error")
+                    self.assertTrue(session.native_ready)
+                    self.assertFalse(session.claude_native_pending)
+                    calls = [json.loads(line) for line in log.read_text().splitlines()]
+                    retry_flag = "--session-id" if state == "missing" else "--resume"
+                    self.assertEqual(calls, [["--session-id", session.native], [retry_flag, session.native],
+                                             ["--resume", session.native]])
+
     def test_codex_system_instructions_are_outside_user_message(self):
         fixture = CODEX_FIXTURE.replace(
             'assert params["sandbox"] == "workspace-write"',

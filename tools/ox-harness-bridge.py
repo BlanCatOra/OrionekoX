@@ -190,6 +190,7 @@ class Session:
         self.gui_share_only = False
         self.native = ""
         self.native_ready = False
+        self.claude_native_pending = False
         self.openclaw_key = ""
         # 2026-11-12：通用 CLI harness 的二进制路径覆盖。
         # generic 必须填；其他 harness 可选（覆盖 PATH 里的默认）。
@@ -209,6 +210,8 @@ class Session:
             "permission_mode": self.permission_mode, "native": self.native,
             "native_ready": self.native_ready, "terminal_sync": self.terminal_sync,
             "native_adopted": self.native_adopted,
+            **({"claude_native_pending": self.claude_native_pending}
+               if self.harness == "claude" and self.provider_profile and self.claude_native_pending is not None else {}),
             **({"native_source": self.native_source} if self.native_source else {}),
             **({"native_source_identity": self.native_source_identity} if self.native_source_identity else {}),
             "gui_share_only": self.gui_share_only,
@@ -234,6 +237,9 @@ class Session:
             raise ValueError("invalid session Provider configuration reference")
         s.native = obj.get("native", "")
         s.native_ready = bool(obj.get("native_ready", False))
+        s.claude_native_pending = obj.get("claude_native_pending")
+        if s.claude_native_pending is not None and type(s.claude_native_pending) is not bool:
+            raise ValueError("invalid Claude native confirmation state")
         s.native_adopted = obj.get("native_adopted", False)
         if type(s.native_adopted) is not bool:
             raise ValueError("invalid native adoption flag")
@@ -613,6 +619,10 @@ def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: in
     try:
         if profile := session_provider_file(sess):
             cmd += ["--settings", str(profile)]
+        if sess.claude_native_pending:
+            first = not claude_pending_has_record(sess, profile)
+            if first:
+                yield {"type": "status", "state": "native_session_retry", "harness": "claude"}
         if sess.native_adopted:
             source, snapshot = claude_adopted_source(sess, claude, on_idle)
             cmd += ["--resume", str(source)]
@@ -2165,7 +2175,7 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
     if harness == "claude":
         if sess.native_adopted:
             state.update(claude_session=sess.native, claude_bound_cwd=sess.cwd)
-        elif sess.native and sess.native_ready:
+        elif sess.native and (sess.native_ready or sess.claude_native_pending):
             state.update(claude_session=sess.native, claude_resuming=True)
     yield {"type": "status", "state": "starting", "harness": harness}
     try:
@@ -4595,13 +4605,73 @@ def claude_require_idle(binary, cwd, native, on_idle=None):
         raise SessionOperationError(409, "native_terminal_active", "close the Claude Code session in the terminal and retry")
 
 
+def claude_projects_directory():
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser().resolve() / "projects"
+
+
 def claude_project_directory(project):
     config = os.environ.get("CLAUDE_CONFIG_DIR")
     custom = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME") if config else None
     key = custom or project
     if not key or key in (".", "..") or Path(key).name != key:
         raise ValueError("invalid Claude project directory")
-    return Path(config or Path.home() / ".claude").expanduser().resolve() / "projects" / key
+    return claude_projects_directory() / key
+
+
+def claude_pending_has_record(sess, profile):
+    unavailable = SessionOperationError(409, "native_state_unavailable",
+                                       "无法核对 Claude Code 原生会话的保存状态。请核对原项目的会话记录后重试。")
+    if not NATIVE_UUID.fullmatch(sess.native) or os.environ.get("CLAUDE_CODE_SKIP_PROMPT_HISTORY", "").strip().lower() not in (
+            "", "0", "false", "off", "no"):
+        raise unavailable
+    try:
+        profiles = desktop_module("ox_native_profiles")
+        with profile.open("rb") as stream:
+            raw = stream.read(profiles.MAX_CONFIG_BYTES + 1)
+        if len(raw) > profiles.MAX_CONFIG_BYTES:
+            raise unavailable
+        overrides = profiles.config_object(raw.decode("utf-8-sig")).get("env", {})
+        if not isinstance(overrides, dict) or any(key in overrides and overrides[key] != os.environ.get(key, "") for key in (
+                "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME", "CLAUDE_CODE_SKIP_PROMPT_HISTORY")):
+            raise unavailable
+        projects = claude_projects_directory()
+        if projects.resolve() != projects:
+            raise unavailable
+        custom = os.environ.get("CLAUDE_CONFIG_DIR") and os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME")
+        sdk = claude_history_sdk() if not custom else None
+        if custom or sdk:
+            directories = [claude_project_directory(custom or sdk[0](sess.cwd))]
+        else:
+            # Without the SDK, find this UUID without reading other conversations.
+            directories = []
+            try:
+                scan = os.scandir(projects)
+            except FileNotFoundError:
+                return False
+            with scan as entries:
+                for index, entry in enumerate(entries):
+                    if index >= 4096 or entry.is_symlink():
+                        raise unavailable
+                    if entry.is_dir(follow_symlinks=False):
+                        directories.append(Path(entry.path))
+        matches = []
+        for directory in directories:
+            if directory.resolve() != directory:
+                raise unavailable
+            path = directory / (sess.native + ".jsonl")
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                continue
+            matches.append(path)
+        if not matches:
+            return False
+        if len(matches) != 1:
+            raise unavailable
+        claude_scoped_snapshot(sess.cwd, sess.native, matches[0])
+        return True
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, RecursionError, SessionOperationError):
+        raise unavailable from None
 
 
 def claude_adopted_source(sess, binary, on_idle=None):
@@ -5886,6 +5956,13 @@ class Continuations:
                 return None
             row = db.execute("SELECT request_hash FROM turns WHERE sid=? AND turn_id=?", (sid, turn_id)).fetchone()
             return row["request_hash"] if row else None
+
+    def initial_turns_failed(self, sid, count):
+        if not 0 < count <= self.keep_per_session:
+            return False
+        with self.connection() as db:
+            return db is not None and db.execute("""SELECT COUNT(*) FROM turns
+                WHERE sid=? AND seq BETWEEN 1 AND ? AND status='failed'""", (sid, count)).fetchone()[0] == count
 
     def finish(self, sid, turn_id, status, answer="", *, last_activity_ms=0, activity=()):
         if len(answer) > self.text_limit or self.wire_size(answer) > self.text_limit:
@@ -7587,6 +7664,11 @@ class Bridge:
     def run_turn(self, sess: Session, body: dict, on_idle=None, *, expected_native=None, gui_scope=None):
         bound_native = sess.native if sess.native_adopted or "terminal_receipt" in body else expected_native
         session_provider_file(sess)
+        named_claude = sess.harness == "claude" and sess.provider_profile and not sess.native_adopted
+        if (named_claude and sess.claude_native_pending is None and sess.native_ready
+                and self.continuations.initial_turns_failed(sess.id, sess.turn_count)):
+            sess.native_ready = False
+            sess.claude_native_pending = True
         if sess.native_adopted:
             self.verify_native_turn(sess, body)
         text = clip(body.get("text"), MAX_TEXT)
@@ -7645,7 +7727,10 @@ class Bridge:
                 event.setdefault("session_id", sess.id)
                 if event.get("type") == "session" and event.get("native_session"):
                     sess.native = event["native_session"]
-                    sess.native_ready = True
+                    if named_claude and not sess.native_ready:
+                        sess.claude_native_pending = True
+                    else:
+                        sess.native_ready = True
                     self.registry.save()
                 if event.get("type") == "status" and (
                         event.get("state") == "context" or event.get("usage")):
@@ -7661,6 +7746,8 @@ class Bridge:
                     event.setdefault("turn_metrics", {})["elapsed_ms"] = (
                         time.monotonic_ns() - started_ns) // 1_000_000
                     sess.native_ready = bool(sess.native)
+                    if named_claude:
+                        sess.claude_native_pending = False
                     ctx = dict(sess.last_context)
                     if event.get("usage"):
                         ctx["usage"] = event["usage"]
@@ -8432,6 +8519,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                         elif kind == "error":
                             message = str(event.get("message") or "本轮回复失败")
                             raise ValueError(terminal_text(message) if presentation is None else message)
+                        elif kind == "status" and event.get("state") == "native_session_retry":
+                            terminal_notice(status, presentation, "Claude Code 尚无原生记录，本轮将使用原会话 ID。")
                         elif presentation is not None and kind == "status" and event.get("state") == "thinking":
                             presentation.stage("正在思考")
                         elif presentation is not None and kind == "permission_answered" and type(event.get("allowed")) is bool:
