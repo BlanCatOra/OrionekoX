@@ -89,7 +89,7 @@ void main() {
       expect(narrow.height, greaterThan(regularSize.height * 1.5));
       expect(tester.getSize(find.byType(OxBrandIcon)), const Size.square(72));
 
-      for (final label in ['现在配置', '稍后']) {
+      for (final label in ['现在配置', '从备份恢复', '稍后']) {
         final action = find.text(label);
         expect(action.hitTestable(), findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);

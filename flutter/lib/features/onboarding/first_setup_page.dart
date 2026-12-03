@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/backup/ox_backup_documents.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_first_setup_progress.dart';
+import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/onboarding/onboarding_step_transition.dart';
 import 'package:orionekox/features/onboarding/variants/paper_ink/onboarding_page.dart';
 
@@ -47,6 +49,36 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
     });
   }
 
+  Future<void> _restoreBackup() async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    String? archive;
+    String? error;
+    try {
+      archive = await OxBackupDocuments.open();
+      if (archive != null && archive.trim().isEmpty) {
+        archive = null;
+        error = '备份文件为空，请选择其他文件。';
+      }
+    } catch (_) {
+      error = '无法读取备份文件，请检查文件和读取权限。';
+    }
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _error = error;
+    });
+    if (archive != null) {
+      await oxPushPage<void>(
+        context,
+        BackupPage.forFirstSetup(providers: widget.providers, archive: archive),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -58,8 +90,7 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
             ? PaperInkOnboardingPage(
                 providers: widget.providers,
                 initialSnapshot: _initialSnapshot,
-                onPersist: (value) =>
-                    _remember(OxFirstSetupProgress.fromJson(value)),
+                onPersist: (value) => _remember(OxFirstSetupProgress.fromJson(value)),
                 onSkip: _finish,
                 onComplete: (_) => _finish(),
                 saveError: _error,
@@ -99,11 +130,7 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
                     ),
                   ),
                   SizedBox(height: t.spacing.sm),
-                  Text(
-                    '连接模型，开始对话',
-                    textAlign: TextAlign.center,
-                    style: t.typography.bodyMuted,
-                  ),
+                  Text('连接模型，开始对话', textAlign: TextAlign.center, style: t.typography.bodyMuted),
                   SizedBox(height: t.spacing.xl),
                   OxButton(
                     label: '现在配置',
@@ -117,12 +144,27 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
                   ),
                   SizedBox(height: t.spacing.sm),
                   OxButton(
-                    label: '稍后',
+                    label: '从备份恢复',
                     expanded: true,
                     tone: OxButtonTone.secondary,
+                    onPressed: _saving ? null : _restoreBackup,
+                  ),
+                  SizedBox(height: t.spacing.xs),
+                  OxButton(
+                    label: '稍后',
+                    expanded: true,
+                    tone: OxButtonTone.ghost,
                     onPressed: _saving ? null : _finish,
                   ),
-                  if (_error != null) Text(_error!, style: t.typography.body),
+                  if (_error case final error?)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        error,
+                        textAlign: TextAlign.center,
+                        style: t.typography.bodyMuted.copyWith(color: t.colors.statusError),
+                      ),
+                    ),
                 ],
               ),
             ),

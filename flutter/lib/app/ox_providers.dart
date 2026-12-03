@@ -5055,6 +5055,7 @@ class OxAppProviders extends ChangeNotifier {
   /// 导入备份 JSON：校验并加密凭据后再原子落盘，不让明文或他机损坏密文破坏本机数据。
   Future<OxVaultImportResult> importBackupJson(
     String rawJson, {
+    bool completeFirstSetup = false,
     OxStagedLegacyLocalBackup? stagedBackup,
     OxWorkspaceBackupCounts? reviewedWorkspace,
     OxWaifuBackupReview? reviewedWaifu,
@@ -5064,6 +5065,9 @@ class OxAppProviders extends ChangeNotifier {
   }) {
     Future<OxVaultImportResult> commitBackup() =>
         _enqueueConfirmedMutation<OxVaultImportResult>(() async {
+      if (completeFirstSetup && !firstSetupPending) {
+        throw const FormatException('首次配置已完成，请从设置导入备份。');
+      }
       final plan = await backupService.prepareDocument(
         rawJson,
         stagedBackup: stagedBackup,
@@ -5086,6 +5090,12 @@ class OxAppProviders extends ChangeNotifier {
               );
       if (plan.workflows != null) ensureWorkflowBackupRestored();
       final merged = plan.state;
+      if (completeFirstSetup) {
+        merged
+          ..['onboardingCompleted'] = true
+          ..['firstSetupPending'] = false
+          ..remove('firstSetupProgress');
+      }
       void reconcilePreferences(Map<String, dynamic> proposed, Map<String, dynamic> latest) {
         if (themeController.hasCommittedSkin && !latest.containsKey('motion')) {
           latest['motion'] = _motionState(_motion);
@@ -5196,6 +5206,7 @@ class OxAppProviders extends ChangeNotifier {
           if (retainedWaifu || appearanceWarning != null) {
             return OxVaultImportResult(
               skippedUnreadableSecrets: res.skippedUnreadableSecrets,
+              missingCredentialSlots: res.missingCredentialSlots,
               warningMessage: [
                 if (res.warningMessage != null) res.warningMessage!,
                 if (retainedWaifu)

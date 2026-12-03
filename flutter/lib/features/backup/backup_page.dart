@@ -29,10 +29,17 @@ part 'workspace_backup_picker.dart';
 enum ExportScope { all, selectedAgent, settingsOnly }
 
 class BackupPage extends StatefulWidget {
-  const BackupPage({super.key, this.providers});
+  const BackupPage({super.key, this.providers}) : _firstSetupArchive = null;
+
+  const BackupPage.forFirstSetup({
+    super.key,
+    required OxAppProviders providers,
+    required String archive,
+  }) : providers = providers, _firstSetupArchive = archive;
 
   /// 全局状态容器；传入后导出与预检走真实服务。
   final OxAppProviders? providers;
+  final String? _firstSetupArchive;
 
   @override
   State<BackupPage> createState() => _BackupPageState();
@@ -53,6 +60,7 @@ class _BackupPageState extends State<BackupPage> {
   String? _importSummary;
   String? _importWarning;
   String? _importError;
+  Set<String> _missingCredentialSlots = const {};
   String? _workflowImport;
   bool _importingOperit = false;
   String? _operitStatus;
@@ -68,6 +76,7 @@ class _BackupPageState extends State<BackupPage> {
   List<OxBackupReceipt> _receipts = const [];
   bool _historyUnavailable = false;
   bool _historyDamaged = false;
+  bool get _fromFirstSetup => widget._firstSetupArchive != null;
 
   OxBackupHistory? get _history {
     final path = widget.providers?.persistence?.filePath;
@@ -77,7 +86,11 @@ class _BackupPageState extends State<BackupPage> {
   @override
   void initState() {
     super.initState();
-    _readHistory();
+    if (widget._firstSetupArchive case final archive?) {
+      _loadArchive(archive, fromFile: true);
+    } else {
+      _readHistory();
+    }
   }
 
   @override
@@ -650,6 +663,7 @@ class _BackupPageState extends State<BackupPage> {
     try {
       final importRes = await providers.importBackupJson(
         raw,
+        completeFirstSetup: _fromFirstSetup,
         stagedBackup: _stagedBackup,
         reviewedWorkspace: preflight.workspace,
         reviewedWaifu: preflight.waifu,
@@ -671,6 +685,7 @@ class _BackupPageState extends State<BackupPage> {
           _importSummary = '$_importSummary。${preflight.chatChanges.summary(applied: true)}';
         }
         _importWarning = importRes.warningMessage;
+        _missingCredentialSlots = importRes.missingCredentialSlots;
       });
     } catch (e) {
       if (!mounted) return;
@@ -680,8 +695,23 @@ class _BackupPageState extends State<BackupPage> {
           _importing = false;
           _importDone = true;
           _importSummary = '备份已保存';
-          _importWarning = e.warning;
+          _importWarning = _fromFirstSetup
+              ? [e.message, ?e.warning].join('\n')
+              : e.warning;
           _workflowImport = e.importId;
+        });
+        return;
+      }
+      if (_fromFirstSetup && providers.onboardingCompleted) {
+        _replaceStagedBackup(null);
+        setState(() {
+          _importing = false;
+          _importDone = true;
+          _importError = switch (e) {
+            OxMemoryStorageException() => e.message,
+            FormatException() => e.message,
+            _ => '部分资料待恢复，请重新打开应用后重试。',
+          };
         });
         return;
       }
@@ -774,15 +804,106 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
+  Widget _buildFirstSetupReceipt(OxThemeTokens t, OxAppProviders app) {
+    final missing = _missingCredentialSlots;
+    final needsModel = !app.hasConfiguredProvider;
+    final credentials = [
+      for (final provider in app.providers) ...[
+        if (missing.contains(OxStateSecretCodec.providerApiKeySlot(provider.id)) ||
+            (provider.selectedModel.trim().isNotEmpty &&
+                provider.endpoint.trim().isNotEmpty &&
+                !provider.hasConfiguredEndpoint &&
+                provider.authType.trim().toLowerCase() != 'custom'))
+          '模型服务「${provider.name}」的 API Key',
+        if (missing.contains(OxStateSecretCodec.providerHeadersSlot(provider.id)) ||
+            (provider.selectedModel.trim().isNotEmpty &&
+                provider.endpoint.trim().isNotEmpty &&
+                !provider.hasConfiguredEndpoint &&
+                provider.authType.trim().toLowerCase() == 'custom'))
+          '模型服务「${provider.name}」的认证请求头',
+      ],
+      for (final agent in [...app.agents, ...app.archivedAgents])
+        if (OxStateSecretCodec.slotsForAgent(agent.id).any(missing.contains))
+          'Agent「${agent.name}」的连接凭据',
+      for (final server in app.mcpServers)
+        if (OxStateSecretCodec.slotsForMcpServer(server.id).any(missing.contains) ||
+            (server.usesOAuth && server.oauth == null))
+          'MCP「${server.name}」的认证凭据',
+      for (final entry in app.customVaultEntries)
+        if (missing.contains(OxStateSecretCodec.customVaultSlot(entry.id)))
+          '保险箱「${entry.name}」',
+    ];
+    final sp = t.spacing;
+    return Scaffold(
+      backgroundColor: t.colors.canvas,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(sp.pageHorizontal),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: OxCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Semantics(
+                      header: true,
+                      liveRegion: true,
+                      child: Text(
+                        _workflowImport != null || _importError != null
+                            ? '备份已保存'
+                            : '备份已恢复',
+                        style: t.typography.sectionTitle,
+                      ),
+                    ),
+                    if (_importError case final error?) ...[
+                      SizedBox(height: sp.sm),
+                      Text(error, style: t.typography.bodyMuted),
+                    ],
+                    if (_importWarning case final warning?) ...[
+                      SizedBox(height: sp.sm),
+                      Text(warning, style: t.typography.bodyMuted),
+                    ],
+                    if (credentials.isNotEmpty) ...[
+                      SizedBox(height: sp.sm),
+                      Text('在设置中补齐凭据', style: t.typography.cardTitle),
+                      for (final detail in credentials)
+                        Text(detail, style: t.typography.body),
+                    ] else if (needsModel) ...[
+                      SizedBox(height: sp.sm),
+                      Text(
+                        '可在设置中配置模型服务。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ],
+                    SizedBox(height: sp.md),
+                    OxButton(
+                      label: '进入应用',
+                      expanded: true,
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
     final app = widget.providers;
+    if (_fromFirstSetup && _importDone && app != null) {
+      return _buildFirstSetupReceipt(t, app);
+    }
     final agent = app == null ? null : _exportAgent(app);
 
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: c.canvas,
       body: SafeArea(
         child: Column(
@@ -794,7 +915,7 @@ class _BackupPageState extends State<BackupPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                  OxCard(
+                  if (!_fromFirstSetup) OxCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -881,7 +1002,7 @@ class _BackupPageState extends State<BackupPage> {
                       ],
                     ),
                   ),
-                  SizedBox(height: sp.sectionGap),
+                  if (!_fromFirstSetup) SizedBox(height: sp.sectionGap),
                   OxCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -899,7 +1020,7 @@ class _BackupPageState extends State<BackupPage> {
                                 onPressed: _choosingDocument || _importing
                                     ? null : () => _selectDocument(save: false),
                               ),
-                              OxButton(
+                              if (!_fromFirstSetup) OxButton(
                                 label: '导入其他格式',
                                 icon: Icons.move_to_inbox_outlined,
                                 tone: OxButtonTone.ghost,
@@ -908,7 +1029,7 @@ class _BackupPageState extends State<BackupPage> {
                                     ? null
                                     : _pickExternalSource,
                               ),
-                              OxButton(
+                              if (!_fromFirstSetup) OxButton(
                                 label: '粘贴快照',
                                 icon: Icons.content_paste_rounded,
                                 tone: OxButtonTone.ghost,
@@ -943,7 +1064,7 @@ class _BackupPageState extends State<BackupPage> {
                               title: _inputLabel,
                               subtitle: _externalSummary,
                               subtitleMaxLines: null,
-                              trailing: OxButton(
+                              trailing: _fromFirstSetup ? null : OxButton(
                                 label: '清除',
                                 tone: OxButtonTone.ghost,
                                 size: OxButtonSize.compact,
@@ -974,6 +1095,14 @@ class _BackupPageState extends State<BackupPage> {
                             Text(
                               _preflighting ? '正在核对备份内容…' : '选择文件或粘贴备份内容后自动核对。',
                               style: t.typography.bodyMuted,
+                            )
+                          else if (!_preflight!.ok && _fromFirstSetup)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                _preflight!.message,
+                                style: t.typography.body.copyWith(color: c.statusError),
+                              ),
                             )
                           else if (!_preflight!.ok)
                             OxBadge(
@@ -1117,7 +1246,7 @@ class _BackupPageState extends State<BackupPage> {
                       ],
                     ),
                   ),
-                  if (widget.providers != null) ...[
+                  if (!_fromFirstSetup && widget.providers != null) ...[
                     SizedBox(height: sp.sectionGap),
                     OxListTile(
                       title: '导入旧版记忆',
@@ -1158,8 +1287,10 @@ class _BackupPageState extends State<BackupPage> {
                       ),
                     ),
                   ],
-                  SizedBox(height: sp.sectionGap),
-                  ..._exportHistory(t),
+                  if (!_fromFirstSetup) ...[
+                    SizedBox(height: sp.sectionGap),
+                    ..._exportHistory(t),
+                  ],
                   SizedBox(height: sp.xl),
                   ],
                 ),
@@ -1169,6 +1300,7 @@ class _BackupPageState extends State<BackupPage> {
         ),
       ),
     );
+    return _fromFirstSetup ? PopScope(canPop: !_importing, child: page) : page;
   }
 
   String? _exportFolder(OxBackupReceipt receipt) {
@@ -1282,10 +1414,13 @@ class _BackupPageState extends State<BackupPage> {
       height: sp.topBarHeight,
       child: Row(
         children: [
-          const OxTopBarBackAction(),
+          if (_fromFirstSetup && _importing)
+            const SizedBox(width: 48)
+          else
+            const OxTopBarBackAction(),
           Expanded(
             child: Text(
-              '备份与导入导出',
+              _fromFirstSetup ? '从备份恢复' : '备份与导入导出',
               style: t.typography.topBarTitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,

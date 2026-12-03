@@ -20,11 +20,15 @@ class OxVaultImportResult {
   const OxVaultImportResult({
     required this.skippedUnreadableSecrets,
     this.warningMessage,
+    this.missingCredentialSlots = const {},
   });
 
   /// 因跨设备密钥不匹配或密文损坏而未覆盖本机状态的凭据槽位数。
   final int skippedUnreadableSecrets;
   final String? warningMessage;
+
+  /// 归档中有凭据、本机仍缺失的槽位标识。
+  final Set<String> missingCredentialSlots;
 }
 
 class OxStateRecoveryCandidate {
@@ -1212,6 +1216,9 @@ class OxPersistenceService {
       return OxVaultImportResult(
         skippedUnreadableSecrets: skippedCount,
         warningMessage: warning,
+        missingCredentialSlots: Set.unmodifiable(
+          wrappedToVerify.keys.where((slot) => !nextCommitted.containsKey(slot)),
+        ),
       );
     });
   }
