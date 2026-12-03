@@ -5769,7 +5769,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               _openMessageDetailSheet(m);
             },
           ),
-          if (m.imageGenerationRequest == null)
+          if (_runtime.canEditMessage(m))
             OxListTile(
               leading: Icon(
                 Icons.edit_outlined,
@@ -6370,12 +6370,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   Future<void> _openEditMessageSheet(OxChatMessage m) async {
+    if (!_runtime.messages.contains(m) || !_runtime.canEditMessage(m)) return;
+    final session = _runtime.activeSessionId;
+    final originalText = m.text;
     await OxSheet.show<void>(
       context,
       title: '编辑消息',
       child: OxModalControllers(
         create: () => <TextEditingController>[
-          TextEditingController(text: m.text),
+          TextEditingController(text: originalText),
         ],
         builder: (sheetCtx, ctrls) {
           final ctrl = ctrls.first;
@@ -6388,6 +6391,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 label: '保存修改',
                 expanded: true,
                 onPressed: () {
+                  if (ctrl.text == originalText) {
+                    Navigator.of(sheetCtx).pop();
+                    return;
+                  }
+                  if (_runtime.activeSessionId != session ||
+                      !_runtime.messages.contains(m) ||
+                      !_runtime.canEditMessage(m) ||
+                      m.text != originalText) {
+                    OxToast.show(sheetCtx, '消息已更新，请重新打开后编辑。');
+                    return;
+                  }
                   _runtime.editMessage(m.id, ctrl.text);
                   Navigator.of(sheetCtx).pop();
                 },

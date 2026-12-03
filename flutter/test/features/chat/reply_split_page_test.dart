@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +9,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
@@ -21,7 +26,161 @@ Widget wrap(Widget page) => OxMotionScope(
   ),
 );
 
+class _LoopbackHttp extends HttpOverrides {}
+
+Future<void> _tapVisible(WidgetTester tester, Finder control) async {
+  await tester.ensureVisible(control);
+  await tester.tap(control);
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('已完成的分句回复原样保存保留分段与冷读正文', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('ox-split-edit-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${folder.path}/state.json');
+    final pv = OxAppProviders(persistence: disk);
+    OxChatRuntimeController load() => OxChatRuntimeController(
+      appProviders: pv, seedInitialDemo: false, resumeHarness: false,
+    );
+    final chat = load();
+    addTearDown(pv.dispose);
+    addTearDown(chat.dispose);
+    const parts = ['第一句。', '第二句。', '第三句。'];
+    final original = ' ${parts.join()}  ';
+    final reply = OxChatMessage(
+      id: 'split-edit', isUser: false, text: original, rawMarkdown: original,
+      replySegments: [for (final part in parts) OxReplySegment(part, 0)],
+    );
+    chat.messages.add(reply);
+    chat.saveDraft('结语');
+    chat.flushDraftNow();
+    final before = File(disk.filePath).readAsBytesSync();
+    await tester.pumpWidget(wrap(ChatWorkbenchPage(
+      providers: pv, runtime: chat, showTopBar: false,
+    )));
+    await tester.pumpAndSettle();
+    List<String> renderedParts() => tester
+        .widgetList<OxEditorialMarkdown>(find.byType(OxEditorialMarkdown))
+        .map((widget) => widget.text).toList();
+    expect(renderedParts(), parts);
+    Future<void> edit() async {
+      await _tapVisible(tester, find.bySemanticsLabel('更多').hitTestable());
+      await _tapVisible(tester, find.text('编辑内容'));
+    }
+
+    await edit();
+    await _tapVisible(tester, find.text('保存修改'));
+    expect(renderedParts(), parts);
+    expect(reply.rawMarkdown, original);
+    expect(File(disk.filePath).readAsBytesSync(), before);
+    final cold = load();
+    addTearDown(cold.dispose);
+    expect(cold.messages.single.id, reply.id);
+    expect(cold.messages.single.text, original);
+    expect(cold.messages.single.replySegments.map((segment) => segment.text), parts);
+
+    await edit();
+    await tester.enterText(find.byType(EditableText).last, '校订后留在一条回复内。');
+    await _tapVisible(tester, find.text('保存修改'));
+    expect(reply.replySegments, isEmpty);
+    expect(renderedParts(), ['校订后留在一条回复内。']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('回复生成时保持增量，完成后可从全量正文编辑', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('ox-stream-edit-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${folder.path}/state.json');
+    final release = Completer<void>();
+    final paths = <String>[];
+    String frame(String text) => 'data: ${jsonEncode({
+      'choices': [{'delta': {'content': text}}],
+    })}\n\n';
+    final server = (await tester.runAsync(() async {
+      final local = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      local.listen((request) async {
+        await request.drain<void>();
+        paths.add(request.uri.path);
+        final response = request.response
+          ..bufferOutput = false;
+        response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        response.write(frame('画册一。'));
+        await response.flush();
+        await release.future.timeout(const Duration(seconds: 12), onTimeout: () {});
+        response.write('${frame('画册二。')}${frame('画册三。')}data: [DONE]\n\n');
+        await response.close();
+      });
+      return local;
+    }))!;
+    addTearDown(() async {
+      if (!release.isCompleted) release.complete();
+      await server.close(force: true);
+    });
+    final pv = OxAppProviders(persistence: disk)
+      ..upsertProvider(OxProviderConfig(
+        id: 'catalog-local', name: '图册', protocol: 'openai', authType: 'none',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['catalog-model'], selectedModel: 'catalog-model',
+      ))
+      ..upsertAgent(const OxAgentSummary(
+        id: 'catalog', name: '图册助手', providerId: 'catalog-local', model: 'catalog-model',
+      ));
+    final chat = OxChatRuntimeController(
+      appProviders: pv, seedInitialDemo: false, seedCardGreeting: false, resumeHarness: false,
+    );
+    addTearDown(pv.dispose);
+    addTearDown(chat.dispose);
+    chat.createSession('收录', agentId: 'catalog');
+    await tester.pumpWidget(wrap(ChatWorkbenchPage(
+      providers: pv, runtime: chat, showTopBar: false,
+    )));
+    await tester.pumpAndSettle();
+
+    late Future<bool> operation;
+    await tester.runAsync(() async {
+      operation = HttpOverrides.runWithHttpOverrides(
+        () => chat.sendMessageWithActiveConfig('打开图册'), _LoopbackHttp(),
+      );
+      final limit = DateTime.now().add(const Duration(seconds: 5));
+      while (chat.messages.lastOrNull?.text != '画册一。' && DateTime.now().isBefore(limit)) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+    });
+    await tester.pump();
+    final reply = chat.messages.last;
+    expect(reply.text, '画册一。');
+    await tester.longPress(find.text('图册助手').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('回复操作'), findsOneWidget);
+    expect(find.text('编辑内容'), findsNothing);
+    chat.editMessage(reply.id, '旧文本');
+    expect(reply.text, '画册一。');
+
+    await tester.runAsync(() async {
+      release.complete();
+      expect(await operation.timeout(const Duration(seconds: 5)), isTrue);
+    });
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.bySemanticsLabel('关闭面板'));
+    expect(chat.messages.last, same(reply));
+    expect(reply.deliveryState, 'sent');
+    expect(reply.text, '画册一。画册二。画册三。');
+    expect(paths, ['/v1/chat/completions']);
+    await tester.longPress(find.text('图册助手').hitTestable());
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('编辑内容'));
+    final editor = find.byType(EditableText).last;
+    expect(tester.widget<EditableText>(editor).controller.text, reply.text);
+    await tester.enterText(editor, '画册目录。');
+    await _tapVisible(tester, find.text('保存修改'));
+    expect(reply.text, '画册目录。');
+    final saved = (disk.loadSync()['chatMessages'] as Map)[chat.activeSessionId] as List;
+    expect(saved.last['id'], reply.id);
+    expect(saved.last['text'], '画册目录。');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('复制分句回答时读取当下可见的原文，普通模式直接流式显示', (tester) async {
     final pv = OxAppProviders();
     final chat = OxChatRuntimeController(

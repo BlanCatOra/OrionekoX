@@ -9394,25 +9394,33 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
-  void editMessage(String msgId, String newText) {
+  bool canEditMessage(OxChatMessage message) {
+    if (message.imageGenerationRequest != null ||
+        message.deliveryState == 'streaming' ||
+        message.awaitingSegmentCommit) {
+      return false;
+    }
     final live = _liveWatchReplay;
     final replay = live?.owner == activeSessionId ? live : activeSession._parkedTerminalReplay;
-    if (replay != null &&
-        activeSession.usesDesktopSettings &&
-        (replay.user == msgId || replay.reply == msgId)) {
+    return replay == null ||
+        !activeSession.usesDesktopSettings ||
+        (replay.user != message.id && replay.reply != message.id);
+  }
+
+  void editMessage(String msgId, String newText) {
+    final message = messages.where((row) => row.id == msgId).firstOrNull;
+    if (message == null || !canEditMessage(message) || newText == message.text) {
       return;
     }
-    final idx = messages.indexWhere((m) => m.id == msgId);
-    if (idx == -1 || newText.trim().isEmpty || messages[idx].imageGenerationRequest != null) return;
-    if (messages[idx].isCardGreeting && messages[idx].text != newText.trim()) {
-      messages[idx]._greetingLocked = true;
-    }
-    if (messages[idx].text != newText.trim() && _quoteDrafts[activeSessionId]?.message == msgId) {
+    final revised = newText.trim();
+    if (revised.isEmpty || revised == message.text) return;
+    if (message.isCardGreeting) message._greetingLocked = true;
+    if (_quoteDrafts[activeSessionId]?.message == msgId) {
       _setQuote(activeSessionId, null);
     }
-    messages[idx].replySegments = const [];
-    messages[idx].text = newText.trim();
-    messages[idx].rawMarkdown = newText.trim();
+    message.replySegments = const [];
+    message.text = revised;
+    message.rawMarkdown = revised;
     _persistNow();
     notifyListeners();
   }
