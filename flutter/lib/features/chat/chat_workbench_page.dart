@@ -4184,6 +4184,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           OxUserQuestionCard(
             key: ValueKey(request),
             questions: request.questions,
+            initialDraft: request.draft,
+            onDraftChanged: (draft) {
+              if (isVisible()) request.saveDraft(draft);
+            },
             onSubmit: (answers) => isVisible() && _runtime.answerUserQuestion(
               request,
               answers,

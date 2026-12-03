@@ -5,6 +5,8 @@ import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_card.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart'
+    show OxUserQuestionDraft;
 
 import 'ox_question_choice.dart';
 
@@ -14,12 +16,16 @@ class OxUserQuestionCard extends StatefulWidget {
     required this.questions,
     required this.onSubmit,
     required this.onCancel,
+    this.initialDraft,
+    this.onDraftChanged,
     this.submitLabel = '提交答复',
     this.cancelLabel = '取消答复',
     this.onStop,
   });
 
   final OxUserQuestionnaire questions;
+  final OxUserQuestionDraft? initialDraft;
+  final ValueChanged<OxUserQuestionDraft>? onDraftChanged;
   final bool Function(Map<String, OxUserQuestionAnswer> answers) onSubmit;
   final VoidCallback onCancel;
   final String submitLabel;
@@ -32,6 +38,7 @@ class OxUserQuestionCard extends StatefulWidget {
 
 class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
   final _answers = <String, OxUserQuestionAnswer>{};
+  final _inputText = <String, String>{};
   final _inputs = <String, TextEditingController>{};
   final _focusNodes = <String, FocusNode>{};
   final _heading = GlobalKey();
@@ -41,10 +48,31 @@ class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
 
   OxUserQuestion get _question => widget.questions.questions[_index];
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialDraft case final draft?) {
+      _index = draft.questionIndex.clamp(0, widget.questions.questions.length - 1);
+      _answers.addAll(draft.answers);
+      _inputText.addAll(draft.inputText);
+    }
+  }
+
+  void _rememberDraft() {
+    widget.onDraftChanged?.call(
+      OxUserQuestionDraft(
+        questionIndex: _index,
+        answers: _answers,
+        inputText: _inputText,
+      ),
+    );
+  }
+
   void _goTo(int index) {
     if (_resolved || index == _index) return;
     _focusNodes[_question.id]?.unfocus();
     setState(() => _index = index);
+    _rememberDraft();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_heading.currentContext case final heading?) {
         Scrollable.ensureVisible(heading);
@@ -57,6 +85,7 @@ class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
     _focusNodes[question.id]?.unfocus();
     _inputs[question.id]?.clear();
     setState(() {
+      _inputText.remove(question.id);
       if (!question.multiSelect) {
         _answers[question.id] = OxUserQuestionAnswer.option(id);
         return;
@@ -69,18 +98,21 @@ class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
         _answers[question.id] = OxUserQuestionAnswer.options(selected);
       }
     });
+    _rememberDraft();
   }
 
   void _changeText(OxUserQuestion question, String value) {
     if (_resolved || !identical(_question, question)) return;
     final text = value.trim();
     setState(() {
+      _inputText[question.id] = value;
       if (text.isEmpty) {
         if (_answers[question.id]?.text != null) _answers.remove(question.id);
       } else {
         _answers[question.id] = OxUserQuestionAnswer.freeText(text);
       }
     });
+    _rememberDraft();
   }
 
   void _submit() {
@@ -184,7 +216,7 @@ class _OxUserQuestionCardState extends State<OxUserQuestionCard> {
                       label: question.options.isEmpty ? '答复' : '自填答复',
                       controller: _inputs.putIfAbsent(
                         question.id,
-                        TextEditingController.new,
+                        () => TextEditingController(text: _inputText[question.id]),
                       ),
                       focusNode: _focusNodes.putIfAbsent(
                         question.id,

@@ -1,5 +1,19 @@
 part of 'chat_runtime_state.dart';
 
+/// 同一待答请求中尚未提交的答题状态。
+class OxUserQuestionDraft {
+  OxUserQuestionDraft({
+    required this.questionIndex,
+    required Map<String, OxUserQuestionAnswer> answers,
+    required Map<String, String> inputText,
+  }) : answers = Map.unmodifiable(answers),
+       inputText = Map.unmodifiable(inputText);
+
+  final int questionIndex;
+  final Map<String, OxUserQuestionAnswer> answers;
+  final Map<String, String> inputText;
+}
+
 /// 当前 API 工具调用正在等待的答复。对象身份绑定这一次显示的表单。
 class OxPendingUserQuestion {
   OxPendingUserQuestion._(
@@ -16,10 +30,16 @@ class OxPendingUserQuestion {
   final OxChatMessage _reply;
   final void Function() _checkCurrent;
   final _completion = Completer<OxUserQuestionnaireResponse>();
+  OxUserQuestionDraft? _draft;
 
   String get sessionId => _owner.sessionId;
   String get agentId => _owner.agentId;
   String get replyId => _reply.id;
+  OxUserQuestionDraft? get draft => _draft;
+
+  void saveDraft(OxUserQuestionDraft draft) {
+    if (!_completion.isCompleted) _draft = draft;
+  }
 }
 
 typedef _UserQuestionAuthorization = ({
@@ -133,6 +153,7 @@ extension OxChatUserQuestion on OxChatRuntimeController {
   }) {
     if (!identical(_pendingUserQuestion, request)) return;
     _pendingUserQuestion = null;
+    request._draft = null;
     request._completion.complete(response);
     if (notify) _notifySafely();
   }
