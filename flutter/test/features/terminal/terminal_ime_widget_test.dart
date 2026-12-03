@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
+import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
@@ -21,6 +23,7 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
   final pastes = <String>[];
   final pasteSessions = <String>[];
   final closedSessions = <String>[];
+  Completer<void>? spawnReply;
   int _seq = 0;
   int historyLines = 0;
   final frameReads = <int>[];
@@ -44,6 +47,7 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
     int columns = 80,
     int history = 5000,
   }) async {
+    if (spawnReply case final pending?) await pending.future;
     _seq += 1;
     return OxTerminalSpawnInfo(
       sessionId: sessionId,
@@ -204,8 +208,12 @@ Future<OxTerminalController> _mountTerminal(
   WidgetTester tester,
   _WidgetFakeTerminalBridge bridge, {
   FocusNode? toolbarFocus,
+  ValueChanged<OxTerminalHistoryEntry>? onSessionEnded,
 }) async {
-  final controller = OxTerminalController(bridge: bridge);
+  final controller = OxTerminalController(
+    bridge: bridge,
+    onSessionEnded: onSessionEnded,
+  );
   final theme = OxThemeController();
   addTearDown(bridge.dispose);
   addTearDown(controller.dispose);
@@ -243,6 +251,110 @@ Finder _terminalPaint() => find.descendant(
 );
 
 void main() {
+  testWidgets('唯一桌面终端退出后可查看末帧和退出码，并用键盘关闭与新建', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final history = <OxTerminalHistoryEntry>[];
+    final keys = <Map<String, Object?>>[];
+    final bridge = _CtrlCTestBridge(keys);
+    final controller = await _mountTerminal(
+      tester,
+      bridge,
+      onSessionEnded: history.add,
+    );
+    final original = controller.activeSession!;
+    final canvas = find.byType(OxTerminalCanvas);
+    final editor = find.descendant(
+      of: canvas,
+      matching: find.byWidgetPredicate((widget) => widget is EditableText),
+    );
+    await tester.tap(canvas);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(editor).focusNode.hasPrimaryFocus, isTrue);
+    expect(find.text('ESC').hitTestable(), findsOneWidget);
+    expect(find.text('关闭会话'), findsNothing);
+    final frame = original.frame!;
+
+    bridge._events.add(OxTerminalExitEvent(original.id, 23));
+    await tester.pumpAndSettle();
+    final status = find.text('终端已退出，退出码 23');
+    final close = find.text('关闭会话');
+    expect(status.hitTestable(), findsOneWidget);
+    expect(close.hitTestable(), findsOneWidget);
+    expect(find.text('ESC'), findsNothing);
+    expect(controller.activeSession, same(original));
+    expect(original.frame, same(frame));
+    expect(canvas, findsOneWidget);
+    expect(tester.widget<EditableText>(editor).focusNode.hasFocus, isFalse);
+    expect(history.single.sessionId, original.id);
+    expect(history.single.exitCode, 23);
+    expect(history.single.output, contains('/dev/pts/0'));
+
+    tester.view.physicalSize = const Size(320, 480);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    await tester.pumpAndSettle();
+    expect(status.hitTestable(), findsOneWidget);
+    expect(close.hitTestable(), findsOneWidget);
+    expect(tester.getRect(close).bottom, lessThanOrEqualTo(480));
+    expect(tester.getRect(status).overlaps(tester.getRect(close)), isFalse);
+    expect(tester.renderObject<RenderParagraph>(status).didExceedMaxLines, isFalse);
+
+    Future<void> activate(Finder label) async {
+      final focus = Focus.of(tester.element(label), createDependency: false);
+      for (var i = 0; i < 5 && !focus.hasPrimaryFocus; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(focus.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+    }
+
+    await activate(close);
+    expect(bridge.closedSessions, [original.id]);
+    expect(controller.sessions, isEmpty);
+    expect(history.last.exitCode, 23);
+    expect(history.last.output, contains('/dev/pts/0'));
+
+    final pendingShell = Completer<void>();
+    bridge.spawnReply = pendingShell;
+    await activate(find.text('+ 创建本地 Shell 会话'));
+    expect(find.text('正在启动终端').hitTestable(), findsOneWidget);
+    expect(find.text('ESC'), findsNothing);
+    pendingShell.complete();
+    await tester.pumpAndSettle();
+    final replacement = controller.activeSession!;
+    expect(replacement.id, isNot(original.id));
+    expect(replacement.alive, isTrue);
+    expect(find.text('ESC').hitTestable(), findsOneWidget);
+    expect(find.text('正在启动终端'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(keys.single['sessionId'], replacement.id);
+    expect(keys.single['key'], OxPtyKeyCode.arrowLeft);
+
+    final failedShell = Completer<void>();
+    bridge.spawnReply = failedShell;
+    final attempt = controller.createNewSession();
+    failedShell.completeError(PlatformException(
+      code: 'SPAWN_FAILED',
+      message: '无法打开本机 Shell。',
+    ));
+    await attempt;
+    await tester.pumpAndSettle();
+    expect(find.text('终端启动失败。无法打开本机 Shell。').hitTestable(), findsOneWidget);
+    expect(find.text('关闭会话'), findsNothing);
+    expect(replacement.alive, isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('终端标签可键盘选中和关闭非当前会话，画布继续接收 Tab', (
     tester,
   ) async {

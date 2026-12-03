@@ -239,6 +239,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   List<OxTerminalShortcutItem> get _configuredShortcuts =>
       widget.providers?.terminalShortcuts ?? OxTerminalShortcutItem.defaults();
 
+  bool get _isDesktopTerminal => const {
+    TargetPlatform.linux,
+    TargetPlatform.windows,
+  }.contains(defaultTargetPlatform);
+
   bool get _canChangeIme =>
       defaultTargetPlatform == TargetPlatform.android &&
       (_controller.activeSession?.alive ?? false);
@@ -264,8 +269,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         !mounted ||
         active == null ||
         identical(active, session) ||
-        !const {TargetPlatform.linux, TargetPlatform.windows}
-            .contains(defaultTargetPlatform)) {
+        !_isDesktopTerminal) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -480,16 +484,22 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                     key: const ValueKey('terminal-canvas'),
                     child: current == null
                         ? (_controller.needsPowerShell ? _buildPowerShellSetup(t) : _buildV4DarkEmptyState(t))
-                        : RepaintBoundary(
-                            child: OxTerminalCanvas(
-                              key: ValueKey<String>(
-                                'tty_v4_${current.id}_${_controller.inputEpoch}',
+                        : ExcludeFocus(
+                            excluding: _isDesktopTerminal &&
+                                !current.alive &&
+                                !current.starting,
+                            child: RepaintBoundary(
+                              child: OxTerminalCanvas(
+                                key: ValueKey<String>(
+                                  'tty_v4_${current.id}_${_controller.inputEpoch}',
+                                ),
+                                controller: _controller,
+                                v4FullBleed: true,
+                                wallpaperBehind: wallpaper,
+                                navigationOverlayVisible:
+                                    widget.navigationOverlayVisible,
+                                keyboardFocusRequests: _keyboardFocusRequests,
                               ),
-                              controller: _controller,
-                              v4FullBleed: true,
-                              wallpaperBehind: wallpaper,
-                              navigationOverlayVisible: widget.navigationOverlayVisible,
-                              keyboardFocusRequests: _keyboardFocusRequests,
                             ),
                           ),
                   ),
@@ -503,7 +513,10 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                         child: _buildV4ReturnOriginPill(t),
                       ),
                     ),
-                  if (shortcuts.isNotEmpty)
+                  if (_isDesktopTerminal && current != null && !current.alive)
+                    _buildV4InactiveSessionFooter(t, current)
+                  else if (shortcuts.isNotEmpty &&
+                      (!_isDesktopTerminal || current?.alive == true))
                     Padding(
                       padding: EdgeInsets.fromLTRB(t.spacing.pageHorizontal, 2, t.spacing.pageHorizontal, 14),
                       child: _buildV4FloatingGlassKeys(
@@ -520,6 +533,53 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildV4InactiveSessionFooter(
+    OxThemeTokens t,
+    OxPtySessionEntry session,
+  ) {
+    final state = (session.starting, session.exitCode, session.errorMessage);
+    final label = switch (state) {
+      (true, _, _) => '正在启动终端',
+      (_, final int code, _) when code >= 0 => '终端已退出，退出码 $code',
+      (_, _, final String error) when session.pid < 0 => '终端启动失败。$error',
+      _ => '终端已退出',
+    };
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: t.spacing.pageHorizontal,
+        vertical: t.spacing.sm,
+      ),
+      decoration: const BoxDecoration(
+        color: OxPalette.ptyBarSurface,
+        border: Border(top: BorderSide(color: OxPalette.ptyBorderSubtle)),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: t.spacing.md,
+        runSpacing: t.spacing.xs,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              label,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.body.copyWith(color: OxPalette.ptyInkPrimary),
+            ),
+          ),
+          if (session.pid > 0 || session.exitCode != null)
+            OxButton(
+              label: '关闭会话',
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: () => unawaited(_closeV4Session(session)),
+            ),
+        ],
+      ),
     );
   }
 
@@ -742,29 +802,36 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                       ),
                       if (supported) ...[
                         const SizedBox(height: 18),
-                        Semantics(
-                          button: true,
-                          label: '创建本地终端会话',
-                          child: OxPressScale(
-                            onTap: () => _controller.createNewSession(),
-                            child: Container(
-                              width: double.infinity,
-                              constraints: const BoxConstraints(minHeight: 44),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: t.colors.accent,
-                                borderRadius: BorderRadius.circular(11),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                '+ 创建本地 Shell 会话',
-                                style: t.typography.body.copyWith(
-                                  fontSize: t.typography.sp(13.5, max: 18.6),
-                                  fontWeight: FontWeight.w600,
-                                  color: t.colors.accentOn,
+                        OxKeyboardAction(
+                          onActivate: _isDesktopTerminal
+                              ? _controller.createNewSession
+                              : null,
+                          surfaceColor: t.colors.accent,
+                          borderRadius: BorderRadius.circular(11),
+                          child: Semantics(
+                            button: true,
+                            label: '创建本地终端会话',
+                            child: OxPressScale(
+                              onTap: _controller.createNewSession,
+                              child: Container(
+                                width: double.infinity,
+                                constraints: const BoxConstraints(minHeight: 44),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: t.colors.accent,
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  '+ 创建本地 Shell 会话',
+                                  style: t.typography.body.copyWith(
+                                    fontSize: t.typography.sp(13.5, max: 18.6),
+                                    fontWeight: FontWeight.w600,
+                                    color: t.colors.accentOn,
+                                  ),
                                 ),
                               ),
                             ),
