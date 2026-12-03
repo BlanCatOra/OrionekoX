@@ -30,6 +30,16 @@ class OxTerminalCanvas extends StatefulWidget {
   final ValueListenable<bool>? navigationOverlayVisible;
   final ValueListenable<int>? keyboardFocusRequests;
 
+  static bool get hasActiveInputFocus {
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (context == null || !context.mounted) return false;
+    final canvas = context.findAncestorStateOfType<_OxTerminalCanvasState>();
+    return canvas != null &&
+        canvas._hardwareFocus.hasFocus &&
+        canvas._isBindingCurrent &&
+        canvas.widget.controller.activeSession?.alive == true;
+  }
+
   @override
   State<OxTerminalCanvas> createState() => _OxTerminalCanvasState();
 }

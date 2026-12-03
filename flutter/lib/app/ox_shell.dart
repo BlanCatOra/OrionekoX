@@ -115,6 +115,7 @@ import 'package:orionekox/features/settings/searchable_settings.dart';
 import 'package:orionekox/features/settings/tutorial_page.dart';
 import 'package:orionekox/features/settings/system_assistant_page.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_background_page.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
@@ -4342,6 +4343,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             _isDevicesPairSubView ||
             _isMoreMenuVisible ||
             !_isChatRoot && widget.router.canPop);
+    if (desktopBack &&
+        key == LogicalKeyboardKey.escape &&
+        !_isMoreMenuVisible &&
+        _activeDestination == OxV4NavDestination.terminal &&
+        OxTerminalCanvas.hasActiveInputFocus) {
+      return KeyEventResult.ignored;
+    }
     if (!desktopBack && widget.router.memoryVisit == null &&
         !_isPairingFromChat &&
         (widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs &&
