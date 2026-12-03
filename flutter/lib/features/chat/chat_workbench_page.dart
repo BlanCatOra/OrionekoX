@@ -1227,26 +1227,27 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Future<void> _handleSend() async {
     _pasteEpoch++;
-    if (_requestInFlight || _assistantInputBlockReason != null ||
+    final session = _runtime.activeSessionId;
+    if (_boundSessionId != session ||
+        _requestInFlight ||
+        _assistantInputBlockReason != null ||
         _runtime.hasParkedTerminalReply) {
       return;
     }
     final raw = _draftText;
-    final session = _runtime.activeSessionId;
     await _runtime.sendComposerDraft(raw, onAccepted: () {
-      if (!mounted || _boundSessionId != session || _draftText != raw) {
+      if (!mounted ||
+          _runtime.activeSessionId != session ||
+          visibleDraft(session) != raw) {
         return;
       }
       _inputFocusNode.unfocus();
-      if (widget.chatVisible && _runtime.activeSessionId == session) {
+      if (widget.chatVisible) {
         unawaited(_scrollToLatest());
       }
-      if (raw.isEmpty) return;
-      setState(() {
-        _draftInvitations = const [];
-        _inputCtrl.clear();
-      });
-      _runtime.saveDraft('');
+      if (_runtime.currentDraft != raw) {
+        setState(() => refreshSharedDraft(session));
+      }
     });
   }
 
@@ -4272,7 +4273,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 minLines: 1,
                 maxLines: maxLines,
                 textInputAction: TextInputAction.newline,
-                onChanged: (_) => _runtime.saveDraft(_draftText),
+                onChanged: (_) {
+                  if (_boundSessionId == _runtime.activeSessionId) {
+                    _runtime.saveDraft(_draftText);
+                  }
+                },
                 onSubmitted: (_) {
                   _handleSend();
                 },

@@ -6539,12 +6539,15 @@ class OxChatRuntimeController extends ChangeNotifier {
           _pendingAttachments[originSessionId] = remaining;
         }
       }
-      final previousDraft = _drafts[originSessionId];
       final currentComposer = _composerCurrent(composer, originSession);
-      if (currentComposer && previousDraft == draftAtSend) _drafts.remove(originSessionId);
+      final consumedDraft = currentComposer && _drafts[originSessionId] == draftAtSend
+          ? _drafts.remove(originSessionId)
+          : null;
       if (!_commitComposer(currentComposer ? composer : null)) {
         if (pending != null) _pendingAttachments[originSessionId] = pending;
-        if (previousDraft != null) _drafts[originSessionId] = previousDraft;
+        if (consumedDraft != null) {
+          _drafts.putIfAbsent(originSessionId, () => consumedDraft);
+        }
         _setSessionError(originSessionId, '回复已收到，草稿状态保存失败。');
         _notifySafely();
         return false;
