@@ -16,6 +16,7 @@ class _FailingImport extends OxPersistenceService {
   Future<OxVaultImportResult> importMergedState(
     Map<String, dynamic> state, {
     void Function()? reviewAtCommit,
+    OxBackupPreferenceMerge? reconcilePreferences,
   }) => throw const FileSystemException('无法写入应用资料');
 }
 

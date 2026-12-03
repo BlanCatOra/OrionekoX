@@ -647,7 +647,8 @@ class _BackupPageState extends State<BackupPage> {
           (e is OxWaifuBackupChanged ||
            e is OxWorkspaceBackupChanged ||
            e is OxBackupChatSourcesChanged ||
-           e is OxBackupMemoryDeletionChanged)) {
+           e is OxBackupMemoryDeletionChanged ||
+           e is OxBackupPreferencesChanged)) {
         setState(() => _importing = false);
         await _runPreflight();
         if (mounted) OxToast.show(context, e.message);

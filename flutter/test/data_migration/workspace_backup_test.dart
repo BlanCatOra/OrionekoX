@@ -63,12 +63,15 @@ class _Gate extends OxPersistenceService {
   Future<OxVaultImportResult> importMergedState(
     Map<String, dynamic> state, {
     void Function()? reviewAtCommit,
+    OxBackupPreferenceMerge? reconcilePreferences,
   }) async {
     if (waiting != null) {
       if (!entered.isCompleted) entered.complete();
       await waiting!.future;
     }
-    return super.importMergedState(state, reviewAtCommit: reviewAtCommit);
+    return super.importMergedState(
+      state, reviewAtCommit: reviewAtCommit, reconcilePreferences: reconcilePreferences,
+    );
   }
 
   @override
@@ -77,6 +80,7 @@ class _Gate extends OxPersistenceService {
     required Map<String, dynamic> Function(Object?) workspaceAtCommit,
     required void Function(Map<String, dynamic>) publishWorkspace,
     void Function()? reviewAtCommit,
+    OxBackupPreferenceMerge? reconcilePreferences,
   }) async {
     if (waiting != null) {
       if (!entered.isCompleted) entered.complete();
@@ -88,6 +92,7 @@ class _Gate extends OxPersistenceService {
       workspaceAtCommit: workspaceAtCommit,
       publishWorkspace: publishWorkspace,
       reviewAtCommit: reviewAtCommit,
+      reconcilePreferences: reconcilePreferences,
     );
   }
 }

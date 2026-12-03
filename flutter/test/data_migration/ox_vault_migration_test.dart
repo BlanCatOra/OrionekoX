@@ -274,6 +274,79 @@ void main() {
     expect(file.readAsStringSync(), isNot(contains('synthetic-restored')));
   });
 
+  test('备份提交使用等待期间最新的未导入偏好', () async {
+    final vault = _BackupRetryVault();
+    final waiting = Completer<void>();
+    final started = Completer<void>();
+    final persistence = OxPersistenceService(filePath: statePath, vaultClient: vault);
+    final providers = OxAppProviders(persistence: persistence);
+    addTearDown(providers.dispose);
+    addTearDown(() { if (!waiting.isCompleted) waiting.complete(); });
+    providers.updateFontScale(1.08);
+    vault
+      ..unwrapGate = waiting
+      ..unwrapStarted = started;
+    final request = providers.importBackupJson(_settingsBackup(vault, {'highContrast': true}));
+    await started.future.timeout(const Duration(seconds: 8));
+    providers.updateFontScale(1.22);
+    providers.updateNotificationPrefs(quietHours: true);
+    expect(persistence.loadSync()['fontScale'], 1.22);
+    waiting.complete();
+    await request;
+    final reopened = await OxPersistenceService.create(overrideFilePath: statePath, vaultClient: vault);
+    expect(reopened.loadSync()['fontScale'], 1.22);
+    expect(reopened.loadSync()['highContrast'], true);
+    expect(reopened.loadSync()['notifyQuietHours'], true);
+  });
+
+  testWidgets('备份中的设置已经改动时刷新预检并重新确认', (tester) async {
+    final vault = _BackupRetryVault();
+    final waiting = Completer<void>();
+    final started = Completer<void>();
+    final persistence = OxPersistenceService(filePath: statePath, vaultClient: vault);
+    final providers = OxAppProviders(persistence: persistence);
+    addTearDown(providers.dispose);
+    addTearDown(() { if (!waiting.isCompleted) waiting.complete(); });
+    providers.updateFontScale(1.08);
+    final raw = _settingsBackup(vault, {'fontScale': 1.08, 'highContrast': true});
+    await pumpThemed(tester, providers, BackupPage(providers: providers));
+    final input = find.byType(TextField).first;
+    await tester.ensureVisible(input);
+    await tester.enterText(input, raw);
+    await tester.pumpAndSettle();
+
+    Future<void> confirmImport() async {
+      final button = find.widgetWithText(OxButton, '按预检方案导入');
+      expect(tester.widget<OxButton>(button).onPressed, isNotNull);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('开始导入'));
+      await tester.pump(const Duration(milliseconds: 350));
+    }
+
+    vault
+      ..unwrapGate = waiting
+      ..unwrapStarted = started;
+    await confirmImport();
+    expect(started.isCompleted, isTrue);
+    providers.updateFontScale(1.22);
+    final before = File(statePath).readAsStringSync();
+    waiting.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('本机字号已更新'), findsOneWidget);
+    expect(File(statePath).readAsStringSync(), before);
+    expect(tester.widget<TextField>(input).controller?.text, raw);
+    expect(providers.providers.any((p) => p.id == 'concurrent-settings-fixture'), isFalse);
+
+    await confirmImport();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('导入完成：'), findsOneWidget);
+    final loaded = persistence.loadSync();
+    expect(loaded['fontScale'], 1.08);
+    expect(loaded['highContrast'], true);
+  });
+
   for (final (description, preexisting, useDuringImport) in [
     ('回收新建素材并允许原样重试', false, false),
     ('保留已存在的同摘要图片', true, false),
@@ -1417,3 +1490,16 @@ class _BackupRetryVault extends SyntheticKeyedVault {
     return super.unwrapBatch(entries);
   }
 }
+
+String _settingsBackup(_BackupRetryVault vault, Map<String, dynamic> preferences) => jsonEncode({
+  'format': 'orionekox.backup', 'version': 1, 'scope': 'all',
+  'data': {
+    ...preferences,
+    'providers': [
+      {'id': 'concurrent-settings-fixture', 'name': '备份里的服务商',
+        'endpoint': 'https://backup-fixture.example.invalid/v1',
+        'models': ['fixture'], 'selectedModel': 'fixture',
+        'apiKey': vault.encodeForCurrentDevice('synthetic-settings-import')},
+    ],
+  },
+});

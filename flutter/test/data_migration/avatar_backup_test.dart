@@ -29,13 +29,16 @@ class _PausedStorage extends OxPersistenceService {
   Future<OxVaultImportResult> importMergedState(
     Map<String, dynamic> state, {
     void Function()? reviewAtCommit,
+    OxBackupPreferenceMerge? reconcilePreferences,
   }) async {
     if (!entered.isCompleted) {
       entered.complete();
       await resume.future;
     }
     if (fail) throw const FileSystemException('资料目录暂不可写');
-    return super.importMergedState(state, reviewAtCommit: reviewAtCommit);
+    return super.importMergedState(
+      state, reviewAtCommit: reviewAtCommit, reconcilePreferences: reconcilePreferences,
+    );
   }
 }
 

@@ -11,6 +11,11 @@ import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 
 /// 备份导入合并凭据后的落盘结果。
+typedef OxBackupPreferenceMerge = void Function(
+  Map<String, dynamic> proposed,
+  Map<String, dynamic> latest,
+);
+
 class OxVaultImportResult {
   const OxVaultImportResult({
     required this.skippedUnreadableSecrets,
@@ -904,18 +909,22 @@ class OxPersistenceService {
   Future<OxVaultImportResult> importMergedState(
     Map<String, dynamic> mergedState, {
     void Function()? reviewAtCommit,
-  }) => _importMergedState(mergedState, reviewAtCommit: reviewAtCommit);
+    OxBackupPreferenceMerge? reconcilePreferences,
+  }) => _importMergedState(mergedState, reviewAtCommit: reviewAtCommit,
+    reconcilePreferences: reconcilePreferences);
 
   Future<OxVaultImportResult> importWithWorkspace(
     Map<String, dynamic> mergedState, {
     required Map<String, dynamic> Function(Object?) workspaceAtCommit,
     required void Function(Map<String, dynamic>) publishWorkspace,
     void Function()? reviewAtCommit,
+    OxBackupPreferenceMerge? reconcilePreferences,
   }) => _importMergedState(
     mergedState,
     workspaceAtCommit: workspaceAtCommit,
     publishWorkspace: publishWorkspace,
     reviewAtCommit: reviewAtCommit,
+    reconcilePreferences: reconcilePreferences,
   );
 
   Future<OxVaultImportResult> importWithWaifuRules(
@@ -924,12 +933,14 @@ class OxPersistenceService {
     Map<String, dynamic> Function(Object?)? workspaceAtCommit,
     void Function(Map<String, dynamic>)? publishWorkspace,
     void Function()? reviewAtCommit,
+    OxBackupPreferenceMerge? reconcilePreferences,
   }) => _importMergedState(
     mergedState,
     stageRules: stageRules,
     workspaceAtCommit: workspaceAtCommit,
     publishWorkspace: publishWorkspace,
     reviewAtCommit: reviewAtCommit,
+    reconcilePreferences: reconcilePreferences,
   );
 
   /// 主状态先提交待恢复的规则。全部文件写入完成后清除记录；中断时可在下次启动继续。
@@ -972,6 +983,7 @@ class OxPersistenceService {
     Map<String, dynamic> Function(Object?)? workspaceAtCommit,
     void Function(Map<String, dynamic>)? publishWorkspace,
     void Function()? reviewAtCommit,
+    OxBackupPreferenceMerge? reconcilePreferences,
   }) {
     _ensureDiskStateInitializedSync();
     final snapshot = OxStateSecretCodec.deepCopyMap(mergedState);
@@ -1072,19 +1084,9 @@ class OxPersistenceService {
       for (final entry in incomingSlots.entries) {
         final slot = entry.key;
         final val = entry.value;
-        _slotRevision[slot] = importRev;
         if (verifiedWrapped.containsKey(slot)) {
           nextCommitted[slot] = verifiedWrapped[slot]!;
           nextUnlocked[slot] = verifiedPlain[slot]!;
-          _wrappedCache[slot] = (
-            plaintext: verifiedPlain[slot]!,
-            wrapped: verifiedWrapped[slot]!,
-          );
-          _legacyUnmigratedOnDisk.remove(slot);
-          _sessionUnpersistedSecrets.remove(slot);
-          _slotWrapPending.remove(slot);
-          _corruptedSlots.remove(slot);
-          _pendingUnlockSlots.remove(slot);
         } else if (val.isEmpty || isOxVaultWrapped(val)) {
           // 备份中为空串或为无法解封的跨设备密文：若本机已有有效凭据则保留本机凭据，否则置空。
           if (!_committedWrapped.containsKey(slot) ||
@@ -1099,7 +1101,23 @@ class OxPersistenceService {
         snapshot,
         resolveDiskValue: (slot, _) => nextCommitted[slot] ?? '',
       );
-      _writeAtomicSync(diskState);
+      _writeAtomicSync(diskState, beforeWrite: reconcilePreferences == null ? null : () {
+        reconcilePreferences(diskState, _readRawDiskMapSync(strict: true));
+      });
+      final commitRevision = ++_revision;
+      for (final slot in incomingSlots.keys) {
+        _slotRevision[slot] = commitRevision;
+        if (!verifiedWrapped.containsKey(slot)) continue;
+        _wrappedCache[slot] = (
+          plaintext: verifiedPlain[slot]!,
+          wrapped: verifiedWrapped[slot]!,
+        );
+        _legacyUnmigratedOnDisk.remove(slot);
+        _sessionUnpersistedSecrets.remove(slot);
+        _slotWrapPending.remove(slot);
+        _corruptedSlots.remove(slot);
+        _pendingUnlockSlots.remove(slot);
+      }
       for (final slot in deletedSlots) {
         _wrappedCache.remove(slot);
         _legacyUnmigratedOnDisk.remove(slot);
@@ -1107,7 +1125,7 @@ class OxPersistenceService {
         _slotWrapPending.remove(slot);
         _corruptedSlots.remove(slot);
         _pendingUnlockSlots.remove(slot);
-        _slotRevision[slot] = importRev;
+        _slotRevision[slot] = commitRevision;
       }
 
       _committedWrapped
@@ -1128,7 +1146,7 @@ class OxPersistenceService {
         ..clear()
         ..addAll(hydratedLogical);
       for (final key in hydratedLogical.keys) {
-        _keyRevision[key] = importRev;
+        _keyRevision[key] = commitRevision;
       }
       if (workspace != null) publishWorkspace!(workspace);
       _lastQueueError = null;
@@ -1759,11 +1777,14 @@ class OxPersistenceService {
     _writeAtomicSync(diskSafeState);
   }
 
-  void _writeAtomicSync(Map<String, dynamic> diskSafeState) {
+  void _writeAtomicSync(Map<String, dynamic> diskSafeState, {void Function()? beforeWrite}) {
     _ensureStateWritable();
-    diskSafeState = OxNamedDesktopChatState.encode(diskSafeState);
-    OxStateSecretCodec.assertNoPlaintextSecrets(diskSafeState);
-    _withStateCommitLock(() => _replaceStateFileSync(diskSafeState));
+    _withStateCommitLock(() {
+      beforeWrite?.call();
+      final document = OxNamedDesktopChatState.encode(diskSafeState);
+      OxStateSecretCodec.assertNoPlaintextSecrets(document);
+      _replaceStateFileSync(document);
+    });
   }
 
   void _ensureStateWritable() {

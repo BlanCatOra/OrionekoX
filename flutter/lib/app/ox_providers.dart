@@ -5034,6 +5034,12 @@ class OxAppProviders extends ChangeNotifier {
               );
       if (plan.workflows != null) ensureWorkflowBackupRestored();
       final merged = plan.state;
+      void reconcilePreferences(Map<String, dynamic> proposed, Map<String, dynamic> latest) {
+        if (themeController.hasCommittedSkin && !latest.containsKey('motion')) {
+          latest['motion'] = _motionState(_motion);
+        }
+        plan.reconcilePreferences(proposed, latest);
+      }
       final waifu = plan.waifu;
       final workspace = plan.workspace;
       final importsWorkspace = workspace != null && workspace.files.isNotEmpty;
@@ -5093,16 +5099,19 @@ class OxAppProviders extends ChangeNotifier {
               workspaceAtCommit: importsWorkspace ? applyWorkspace : null,
               publishWorkspace: importsWorkspace ? workspaceStore.restore : null,
               reviewAtCommit: reviewMemoryDeletion,
+              reconcilePreferences: reconcilePreferences,
             );
           } else if (importsWorkspace) {
             res = await svc.importWithWorkspace(
               merged, workspaceAtCommit: applyWorkspace,
               publishWorkspace: workspaceStore.restore,
               reviewAtCommit: reviewMemoryDeletion,
+              reconcilePreferences: reconcilePreferences,
             );
           } else {
             res = await svc.importMergedState(
               merged, reviewAtCommit: reviewMemoryDeletion,
+              reconcilePreferences: reconcilePreferences,
             );
           }
           saved = true;

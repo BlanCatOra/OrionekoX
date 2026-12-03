@@ -474,10 +474,13 @@ class _PausedImportPersistence extends OxPersistenceService {
   Future<OxVaultImportResult> importMergedState(
     Map<String, dynamic> mergedState, {
     void Function()? reviewAtCommit,
+    OxBackupPreferenceMerge? reconcilePreferences,
   }) async {
     started.complete();
     await release.future;
-    return super.importMergedState(mergedState, reviewAtCommit: reviewAtCommit);
+    return super.importMergedState(
+      mergedState, reviewAtCommit: reviewAtCommit, reconcilePreferences: reconcilePreferences,
+    );
   }
 }
 

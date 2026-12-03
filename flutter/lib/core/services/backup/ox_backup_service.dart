@@ -228,6 +228,7 @@ typedef OxBackupDocument = ({
 });
 typedef OxBackupImportPlan = ({
   Map<String, dynamic> state,
+  OxBackupPreferenceMerge reconcilePreferences,
   Map<String, dynamic>? incomingMemory,
   OxBackupAvatarPlan avatars,
   OxBackupChatAssets chatAssets,
@@ -249,6 +250,20 @@ class OxBackupChatSourcesChanged extends FormatException {
 
 class OxBackupMemoryDeletionChanged extends FormatException {
   const OxBackupMemoryDeletionChanged() : super('记忆删除影响已变化，请核对最新预检后再导入。');
+}
+
+class OxBackupPreferencesChanged extends FormatException {
+  OxBackupPreferencesChanged(String key)
+    : super('本机${_labels[key] ?? '设置「$key」'}已更新。请核对预检后重试。');
+
+  static const _labels = {
+    'fontScale': '字号',
+    'highContrast': '高对比度',
+    'theme': '主题',
+    'customWallpaperPath': '壁纸',
+    'motion': '动效设置',
+    'appLanguage': '应用语言',
+  };
 }
 
 typedef _ArchiveInput = ({
@@ -949,6 +964,7 @@ class OxBackupService {
     }
     return (
       state: merged,
+      reconcilePreferences: _reconcilePreferences(current, data, archive),
       workspace: workspace,
       workspaceOriginals: archive.workspaceOriginals,
       waifu: archive.waifu,
@@ -965,6 +981,38 @@ class OxBackupService {
           ? incomingMemory
           : null,
     );
+  }
+
+  static OxBackupPreferenceMerge _reconcilePreferences(
+    Map<String, dynamic> original,
+    Map incoming,
+    _ArchiveData archive,
+  ) {
+    final starting = <String, dynamic>{
+      for (final key in _commitPreferenceKeys)
+        if (original.containsKey(key)) key: OxStateSecretCodec.deepCopyValue(original[key]),
+    };
+    final included = {
+      ...incoming.keys.whereType<String>(),
+      if (archive.wallpaper.hasImage) 'customWallpaperPath',
+      if (archive.appearance != null) OxLegacySkinPresets.stateKey,
+    };
+    bool same(Map a, Map b, String key) => a.containsKey(key) == b.containsKey(key) &&
+        OxStateSecretCodec.deepEquals(a[key], b[key]);
+
+    return (proposed, latest) {
+      for (final key in _commitPreferenceKeys) {
+        if (same(starting, latest, key) || same(proposed, latest, key)) continue;
+        if (included.contains(key) || !same(proposed, starting, key)) {
+          throw OxBackupPreferencesChanged(key);
+        }
+        if (latest.containsKey(key)) {
+          proposed[key] = latest[key];
+        } else {
+          proposed.remove(key);
+        }
+      }
+    };
   }
 
   Object? _localMemory(Map current, Map incoming) =>
@@ -1420,6 +1468,23 @@ class OxBackupService {
     OxBackupWallpaper.imageKey,
     'motion',
   ];
+
+  static const _commitPreferenceKeys = <String>{
+    ..._settingKeys,
+    OxLegacySkinPresets.stateKey,
+    'semanticLabels', 'preferredRefreshRate', 'embeddingModel',
+    'userNickname', 'userAvatar', 'chatSplitMode', 'showChatAvatars',
+    'chatAvatarSize', 'chatAvatarsCircular', 'chatAvatarRoundness',
+    'showChatHeaderModel', 'showChatAgentModel', 'showChatTimestamps',
+    'showChatTokenStats', 'chatBubbleStyle', 'chatDensity', 'cardRadius',
+    'permFsWrite', 'permNetAccess', 'permExecCmd', 'telemetry', 'redactLogs',
+    'terminalFontSize', 'terminalCursor', 'terminalScrollback', 'terminalShortcuts',
+    'compactKeepRecent', 'coreMemoryTokenBudgets', 'themeBrightnessMode',
+    'sunLatitude', 'sunLongitude', 'sunLocationLabel', 'toolPermissionMode',
+    'activeCustomPermissionProfileId', 'customPermissionProfiles', 'promptModules',
+    'appLanguage', 'notificationsEnabled', 'notifyTaskComplete',
+    'notifyToolApproval', 'notifyQuietHours',
+  };
 
   Map<String, dynamic> _memoryForAgent(
     Map<String, dynamic> state,
