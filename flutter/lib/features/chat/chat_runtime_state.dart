@@ -4701,9 +4701,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     String input, {
     OxChatMessage? retry,
   }) {
-    if (source.isBackground || !agent.activeBookEnabled) return const [];
-    final depth = agent.characterBook?.scanDepth ?? 0;
-    if (depth == 0) return const [];
+    if (source.isBackground) return const [];
+    final depth = agent.activeBookEnabled ? agent.characterBook?.scanDepth ?? 0 : 0;
+    if (depth <= 1) {
+      return [retry?._suppliedAttachmentCaption == false ? '' : input];
+    }
     final result = <String>[
       retry?._suppliedAttachmentCaption == false ? '' : input,
     ];

@@ -349,6 +349,8 @@ class OxPromptModule {
     this.tokenBudget = 0,
     this.environment = OxPromptEnvironment.any,
     this.writingStyle,
+    this.agentIds,
+    this.dictionary = '',
     this.styleLevel = OxStyleLevel.off,
   });
 
@@ -363,6 +365,11 @@ class OxPromptModule {
   final OxPromptEnvironment environment;
   final OxWritingStyle? writingStyle;
   final OxStyleLevel styleLevel;
+  final List<String>? agentIds;
+  final String dictionary;
+
+  // null 包括以后新增的 Agent，空列表用于暂未指定任何人。
+  bool appliesTo(String id) => agentIds?.contains(id) ?? true;
 
   static const _oxMdId = 'mod_ox_md';
   static const _legacyPersonaText =
@@ -405,6 +412,9 @@ class OxPromptModule {
     bool? enabled,
     int? tokenBudget,
     OxPromptEnvironment? environment,
+    List<String>? agentIds,
+    bool allAgents = false,
+    String? dictionary,
   }) {
     return OxPromptModule(
       id: id,
@@ -418,6 +428,9 @@ class OxPromptModule {
       styleLevel: styleLevel,
       tokenBudget: tokenBudget ?? this.tokenBudget,
       environment: environment ?? this.environment,
+      agentIds: allAgents ? null : agentIds == null
+          ? this.agentIds : List<String>.unmodifiable(agentIds.toSet()),
+      dictionary: dictionary ?? this.dictionary,
     );
   }
 
@@ -429,6 +442,8 @@ class OxPromptModule {
         if (description.isNotEmpty) 'description': description,
         'enabled': enabled,
         'builtIn': builtIn,
+        if (agentIds != null) 'agentIds': agentIds,
+        if (dictionary.isNotEmpty) 'dictionary': dictionary,
         if (tokenBudget > 0) 'tokenBudget': tokenBudget,
         if (environment != OxPromptEnvironment.any) 'environment': environment.name,
         if (writingStyle != null) ...{
@@ -453,6 +468,12 @@ class OxPromptModule {
       },
       description: json['description']?.toString() ?? '',
       enabled: json['enabled'] != false,
+      agentIds: switch (json['agentIds']) {
+        null => null,
+        List ids => List<String>.unmodifiable(ids.whereType<String>().toSet()),
+        _ => const <String>[],
+      },
+      dictionary: json['dictionary'] is String ? json['dictionary'] as String : '',
       builtIn: builtIn,
       environment: OxPromptEnvironment.parse(json['environment']) ??
           OxPromptEnvironment.any,
@@ -491,9 +512,10 @@ class OxPromptModule {
     List<OxPromptModule> source,
     Map<OxWritingStyle, OxStyleLevel?> changes, {
     Map<OxWritingStyle, String?> texts = const {},
+    Map<OxWritingStyle, List<String>?> scopes = const {},
   }) {
     final modules = List.of(source);
-    for (final style in {...changes.keys, ...texts.keys}) {
+    for (final style in {...changes.keys, ...texts.keys, ...scopes.keys}) {
       final old = modules
           .where((entry) => entry.writingStyle == style)
           .firstOrNull;
@@ -516,12 +538,24 @@ class OxPromptModule {
               : old?.content ?? '',
           enabled: level != OxStyleLevel.off,
           writingStyle: style,
+          agentIds: scopes.containsKey(style) ? scopes[style] : old?.agentIds,
           styleLevel: level,
         ),
       );
     }
     return modules;
   }
+
+  static const casualChat = OxPromptModule(
+    id: 'mod_casual_chat',
+    title: '日常聊天',
+    category: '表达',
+    content: '顺着对方刚说的细节聊，用自己的口吻。轻松时偶尔接一个贴切的梗，也可以改成自己的说法。'
+        '对方没接就让它过去。认真说事、倾诉或争执时，直接回应对方在意的事。'
+        '玩笑的亲昵程度随彼此的关系调整。',
+    enabled: false,
+    builtIn: true,
+  );
 
   static const runtimeModules = <OxPromptModule>[
     OxPromptModule(
@@ -575,6 +609,7 @@ class OxPromptModule {
           builtIn: true,
         ),
         ...runtimeModules,
+        casualChat,
       ];
 }
 

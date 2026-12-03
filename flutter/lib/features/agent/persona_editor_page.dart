@@ -1,5 +1,7 @@
 import 'dart:async' show unawaited;
 
+import 'package:orionekox/features/agent/casual_dictionary_sheet.dart';
+import 'package:orionekox/features/agent/prompt_scope_sheet.dart';
 import 'package:orionekox/features/agent/operit_tag_picker.dart';
 import 'package:orionekox/features/agent/prompt_module_library_sheet.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
@@ -36,7 +38,7 @@ class PersonaEditorPage extends StatefulWidget {
 class _PersonaEditorPageState extends State<PersonaEditorPage> {
   late List<OxPromptModule> _fallbackModules;
   final _pendingModuleSwitches = <(String?, String)>{};
-  bool _shared = false;
+  bool _shared = true;
 
   @override
   void initState() {
@@ -239,6 +241,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         ? const {'{{assistant_name}}': '助手', '{{user_nickname}}': '用户'}
         : widget.providers!.promptVariablesForAgent(agent);
     var category = draft?.category ?? (agentId == null ? '自定义' : '人设');
+    var agentIds = draft?.agentIds;
     var environment = draft?.environment ?? OxPromptEnvironment.any;
     var saving = false, picking = false, enableOnSave = draft?.enabled ?? true;
     var showAdvanced = false;
@@ -422,6 +425,29 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (agentId == null && widget.providers != null) ...[
+                    OxListTile(
+                      title: '适用范围',
+                      subtitle: promptScopeLabel(widget.providers!, agentIds),
+                      horizontalPadding: 0,
+                      showChevron: true,
+                      onTap: saving || picking
+                          ? null
+                          : () async {
+                              final selection = await showPromptScope(
+                                ctx,
+                                widget.providers!,
+                                agentIds,
+                              );
+                              if (selection != null && ctx.mounted) {
+                                setSheetState(
+                                  () => agentIds = selection.agentIds,
+                                );
+                              }
+                            },
+                    ),
+                    SizedBox(height: sp.sm),
+                  ],
                   OxTextField(label: '模块名称', controller: titleCtrl),
                   SizedBox(height: sp.md),
                   OxSelectField(
@@ -602,19 +628,26 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                                   }
                                   final limit = readBudget();
                                   if (limit == null) return;
+                                  final module =
+                                      existing ??
+                                      OxPromptModule(
+                                        id: importedId ?? draftId,
+                                        title: title,
+                                        category: category,
+                                        content: contentCtrl.text,
+                                        enabled: enableOnSave,
+                                      );
                                   unawaited(
                                     submit(
-                                      OxPromptModule(
+                                      module.copyWith(
+                                        agentIds: agentIds,
+                                        allAgents: agentIds == null,
                                         tokenBudget: limit,
-                                        id: importedId ?? draftId,
                                         title: title,
                                         category: category,
                                         environment: environment,
                                         content: contentCtrl.text,
                                         description: descriptionCtrl.text,
-                                        enabled:
-                                            existing?.enabled ?? enableOnSave,
-                                        builtIn: existing?.builtIn ?? false,
                                       ),
                                     ),
                                   );
@@ -644,7 +677,10 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final protocol = module.isOxMd;
     final title = protocol ? 'OX.md' : module.title;
     final detail = [
-      if (module.environment != OxPromptEnvironment.any) module.environment.label,
+      if (agentId == null && widget.providers != null)
+        promptScopeLabel(widget.providers!, module.agentIds),
+      if (module.environment != OxPromptEnvironment.any)
+        module.environment.label,
       if (module.description.trim().isNotEmpty) module.description.trim(),
     ].join(' · ');
     final toggle = OxSwitch(
@@ -850,7 +886,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
       );
     }
     final providers = widget.providers;
-    final owner = _shared ? null : agent;
+    final owner = widget.agentId == null && _shared ? null : agent;
     final scoped = owner?.promptModules ?? modules;
     final entries = scoped.where((module) => module.canReorder).toList();
     final hasPersona = owner?.systemPrompt.trim().isNotEmpty == true;
@@ -869,8 +905,15 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         )
         .toList();
 
+    final casual = system
+        .where((m) => m.id == OxPromptModule.casualChat.id)
+        .firstOrNull;
+    if (owner == null && casual != null && providers != null) {
+      system.remove(casual);
+    }
+
     return OxPageScaffold(
-      title: '人设与资料',
+      title: widget.agentId == null && providers != null ? '提示词插件' : '人设与资料',
       trailing: OxButton(
         label: '预览',
         tone: OxButtonTone.ghost,
@@ -896,20 +939,51 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         if (widget.agentId == null && agent != null) ...[
           OxSegmentedControl<bool>(
             items: const [
-              OxSegmentItem(value: false, label: '当前 Agent'),
               OxSegmentItem(value: true, label: '共享资料'),
+              OxSegmentItem(value: false, label: '人设与资料'),
             ],
             selectedValue: _shared,
             onChanged: (value) => setState(() => _shared = value),
           ),
           SizedBox(height: sp.md),
         ],
-        if (owner == null && system.isNotEmpty) ...[
-          const OxSectionHeader(title: '系统资料'),
+        if (owner == null && (system.isNotEmpty || providers != null)) ...[
+          if (agent != null) ...[
+            Text(
+              '每项可指定适用的 Agent。预览显示「${agent.name}」的提示词。',
+              style: t.typography.bodyMuted,
+            ),
+            SizedBox(height: sp.sm),
+          ],
+          const OxSectionHeader(title: '内置插件'),
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
+                if (providers != null)
+                  OxListTile(
+                    title: '写作风格',
+                    leading: const Icon(Icons.edit_note_rounded, size: 19),
+                    showChevron: true,
+                    showDivider: casual != null || system.isNotEmpty,
+                    onTap: () => showOxWritingStyles(
+                      context,
+                      providers: providers,
+                      globalModules: providers.promptModules,
+                      save: (changes, texts) =>
+                          providers.saveWritingStyles(changes, texts: texts),
+                    ),
+                  ),
+                if (casual != null && providers != null) ...[
+                  _moduleRow(context, casual),
+                  OxListTile(
+                    title: '日常聊天词库',
+                    leading: const Icon(Icons.menu_book_rounded, size: 19),
+                    showDivider: system.isNotEmpty,
+                    showChevron: true,
+                    onTap: () => showCasualDictionary(context, providers),
+                  ),
+                ],
                 for (final (index, module) in system.indexed)
                   _moduleRow(
                     context,
@@ -976,7 +1050,9 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                     showChevron: true,
                     onTap: () => showOxWritingStyles(
                       context,
-                      globalModules: providers.promptModules,
+                      globalModules: providers.promptModules
+                          .where((m) => m.appliesTo(owner.id))
+                          .toList(),
                       agentName: owner.name,
                       agentModules: owner.promptModules,
                       save: (changes, texts) => providers.saveWritingStyles(

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orionekox/app/ox_provider_models.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'prompt_scope_sheet.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
@@ -10,6 +11,7 @@ Future<void> showOxWritingStyles(
   required List<OxPromptModule> globalModules,
   List<OxPromptModule>? agentModules,
   String? agentName,
+  OxAppProviders? providers,
   required Future<bool> Function(
     Map<OxWritingStyle, OxStyleLevel?> changes,
     Map<OxWritingStyle, String?> texts,
@@ -24,6 +26,11 @@ Future<void> showOxWritingStyles(
       ? OxPromptModule.writingTexts(agentModules)
       : globalTexts;
   final texts = Map.of(initialTexts);
+  final scopes = <OxWritingStyle, List<String>?>{
+    for (final module in globalModules)
+      if (module.writingStyle case final style?) style: module.agentIds,
+  };
+  final scopeChanges = <OxWritingStyle, List<String>?>{};
   var saving = false;
   return OxSheet.show<void>(
     context,
@@ -101,6 +108,24 @@ Future<void> showOxWritingStyles(
                   });
                 },
               ),
+              if (!isAgent && providers != null &&
+                  (draft[style] ?? OxStyleLevel.off) != OxStyleLevel.off)
+                OxListTile(
+                  key: ValueKey('style-scope-${style.key}'),
+                  horizontalPadding: 0,
+                  title: promptScopeLabel(providers, scopes[style]),
+                  leading: const Icon(Icons.people_outline, size: 18),
+                  showChevron: true,
+                  showDivider: false,
+                  onTap: saving ? null : () async {
+                    final result = await showPromptScope(sheet, providers, scopes[style]);
+                    if (result == null || !sheet.mounted) return;
+                    setState(() {
+                      scopes[style] = result.agentIds;
+                      scopeChanges[style] = result.agentIds;
+                    });
+                  },
+                ),
               SizedBox(height: t.spacing.md),
             ],
             for (final note in result.notes)
@@ -148,12 +173,16 @@ Future<void> showOxWritingStyles(
                               if (initialTexts[style] != texts[style])
                                 style: texts[style],
                           };
-                          if (changes.isEmpty && textChanges.isEmpty) {
+                          if (changes.isEmpty && textChanges.isEmpty && scopeChanges.isEmpty) {
                             Navigator.of(sheet).pop();
                             return;
                           }
                           setState(() => saving = true);
-                          final saved = await save(changes, textChanges);
+                          final saved = providers != null && !isAgent
+                              ? await providers.saveWritingStyles(
+                                  changes, texts: textChanges, scopes: scopeChanges,
+                                )
+                              : await save(changes, textChanges);
                           if (!sheet.mounted || ModalRoute.of(sheet)?.isCurrent != true) {
                             return;
                           }

@@ -11,10 +11,10 @@ enum OxSearchSetting {
   providers('Provider', '模型与 Agent', OxSubRouteId.providers, '服务商 模型 API Key base URL'),
   agents('Agent', '模型与 Agent', OxSubRouteId.agentWorkspace, '智能体 角色'),
   persona(
-    '人设与资料',
+    '提示词插件',
     '模型与 Agent',
     OxSubRouteId.agentPersona,
-    '角色设定 提示词 模块 persona prompt',
+    '人设与资料 共享资料 角色设定 写作风格 日常聊天 词库 模块 persona prompt',
   ),
   tools('工具与 MCP', '模型与 Agent', OxSubRouteId.toolChain, '工具链 tool'),
   mcp('MCP 服务器管理', '工具与 MCP', OxSubRouteId.mcpServers, 'mcp server stdio 提示词模板'),

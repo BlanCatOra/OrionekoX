@@ -1,3 +1,4 @@
+import 'package:orionekox/core/services/agents/ox_casual_dictionary.dart';
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/agents/ox_character_book.dart';
 import 'package:orionekox/core/services/agents/ox_standalone_character_book.dart';
@@ -2933,6 +2934,8 @@ class OxAppProviders extends ChangeNotifier {
   String _activeCustomPermissionProfileId = '';
   final List<OxCustomPermissionProfile> _customPermissionProfiles =
       <OxCustomPermissionProfile>[];
+  final _dictionaries = Expando<OxCasualDictionary>();
+
   final List<OxPromptModule> _promptModules =
       List<OxPromptModule>.of(OxPromptModule.defaultModules());
   final List<OxTerminalShortcutItem> _terminalShortcuts =
@@ -3312,7 +3315,7 @@ class OxAppProviders extends ChangeNotifier {
 
   bool canReadCoreMemory(OxAgentSummary owner) {
     final tool = toolRegistry.byName('memory_search');
-    return _promptModules.any((m) => m.id == 'mod_memory' && m.builtIn && m.enabled) &&
+    return _promptModules.any((m) => m.id == 'mod_memory' && m.builtIn && m.enabled && m.appliesTo(owner.id)) &&
         _builtinToolsEnabled && !agentUsesHarness(owner) && owner.allowsAppToolCalls &&
         tool != null && tool.source == OxToolSource.builtin && tool.enabled &&
         tool.policy == OxToolPolicy.auto && !tool.disabledFor(owner.disabledTools);
@@ -3355,7 +3358,9 @@ class OxAppProviders extends ChangeNotifier {
         : null;
     final environment = _promptEnvironment(agent);
     final modules = <({String text, List<String> notes, bool desktop})>[];
-    for (final mod in [..._promptModules, ...agent.promptModules]) {
+    final shared = _promptModules.where((m) => m.appliesTo(agent.id)).toList();
+    OxPromptModule? casual;
+    for (final mod in [...shared, ...agent.promptModules]) {
       if (mod.writingStyle != null ||
           mod.isLegacyDefaultPersona ||
           !mod.enabled ||
@@ -3373,6 +3378,8 @@ class OxAppProviders extends ChangeNotifier {
             : OxPromptSyntax.module,
         tokenBudget: mod.tokenBudget,
       );
+      if (mod.builtIn && mod.id == OxPromptModule.casualChat.id &&
+          block.text.isNotEmpty) casual = mod;
       modules.add((
         text: block.text.isEmpty ? '' : '## ${mod.title}\n${block.text}',
         notes: block.notes,
@@ -3380,9 +3387,9 @@ class OxAppProviders extends ChangeNotifier {
       ));
     }
     final writing = OxWritingStyle.resolve(
-      OxPromptModule.writingLevels(_promptModules),
+      OxPromptModule.writingLevels(shared),
       OxPromptModule.writingLevels(agent.promptModules),
-      globalTexts: OxPromptModule.writingTexts(_promptModules),
+      globalTexts: OxPromptModule.writingTexts(shared),
       localTexts: OxPromptModule.writingTexts(agent.promptModules),
     );
     final agentPrompt = OxPromptBlock.expand(
@@ -3531,6 +3538,25 @@ class OxAppProviders extends ChangeNotifier {
           }
         }
       }
+      final expression = casual;
+      if (expression != null &&
+          const {'chat', 'voice', 'tool'}.contains(source)) {
+        final input = characterBookConversation == null
+            ? OxCharacterBook.previewConversation(
+                history.where((row) => row['role'] == 'user').toList(),
+              ).firstOrNull
+            : characterBookConversation.firstOrNull;
+        if (input != null && input.isNotEmpty) {
+          try {
+            final dictionary = _dictionaries[expression] ??=
+                OxCasualDictionary.read(expression.dictionary);
+            final hints = dictionary.match(input);
+            if (hints.isNotEmpty) turnSections.add('## 日常聊天词例\n$hints');
+          } on FormatException {
+            // 词库损坏时，保留其他插件和角色书。
+          }
+        }
+      }
       final turnLore = turnSections.join('\n\n');
       final base = [
         for (final module in visible)
@@ -3626,7 +3652,7 @@ class OxAppProviders extends ChangeNotifier {
           for (final module in visible) ...module.notes,
           ...agentPrompt.notes,
           ...bookSources,
-          if (turnLore.isNotEmpty) '关键词命中的角色书随本轮输入前发送。',
+          if (turnLore.isNotEmpty) '本轮命中的词条放在当前输入前。',
           if (lore.omitted > 0) '角色书预算略去了 ${lore.omitted} 个条目。',
           ...writing.notes,
           if (activeProfiles.enabled &&
@@ -5198,6 +5224,8 @@ class OxAppProviders extends ChangeNotifier {
             for (final module in OxPromptModule.runtimeModules)
               if (!moduleIds.contains(module.id)) module,
             ...parsed,
+            if (!moduleIds.contains(OxPromptModule.casualChat.id))
+              OxPromptModule.casualChat,
           ]);
       }
     }
@@ -6466,9 +6494,12 @@ class OxAppProviders extends ChangeNotifier {
     Map<OxWritingStyle, OxStyleLevel?> changes, {
     String? agentId,
     Map<OxWritingStyle, String?> texts = const {},
+    Map<OxWritingStyle, List<String>?> scopes = const {},
   }) => _changePromptModules(
     agentId,
-    (modules) => OxPromptModule.withWritingLevels(modules, changes, texts: texts),
+    (modules) => OxPromptModule.withWritingLevels(
+      modules, changes, texts: texts, scopes: scopes,
+    ),
   );
 
   Future<bool> _changePromptModules(

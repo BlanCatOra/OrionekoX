@@ -6,10 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/main.dart' show OxApp;
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
+import 'package:orionekox/features/agent/prompt_scope_sheet.dart';
+import 'package:orionekox/features/settings/searchable_settings.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 
 class _StylePersistence extends OxPersistenceService {
@@ -117,6 +121,104 @@ void main() {
       expect(composed, contains('测试 Agent'));
       expect(composed, isNot(contains('基础人设')));
       expect(composed, contains('附加测试规则'));
+    });
+
+    testWidgets('从设置首页选择共享模板并限定角色', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      addTearDown(tester.view.reset);
+      final router = OxRouter();
+      addTearDown(router.dispose);
+      final storage = providers.persistence!;
+      File(storage.filePath).writeAsStringSync(jsonEncode({
+        'onboardingCompleted': true,
+        'defaultStartupRoot': 'settings',
+        'agentId': 'desk',
+        'agents': [
+          {'id': 'desk', 'name': '编目员', 'harness': 'api'},
+          {'id': 'guest', 'name': '审稿人', 'harness': 'api'},
+        ],
+      }));
+      await tester.pumpWidget(
+        OxApp(persistence: storage, providers: providers, router: router),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('提示词插件'), 200);
+      await tapText(tester, '提示词插件');
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.agentPersona);
+      await tapText(tester, '添加模块');
+      await tapText(tester, '资料整理');
+      await tapText(tester, '适用范围');
+      await tapText(tester, '指定 Agent');
+      await tapText(tester, '审稿人');
+      await tapText(tester, '确定');
+      await tapText(tester, '保存模块');
+      await waitForSave(
+        tester,
+        () => providers.promptModules.any((m) => m.title == '资料整理'),
+      );
+      final template = providers.promptModules.singleWhere((m) => m.title == '资料整理');
+      expect(template.agentIds, ['guest']);
+      expect(providers.currentAgentId, 'desk');
+      expect(providers.currentAgent.promptModules, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('设置默认编辑共享插件，指定范围随模块保存，不修改人物设定', (tester) async {
+      const a = OxAgentSummary(id: 'library', name: '资料助手', systemPrompt: '整理资料。');
+      const b = OxAgentSummary(id: 'editor', name: '编辑助手');
+      providers.upsertAgent(a);
+      providers.upsertAgent(b);
+      providers.setAgent(a.id);
+      expect(OxSearchSetting.persona.score('人设与资料'), greaterThan(0));
+      await pump(tester, PersonaEditorPage(providers: providers));
+      expect(find.text(OxSearchSetting.persona.title), findsOneWidget);
+      expect(find.text('写作风格'), findsOneWidget);
+      expect(find.text('日常聊天词库'), findsOneWidget);
+      await tapText(tester, '日常聊天');
+      await tapText(tester, '适用范围');
+      expect(find.text('包括以后新增的 Agent。'), findsOneWidget);
+      await tapText(tester, '指定 Agent');
+      await tapText(tester, b.name);
+      await tapText(tester, '确定');
+      OxPromptModule chat() =>
+          providers.promptModules.firstWhere((m) => m.id == 'mod_casual_chat');
+      expect(chat().agentIds, isNull);
+      await tapText(tester, '保存模块');
+      await waitForSave(tester, () => chat().agentIds != null);
+      expect(chat().agentIds, [b.id]);
+      expect(chat().enabled, isFalse);
+      expect(chat().appliesTo(a.id), isFalse);
+      expect(providers.currentAgent.systemPrompt, a.systemPrompt);
+      await tapText(tester, '日常聊天');
+      expect(find.text(b.name).hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('范围选择区分取消、指定为空和全部，保留同名角色的身份', (tester) async {
+      providers.upsertAgent(const OxAgentSummary(id: 'left', name: '助手'));
+      providers.upsertAgent(const OxAgentSummary(id: 'right', name: '助手'));
+      await pump(tester, const Text('打开'));
+      final context = tester.element(find.text('打开'));
+      const initial = ['left'];
+      final cancelled = showPromptScope(context, providers, initial);
+      await tester.pumpAndSettle();
+      await tapText(tester, 'right');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(await cancelled, isNull);
+      expect(initial, ['left']);
+
+      final empty = showPromptScope(context, providers, initial);
+      await tester.pumpAndSettle();
+      await tapText(tester, 'left');
+      expect(find.text('未选择 Agent，暂不应用。'), findsOneWidget);
+      await tapText(tester, '确定');
+      expect((await empty)!.agentIds, isEmpty);
+
+      final all = showPromptScope(context, providers, const []);
+      await tester.pumpAndSettle();
+      await tapText(tester, '全部 Agent');
+      await tapText(tester, '确定');
+      expect((await all)!.agentIds, isNull);
     });
 
     testWidgets('开关模块实时写回 providers', (tester) async {
