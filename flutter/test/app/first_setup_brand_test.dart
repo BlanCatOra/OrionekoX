@@ -11,6 +11,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_brand_icon.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/features/onboarding/first_setup_page.dart';
 
 void main() {
@@ -30,6 +31,24 @@ void main() {
     } finally {
       binding.systemFonts.removeListener(fontChanged);
     }
+  });
+
+  test('欢迎页保留自定义配色、暗色与更粗的焦点轮廓', () {
+    final base = OxThemes.paperInk;
+    final skin = base.copyWith(
+      colors: base.colors.copyWith(canvas: base.colors.surfaceMuted, accent: base.colors.info),
+      components: base.components.copyWith(borderFocus: 5),
+    );
+    for (final (theme, usePaperCover) in [
+      (skin, false),
+      (OxThemes.paperInkDark, true),
+      (OxThemes.obsidianGlass, true),
+    ]) {
+      final cover = OxThemes.forFirstSetup(theme, usePaperCover: usePaperCover);
+      expect(cover.colors, same(theme.colors));
+      expect(cover.components.borderFocus, greaterThanOrEqualTo(theme.components.borderFocus));
+    }
+    expect(OxThemes.forFirstSetup(skin, usePaperCover: false).components.borderFocus, 5);
   });
 
   for (final dark in [false, true]) {
@@ -66,8 +85,8 @@ void main() {
       await tester.pumpAndSettle();
 
       final text = tester.widget<Text>(wordmark);
-      expect(text.style!.fontFamily, tokens.typography.display.fontFamily);
-      expect(text.style!.fontWeight, tokens.typography.display.fontWeight);
+      expect(text.style!.fontFamily, tokens.typography.resolvedPageTitle.fontFamily);
+      expect(text.style!.fontWeight, tokens.typography.resolvedPageTitle.fontWeight);
       final paragraph = tester.renderObject<RenderParagraph>(wordmark);
       final boxes = paragraph.getBoxesForSelection(
         TextSelection(baseOffset: 0, extentOffset: name.length),
@@ -87,7 +106,19 @@ void main() {
       expect(narrow.left, greaterThanOrEqualTo(padding - 0.5));
       expect(narrow.right, lessThanOrEqualTo(320 - padding + 0.5));
       expect(narrow.height, greaterThan(regularSize.height * 1.5));
-      expect(tester.getSize(find.byType(OxBrandIcon)), const Size.square(72));
+      Rect bounds(String label) => tester.getRect(find.widgetWithText(OxButton, label));
+      final icon = tester.getRect(find.byType(OxBrandIcon));
+      final primary = bounds('现在配置');
+      expect(icon.width, 32);
+      expect(icon.height, icon.width);
+      expect(icon.left, closeTo(primary.left, 0.5));
+      expect(narrow.left, greaterThan(icon.right));
+      expect(narrow.center.dy, closeTo(icon.center.dy, 0.5));
+      expect(narrow.bottom, lessThan(primary.top));
+      expect(bounds('从备份恢复').left, closeTo(primary.left, 0.5));
+      expect(bounds('稍后').right, closeTo(primary.right, 0.5));
+      expect(bounds('从备份恢复').center.dy, closeTo(bounds('稍后').center.dy, 0.5));
+      expect(find.text('连接模型，开始对话'), findsNothing);
 
       for (final label in ['现在配置', '从备份恢复', '稍后']) {
         final action = find.text(label);
@@ -107,8 +138,19 @@ void main() {
       tester.view.physicalSize = const Size(1024, 720);
       await tester.pumpAndSettle();
       final wide = tester.getRect(wordmark);
-      expect(wide.height, greaterThan(narrow.height));
-      expect(wide.center.dx, closeTo(512, 0.5));
+      expect(wide.height, closeTo(narrow.height, 0.5));
+      expect(bounds('现在配置').width, 344);
+      expect(bounds('现在配置').center.dx, closeTo(512, 0.5));
+      expect(wide.left, greaterThan(bounds('现在配置').left));
+
+      tester.view.physicalSize = const Size(248, 320);
+      await tester.pumpAndSettle();
+      expect(bounds('从备份恢复').bottom, lessThanOrEqualTo(bounds('稍后').top));
+      for (final label in [name, '现在配置', '从备份恢复', '稍后']) {
+        final item = find.text(label);
+        expect(item.hitTestable(), findsOneWidget);
+        expect(tester.renderObject<RenderParagraph>(item).didExceedMaxLines, isFalse);
+      }
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   }

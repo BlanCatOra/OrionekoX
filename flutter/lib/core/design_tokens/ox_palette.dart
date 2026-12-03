@@ -12,6 +12,8 @@ abstract final class OxPalette {
   static const Color pureBlack = Color(0xFF000000);
 
   // ── 浅色纸墨（Paper Ink）色板 ──────────────────────────────────────────
+  static const Color paperCover = Color(0xFFFBF9F3);
+  static const Color paperCoverClay = Color(0xFF934727);
   static const Color paperCanvas = Color(0xFFFFFCF0);
   static const Color paperCanvasMid = Color(0xFFFFFCF0);
   static const Color paperCanvasEnd = Color(0xFFFFFCF0);

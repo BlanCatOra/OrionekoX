@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/backup/ox_backup_documents.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_first_setup_progress.dart';
@@ -106,66 +107,91 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
   }
 
   Widget _welcome(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    return Scaffold(
-      backgroundColor: t.colors.canvas,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(t.spacing.pageHorizontal),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Center(child: OxBrandIcon(size: 72)),
-                  SizedBox(height: t.spacing.lg),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      'OrionekoX',
-                      maxLines: 1,
-                      softWrap: false,
-                      style: t.typography.display,
-                    ),
-                  ),
-                  SizedBox(height: t.spacing.sm),
-                  Text('连接模型，开始对话', textAlign: TextAlign.center, style: t.typography.bodyMuted),
-                  SizedBox(height: t.spacing.xl),
-                  OxButton(
-                    label: '现在配置',
-                    expanded: true,
-                    onPressed: _saving
-                        ? null
-                        : () {
-                            _configuring = true;
-                            _remember(const OxFirstSetupProgress());
-                          },
-                  ),
-                  SizedBox(height: t.spacing.sm),
-                  OxButton(
-                    label: '从备份恢复',
-                    expanded: true,
-                    tone: OxButtonTone.secondary,
-                    onPressed: _saving ? null : _restoreBackup,
-                  ),
-                  SizedBox(height: t.spacing.xs),
-                  OxButton(
-                    label: '稍后',
-                    expanded: true,
-                    tone: OxButtonTone.ghost,
-                    onPressed: _saving ? null : _finish,
-                  ),
-                  if (_error case final error?)
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        error,
-                        textAlign: TextAlign.center,
-                        style: t.typography.bodyMuted.copyWith(color: t.colors.statusError),
+    final usePaperCover = !widget.providers.themeController.hasCommittedSkin;
+    final t = OxThemes.forFirstSetup(
+      OxThemeScope.of(context),
+      usePaperCover: usePaperCover,
+    );
+    final paper = usePaperCover &&
+        (t.id == OxThemes.paperInk.id || t.id == OxThemes.paperInkDark.id);
+    return OxThemeScope(
+      tokens: t,
+      child: Scaffold(
+        backgroundColor: t.colors.canvas,
+        body: OxPaperBackdrop(
+          intensity: paper ? 0.8 : 0,
+          baseColor: t.colors.canvas,
+          child: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.all(t.spacing.pageHorizontal),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 344),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const OxBrandIcon(size: 32),
+                          SizedBox(width: t.spacing.md),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text(
+                                'OrionekoX',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: t.typography.resolvedPageTitle,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                ],
+                      SizedBox(height: t.spacing.lg),
+                      Divider(height: 1, thickness: 1, color: t.colors.borderSubtle),
+                      SizedBox(height: t.spacing.xl),
+                      OxButton(
+                        label: '现在配置',
+                        expanded: true,
+                        onPressed: _saving
+                            ? null
+                            : () {
+                                _configuring = true;
+                                _remember(const OxFirstSetupProgress());
+                              },
+                      ),
+                      SizedBox(height: t.spacing.sm),
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: t.spacing.sm,
+                        children: [
+                          OxButton(
+                            label: '从备份恢复',
+                            tone: OxButtonTone.secondary,
+                            onPressed: _saving ? null : _restoreBackup,
+                          ),
+                          OxButton(
+                            label: '稍后',
+                            tone: OxButtonTone.ghost,
+                            onPressed: _saving ? null : _finish,
+                          ),
+                        ],
+                      ),
+                      if (_error case final error?) ...[
+                        SizedBox(height: t.spacing.sm),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            error,
+                            style: t.typography.bodyMuted.copyWith(color: t.colors.statusError),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),

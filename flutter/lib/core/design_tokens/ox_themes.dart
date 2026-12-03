@@ -62,6 +62,27 @@ const List<String> monoFallback = <String>[
 
 /// 内置主题映射层：仅引用 [OxPalette] 构建完整语义令牌。
 abstract final class OxThemes {
+  static OxThemeTokens forFirstSetup(
+    OxThemeTokens base, {
+    required bool usePaperCover,
+  }) {
+    final lightPaper = usePaperCover && base.id == paperInk.id &&
+        base.brightness == Brightness.light;
+    return base.copyWith(
+      colors: lightPaper
+          ? base.colors.copyWith(
+              canvas: OxPalette.paperCover,
+              surfaceElevated: OxPalette.paperCover,
+              accent: OxPalette.paperCoverClay,
+              accentInk: OxPalette.paperCoverClay,
+            )
+          : base.colors,
+      components: base.components.borderFocus < 4
+          ? base.components.copyWith(borderFocus: 4)
+          : base.components,
+    );
+  }
+
   static const OxThemeTokens paperInk = OxThemeTokens(
     id: 'paper_ink',
     brightness: Brightness.light,
