@@ -1,7 +1,9 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -21,6 +23,7 @@ void main() {
   for (final (width, scale, dark) in [
     (360.0, 1.0, false),
     (248.0, 1.8, true),
+    (200.0, 1.8, true),
   ]) {
     testWidgets('工具标题、状态与独立终端入口支持键盘操作（宽 $width）', (tester) async {
       final message = OxChatMessage(
@@ -62,9 +65,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final terminal = find.text('终端 ↗');
+      final terminal = find.byTooltip('打开终端');
+      final glyph = find.descendant(
+        of: terminal,
+        matching: find.byIcon(Icons.terminal_outlined),
+      );
+      expect(glyph.hitTestable(), findsOneWidget);
+      expect(find.text('终端 ↗'), findsNothing);
       final status = find.text(OxToolCallOutcome.failed.label);
-      for (final finder in [terminal, find.text('执行终端命令'), status]) {
+      for (final finder in [find.text('执行终端命令'), status]) {
         expect(finder.hitTestable(), findsOneWidget);
         expect(
           tester.renderObject<RenderParagraph>(finder).didExceedMaxLines,
@@ -73,7 +82,38 @@ void main() {
       }
       expect(find.bySemanticsLabel('打开终端'), findsOneWidget);
       expect(find.text('>_').hitTestable(), findsOneWidget);
-      final action = tester.getRect(find.byTooltip('打开终端'));
+      final action = tester.getRect(terminal);
+      final chevron = find.byIcon(Icons.chevron_right_rounded);
+      if (width >= 248) {
+        expect(tester.getCenter(chevron).dy, closeTo(action.center.dy, 1));
+        expect(tester.getRect(chevron).right, lessThan(action.left));
+      } else {
+        expect(tester.getRect(chevron).bottom, lessThan(action.top));
+      }
+      final surface =
+          tester
+                  .widget<AnimatedContainer>(
+                    find
+                        .descendant(
+                          of: find.byType(OxToolCallCard),
+                          matching: find.byType(AnimatedContainer),
+                        )
+                        .first,
+                  )
+                  .decoration!
+              as BoxDecoration;
+      final actualSurface = Color.alphaBlend(
+        surface.color!,
+        (dark ? OxThemes.paperInkDark : OxThemes.paperInk).colors.canvas,
+      );
+      expect(
+        OxContrastAudit.contrastRatio(
+          tester.widget<Icon>(glyph).color!,
+          actualSurface,
+        ),
+        greaterThanOrEqualTo(dark ? 7.0 : 4.5),
+      );
+
       expect(action.width, greaterThanOrEqualTo(44));
       expect(action.height, greaterThanOrEqualTo(44));
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -87,9 +127,26 @@ void main() {
       await tester.pumpAndSettle();
       expect(opened, 1);
       expect(expanded, isTrue);
-      await tester.tap(terminal);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(opened, 2);
+      await tester.tap(terminal);
+      await tester.pumpAndSettle();
+      expect(opened, 3);
+      await tester.longPress(terminal);
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(find.text('打开终端', findRichText: true), findsOneWidget);
+      expect(opened, 3);
+      Tooltip.dismissAllToolTips();
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      await mouse.moveTo(tester.getCenter(terminal));
+      await tester.pump(const Duration(milliseconds: 530));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('打开终端', findRichText: true), findsOneWidget);
+      await mouse.removePointer();
+      expect(opened, 3);
       expect(expanded, isTrue);
       expect(tester.takeException(), isNull);
     });
@@ -129,6 +186,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('读取文件').hitTestable(), findsOneWidget);
-    expect(find.text('终端 ↗'), findsNothing);
+    expect(find.byTooltip('打开终端'), findsNothing);
+    expect(find.byIcon(Icons.terminal_outlined), findsNothing);
   });
 }

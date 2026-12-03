@@ -20,6 +20,7 @@ import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
+import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -961,15 +962,14 @@ class OxToolCallCard extends StatelessWidget {
             terminal: canOpenTerminal
                 ? Padding(
                     padding: EdgeInsetsDirectional.only(end: sp.sm),
-                    child: Tooltip(
-                      message: '打开终端',
-                      child: OxButton(
-                        label: '终端 ↗',
-                        semanticLabel: '打开终端',
-                        size: OxButtonSize.compact,
-                        tone: OxButtonTone.secondary,
-                        onPressed: onOpenTerminal,
-                      ),
+                    child: OxIconButton(
+                      icon: Icons.terminal_outlined,
+                      semanticLabel: '打开终端',
+                      tooltip: '打开终端',
+                      color: contrastInk,
+                      iconSize: t.components.iconMd,
+                      minSize: _ToolSummaryLayout.terminalHitSize,
+                      onPressed: onOpenTerminal,
                     ),
                   )
                 : null,
@@ -1301,6 +1301,8 @@ OxFollowUpRequest? _pendingFollowUp(OxToolCallTrace trace) {
 class _ToolSummaryLayout extends StatelessWidget {
   const _ToolSummaryLayout({required this.summary, required this.terminal});
 
+  static const terminalHitSize = 44.0;
+
   final Widget summary;
   final Widget? terminal;
 
@@ -1313,13 +1315,14 @@ class _ToolSummaryLayout extends StatelessWidget {
         .scale(t.typography.body.fontSize ?? 14.5);
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 给六个正文字和终端按钮预留宽度。空间不足时按钮移到下一行。
+        // 标题至少留四个字宽；更窄时把终端操作移到下一行。
         final fixedWidth =
+            terminalHitSize +
             t.components.iconSm * 2 +
-            t.spacing.md * 4 +
+            t.spacing.md * 2 +
             t.spacing.sm * 2 +
-            t.spacing.xs * 4;
-        if (constraints.maxWidth < fixedWidth + 9 * em) {
+            t.spacing.xs * 3;
+        if (constraints.maxWidth < fixedWidth + 4 * em) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
