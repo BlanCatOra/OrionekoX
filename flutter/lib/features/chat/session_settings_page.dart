@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show TextEditingValue, TextRange;
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -12,17 +13,27 @@ import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
+/// 仅在当前设置路由内保留会话名称草稿。
+final class OxSessionSettingsNameDraft {
+  OxSessionSettingsNameDraft(this.sessionId);
+
+  final String sessionId;
+  TextEditingValue? _value;
+}
+
 class SessionSettingsPage extends StatefulWidget {
   const SessionSettingsPage({
     super.key,
     this.providers,
     this.runtime,
     this.onOpenProviders,
+    this.nameDraft,
   });
 
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
   final VoidCallback? onOpenProviders;
+  final OxSessionSettingsNameDraft? nameDraft;
 
   @override
   State<SessionSettingsPage> createState() => _SessionSettingsPageState();
@@ -88,20 +99,39 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
   void initState() {
     super.initState();
     final rt = widget.runtime;
-    final pv = widget.providers;
-    _titleCtrl = TextEditingController(text: rt?.activeSession.title ?? '新会话');
-    if (rt != null) {
-      _sessionId = rt.activeSessionId;
-      _agentId = rt.activeSession.agentId;
-    } else if (pv != null) {
-      _agentId = pv.currentAgentId;
-    }
+    _sessionId = widget.nameDraft?.sessionId ?? rt?.activeSessionId;
+    final session = rt?.sessions.where((row) => row.id == _sessionId).firstOrNull;
+    _agentId = session?.agentId ?? widget.providers?.currentAgentId ?? 'ox';
+    _titleCtrl = TextEditingController.fromValue(
+      (session == null ? null : widget.nameDraft?._value) ??
+          TextEditingValue(text: session?.title ?? '新会话'),
+    );
   }
 
   @override
   void dispose() {
     _titleCtrl.dispose();
     super.dispose();
+  }
+
+  void _openInferenceSettings(OxChatSessionMeta session) {
+    if (widget.nameDraft case final draft?) {
+      final value = _titleCtrl.value;
+      draft._value = value.text == session.title
+          ? null
+          : value.copyWith(composing: TextRange.empty);
+    }
+    widget.onOpenProviders?.call();
+  }
+
+  void _saveTitle(OxChatRuntimeController runtime, OxChatSessionMeta session) {
+    final title = _titleCtrl.text.trim();
+    if (title.isEmpty || !runtime.sessions.contains(session)) return;
+    FocusScope.of(context).unfocus();
+    runtime.renameSession(session.id, title);
+    if (_titleCtrl.text != session.title) _titleCtrl.text = session.title;
+    widget.nameDraft?._value = null;
+    OxToast.show(context, '已保存会话名称');
   }
 
   void _applyModelOverride(
@@ -157,7 +187,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                     label: '推理参数',
                     tone: OxButtonTone.ghost,
                     size: OxButtonSize.compact,
-                    onPressed: widget.onOpenProviders,
+                    onPressed: () => _openInferenceSettings(session),
                   ),
               ],
             ),
@@ -414,13 +444,9 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                   OxButton(
                     label: '保存',
                     tone: OxButtonTone.primary,
-                    onPressed: () {
-                      final trimmed = _titleCtrl.text.trim();
-                      if (trimmed.isEmpty) return;
-                      FocusScope.of(context).unfocus();
-                      if (_sessionId != null) rt?.renameSession(_sessionId!, trimmed);
-                      OxToast.show(context, '已保存会话名称');
-                    },
+                    onPressed: rt == null || memorySession == null
+                        ? null
+                        : () => _saveTitle(rt, memorySession),
                   ),
                 ],
               ),

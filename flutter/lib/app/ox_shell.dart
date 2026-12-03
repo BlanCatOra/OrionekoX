@@ -211,6 +211,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final _searchInputResume = Expando<Object>();
   final _searchHistory = Expando<PageStorageBucket>();
   final _searchRestoresReading = Expando<bool>();
+  final _sessionSettingsNames = Expando<OxSessionSettingsNameDraft>();
   final _toolLogFocus = Expando<OxToolLogTarget>();
   final _memoryQuery = Expando<String>();
   final _memoryResults = Expando<({String agent, String query, double offset})>();
@@ -4375,9 +4376,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.chatQuote:
         return QuoteForwardPage(runtime: _chatRuntime);
       case OxSubRouteId.chatSessionSettings:
+        final nameDraft = _sessionSettingsNames[entry] ??=
+            OxSessionSettingsNameDraft(_chatRuntime.activeSessionId);
         return SessionSettingsPage(
+          key: ObjectKey(entry),
           providers: widget.providers,
           runtime: _chatRuntime,
+          nameDraft: nameDraft,
           onOpenProviders: () =>
               widget.router.pushSubRoute(OxSubRouteId.providers),
         );
