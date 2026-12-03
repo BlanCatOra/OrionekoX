@@ -861,7 +861,9 @@ class _OxTerminalCellsPainter extends CustomPainter {
           canvas.drawRect(Rect.fromLTWH(x, y, cellW, lineHeight), bgPaint);
         }
 
-        if ((flags & 128) != 0 || firstCp <= 0) continue;
+        if ((flags & OxTerminalFrame.concealFlag) != 0 || firstCp <= 0) {
+          continue;
+        }
 
         final sb = StringBuffer();
         for (var i = 0; i < 6 && visible.cells[at + i] > 0; i++) {
@@ -918,7 +920,9 @@ class _OxTerminalCellsPainter extends CustomPainter {
           final cursorCellIdx =
               8 + (visible.cursorRow * visible.columns + visible.cursorColumn) * 10;
           if (cursorCellIdx + 9 < visible.cells.length &&
-              visible.cells[cursorCellIdx] > 0) {
+              visible.cells[cursorCellIdx] > 0 &&
+              (visible.cells[cursorCellIdx + 8] & OxTerminalFrame.concealFlag) ==
+                  0) {
             final underSb = StringBuffer();
             for (var i = 0; i < 6 && visible.cells[cursorCellIdx + i] > 0; i++) {
               underSb.writeCharCode(

@@ -32,6 +32,8 @@ class OxTerminalFrame {
   final bool alternate;
   final Int32List cells;
 
+  static const int concealFlag = 0x80;
+
   static int scalar(int cp) =>
       (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) ? 0xfffd : cp;
 
@@ -58,6 +60,7 @@ class OxTerminalFrame {
     );
   }
 
+  /// 供无障碍与保存使用，按终端列宽将隐藏字形替为空格。
   String extractPlainText() {
     if (rows <= 0 || columns <= 0) return '';
     final buffer = StringBuffer();
@@ -70,6 +73,13 @@ class OxTerminalFrame {
         if (firstCp == -1) continue;
         if (firstCp == 0) {
           line.write(' ');
+        } else if ((cells[at + 8] & concealFlag) != 0) {
+          final coversNextColumn =
+              cells[at + 9] == 2 &&
+              col + 1 < columns &&
+              at + 10 < cells.length &&
+              cells[at + 10] == -1;
+          line.write(coversNextColumn ? '  ' : ' ');
         } else {
           for (var i = 0; i < 6 && cells[at + i] > 0; i++) {
             line.writeCharCode(scalar(cells[at + i]));
