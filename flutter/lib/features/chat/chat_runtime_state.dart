@@ -461,6 +461,7 @@ class _SseConversation {
     required this.pet,
     required this.currentInput,
     required this.sourceMessageDigest,
+    required this.retrySelectionRevision,
     this.planClarification,
     this.presentChatEffect,
     this.assistantRequestId,
@@ -494,6 +495,7 @@ class _SseConversation {
   final OxPetBinding? pet;
   final OxOperitInputText currentInput;
   final String sourceMessageDigest;
+  final int retrySelectionRevision;
   final OxChatEffectPresenter? presentChatEffect;
   final String? assistantRequestId;
   final ({OxChatPlanClarificationSubmission send, void Function() check})?
@@ -1978,6 +1980,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   set activeSessionId(String value) {
     if (value == _selectedSession) return;
     _cancelChatFeedbackProbe();
+    _streamService.cancelPendingRetries();
     _selectedSession = value;
     _sessionSelectionRevision++;
     if (_pendingCredentialRequest case final request?
@@ -6649,6 +6652,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       conversation: _SseConversation(
         messages: initialMessages,
         imageRecipient: imageRecipient,
+        retrySelectionRevision: revision,
         systemPrompt: systemPrompt,
         turnPrompt: turnPrompt,
         inputSource: userMsg.inputSource,
@@ -7271,6 +7275,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         await _streamService.streamWithProtocol(
           protocol: protocol,
           timeoutSec: timeoutSec,
+          maxRetries: depth == 0 &&
+                  activeSessionId == sessionId &&
+                  conversation.retrySelectionRevision == sessionSelectionRevision
+              ? conversation.imageRecipient?.maxRetries ?? 0
+              : 0,
           endpoint: endpoint,
           headers: headers,
           body: requestBody,

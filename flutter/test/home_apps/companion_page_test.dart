@@ -34,6 +34,7 @@ class _ReplyStream extends OxChatStreamService {
   Future<void> streamWithProtocol({
     required OxProviderProtocol protocol,
     int? timeoutSec,
+    int maxRetries = 0,
     void Function(OxStreamCompletion)? onProtocolEnd,
     void Function(OxRequestParameters?)? onRequestSent,
     void Function(int, int)? onRequestBodyProgress,

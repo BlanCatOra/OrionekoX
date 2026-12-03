@@ -342,6 +342,224 @@ void main() {
     'choices': [{'delta': {'content': text}}],
   })}\n\n';
 
+  void registerWorkspaceTool(
+    OxAppProviders providers, {
+    String name = 'read_entry',
+    OxToolPolicy policy = OxToolPolicy.auto,
+    required Future<String> Function(Map<String, dynamic> args) handler,
+  }) {
+    providers.toolRegistry.upsert(
+      OxToolSpec(
+        name: name,
+        description: 'Read structured entry by key',
+        source: OxToolSource.builtin,
+        policy: policy,
+        inputSchema: const <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'key': <String, dynamic>{'type': 'string'},
+          },
+          'required': <String>['key'],
+        },
+      ),
+    );
+    providers.toolExecutor.registerHandler(name, handler);
+  }
+
+  Future<void> refuseRequest(
+    HttpResponse response,
+    int status,
+    String message, {
+    String retryAfter = '0',
+  }) async {
+    response.statusCode = status;
+    response.headers.set(HttpHeaders.retryAfterHeader, retryAfter);
+    response.headers.contentType = ContentType.json;
+    response.write(jsonEncode({'error': {'message': message}}));
+    await response.close();
+  }
+
+  test('Provider 首个临时拒绝按配置重试并保留同一对话轮次', () async {
+    final h = await setupProtocolHarness(
+      buildProvider: (port) => streamingFixture(port).copyWith(maxRetries: 0),
+      onRequest: (request, index, _) async {
+        final response = request.response;
+        if (index == 4) {
+          response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+          response.write(deltaFrame('已恢复'));
+          writeSuccessfulStreamEnd(response, 'openai');
+          await response.close();
+        } else {
+          await refuseRequest(response, index == 2 ? 429 : 503, '临时拒绝 $index');
+        }
+      },
+    );
+    var accepted = 0;
+    h.runtime.onHumanTurnAccepted = (_) => accepted++;
+
+    expect(await h.runtime.sendMessageWithActiveConfig('比较第一组记录'), isTrue);
+    expect(h.recorded, hasLength(1));
+    expect(h.runtime.lastErrorMessage, contains('503'));
+    expect(h.runtime.retryableFailedMessage?.text, '比较第一组记录');
+    expect(h.runtime.messages.last.firstRequest?.protocol, 'openai');
+
+    final provider = h.providers.resolveProviderForAgent(
+      h.providers.activeAgentById('agent_proto')!,
+    )!;
+    expect(await h.providers.saveProvider(provider.copyWith(maxRetries: 2)), isTrue);
+    const prompt = '比较第二组记录';
+    expect(await h.runtime.sendMessageWithActiveConfig(prompt), isTrue);
+    expect(h.recorded, hasLength(4));
+    final attempts = h.recorded.skip(1).toList();
+    for (final attempt in attempts) {
+      expect(attempt.uri, attempts.first.uri);
+      expect(attempt.headers[HttpHeaders.authorizationHeader], attempts.first.headers[HttpHeaders.authorizationHeader]);
+      expect(attempt.body, attempts.first.body);
+    }
+    final user = h.runtime.messages.singleWhere((row) => row.isUser && row.text == prompt);
+    final reply = h.runtime.messages.last;
+    expect(reply.turnId, user.id);
+    expect(h.runtime.messages.where((row) => !row.isUser && row.turnId == user.id), hasLength(1));
+    expect(reply.deliveryState, 'sent');
+    expect(reply.text, '已恢复');
+    expect(reply.firstRequest?.protocol, 'openai');
+    expect(accepted, 2);
+
+    expect(await h.runtime.sendMessageWithActiveConfig('比较第三组记录'), isTrue);
+    expect(h.recorded, hasLength(7));
+    expect(h.runtime.messages.last.deliveryState, 'failed');
+    expect(h.runtime.lastErrorMessage, contains('临时拒绝 7'));
+    expect(h.runtime.retryableFailedMessage?.text, '比较第三组记录');
+    expect(accepted, 3);
+  });
+
+  test('Provider 自动重试让出鉴权、正文事件与工具续轮的失败', () async {
+    final h = await setupProtocolHarness(
+      buildProvider: (port) => streamingFixture(port).copyWith(maxRetries: 2),
+      onRequest: (request, index, _) async {
+        final response = request.response;
+        switch (index) {
+          case 1:
+            await refuseRequest(response, 401, '凭据已失效');
+          case 2:
+            response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+            response.headers.set(HttpHeaders.retryAfterHeader, '0');
+            response.write(deltaFrame('第一段已收到'));
+            response.write('data: {"error":{"message":"协议流已结束"}}\n\n');
+            await response.close();
+          case 3:
+            response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+            response.write('data: ${jsonEncode({
+              'choices': [
+                {'delta': {
+                  'tool_calls': [
+                    {'index': 0, 'id': 'entry-a', 'type': 'function',
+                     'function': {'name': 'read_entry', 'arguments': '{"key":"A"}'}},
+                  ],
+                }},
+              ],
+            })}\n\n');
+            writeSuccessfulStreamEnd(response, 'openai', usedTool: true);
+            await response.close();
+          default:
+            await refuseRequest(response, 503, '续轮错误');
+        }
+      },
+    );
+    final reads = <String>[];
+    registerWorkspaceTool(h.providers, handler: (args) async {
+      reads.add(args['key'] as String);
+      return '档案正文';
+    });
+
+    expect(await h.runtime.sendMessageWithActiveConfig('整理登录状态'), isTrue);
+    expect(h.recorded, hasLength(1));
+    expect(h.runtime.lastErrorMessage, contains('401'));
+    expect(h.runtime.retryableFailedMessage?.text, '整理登录状态');
+
+    expect(await h.runtime.sendMessageWithActiveConfig('整理图册'), isTrue);
+    expect(h.recorded, hasLength(2));
+    expect(h.runtime.messages.last.text, '第一段已收到');
+    expect(h.runtime.lastErrorMessage, contains('协议流已结束'));
+    expect(h.runtime.retryableFailedMessage?.text, '整理图册');
+
+    expect(await h.runtime.sendMessageWithActiveConfig('读取档案 A'), isTrue);
+    expect(h.recorded, hasLength(4));
+    expect(reads, ['A']);
+    expect(h.runtime.messages.last.toolChain.single.success, isTrue);
+    expect(h.runtime.lastErrorMessage, contains('续轮错误'));
+    expect(h.runtime.retryableFailedMessage?.text, '读取档案 A');
+  });
+
+  test('Provider 重试等待随停止或切会话解除，正常后台正文继续接收', () async {
+    final refusals = List.generate(2, (_) => Completer<void>());
+    final streamReady = Completer<void>();
+    final finishStream = Completer<void>();
+    final h = await setupProtocolHarness(
+      buildProvider: (port) => streamingFixture(port).copyWith(maxRetries: 2),
+      onRequest: (request, index, _) async {
+        final response = request.response;
+        if (index <= refusals.length) {
+          await refuseRequest(response, 503, '临时拒绝 $index', retryAfter: '4');
+          refusals[index - 1].complete();
+          return;
+        }
+        response.bufferOutput = false;
+        response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        response.write(deltaFrame('第一段'));
+        await response.flush();
+        await finishStream.future;
+        response.write(deltaFrame('继续收到'));
+        writeSuccessfulStreamEnd(response, 'openai');
+        await response.close();
+      },
+    );
+    final runtime = h.runtime;
+    final a = runtime.activeSession;
+    final b = runtime.createSession('备用记录', agentId: a.agentId, select: false);
+    runtime.addListener(() {
+      if (!streamReady.isCompleted && runtime.messagesOf(b.id).lastOrNull?.text == '第一段') {
+        streamReady.complete();
+      }
+    });
+
+    try {
+      final switched = runtime.sendMessageWithActiveConfig('切换中的发送');
+      await refusals[0].future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(runtime.phase, OxStreamPhase.streaming);
+      runtime.switchSession(b.id);
+      await switched.timeout(const Duration(seconds: 1));
+      expect(h.recorded, hasLength(1));
+      expect(runtime.activeSessionId, b.id);
+      expect(runtime.messagesOf(a.id).last.deliveryState, 'failed');
+      expect(runtime.errorForSession(a.id), contains('临时拒绝 1'));
+      expect(runtime.errorForSession(b.id), isNull);
+
+      final stopped = runtime.sendMessageWithActiveConfig('主动停止的发送');
+      await refusals[1].future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(runtime.phase, OxStreamPhase.streaming);
+      runtime.stopStream();
+      await stopped.timeout(const Duration(seconds: 1));
+      expect(h.recorded, hasLength(2));
+      expect(runtime.messagesOf(b.id).last.deliveryState, 'interrupted');
+
+      final background = runtime.sendMessageWithActiveConfig('继续接收正文');
+      await streamReady.future.timeout(const Duration(seconds: 2));
+      runtime.switchSession(a.id);
+      finishStream.complete();
+      await background.timeout(const Duration(seconds: 2));
+      expect(h.recorded, hasLength(3));
+      expect(runtime.activeSessionId, a.id);
+      expect(runtime.messagesOf(a.id).last.deliveryState, 'failed');
+      expect(runtime.messagesOf(b.id).last.text, '第一段继续收到');
+      expect(runtime.messagesOf(b.id).last.deliveryState, 'sent');
+    } finally {
+      if (!finishStream.isCompleted) finishStream.complete();
+    }
+  });
+
   test('多行事件和 JSON MIME 网关在连接关闭前收到正文与结束', () async {
     for (final mime in ['text/event-stream', 'application/json']) {
       final finish = Completer<void>();
@@ -518,30 +736,6 @@ void main() {
     expect(await call({'action': 'search', 'query': '技术文档'}), contains('没有启用'));
     expect(h.recorded, hasLength(2));
   });
-
-  void registerWorkspaceTool(
-    OxAppProviders providers, {
-    String name = 'read_entry',
-    OxToolPolicy policy = OxToolPolicy.auto,
-    required Future<String> Function(Map<String, dynamic> args) handler,
-  }) {
-    providers.toolRegistry.upsert(
-      OxToolSpec(
-        name: name,
-        description: 'Read structured entry by key',
-        source: OxToolSource.builtin,
-        policy: policy,
-        inputSchema: const <String, dynamic>{
-          'type': 'object',
-          'properties': <String, dynamic>{
-            'key': <String, dynamic>{'type': 'string'},
-          },
-          'required': <String>['key'],
-        },
-      ),
-    );
-    providers.toolExecutor.registerHandler(name, handler);
-  }
 
   void expectParameters(
     OxChatMessage reply,

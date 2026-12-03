@@ -13,10 +13,34 @@ class OxStreamRequestHandle {
   onResponseBoundary;
   HttpClient? client;
   bool cancelled = false;
+  bool _retriesCancelled = false;
+  Completer<bool>? _retryWait;
+
+  void _cancelRetries() {
+    _retriesCancelled = true;
+    final wait = _retryWait;
+    if (wait != null && !wait.isCompleted) wait.complete(false);
+  }
+
+  Future<bool> _waitForRetry(Duration delay) async {
+    if (_retriesCancelled) return false;
+    final wait = Completer<bool>();
+    _retryWait = wait;
+    final timer = Timer(delay, () {
+      if (!wait.isCompleted) wait.complete(true);
+    });
+    try {
+      return await wait.future && !_retriesCancelled;
+    } finally {
+      timer.cancel();
+      _retryWait = null;
+    }
+  }
 
   void cancel() {
     if (cancelled) return;
     cancelled = true;
+    _cancelRetries();
     client?.close(force: true);
     client = null;
   }
@@ -308,6 +332,7 @@ class OxChatStreamService {
   OxProviderProtocol? _nextProtocol;
   _CompletionReceipt? _nextReceipt;
   int? _nextTimeoutSec;
+  int _nextMaxRetries = 0;
   void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
   void Function(String sessionId, OxProviderResponseBoundary boundary)?
   _nextOnResponseBoundary;
@@ -432,11 +457,13 @@ class OxChatStreamService {
 
   /// 绑定具体 [protocol] 与 [timeoutSec] 后发起流式补全请求。
   ///
+  /// [maxRetries] 仅用于尚未进入成功响应的 HTTP 限流或暂不可用拒绝。
   /// 同步绑定后立即委托给 [streamCompletion]，保持子类对 [streamCompletion]
   /// 的覆写签名完全兼容，同时避免跨异步等待共享状态。
   Future<void> streamWithProtocol({
     required OxProviderProtocol protocol,
     int? timeoutSec,
+    int maxRetries = 0,
     void Function(OxStreamCompletion result)? onProtocolEnd,
     void Function(OxRequestParameters?)? onRequestSent,
     void Function(int sentBytes, int totalBytes)? onRequestBodyProgress,
@@ -465,6 +492,7 @@ class OxChatStreamService {
     _nextOnUsage = onUsage;
     _nextOnResponseBoundary = onResponseBoundary;
     _nextTimeoutSec = timeoutSec;
+    _nextMaxRetries = maxRetries;
     _nextOnContentBlock = onContentBlock;
     try {
       return streamCompletion(
@@ -487,6 +515,7 @@ class OxChatStreamService {
       _nextOnUsage = null;
       _nextOnResponseBoundary = null;
       _nextTimeoutSec = null;
+      _nextMaxRetries = 0;
       _nextOnContentBlock = null;
     }
   }
@@ -516,6 +545,7 @@ class OxChatStreamService {
     final timeout = timeoutSec != null && timeoutSec > 0
         ? Duration(seconds: timeoutSec)
         : null;
+    final maxRetries = _nextMaxRetries.clamp(0, 20);
     final onContentBlock = _nextOnContentBlock;
     final onUsage = _nextOnUsage;
     _nextOnUsage = null;
@@ -523,6 +553,7 @@ class OxChatStreamService {
     _nextOnResponseBoundary = null;
     _nextProtocol = null;
     _nextTimeoutSec = null;
+    _nextMaxRetries = 0;
     _nextOnContentBlock = null;
 
     final handle = OxStreamRequestHandle(
@@ -534,22 +565,34 @@ class OxChatStreamService {
     handle.client = client;
     _activeHandle = handle;
 
-    try {
+    late final requestHeaders = Map<String, String>.of(headers);
+    late final payloadBytes = utf8.encode(jsonEncode(body));
+    Future<HttpClientResponse?> startRequest(String? priorRefusal) async {
+      bool canSend() {
+        if (handle.cancelled) return false;
+        if (priorRefusal != null && handle._retriesCancelled) {
+          onError(sessionId, priorRefusal);
+          return false;
+        }
+        return true;
+      }
+
+      if (!canSend()) return null;
       final req = await client.postUrl(endpoint);
-      if (handle.cancelled) return;
+      if (!canSend()) return null;
       try {
         if (beforeRequestWrite != null) await beforeRequestWrite();
       } on FormatException catch (error) {
-        onError(sessionId, error.message);
-        return;
+        if (canSend()) onError(sessionId, error.message);
+        return null;
       }
-      if (handle.cancelled) return;
-      headers.forEach((k, v) => req.headers.set(k, v));
-      final payloadBytes = utf8.encode(jsonEncode(body));
+      if (!canSend()) return null;
+      requestHeaders.forEach((k, v) => req.headers.set(k, v));
       req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
       req.headers.contentType = ContentType.json;
       req.contentLength = payloadBytes.length;
-      final parameters = onSent == null || protocol == null
+      final initial = priorRefusal == null;
+      final parameters = !initial || onSent == null || protocol == null
           ? null
           : OxRequestParameters.capture(protocol.id, body, endpoint);
       if (onRequestBodyProgress == null) {
@@ -558,38 +601,53 @@ class OxChatStreamService {
         req.bufferOutput = false;
         final total = payloadBytes.length;
         const chunkBytes = 128 * 1024;
-        onRequestBodyProgress(0, total);
+        if (initial) onRequestBodyProgress(0, total);
         for (var sent = 0; sent < total;) {
-          if (handle.cancelled) return;
+          if (handle.cancelled) return null;
           final end = (sent + chunkBytes).clamp(0, total);
           req.add(payloadBytes.sublist(sent, end));
           await req.flush();
-          if (handle.cancelled) return;
+          if (handle.cancelled) return null;
           sent = end;
-          onRequestBodyProgress(sent, total);
+          if (initial) onRequestBodyProgress(sent, total);
         }
       }
-      if (handle.cancelled) return;
-      if (onSent != null) {
+      if (handle.cancelled) return null;
+      if (initial && onSent != null) {
         if (onRequestBodyProgress == null) await req.flush();
-        if (handle.cancelled) return;
+        if (handle.cancelled) return null;
         onSent(parameters);
       }
 
       final response = req.close();
-      final resp = await (timeout == null ? response : response.timeout(timeout));
-      if (handle.cancelled) return;
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        final errBody = await _readErrorBodySafely(resp, handle, timeout);
-        if (!handle.cancelled) {
-          final detail = extractProtocolErrorDetail(errBody);
-          final message = detail.isEmpty
-              ? '请求返回状态码 ${resp.statusCode}，已保留已接收文本。'
-              : '请求返回状态码 ${resp.statusCode}（$detail），已保留已接收文本。';
-          onError(sessionId, message);
+      return timeout == null ? response : response.timeout(timeout);
+    }
+
+    try {
+      var resp = await startRequest(null);
+      var retries = 0;
+      var waitLeft = timeout ?? const Duration(seconds: 30);
+      while (resp != null &&
+          !handle.cancelled &&
+          (resp.statusCode < 200 || resp.statusCode >= 300)) {
+        final error = await _readErrorBodySafely(resp, handle, timeout);
+        if (handle.cancelled) return;
+        final detail = extractProtocolErrorDetail(error.text);
+        final message = detail.isEmpty
+            ? '请求返回状态码 ${resp.statusCode}，已保留已接收文本。'
+            : '请求返回状态码 ${resp.statusCode}（$detail），已保留已接收文本。';
+        final delay = retries < maxRetries && error.complete
+            ? _httpRetryDelay(resp, error.text, retries, waitLeft)
+            : null;
+        if (delay == null || !await handle._waitForRetry(delay)) {
+          if (!handle.cancelled) onError(sessionId, message);
+          return;
         }
-        return;
+        retries++;
+        waitLeft -= delay;
+        resp = await startRequest(message);
       }
+      if (resp == null || handle.cancelled) return;
 
       await for (final packet in _responsePayloads(resp, timeout)) {
         if (handle.cancelled) break;
@@ -673,7 +731,83 @@ class OxChatStreamService {
     return false;
   }
 
-  static Future<String> _readErrorBodySafely(
+  static Duration? _httpRetryDelay(
+    HttpClientResponse response,
+    String errorBody,
+    int retries,
+    Duration waitLeft,
+  ) {
+    if ((response.statusCode != 429 &&
+            response.statusCode != HttpStatus.serviceUnavailable) ||
+        response.redirects.isNotEmpty ||
+        response.headers[HttpHeaders.wwwAuthenticateHeader] != null ||
+        !_isHttpRefusal(response, errorBody)) {
+      return null;
+    }
+    final after = response.headers[HttpHeaders.retryAfterHeader];
+    if (after == null) {
+      final delay = Duration(milliseconds: 250 * (1 << retries.clamp(0, 4)));
+      return delay <= waitLeft ? delay : null;
+    }
+    if (after.length != 1) return null;
+    final value = after.single.trim();
+    final seconds = int.tryParse(value, radix: 10);
+    if (seconds != null) {
+      return seconds >= 0 && seconds <= waitLeft.inSeconds
+          ? Duration(seconds: seconds)
+          : null;
+    }
+    try {
+      final delay = HttpDate.parse(value).difference(DateTime.now());
+      if (delay.isNegative) return Duration.zero;
+      return delay <= waitLeft ? delay : null;
+    } on HttpException {
+      return null;
+    }
+  }
+
+  static bool _isHttpRefusal(HttpClientResponse response, String body) {
+    final types = response.headers[HttpHeaders.contentTypeHeader];
+    if (types != null && types.length != 1) return false;
+    final mime = types?.single.split(';').first.trim().toLowerCase();
+    if (mime == 'text/event-stream' ||
+        mime == 'text/html' ||
+        mime == 'application/xhtml+xml') {
+      return false;
+    }
+    final text = body.trim();
+    if (text.isEmpty) return true;
+    if (_htmlPrefix.hasMatch(text) || _eventStreamPrefix(text)) return false;
+    if (!text.startsWith('{') &&
+        !text.startsWith('[') &&
+        mime?.endsWith('json') != true) {
+      return mime == null || mime == 'text/plain';
+    }
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is! Map<String, dynamic>) return false;
+      const resultFields = {
+        'choices',
+        'candidates',
+        'content',
+        'delta',
+        'text',
+        'output',
+        'response',
+        'tool_calls',
+        'usage',
+        'usageMetadata',
+      };
+      final error = decoded['error'];
+      return (error is String || error is Map) &&
+          (decoded['type'] == null || decoded['type'] == 'error') &&
+          !decoded.keys.any(resultFields.contains);
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static Future<({String text, bool complete})> _readErrorBodySafely(
     HttpClientResponse resp,
     OxStreamRequestHandle handle,
     Duration? timeout,
@@ -682,15 +816,21 @@ class OxChatStreamService {
     try {
       final bytes = timeout == null ? resp : resp.timeout(timeout);
       await for (final chunk in bytes.transform(utf8.decoder)) {
-        if (handle.cancelled) break;
+        if (handle.cancelled) return (text: buf.toString(), complete: false);
         buf.write(chunk);
-        if (buf.length >= 4096) break;
+        if (buf.length >= 4096) {
+          return (text: buf.toString(), complete: false);
+        }
       }
+      return (text: buf.toString(), complete: true);
     } catch (_) {
       // 忽略读取错误体时的连接异常。
+      return (text: buf.toString(), complete: false);
     }
-    return buf.toString();
   }
+
+  /// 结束当前请求的自动重试等待，继续接收已经发出的请求。
+  void cancelPendingRetries() => _activeHandle?._cancelRetries();
 
   void stop() {
     _activeHandle?.cancel();
