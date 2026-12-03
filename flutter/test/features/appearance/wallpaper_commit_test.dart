@@ -122,4 +122,28 @@ void main() {
     expect(cold['wallpaperPreset'], '点阵');
     expect(cold['unrelated'], 'keep');
   });
+  test('保存壁纸时保留另一个窗口刚写入的草稿', () {
+    final dir = Directory.systemTemp.createTempSync('ox-wallpaper-windows-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/state.json';
+    final first = OxPersistenceService(filePath: path);
+    first.saveSync({
+      'chatDrafts': {'east': '第一段'},
+      'customWallpaperPath': '',
+    });
+    final app = OxAppProviders(persistence: first)..restoreFromDisk();
+    addTearDown(app.dispose);
+
+    final second = OxPersistenceService(filePath: path);
+    second.saveSync({
+      ...second.loadSync(),
+      'chatDrafts': {'east': '下一段', 'west': '沿河'},
+    });
+    expect(app.selectBuiltInWallpaper('点阵'), isTrue);
+
+    final fresh = OxPersistenceService(filePath: path).loadSync();
+    expect(fresh['chatDrafts'], {'east': '下一段', 'west': '沿河'});
+    expect(fresh['wallpaperPreset'], '点阵');
+    expect(fresh['customWallpaperPath'], '');
+  });
 }
