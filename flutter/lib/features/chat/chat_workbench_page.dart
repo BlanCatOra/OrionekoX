@@ -306,6 +306,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   final GlobalKey _composerLayoutKey = GlobalKey();
   final GlobalKey _attachmentTrayLayoutKey = GlobalKey();
   late final TextEditingController _inputCtrl;
+  bool _showCompositionSendHint = false;
   String? _countedDraft;
   int _visibleDraftLength = 0;
 
@@ -400,6 +401,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           _runtime.pendingAttachments.isNotEmpty) &&
       _runtime.pendingApiAttachmentIssues.isEmpty;
 
+  bool get _composerIsComposing {
+    final editing = _inputCtrl.value;
+    return editing.isComposingRangeValid && !editing.composing.isCollapsed;
+  }
+
   String? get _sendShortcut => switch (defaultTargetPlatform) {
     TargetPlatform.linux || TargetPlatform.windows => 'Ctrl+Enter',
     TargetPlatform.macOS => '⌘+Enter',
@@ -430,7 +436,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _boundSessionId = _runtime.activeSessionId;
     _lastRevealEpoch = _runtime.messageRevealEpoch;
     _initialMessageIds.addAll(_runtime.messages.map((m) => m.id));
-    _inputCtrl = TextEditingController();
+    _inputCtrl = TextEditingController()..addListener(_onComposerEditingChanged);
     refreshSharedDraft(_boundSessionId);
     _runtime.addListener(_onRuntimeTick);
     _detachChatEffects = _runtime.attachChatEffectViewport(_captureChatEffect);
@@ -1257,7 +1263,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     OxToast.show(context, error ?? '拍了拍 $name');
   }
 
+  void _onComposerEditingChanged() {
+    if (_showCompositionSendHint && !_composerIsComposing) {
+      _showCompositionSendHint = false;
+    }
+  }
+
   Future<void> _handleSend() async {
+    if (_composerIsComposing) {
+      if (widget.chatVisible && !_showCompositionSendHint) {
+        setState(() => _showCompositionSendHint = true);
+      }
+      return;
+    }
     _pasteEpoch++;
     final session = _runtime.activeSessionId;
     if (_boundSessionId != session || !_canSendComposer) {
@@ -1440,12 +1458,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         final mac = defaultTargetPlatform == TargetPlatform.macOS;
         final primary = mac ? keyboard.isMetaPressed : keyboard.isControlPressed;
         final other = mac ? keyboard.isControlPressed : keyboard.isMetaPressed;
-        final composing = _inputCtrl.value;
         if (!widget.chatVisible || !primary || other ||
             keyboard.isAltPressed || keyboard.isShiftPressed ||
             (event.logicalKey != LogicalKeyboardKey.enter &&
                 event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
-            composing.isComposingRangeValid && !composing.composing.isCollapsed) {
+            _composerIsComposing) {
           return KeyEventResult.ignored;
         }
         if (event is KeyDownEvent && _canSendComposer) unawaited(_handleSend());
@@ -4387,6 +4404,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ),
       );
     }
+    if (visible && !_requestInFlight && _showCompositionSendHint) {
+      return const OxChatTurnStatus(
+        label: '请先确认或取消输入法候选',
+        icon: Icons.keyboard_outlined,
+      );
+    }
     if (!_streamingThisSession || reply?.isImageGenerationReply == true) {
       return null;
     }
@@ -4688,6 +4711,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                   ),
                 ),
               );
+              final sendControl = stopping
+                  ? control
+                  : TextFieldTapRegion(child: control);
               if (_requestInFlight && !streaming) {
                 return Tooltip(
                   message: _runtime.preparingProjectRoute
@@ -4695,17 +4721,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       : _runtime.preparingAttachmentSession != null
                           ? '其他会话正在发送附件'
                           : '其他会话正在生成',
-                  child: control,
+                  child: sendControl,
                 );
               }
               if (_sendShortcut case final shortcut?) {
                 return Tooltip(
                   message: stopping ? label : '$label · $shortcut',
                   excludeFromSemantics: true,
-                  child: control,
+                  child: sendControl,
                 );
               }
-              return control;
+              return sendControl;
             },
           ),
         ],
