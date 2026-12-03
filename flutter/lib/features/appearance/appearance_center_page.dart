@@ -926,73 +926,94 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                               ),
                             ],
                           ),
-                          child: Row(
+                          child: OverflowBar(
+                            alignment: MainAxisAlignment.spaceBetween,
+                            spacing: sp.sm,
+                            overflowSpacing: sp.xs,
+                            overflowAlignment: OverflowBarAlignment.end,
                             children: [
                               Semantics(
+                                container: true,
                                 button: true,
                                 enabled: !_savingAssets,
-                                label: '恢复默认外观',
                                 child: InkWell(
                                   borderRadius: t.radius.controlBorderRadius,
                                   onTap: _savingAssets
                                       ? null
-                                      : () =>
-                                            _confirmAndResetInherited(previewContext),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 8,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.restart_alt_rounded,
-                                          size: 16,
-                                          color: t.colors.contentPrimary,
-                                        ),
-                                        const SizedBox(width: 5),
-                                          Text(
-                                            '恢复继承',
-                                            style: t.typography.bodyMuted
-                                                .copyWith(
-                                              fontWeight: FontWeight.w500,
-                                              color: t.colors.contentPrimary,
-                                            ),
+                                      : () => _confirmAndResetInherited(
+                                            previewContext,
                                           ),
-                                        ],
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      minWidth: t.components.buttonMinHeight,
+                                      minHeight: t.components.buttonMinHeight,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 8,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.restart_alt_rounded,
+                                            size: 16,
+                                            color: t.colors.contentPrimary,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Flexible(
+                                            child: Text(
+                                              '恢复继承',
+                                              semanticsLabel: '恢复默认外观',
+                                              style: t.typography.bodyMuted
+                                                  .copyWith(
+                                                    fontWeight: FontWeight.w500,
+                                                    color:
+                                                        t.colors.contentPrimary,
+                                                  ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                                const Spacer(),
-                                if (_hasUnsavedDraft) ...[
-                                  OxButton(
-                                    label: '取消',
-                                    tone: OxButtonTone.secondary,
-                                    size: OxButtonSize.compact,
-                                    onPressed: _cancelDraft,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  OxButton(
-                                    label: '保存方案',
-                                    tone: OxButtonTone.primary,
-                                    size: OxButtonSize.compact,
-                                    onPressed: _savingAssets
-                                        ? null
-                                        : () => _commitSave(previewContext),
-                                  ),
-                                ] else
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.check_circle_outline_rounded,
-                                        size: 15,
-                                        color: t.colors.statusSuccess,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
+                              if (_hasUnsavedDraft)
+                                Wrap(
+                                  alignment: WrapAlignment.end,
+                                  spacing: 10,
+                                  runSpacing: sp.xs,
+                                  children: [
+                                    OxButton(
+                                      label: '取消',
+                                      tone: OxButtonTone.secondary,
+                                      size: OxButtonSize.compact,
+                                      onPressed: _cancelDraft,
+                                    ),
+                                    OxButton(
+                                      label: '保存方案',
+                                      tone: OxButtonTone.primary,
+                                      size: OxButtonSize.compact,
+                                      onPressed: _savingAssets
+                                          ? null
+                                          : () => _commitSave(previewContext),
+                                    ),
+                                  ],
+                                )
+                              else
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.check_circle_outline_rounded,
+                                      size: 15,
+                                      color: t.colors.statusSuccess,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
                                         '已保存',
                                         style: t.typography.label.copyWith(
                                           fontWeight: FontWeight.w500,
@@ -1000,8 +1021,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                           height: 1.2,
                                         ),
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
+                                ),
                             ],
                           ),
                         ),
