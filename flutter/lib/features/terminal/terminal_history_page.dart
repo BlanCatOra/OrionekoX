@@ -201,6 +201,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     final titleLabel = entry.isScreen ? '会话标题' : '命令';
     final t = OxThemeScope.of(context);
     final truncated = entry.outputTruncated == true;
+    final hasExitCode = entry.isSession && entry.exitCode >= 0;
     String? excerpt;
     Widget outputReader(BuildContext sheet, StateSetter update) => Container(
       padding: EdgeInsets.all(t.spacing.sm),
@@ -223,114 +224,157 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               },
             ),
     );
+    Widget replayBody(
+      BuildContext sheet,
+      StateSetter update, {
+      required bool compact,
+    }) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          spacing: t.spacing.sm,
+          overflowSpacing: t.spacing.xs,
+          children: [
+            OxSearchHighlight(
+              entry.isScreen ? title : '\$ $title',
+              query: query,
+              maxLines: 3,
+              baseStyle: t.typography.cardTitle,
+            ),
+            if (hasExitCode || titleDetail)
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: t.spacing.sm,
+                runSpacing: t.spacing.xs,
+                children: [
+                  if (hasExitCode)
+                    OxBadge(
+                      label: '退出码 ${entry.exitCode}',
+                      tone: entry.ok ? OxBadgeTone.success : OxBadgeTone.danger,
+                    ),
+                  if (titleDetail)
+                    IconButton(
+                      tooltip: '查看完整$titleLabel',
+                      icon: const Icon(Icons.open_in_full_rounded),
+                      onPressed: () => OxSheet.show<void>(
+                        sheet,
+                        title: titleLabel,
+                        bodyHandlesScroll: true,
+                        child: OxExcerptReader(
+                          text: fullTitle,
+                          initialQuery:
+                              query.isNotEmpty &&
+                                  OxSearchText.literal(query)
+                                      .hasMatch(fullTitle)
+                              ? query
+                              : '',
+                          searchLabel: '查找$titleLabel',
+                          style: t.typography.mono,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+        if (truncated) ...[
+          SizedBox(height: t.spacing.xs),
+          Text(
+            '输出已截断，保留末尾 ${utf8.encode(entry.output).length} 字节。',
+            style: t.typography.bodyMuted,
+          ),
+        ],
+        SizedBox(height: t.spacing.sm),
+        if (truncated)
+          SizedBox(
+            height: (MediaQuery.sizeOf(sheet).height * 0.42).clamp(
+              224.0,
+              380.0,
+            ),
+            child: outputReader(sheet, update),
+          )
+        else
+          Flexible(
+            flex: compact ? 0 : 1,
+            child: ConstrainedBox(
+              constraints: compact
+                  ? const BoxConstraints(maxHeight: 224)
+                  : const BoxConstraints(),
+              child: outputReader(sheet, update),
+            ),
+          ),
+        SizedBox(height: t.spacing.md),
+        if ((entry.isScreen || excerpt != null) &&
+            widget.onShareScreen != null) ...[
+          OxButton(
+            label: excerpt == null ? '加入聊天草稿' : '将选区加入草稿',
+            icon: Icons.chat_bubble_outline_rounded,
+            expanded: true,
+            onPressed: () => Navigator.of(sheet).pop(excerpt ?? entry.output),
+          ),
+          SizedBox(height: t.spacing.xs),
+        ],
+        OxButton(
+          label: excerpt != null
+              ? '复制选区'
+              : entry.isSession
+              ? (truncated ? '复制保留的输出' : '复制输出')
+              : entry.isScreen
+              ? '复制画面'
+              : '复制命令',
+          icon: Icons.copy_rounded,
+          tone: OxButtonTone.secondary,
+          expanded: true,
+          onPressed: () async {
+            try {
+              await Clipboard.setData(
+                ClipboardData(
+                  text:
+                      excerpt ??
+                      (entry.isScreen ? entry.output : entry.command),
+                ),
+              );
+            } on PlatformException {
+              if (sheet.mounted) {
+                OxToast.show(sheet, '复制失败，请重试', tone: OxToastTone.error);
+              }
+              return;
+            }
+            if (sheet.mounted && ModalRoute.of(sheet)?.isCurrent == true) {
+              Navigator.of(sheet).pop();
+            }
+          },
+        ),
+      ],
+    );
     final share = await OxSheet.show<String>(
       context,
       title: entry.isScreen && !entry.isSession ? '终端画面' : '输出回放',
       bodyHandlesScroll: !truncated,
       child: StatefulBuilder(
-        builder: (sheet, update) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: OxSearchHighlight(
-                    entry.isScreen ? title : '\$ $title',
-                    query: query,
-                    maxLines: 3,
-                    baseStyle: t.typography.cardTitle,
-                  ),
+        builder: (sheet, update) {
+          if (truncated) return replayBody(sheet, update, compact: false);
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final monoSize = t.typography.mono.fontSize ?? 12.5;
+              final lineHeight =
+                  MediaQuery.textScalerOf(context).scale(monoSize) *
+                  (t.typography.mono.height ?? 1.48);
+              final compact = constraints.maxHeight < 11 * lineHeight;
+              return SingleChildScrollView(
+                primary: false,
+                child: ConstrainedBox(
+                  constraints: compact
+                      ? const BoxConstraints()
+                      : constraints.loosen(),
+                  child: replayBody(sheet, update, compact: compact),
                 ),
-                if (entry.isSession && entry.exitCode >= 0) ...[
-                  SizedBox(width: t.spacing.sm),
-                  OxBadge(
-                    label: '退出码 ${entry.exitCode}',
-                    tone: entry.ok ? OxBadgeTone.success : OxBadgeTone.danger,
-                  ),
-                ],
-                if (titleDetail)
-                  IconButton(
-                    tooltip: '查看完整$titleLabel',
-                    icon: const Icon(Icons.open_in_full_rounded),
-                    onPressed: () => OxSheet.show<void>(
-                      sheet,
-                      title: titleLabel,
-                      bodyHandlesScroll: true,
-                      child: OxExcerptReader(
-                        text: fullTitle,
-                        initialQuery:
-                            query.isNotEmpty &&
-                                OxSearchText.literal(query).hasMatch(fullTitle)
-                            ? query
-                            : '',
-                        searchLabel: '查找$titleLabel',
-                        style: t.typography.mono,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            if (truncated) ...[
-              SizedBox(height: t.spacing.xs),
-              Text(
-                '输出已截断，保留末尾 ${utf8.encode(entry.output).length} 字节。',
-                style: t.typography.bodyMuted,
-              ),
-            ],
-            SizedBox(height: t.spacing.sm),
-            if (truncated)
-              SizedBox(
-                height: (MediaQuery.sizeOf(sheet).height * 0.42).clamp(224.0, 380.0),
-                child: outputReader(sheet, update),
-              )
-            else
-              Flexible(child: outputReader(sheet, update)),
-            SizedBox(height: t.spacing.md),
-            if ((entry.isScreen || excerpt != null) &&
-                widget.onShareScreen != null) ...[
-              OxButton(
-                label: excerpt == null ? '加入聊天草稿' : '将选区加入草稿',
-                icon: Icons.chat_bubble_outline_rounded,
-                expanded: true,
-                onPressed: () =>
-                    Navigator.of(sheet).pop(excerpt ?? entry.output),
-              ),
-              SizedBox(height: t.spacing.xs),
-            ],
-            OxButton(
-              label: excerpt != null
-                  ? '复制选区'
-                  : entry.isSession
-                  ? (truncated ? '复制保留的输出' : '复制输出')
-                  : entry.isScreen
-                  ? '复制画面'
-                  : '复制命令',
-              icon: Icons.copy_rounded,
-              tone: OxButtonTone.secondary,
-              expanded: true,
-              onPressed: () async {
-                try {
-                  await Clipboard.setData(
-                    ClipboardData(
-                      text:
-                          excerpt ??
-                          (entry.isScreen ? entry.output : entry.command),
-                    ),
-                  );
-                } on PlatformException {
-                  if (sheet.mounted) {
-                    OxToast.show(sheet, '复制失败，请重试', tone: OxToastTone.error);
-                  }
-                  return;
-                }
-                if (sheet.mounted && ModalRoute.of(sheet)?.isCurrent == true) {
-                  Navigator.of(sheet).pop();
-                }
-              },
-            ),
-          ],
-        ),
+              );
+            },
+          );
+        },
       ),
     );
     if (mounted && share != null) widget.onShareScreen?.call(entry, share);
@@ -406,7 +450,8 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     return OxPageScaffold(
       title: '终端历史',
       onRefresh: widget.controller == null || providers == null
-          ? null : _rememberRunning,
+          ? null
+          : _rememberRunning,
       children: [
         if (_openingHistory && entries.isEmpty)
           const OxLoadingTrack(label: '正在读取终端会话')
