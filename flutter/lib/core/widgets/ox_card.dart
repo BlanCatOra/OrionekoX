@@ -122,6 +122,7 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
               child: CustomPaint(
                 foregroundPainter: _OxArchivalInnerRimPainter(
                   radius: t.radius.cardBorderRadius.topLeft.x,
+                  borderWidth: t.components.borderThin,
                   topRimColor: c.glassHighlight,
                   leftAccentColor: resolvedLeftAccent,
                 ),
@@ -146,7 +147,8 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
                     fallbackColor: cardBg,
                     borderColor: borderColor,
                     borderWidth: t.components.borderThin,
-                    innerHighlightColor: c.glassHighlight,
+                    // 卡片的内缘高光由前景画笔统一绘制。
+                    innerHighlightColor: Colors.transparent,
                     tier: OxGlassBlurTier.none,
                     padding: effectivePadding,
                     child: widget.child,
@@ -163,6 +165,7 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
       surface = CustomPaint(
         foregroundPainter: _OxArchivalInnerRimPainter(
           radius: t.radius.cardBorderRadius.topLeft.x,
+          borderWidth: t.components.borderThin,
           topRimColor: c.rimHighlight,
           leftAccentColor: resolvedLeftAccent,
         ),
@@ -237,35 +240,40 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
 class _OxArchivalInnerRimPainter extends CustomPainter {
   const _OxArchivalInnerRimPainter({
     required this.radius,
+    required this.borderWidth,
     required this.topRimColor,
     required this.leftAccentColor,
   });
 
   final double radius;
+  final double borderWidth;
   final Color topRimColor;
   final Color? leftAccentColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= radius * 2 || size.height <= 4) return;
-    final left = radius * 0.65;
-    final right = size.width - left;
-    final fullSpanPaint = Paint()
-      ..color = topRimColor.withValues(alpha: topRimColor.a * 0.38)
-      ..strokeWidth = 0.8
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(Offset(left, 1.1), Offset(right, 1.1), fullSpanPaint);
-    final inset = (size.width * 0.18).clamp(left, size.width * 0.42);
-    if (size.width - inset > inset) {
-      final centerPaint = Paint()
-        ..color = topRimColor.withValues(alpha: topRimColor.a * 0.82)
-        ..strokeWidth = 0.85
-        ..style = PaintingStyle.stroke;
-      canvas.drawLine(
-        Offset(inset, 1.1),
-        Offset(size.width - inset, 1.1),
-        centerPaint,
-      );
+    // 沿外框内侧绘制完整圆角，高光在两侧随高度渐隐。
+    const rimWidth = 0.8;
+    final outer = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(radius),
+    ).scaleRadii();
+    final rim = outer.deflate(borderWidth + rimWidth / 2);
+    if (!rim.isEmpty) {
+      final fadeHeight = rim.tlRadiusY.clamp(rimWidth, size.height / 2);
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = rimWidth
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            topRimColor.withValues(alpha: topRimColor.a * 0.46),
+            topRimColor.withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromLTWH(0, rim.top, size.width, fadeHeight));
+      canvas.drawRRect(rim, paint);
     }
 
     if (leftAccentColor != null && size.height > radius * 2.1 + 8) {
@@ -289,6 +297,7 @@ class _OxArchivalInnerRimPainter extends CustomPainter {
   @override
   bool shouldRepaint(_OxArchivalInnerRimPainter oldDelegate) =>
       oldDelegate.radius != radius ||
+      oldDelegate.borderWidth != borderWidth ||
       oldDelegate.topRimColor != topRimColor ||
       oldDelegate.leftAccentColor != leftAccentColor;
 }
