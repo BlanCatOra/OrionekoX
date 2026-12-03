@@ -400,6 +400,7 @@ class OxWorkflowStore {
     bool grantContact = false,
     int maxContacts = 1,
     OxContactMode mode = OxContactMode.interval,
+    bool earlyContact = false,
     Iterable<OxWorkflowPublicationEvent> existingPublications = const [],
   }) => _write(() {
     if (trigger == OxWorkflowTrigger.once ||
@@ -439,6 +440,7 @@ class OxWorkflowStore {
     final title = name.trim().isEmpty
         ? (followUp ? '跟进任务' : '自定义规则')
         : name.trim();
+    final early = earlyContact && mode != OxContactMode.interval;
     final sameSchedule =
         original != null &&
         original.trigger == trigger &&
@@ -447,7 +449,7 @@ class OxWorkflowStore {
         original.session != null &&
         (trigger != OxWorkflowTrigger.idle ||
             (original.session == session && original.agent == agent &&
-                contactMode(id) == mode &&
+                contactMode(id) == mode && allowsEarlyContact(id) == early &&
                 (!grantContact || contactEnabled(id))));
     if (trigger == OxWorkflowTrigger.idle && sameSchedule &&
         original.name == title && original.prompt == prompt.trim() &&
@@ -519,6 +521,7 @@ class OxWorkflowStore {
       }
       final updated = rule(id)!;
       _setContactNumber('contact-mode:$id', mode.index);
+      _setContactNumber('contact-early:$id', early ? 1 : 0);
       if (mode != OxContactMode.interval && enabled) {
         _setContactNumber('contact-agent:$id', updated.revision);
       }

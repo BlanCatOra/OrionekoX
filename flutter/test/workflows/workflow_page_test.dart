@@ -60,7 +60,10 @@ void main() {
     await tap('主动联系');
     expect(find.textContaining('小森 · 散步'), findsOneWidget);
     expect(find.text('空闲时也判断'), findsOneWidget);
-    expect(tester.widget<OxSwitch>(find.byType(OxSwitch)).value, isTrue);
+    Finder option(String label) => find.byWidgetPredicate(
+      (w) => w is OxSwitch && w.semanticLabel == label,
+    );
+    expect(tester.widget<OxSwitch>(option('空闲时也判断')).value, isTrue);
     final save = find.text('仅开启此联系', findRichText: true).last;
     expect(save.hitTestable(), findsOneWidget);
     final bottom = tester.getBottomLeft(save);
@@ -121,7 +124,13 @@ void main() {
     expect(app.canOfferContactTool(owner, session), isFalse);
     app.setSessionToolMode(session, owner.id, null);
     expect(app.canOfferContactTool(owner, session), isTrue);
+    final early = option('允许提前联系');
+    expect(tester.widget<OxSwitch>(early).value, isFalse);
+    await tester.ensureVisible(early);
+    await tester.tap(early);
+    await tester.pumpAndSettle();
     await tap('保存设置');
+    expect(store.allowsEarlyContact(rule.id), isTrue);
     expect(store.contactMode(rule.id),OxContactMode.mood);
     expect(store.nextDue(),isNull);
     final granted=store.ownedContact('friend',session)!;

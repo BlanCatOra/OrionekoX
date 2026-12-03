@@ -198,6 +198,36 @@ void main() {
     expect(offered(owner),isFalse);
   });
 
+  test('提前联系只按用户授权提前首条，重新打开后保留，撤回时作废旧预约', () {
+    store.savePolicy(const OxWorkflowPolicy(
+      quietStart: 0, quietEnd: 0, intervalHours: 0,
+    ));
+    OxWorkflowRule save(OxWorkflowRule? original, bool early) => runtime.save(
+      original: original, name: '联系', agent: 'desk', session: owner,
+      prompt: '书目', trigger: OxWorkflowTrigger.idle, minutes: 240,
+      grantContact: true, mode: OxContactMode.both, earlyContact: early,
+    );
+    final rule = save(null, true);
+    final regular = rule.nextMs!;
+    final second = OxWorkflowStore.open('${dir.path}/state.json');
+    expect(second.allowsEarlyContact(rule.id), isTrue);
+    second.close();
+    void feel(String intent) => store.changeContact(
+      'desk', owner, store.contactVersion(store.rule(rule.id)!),
+      'feel', feeling: '兴奋', topic: '新书', intent: intent,
+    );
+    feel('later');
+    expect(store.rule(rule.id)!.nextMs, greaterThan(regular));
+    feel('ready');
+    expect(store.rule(rule.id)!.nextMs, lessThan(regular));
+    final version = store.contactVersion(rule);
+    final updated = save(rule, false);
+    expect(updated.nextMs, greaterThanOrEqualTo(regular));
+    expect(() => store.changeContact('desk', owner, version, 'skip'), throwsStateError);
+    feel('ready');
+    expect(store.rule(rule.id)!.nextMs, updated.nextMs);
+  });
+
   test('同轮仅能使用刚查看的计划，外部改期和过期版本优先', () async {
     final rule = willingness(OxContactMode.mood);
     answer = (req, _) => response(req, {'content': '好。'});

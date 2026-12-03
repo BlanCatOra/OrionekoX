@@ -251,6 +251,9 @@ extension _ContactSettings on AutomationRulesPage {
             ? chat.activeSessionId
             : choices.keys.firstOrNull ?? '');
     var enabled = true;
+    var early = original != null &&
+        original.session == session &&
+        runtime.store.allowsEarlyContact(original.id);
     var mode = original == null
         ? OxContactMode.both
         : runtime.store.contactMode(original.id);
@@ -324,7 +327,10 @@ extension _ContactSettings on AutomationRulesPage {
                           emptyLabel: '没有可用的会话',
                         );
                         if (ctx.mounted && selected != null) {
-                          update(() => session = selected);
+                          update(() {
+                            if (session != selected) early = false;
+                            session = selected;
+                          });
                         }
                       },
                     ),
@@ -379,6 +385,18 @@ extension _ContactSettings on AutomationRulesPage {
                   ),
                   showDivider: false,
                 ),
+                if (_canPlanContact(agent, session) || early)
+                  OxListTile(
+                    horizontalPadding: 0,
+                    title: '允许提前联系',
+                    subtitle: '有想聊的话题时，第一条可早于等待时间',
+                    trailing: OxSwitch(
+                      value: early,
+                      semanticLabel: '允许提前联系',
+                      onChanged: (v) => update(() => early = v),
+                    ),
+                    showDivider: false,
+                  ),
                 if (active && latest != null)
                   OxListTile(
                     horizontalPadding: 0,
@@ -546,6 +564,7 @@ extension _ContactSettings on AutomationRulesPage {
                             grantContact: enabled && !p.enabled,
                             maxContacts: maxContacts,
                             mode: mode,
+                            earlyContact: mood && early,
                             minutes: minutes,
                           );
                           Navigator.pop(ctx, true);

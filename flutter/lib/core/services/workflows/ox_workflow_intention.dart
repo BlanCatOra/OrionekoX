@@ -3,6 +3,12 @@ part of 'ox_workflow_store.dart';
 enum OxContactMode { interval, mood, both }
 
 extension OxContactIntention on OxWorkflowStore {
+  bool allowsEarlyContact(String id) =>
+      _contactNumber('contact-early:$id') == 1;
+
+  bool _canAdvanceContact(String id) =>
+      allowsEarlyContact(id) && contactCount(id) == 0;
+
   OxContactMode contactMode(String id) =>
       OxContactMode.values[_contactNumber('contact-mode:$id') ?? 0];
 
@@ -120,7 +126,11 @@ extension OxContactIntention on OxWorkflowStore {
       'version': contactVersion(r),
       'enabled': contactEnabled(r.id),
       'mode': contactMode(r.id).name,
-      'earliest': time(_contactNumber('contact-min:${r.id}')),
+      'early_contact': _canAdvanceContact(r.id),
+      'earliest': time(_canAdvanceContact(r.id)
+          ? at.millisecondsSinceEpoch + 60000
+          : _contactNumber('contact-min:${r.id}')),
+      'regular_after': time(_contactNumber('contact-min:${r.id}')),
       'next': time(
         date != null && p.quiet(date.hour) ? _quietEnd(date, p.quietEnd) : next,
       ),
@@ -173,7 +183,9 @@ extension OxContactIntention on OxWorkflowStore {
         if (!_mayContact(r)) throw StateError('已达到未回复上限。');
         final earliest = max(
           now + 60000,
-          _contactNumber('contact-min:$id') ?? now,
+          intent == 'ready' && _canAdvanceContact(id)
+              ? now
+              : _contactNumber('contact-min:$id') ?? now,
         );
         next = earliest + (intent == 'later' ? min(r.minutes, 360) * 60000 : 0);
       }
@@ -186,7 +198,9 @@ extension OxContactIntention on OxWorkflowStore {
           feeling.isEmpty ||
           topic.isEmpty)
         throw const FormatException('请提供感受、话题和未来 30 天内的时间。');
-      next = max(at, _contactNumber('contact-min:$id') ?? now);
+      next = max(at, _canAdvanceContact(id)
+          ? now + 60000
+          : _contactNumber('contact-min:$id') ?? now);
     }
     _db.execute(
       "UPDATE workflow_run SET status='skipped',ended_ms=?,detail='联系计划已更新。' WHERE rule=? AND status='queued'",

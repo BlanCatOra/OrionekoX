@@ -276,6 +276,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     bool grantContact = false,
     int maxContacts = 1,
     OxContactMode mode = OxContactMode.interval,
+    bool earlyContact = false,
   }) {
     _applyTargetChanges();
     if (!chat.sessions.any((s) => s.id == session && s.agentId == agent) ||
@@ -292,6 +293,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       minutes: minutes,
       enabled: enabled,
       grantContact: grantContact, maxContacts: maxContacts, mode: mode,
+      earlyContact: earlyContact,
       existingPublications: _publications.existing,
     );
     if (original != null && original.revision == rule.revision) return rule;
