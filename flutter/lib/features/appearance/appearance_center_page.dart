@@ -456,33 +456,90 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     });
   }
 
-  Future<void> _confirmAndResetInherited(BuildContext dialogContext) async {
-    final confirmed = await OxDialog.confirm(
-      dialogContext,
-      title: '恢复主题默认外观',
-      message: '将清除当前自定义配色、字号、壁纸与动效微调，恢复为基础主题默认样式。',
-      confirmLabel: '恢复默认',
-      destructive: true,
+  Future<void> _confirmAndResetInherited(BuildContext previewContext) async {
+    if (_savingAssets) return;
+    final base = _savedSnapshot.baseVariant.label;
+    final draftNotice = _hasUnsavedDraft ? '当前草稿也会清除。' : '';
+    var failed = false;
+    final applied = await OxSheet.show<bool>(
+      previewContext,
+      title: '恢复默认外观',
+      bodyHandlesScroll: true,
+      child: StatefulBuilder(
+        builder: (sheetContext, update) {
+          final t = OxThemeScope.of(sheetContext);
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (failed)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      '无法清除本地外观方案。当前设置已保留。',
+                      style: t.typography.body.copyWith(
+                        color: t.colors.statusError,
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    '清除自定义配色、字号、壁纸和动效，恢复${base}默认外观。$draftNotice',
+                    style: t.typography.bodyMuted,
+                  ),
+                SizedBox(height: t.spacing.lg),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Wrap(
+                    spacing: t.spacing.sm,
+                    runSpacing: t.spacing.sm,
+                    children: [
+                      OxButton(
+                        label: '取消',
+                        tone: OxButtonTone.secondary,
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                      ),
+                      OxButton(
+                        label: failed ? '重试' : '恢复默认',
+                        tone: OxButtonTone.danger,
+                        onPressed: () {
+                          if (!mounted ||
+                              ModalRoute.isCurrentOf(sheetContext) != true) {
+                            return;
+                          }
+                          if (_resetInherited()) {
+                            Navigator.of(sheetContext).pop(true);
+                          } else {
+                            update(() => failed = true);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
-    if (!confirmed || !mounted || !dialogContext.mounted) return;
-    _resetInherited(dialogContext);
-    OxToast.show(dialogContext, '已恢复默认外观方案', tone: OxToastTone.success);
+    if (applied == true && mounted && previewContext.mounted) {
+      OxToast.show(previewContext, '已恢复默认外观', tone: OxToastTone.success);
+    }
   }
 
-  void _resetInherited(BuildContext toastContext) {
-    _pendingWallpaper = null;
-    _pendingFonts = null;
+  bool _resetInherited() {
     final targetVariant = _savedSnapshot.baseVariant;
     final ok = _service.resetToInherited(
       variant: targetVariant,
       controller: widget.themeController,
     );
-    if (!ok) {
-      OxToast.show(toastContext, '重置失败');
-      return;
-    }
+    if (!ok) return false;
     final fresh = _service.effectiveSaved(fallbackVariant: targetVariant);
     setState(() {
+      _pendingWallpaper = null;
+      _pendingFonts = null;
       _savedSnapshot = fresh;
       _draftVariant = fresh.baseVariant;
       _draftConfig = fresh.config;
@@ -495,6 +552,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     widget.onFontScaleChanged?.call(fresh.config.fontScale);
     widget.onConfigCommitted?.call(fresh.config);
     widget.onMotionChanged?.call(_motionFor(fresh.config));
+    return true;
   }
 
   OxMotionConfig _motionFor(OxAppearanceConfig config) => config.motionConfig(
@@ -872,11 +930,14 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                             children: [
                               Semantics(
                                 button: true,
-                                label: '重置为默认外观',
+                                enabled: !_savingAssets,
+                                label: '恢复默认外观',
                                 child: InkWell(
                                   borderRadius: t.radius.controlBorderRadius,
-                                  onTap: () =>
-                                      _confirmAndResetInherited(previewContext),
+                                  onTap: _savingAssets
+                                      ? null
+                                      : () =>
+                                            _confirmAndResetInherited(previewContext),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 6,
