@@ -31,25 +31,14 @@ class OxThinkingCard extends StatefulWidget {
   State<OxThinkingCard> createState() => _OxThinkingCardState();
 }
 
-class _OxThinkingCardState extends State<OxThinkingCard>
-    with WidgetsBindingObserver {
-  Timer? _elapsedTimer;
-  final _phaseTime = Stopwatch();
+class _OxThinkingCardState extends State<OxThinkingCard> {
   int? _characterCount;
-  double _elapsedSeconds = 0.0;
   late String _snippet;
 
   @override
   void initState() {
     super.initState();
     _snippet = _previewSnippet(widget.thinkingText);
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncLiveTracking();
   }
 
   @override
@@ -59,47 +48,6 @@ class _OxThinkingCardState extends State<OxThinkingCard>
       _characterCount = null;
       _snippet = _previewSnippet(widget.thinkingText);
     }
-    if (widget.isStreamingThinking != oldWidget.isStreamingThinking) {
-      _syncLiveTracking();
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _syncLiveTracking();
-  }
-
-  void _syncLiveTracking() {
-    final state = WidgetsBinding.instance.lifecycleState;
-    final onScreen =
-        TickerMode.valuesOf(context).enabled &&
-        (state == null ||
-            state == AppLifecycleState.resumed ||
-            state == AppLifecycleState.inactive);
-    if (widget.isStreamingThinking && !_phaseTime.isRunning) {
-      _phaseTime.start();
-      _elapsedSeconds = 0;
-    } else if (!widget.isStreamingThinking) {
-      _phaseTime
-        ..stop()
-        ..reset();
-    }
-    if (!widget.isStreamingThinking || !onScreen) {
-      _elapsedTimer?.cancel();
-      _elapsedTimer = null;
-      return;
-    }
-    _elapsedTimer ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
-      final elapsed = _phaseTime.elapsedMilliseconds / 1000;
-      setState(() => _elapsedSeconds = elapsed);
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _elapsedTimer?.cancel();
-    super.dispose();
   }
 
   String _previewSnippet(String text) {
@@ -127,13 +75,11 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final headerText = widget.isStreamingThinking
         ? '深度思考中'
         : (widget.expanded ? '思考过程 · 收起' : '思考过程 · 展开');
-    final durationLabel = _elapsedSeconds >= 0.1
-        ? '${_elapsedSeconds.toStringAsFixed(1)}s'
-        : '';
-    final metaParts = <String>[
-      if (widget.isStreamingThinking && durationLabel.isNotEmpty) durationLabel,
-      if (charCount > 0) '$charCount 字',
-    ];
+    final metaStyle = t.typography.mono.copyWith(
+      fontSize: metaFontSize,
+      color: c.contentSecondary,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     final borderColor = widget.isStreamingThinking
         ? c.brandPrimary.withValues(alpha: isDark ? 0.50 : 0.38)
         : c.borderDefault;
@@ -206,24 +152,10 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                                     : c.contentPrimary,
                               ),
                             ),
-                            if (metaParts.isNotEmpty)
-                              Wrap(
-                                spacing: sp.sm,
-                                runSpacing: sp.xxs,
-                                children: [
-                                  for (final label in metaParts)
-                                    Text(
-                                      label,
-                                      style: t.typography.mono.copyWith(
-                                        fontSize: metaFontSize,
-                                        color: c.contentSecondary,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              ),
+                            if (widget.isStreamingThinking)
+                              _ThinkingElapsedLabel(style: metaStyle),
+                            if (charCount > 0)
+                              Text('$charCount 字', style: metaStyle),
                           ],
                         ),
                       ),
@@ -448,4 +380,71 @@ class _OxThinkingCardState extends State<OxThinkingCard>
       ),
     );
   }
+}
+
+class _ThinkingElapsedLabel extends StatefulWidget {
+  const _ThinkingElapsedLabel({required this.style});
+
+  final TextStyle style;
+
+  @override
+  State<_ThinkingElapsedLabel> createState() => _ThinkingElapsedLabelState();
+}
+
+class _ThinkingElapsedLabelState extends State<_ThinkingElapsedLabel>
+    with WidgetsBindingObserver {
+  final _phaseTime = WidgetsBinding.instance.samplingClock.stopwatch();
+  Timer? _timer;
+  String? _label;
+
+  @override
+  void initState() {
+    super.initState();
+    _phaseTime.start();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncTimer();
+
+  void _syncTimer() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (!TickerMode.valuesOf(context).enabled ||
+        (state != null &&
+            state != AppLifecycleState.resumed &&
+            state != AppLifecycleState.inactive)) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _timer ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
+      final elapsed = _phaseTime.elapsedMilliseconds / 1000;
+      final label = '${elapsed.toStringAsFixed(1)}s';
+      if (label != _label) setState(() => _label = label);
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    excluding: _label == null,
+    child: Text(
+      _label ?? '\u00a0',
+      style: widget.style,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+  );
 }
