@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -344,6 +347,16 @@ class OxChoiceChipGroup<T> extends StatefulWidget {
 
 class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
   final ScrollController _scrollCtrl = ScrollController();
+  BuildContext? _selectedChip;
+  bool _revealScheduled = false;
+
+  @override
+  void didUpdateWidget(covariant OxChoiceChipGroup<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.scrollable && oldWidget.selectedValue != widget.selectedValue) {
+      _scheduleReveal();
+    }
+  }
 
   @override
   void dispose() {
@@ -351,20 +364,90 @@ class _OxChoiceChipGroupState<T> extends State<OxChoiceChipGroup<T>> {
     super.dispose();
   }
 
+  void _scheduleReveal() {
+    if (_revealScheduled) return;
+    _revealScheduled = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      if (mounted && widget.scrollable) _revealSelectedChip();
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  void _revealSelectedChip() {
+    final chip = _selectedChip;
+    if (chip == null || !chip.mounted || !_scrollCtrl.hasClients) return;
+    final position = _scrollCtrl.position;
+    if (!position.hasContentDimensions ||
+        position.userScrollDirection != ScrollDirection.idle) {
+      return;
+    }
+    final target = chip.findRenderObject()!;
+    final viewport = RenderAbstractViewport.of(target);
+    final start = viewport.getOffsetToReveal(target, 0).offset;
+    final end = viewport.getOffsetToReveal(target, 1).offset;
+    final fadeWidth = widget.fadeRightEdge
+        ? math.min(18.0, position.viewportDimension / 4)
+        : 0.0;
+    final freeWidth = start - end;
+    // 先给胶囊留出空间，超宽项从文字起始端显示。
+    final inset = freeWidth >= 0
+        ? math.min(fadeWidth, freeWidth / 2)
+        : fadeWidth;
+    final upper = start - inset;
+    final lower = math.min(end + inset, upper);
+    final offset = position.pixels
+        .clamp(lower, upper)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    final alreadyVisible = offset == position.pixels;
+    if (alreadyVisible && !position.isScrollingNotifier.value) return;
+
+    final duration = OxMotionScope.of(context)
+        .scale(OxMotionSpec.microDuration);
+    if (alreadyVisible || duration == Duration.zero) {
+      position.jumpTo(offset);
+    } else {
+      unawaited(
+        position.animateTo(
+          offset,
+          duration: duration,
+          curve: OxMotionSpec.standardCurve,
+        ),
+      );
+    }
+  }
+
+  Widget _buildChip(OxSegmentItem<T> item) {
+    final selected = item.value == widget.selectedValue;
+    final chip = _ChoiceChipItem(
+      label: item.label,
+      icon: item.icon,
+      selected: selected,
+      compact: widget.compact,
+      onTap: () {
+        if (selected && widget.scrollable) _scheduleReveal();
+        widget.onChanged(item.value);
+      },
+    );
+    if (!widget.scrollable) return chip;
+    return Builder(
+      builder: (context) {
+        if (selected) _selectedChip ??= context;
+        return chip;
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
 
+    _selectedChip = null;
     final chips = <Widget>[
-      for (final item in widget.items)
-        _ChoiceChipItem(
-          label: item.label,
-          icon: item.icon,
-          selected: item.value == widget.selectedValue,
-          compact: widget.compact,
-          onTap: () => widget.onChanged(item.value),
-        ),
+      for (final item in widget.items) _buildChip(item),
       ?widget.trailing,
     ];
 
