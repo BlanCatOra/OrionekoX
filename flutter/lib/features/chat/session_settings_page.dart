@@ -71,6 +71,11 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
       label: '更新长期记忆',
     ),
     (
+      id: 'agent_contact',
+      group: '记忆与应用',
+      label: '安排主动联系',
+    ),
+    (
       id: 'apps_control',
       group: '记忆与应用',
       label: '管理桌面卡片',

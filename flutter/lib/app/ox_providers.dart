@@ -3026,6 +3026,13 @@ class OxAppProviders extends ChangeNotifier {
     ];
   }
 
+  bool canOfferContactTool(OxAgentSummary agent, String sessionId) =>
+      agent.allowsAppToolCalls && builtinToolsEnabled &&
+      toolRegistry.availableTo(agent.disabledTools).any(
+        (tool) => tool.name == OxAgentContactTool.name &&
+            tool.source == OxToolSource.builtin && _canUseTool(tool, sessionId),
+      );
+
   bool _canUseTool(OxToolSpec tool, String? sessionId) {
     if (_manualToolBlocks.contains('fs_write') &&
         (tool.name == 'workspace_write' || tool.name == 'workspace_publish')) return false;

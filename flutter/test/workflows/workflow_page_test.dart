@@ -104,7 +104,12 @@ void main() {
     await tap('联系时机');
     await tap('按情绪与互动');
     expect(find.text('空闲时也判断'), findsOneWidget);
-    expect(find.textContaining('无法调用 agent_contact'), findsNothing);
+    expect(find.textContaining('Agent 可按感受安排联系'), findsOneWidget);
+    final owner = app.activeAgentById('friend')!;
+    app.setSessionToolMode(session, owner.id, OxToolPermissionMode.readOnly);
+    expect(app.canOfferContactTool(owner, session), isFalse);
+    app.setSessionToolMode(session, owner.id, null);
+    expect(app.canOfferContactTool(owner, session), isTrue);
     await tap('保存设置');
     expect(store.contactMode(rule.id),OxContactMode.mood);
     expect(store.nextDue(),isNull);

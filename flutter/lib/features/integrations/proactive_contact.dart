@@ -52,20 +52,13 @@ extension _ContactSettings on AutomationRulesPage {
     final target = runtime.chat.sessions
         .where((s) => s.id == session)
         .firstOrNull;
-    if (target == null ||
-        owner == null ||
-        !owner.allowsAppToolCalls ||
-        !app.builtinToolsEnabled)
-      return false;
+    if (target == null || owner == null || !app.canOfferContactTool(owner, session)) return false;
     final provider = runtime.chat.apiProviderOf(target);
     final model = runtime.chat.effectiveModelOf(target);
     return provider != null && provider.isConfigured &&
         !runtime.chat.sessionApiModelNeedsSelection(target) && model.isNotEmpty &&
         provider.toolChoice.trim().toLowerCase() != 'none' &&
-        provider.capabilitiesForModel(model).supportsTools &&
-        app.toolRegistry
-            .availableTo(owner.disabledTools)
-            .any((tool) => tool.name == 'agent_contact');
+        provider.capabilitiesForModel(model).supportsTools;
   }
 
   String _contactTime(int? millis) {
@@ -368,14 +361,11 @@ extension _ContactSettings on AutomationRulesPage {
                 ),
                 if (mood) ...[
                   Text(
-                    '允许 Agent 按感受安排、改期或暂停联系。表情和拍一拍可即时回应。',
+                    _canPlanContact(agent, session)
+                        ? 'Agent 可按感受安排联系，也可即时回应表情和拍一拍。'
+                        : '自主改期需要支持工具的模型及「安排主动联系」权限。',
                     style: t.typography.bodyMuted,
                   ),
-                  if (!_canPlanContact(agent, session))
-                    Text(
-                      '当前会话无法调用 agent_contact，仅表情、拍一拍和已开启的空闲判断生效。',
-                      style: t.typography.bodyMuted,
-                    ),
                   OxListTile(
                     horizontalPadding: 0,
                     title: '空闲时也判断',
