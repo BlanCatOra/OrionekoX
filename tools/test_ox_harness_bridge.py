@@ -5848,6 +5848,19 @@ print('  - sample-fast')"""
         (cwd / "codex-thread.json").write_text(json.dumps(data))
         return cwd, data
 
+    def test_native_catalog_preserves_joined_names_in_list_and_preview(self):
+        cwd, data = self.codex_native_fixture(interpreter=True)
+        title = "编排 👩🏽‍💻 · 👨‍👩‍👧 · می\u200cروم"
+        for item in (data["thread"], data["pages"][""]["data"][0]):
+            item["name"] = "\x07" + title + "\u202e\x1b"
+        (cwd / "codex-thread.json").write_text(json.dumps(data))
+        rows = self.native_request(cwd, "list", backend="codex")["sessions"]
+        self.assertEqual([row["title"] for row in rows], [title])
+        result = self.native_request(cwd, "preview", backend="codex", selection=rows[0]["selection"])
+        self.assertEqual(result["title"], title)
+        self.assertEqual(bridge.native_catalog_title("a" * 299 + "\u200d" + "b"), "a" * 299)
+        self.assertEqual(bridge.native_catalog_title("\u200dA \u200d B\u200c"), "A B")
+
     def test_native_codex_requires_scoped_schema_before_listing_threads(self):
         cwd, _ = self.codex_native_fixture(account_filter=False)
         caps = self.native_request(cwd, "capabilities", backend="codex")

@@ -4174,8 +4174,20 @@ def opencode_record_in_workspace(info, cwd):
 
 
 def native_catalog_title(title):
-    words = " ".join(title[:300].split()) if isinstance(title, str) else ""
-    return "".join(char for char in words if char.isprintable())
+    if not isinstance(title, str):
+        return ""
+    words = " ".join(title[:300].split())
+    # Join controls shape emoji and scripts such as Persian inside a word.
+    joiners = "\u200c\u200d"
+    visible = []
+    for i, char in enumerate(words):
+        if char.isprintable():
+            visible.append(char)
+        elif char in joiners and 0 < i < len(words) - 1:
+            adjacent = (words[i - 1], words[i + 1])
+            if all(neighbor.isprintable() and not neighbor.isspace() for neighbor in adjacent):
+                visible.append(char)
+    return " ".join("".join(visible).split())
 
 
 def opencode_workspace_page(connection, cwd, cursor):

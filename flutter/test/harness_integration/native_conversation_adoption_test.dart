@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
-import 'package:orionekox/core/widgets/ox_widgets.dart' show OxListTile, OxSheet;
+import 'package:orionekox/core/widgets/ox_widgets.dart' show OxListTile, OxSheet, OxTextField;
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/native_conversation_reader.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -840,6 +840,46 @@ void main() {
       paths.where((p) => p.endsWith('/adopt') || p.endsWith('/turns')),
       isEmpty,
     );
+  });
+
+  testWidgets('用组合表情查找同名风格的原生会话并打开原题', (tester) async {
+    const name = '编排 👩🏽‍💻 · 👨‍👩‍👧 · می‌روم';
+    const other = '编排 👩🏽💻 · 👨👩👧 · میروم';
+    previewTitle = name;
+    catalog = (_, _) => {
+      'sessions': [
+        {'native_session': native, 'title': name, 'selection': handle, 'updated_at': ''},
+        {'native_session': 'other-notebook', 'title': other, 'selection': 'c' * 32, 'updated_at': ''},
+      ],
+      'next_cursor': '',
+    };
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: Scaffold(
+            body: OxRemoteConversations(
+              runtime: chat, providers: providers, onOpen: (_) {}, onOpenSession: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, '从电脑终端接入');
+    await tester.pumpAndSettle();
+    await tap(tester, providers.activeAgentById('desk')!.name);
+    await tap(tester, '浏览 AGY 会话');
+    await awaitLabel(tester, other);
+    final search = find.byWidgetPredicate(
+      (widget) => widget is OxTextField && widget.hint == '查找标题或会话 ID',
+    );
+    await tester.enterText(find.descendant(of: search, matching: find.byType(EditableText)), '👩🏽‍💻');
+    await tester.pumpAndSettle();
+    expect(find.text(other), findsNothing);
+    await tap(tester, name);
+    await awaitLabel(tester, '浏览完整对话');
+    expect(find.text(name), findsOneWidget);
   });
 
   testWidgets('设备阅读按层返回并保留搜索位置，显式关闭面板后可再次接入', (tester) async {
