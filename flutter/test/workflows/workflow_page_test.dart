@@ -59,6 +59,17 @@ void main() {
     }
     await tap('主动联系');
     expect(find.textContaining('小森 · 散步'), findsOneWidget);
+    expect(find.text('空闲时也判断'), findsOneWidget);
+    expect(tester.widget<OxSwitch>(find.byType(OxSwitch)).value, isTrue);
+    final save = find.text('仅开启此联系', findRichText: true).last;
+    expect(save.hitTestable(), findsOneWidget);
+    final bottom = tester.getBottomLeft(save);
+    await tester.ensureVisible(find.text('话题和语气'));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(save), bottom);
+    expect(store.rules(), isEmpty);
+    await tap('联系时机');
+    await tap('按间隔');
     expect(find.byType(OxSwitch), findsNothing);
     await tester.enterText(find.byType(EditableText).first, '12');
     await tester.pumpAndSettle();

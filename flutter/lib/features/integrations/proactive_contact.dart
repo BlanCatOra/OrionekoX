@@ -252,7 +252,7 @@ extension _ContactSettings on AutomationRulesPage {
             : choices.keys.firstOrNull ?? '');
     var enabled = true;
     var mode = original == null
-        ? OxContactMode.interval
+        ? OxContactMode.both
         : runtime.store.contactMode(original.id);
     var skip = false;
     final version = original == null
@@ -271,6 +271,7 @@ extension _ContactSettings on AutomationRulesPage {
     final saved = await OxSheet.show<bool>(
       context,
       title: '主动联系',
+      bodyHandlesScroll: true,
       child: OxModalControllers(
         create: () => [
           TextEditingController(text: original?.prompt ?? _contactPrompt),
@@ -300,274 +301,287 @@ extension _ContactSettings on AutomationRulesPage {
             final last = original == null
                 ? null
                 : runtime.store.history(original.id, limit: 1).firstOrNull;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                OxCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      OxListTile(
-                        title: '收件会话',
-                        showDivider: active,
-                        leading: const Icon(Icons.chat_bubble_outline_rounded),
-                        subtitle: choices[session] ?? '请选择会话',
-                        subtitleMaxLines: null,
-                        showChevron: true,
-                        onTap: () async {
-                          final selected = await showOxSearchPicker(
-                            ctx,
-                            title: '收件会话',
-                            choices: choices,
-                            selectedId: session,
-                            showIdentifiers: false,
-                            searchHint: '搜索会话',
-                            emptyLabel: '没有可用的会话',
-                          );
-                          if (ctx.mounted && selected != null) {
-                            update(() => session = selected);
-                          }
-                        },
-                      ),
-                      if (active)
-                        OxListTile(
-                          title: '已开启主动联系',
-                          subtitleMaxLines: null,
-                          subtitle: !enabled ? '保存后暂停' : _contactNext(original),
-                          trailing: OxSwitch(
-                            value: enabled,
-                            semanticLabel: '允许主动联系',
-                            onChanged: (v) => update(() => enabled = v),
-                          ),
-                          showDivider: false,
-                        ),
-                    ],
-                  ),
-                ),
-                SizedBox(height: sp.md),
-                OxSelectField(
-                  asListRow: true,
-                  showDivider: false,
-                  label: '联系时机',
-                  options: const {'interval': '按间隔', 'mood': '按情绪与互动'},
-                  value: mood ? 'mood' : 'interval',
-                  onChanged: (v) => update(() {
-                    mode = v == 'interval'
-                        ? OxContactMode.interval
-                        : OxContactMode.mood;
-                    skip = false;
-                  }),
-                ),
-                if (mood) ...[
-                  Text(
-                    _canPlanContact(agent, session)
-                        ? 'Agent 可按感受安排联系，也可即时回应表情和拍一拍。'
-                        : '自主改期需要支持工具的模型及「安排主动联系」权限。',
-                    style: t.typography.bodyMuted,
-                  ),
-                  OxListTile(
-                    horizontalPadding: 0,
-                    title: '空闲时也判断',
-                    subtitle: '等待期满调用一次模型，可不发',
-                    trailing: OxSwitch(
-                      value: mode == OxContactMode.both,
-                      semanticLabel: '空闲时也判断',
-                      onChanged: (v) => update(
-                        () =>
-                            mode = v ? OxContactMode.both : OxContactMode.mood,
-                      ),
-                    ),
-                    showDivider: false,
-                  ),
-                  if (active && latest != null)
+            final body = <Widget>[
+              OxCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
                     OxListTile(
-                      horizontalPadding: 0,
-                      title: '近期意愿与互动',
-                      subtitle: _intentionText(latest),
-                      subtitleMaxLines: 2,
-                      showDivider: false,
+                      title: '收件会话',
+                      showDivider: active,
+                      leading: const Icon(Icons.chat_bubble_outline_rounded),
+                      subtitle: choices[session] ?? '请选择会话',
+                      subtitleMaxLines: null,
                       showChevron: true,
                       onTap: () async {
-                        final cleared = await _recentContact(
+                        final selected = await showOxSearchPicker(
                           ctx,
-                          original,
-                          version!,
+                          title: '收件会话',
+                          choices: choices,
+                          selectedId: session,
+                          showIdentifiers: false,
+                          searchHint: '搜索会话',
+                          emptyLabel: '没有可用的会话',
                         );
-                        if (cleared && ctx.mounted) {
-                          skip = true;
-                          Navigator.pop(ctx, true);
+                        if (ctx.mounted && selected != null) {
+                          update(() => session = selected);
                         }
                       },
                     ),
-                  if (active &&
-                      original.nextMs != null &&
-                      original.session == session &&
-                      runtime.store.ownedContact(agent, session) != null)
-                    OxListTile(
-                      horizontalPadding: 0,
-                      title: '跳过本轮联系',
-                      showDivider: false,
-                      showChevron: true,
-                      onTap: () {
-                        try {
-                          runtime.skipContact(original, version!);
-                          skip = true;
-                          Navigator.pop(ctx, true);
-                        } on StateError catch (e) {
-                          update(() => error = e.message);
-                        }
-                      },
-                    ),
-                ],
-                SizedBox(height: sp.md),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: OxTextField(
-                        label: '聊天后等待',
-                        controller: fields[1],
-                        keyboardType: TextInputType.number,
-                        onChanged: (_) => update(() => error = null),
+                    if (active)
+                      OxListTile(
+                        title: '已开启主动联系',
+                        subtitleMaxLines: null,
+                        subtitle: !enabled ? '保存后暂停' : _contactNext(original),
+                        trailing: OxSwitch(
+                          value: enabled,
+                          semanticLabel: '允许主动联系',
+                          onChanged: (v) => update(() => enabled = v),
+                        ),
+                        showDivider: false,
                       ),
-                    ),
-                    SizedBox(width: sp.sm),
-                    Expanded(
-                      flex: 2,
-                      child: OxSelectField(
-                        label: '单位',
-                        options: const {'1': '分钟', '60': '小时', '1440': '天'},
-                        value: '$unit',
-                        onChanged: (value) => update(() {
-                          unit = int.parse(value);
-                          error = null;
-                        }),
-                      ),
-                    ),
                   ],
                 ),
-                SizedBox(height: sp.md),
-                OxSelectField(
-                  label: mood ? '未回复上限' : '没有回复时',
-                  asListRow: true,
-                  showDivider: false,
-                  value: '$maxContacts',
-                  options: mood
-                      ? const {'1': '1 次', '2': '2 次', '3': '3 次'}
-                      : const {'1': '停止联系', '2': '再发 1 次', '3': '再发 2 次'},
-                  onChanged: (n) => update(() => maxContacts = int.parse(n)),
-                ),
+              ),
+              SizedBox(height: sp.md),
+              OxSelectField(
+                asListRow: true,
+                showDivider: false,
+                label: '联系时机',
+                options: const {'mood': '按情绪与互动', 'interval': '按间隔'},
+                value: mood ? 'mood' : 'interval',
+                onChanged: (v) => update(() {
+                  if ((v == 'mood') == mood) return;
+                  mode = v == 'interval'
+                      ? OxContactMode.interval
+                      : OxContactMode.mood;
+                  skip = false;
+                }),
+              ),
+              if (mood) ...[
                 Text(
-                  _cadence(maxContacts, minutes, p),
+                  _canPlanContact(agent, session)
+                      ? 'Agent 可按感受安排联系，也可即时回应表情和拍一拍。'
+                      : '自主改期需要支持工具的模型及「安排主动联系」权限。',
                   style: t.typography.bodyMuted,
                 ),
-                SizedBox(height: sp.md),
-                OxTextField(label: '话题和语气', controller: fields[0], maxLines: 3),
-                SizedBox(height: sp.sm),
                 OxListTile(
                   horizontalPadding: 0,
-                  title: '自动运行设置',
-                  subtitle: !p.allowChat
-                      ? '自动写入会话已关闭'
-                      : '$quiet · ${Platform.isAndroid ? '系统调度' : '应用运行时联系'}',
-                  subtitleMaxLines: null,
+                  title: '空闲时也判断',
+                  subtitle: '等待期满，由模型决定是否发消息',
+                  trailing: OxSwitch(
+                    value: mode == OxContactMode.both,
+                    semanticLabel: '空闲时也判断',
+                    onChanged: (v) => update(
+                      () =>
+                          mode = v ? OxContactMode.both : OxContactMode.mood,
+                    ),
+                  ),
                   showDivider: false,
-                  showChevron: true,
-                  onTap: openPolicy,
                 ),
-                if (last != null)
+                if (active && latest != null)
                   OxListTile(
                     horizontalPadding: 0,
-                    title: '上次联系',
-                    subtitle: last.status == OxWorkflowStatus.succeeded
-                        ? '消息已保存到会话'
-                        : last.status.label,
+                    title: '近期意愿与互动',
+                    subtitle: _intentionText(latest),
+                    subtitleMaxLines: 2,
                     showDivider: false,
                     showChevron: true,
-                    onTap: () => _history(ctx, original),
+                    onTap: () async {
+                      final cleared = await _recentContact(
+                        ctx,
+                        original,
+                        version!,
+                      );
+                      if (cleared && ctx.mounted) {
+                        skip = true;
+                        Navigator.pop(ctx, true);
+                      }
+                    },
                   ),
-                if (error != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      error!,
-                      style: t.typography.body.copyWith(
-                        color: t.colors.statusError,
+                if (active &&
+                    original.nextMs != null &&
+                    original.session == session &&
+                    runtime.store.ownedContact(agent, session) != null)
+                  OxListTile(
+                    horizontalPadding: 0,
+                    title: '跳过本轮联系',
+                    showDivider: false,
+                    showChevron: true,
+                    onTap: () {
+                      try {
+                        runtime.skipContact(original, version!);
+                        skip = true;
+                        Navigator.pop(ctx, true);
+                      } on StateError catch (e) {
+                        update(() => error = e.message);
+                      }
+                    },
+                  ),
+              ],
+              SizedBox(height: sp.md),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: OxTextField(
+                      label: '聊天后等待',
+                      controller: fields[1],
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => update(() => error = null),
+                    ),
+                  ),
+                  SizedBox(width: sp.sm),
+                  Expanded(
+                    flex: 2,
+                    child: OxSelectField(
+                      label: '单位',
+                      options: const {'1': '分钟', '60': '小时', '1440': '天'},
+                      value: '$unit',
+                      onChanged: (value) => update(() {
+                        unit = int.parse(value);
+                        error = null;
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: sp.md),
+              OxSelectField(
+                label: mood ? '未回复上限' : '没有回复时',
+                asListRow: true,
+                showDivider: false,
+                value: '$maxContacts',
+                options: mood
+                    ? const {'1': '1 次', '2': '2 次', '3': '3 次'}
+                    : const {'1': '停止联系', '2': '再发 1 次', '3': '再发 2 次'},
+                onChanged: (n) => update(() => maxContacts = int.parse(n)),
+              ),
+              Text(
+                _cadence(maxContacts, minutes, p),
+                style: t.typography.bodyMuted,
+              ),
+              SizedBox(height: sp.md),
+              OxTextField(label: '话题和语气', controller: fields[0], maxLines: 3),
+              SizedBox(height: sp.sm),
+              OxListTile(
+                horizontalPadding: 0,
+                title: '自动运行设置',
+                subtitle: !p.allowChat
+                    ? '自动写入会话已关闭'
+                    : '$quiet · ${Platform.isAndroid ? '系统调度' : '应用运行时联系'}',
+                subtitleMaxLines: null,
+                showDivider: false,
+                showChevron: true,
+                onTap: openPolicy,
+              ),
+              if (last != null)
+                OxListTile(
+                  horizontalPadding: 0,
+                  title: '上次联系',
+                  subtitle: last.status == OxWorkflowStatus.succeeded
+                      ? '消息已保存到会话'
+                      : last.status.label,
+                  showDivider: false,
+                  showChevron: true,
+                  onTap: () => _history(ctx, original),
+                ),
+            ];
+            final actions = <Widget>[
+              if (error != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error!,
+                    style: t.typography.body.copyWith(
+                      color: t.colors.statusError,
+                    ),
+                  ),
+                ),
+              SizedBox(height: sp.sm),
+              OxButton(
+                label: !enabled
+                    ? '暂停主动联系'
+                    : !p.allowChat
+                    ? '前往授权设置'
+                    : active
+                    ? '保存设置'
+                    : !p.enabled
+                    ? '仅开启此联系'
+                    : '开启主动联系',
+                expanded: true,
+                onPressed: enabled && !p.allowChat
+                    ? openPolicy
+                    : () {
+                        final owner = app.activeAgentById(agent);
+                        final selected = chat.sessions
+                            .where(
+                              (s) =>
+                                  s.id == session &&
+                                  s.agentId == agent &&
+                                  !s.usesDesktopSettings,
+                            )
+                            .firstOrNull;
+                        if (owner == null || selected == null) {
+                          update(() => error = '请选择可用的收件会话。');
+                          return;
+                        }
+                        if (enabled &&
+                            (chat.apiProviderOf(selected)?.isConfigured != true ||
+                                chat.sessionApiModelNeedsSelection(selected) ||
+                                chat.effectiveModelOf(selected).isEmpty)) {
+                          update(() => error = '请先为这个会话选择可用的 API 模型。');
+                          return;
+                        }
+                        try {
+                          runtime.save(
+                            original: original,
+                            name: '主动联系',
+                            agent: agent,
+                            session: session,
+                            prompt: fields[0].text,
+                            trigger: OxWorkflowTrigger.idle,
+                            enabled: enabled,
+                            grantContact: enabled && !p.enabled,
+                            maxContacts: maxContacts,
+                            mode: mode,
+                            minutes: minutes,
+                          );
+                          Navigator.pop(ctx, true);
+                        } catch (e) {
+                          update(
+                            () => error = e is FormatException
+                                ? e.message
+                                : e is StateError
+                                ? e.message
+                                : '无法保存，请重试。',
+                          );
+                        }
+                      },
+              ),
+            ];
+            return LayoutBuilder(
+              builder: (context, box) {
+                final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+                final fixed = box.maxHeight >= (error == null ? 150 : 260) * scale;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [...body, if (!fixed) ...actions],
+                        ),
                       ),
                     ),
-                  ),
-                SizedBox(height: sp.sm),
-                if (enabled && !p.enabled && p.allowChat)
-                  Padding(
-                    padding: EdgeInsets.only(bottom: sp.sm),
-                    child: Text(
-                      '仅授权此会话使用已选模型，其他规则保持原状。',
-                      style: t.typography.bodyMuted,
-                    ),
-                  ),
-                OxButton(
-                  label: !enabled
-                      ? '暂停主动联系'
-                      : !p.allowChat
-                      ? '前往授权设置'
-                      : active
-                      ? '保存设置'
-                      : !p.enabled
-                      ? '仅开启此联系'
-                      : '开启主动联系',
-                  expanded: true,
-                  onPressed: enabled && !p.allowChat
-                      ? openPolicy
-                      : () {
-                          final owner = app.activeAgentById(agent);
-                          final selected = chat.sessions
-                              .where(
-                                (s) =>
-                                    s.id == session &&
-                                    s.agentId == agent &&
-                                    !s.usesDesktopSettings,
-                              )
-                              .firstOrNull;
-                          if (owner == null || selected == null) {
-                            update(() => error = '请选择可用的收件会话。');
-                            return;
-                          }
-                          if (enabled &&
-                              (chat.apiProviderOf(selected)?.isConfigured != true ||
-                                  chat.sessionApiModelNeedsSelection(selected) ||
-                                  chat.effectiveModelOf(selected).isEmpty)) {
-                            update(() => error = '请先为这个会话选择可用的 API 模型。');
-                            return;
-                          }
-                          try {
-                            runtime.save(
-                              original: original,
-                              name: '主动联系',
-                              agent: agent,
-                              session: session,
-                              prompt: fields[0].text,
-                              trigger: OxWorkflowTrigger.idle,
-                              enabled: enabled,
-                              grantContact: enabled && !p.enabled,
-                              maxContacts: maxContacts,
-                              mode: mode,
-                              minutes: minutes,
-                            );
-                            Navigator.pop(ctx, true);
-                          } catch (e) {
-                            update(
-                              () => error = e is FormatException
-                                  ? e.message
-                                  : e is StateError
-                                  ? e.message
-                                  : '无法保存，请重试。',
-                            );
-                          }
-                        },
-                ),
-              ],
+                    if (fixed) ...actions,
+                  ],
+                );
+              },
             );
           },
         ),
