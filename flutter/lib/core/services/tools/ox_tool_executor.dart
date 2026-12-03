@@ -52,6 +52,7 @@ class OxChatToolInvocation {
     required this.previousWrites,
     required this.workflow,
     this.identityImages,
+    this.supportsToolImages = false,
     this.webProviderId,
     this.onDeviceUsageRead,
     this.sharedDiary,
@@ -75,6 +76,7 @@ class OxChatToolInvocation {
   final String? webProviderId;
   /// 资料工具只可引用本轮用户消息中已经核验的图片。
   final List<({String path, int bytes, String sha256})>? identityImages;
+  final bool supportsToolImages;
   final void Function(OxDeviceUsageRead)? onDeviceUsageRead;
   final OxSharedDiaryToolAccess? sharedDiary;
   final void Function(OxAgentReadingPage)? onReadingPage;

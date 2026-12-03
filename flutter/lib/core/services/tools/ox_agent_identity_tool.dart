@@ -68,7 +68,7 @@ abstract final class OxAgentIdentityTool {
       _emoji.hasMatch(text) &&
       !_unsafe.hasMatch(text);
 
-  static String describe(OxAgentIdentity self) {
+  static String describe(OxAgentIdentity self, {bool imageOmitted = false}) {
     final name = self.name.trim();
     final spec = self.avatar.trim();
     final initial = name.isEmpty ? 'O' : name.characters.first.toUpperCase();
@@ -79,7 +79,11 @@ abstract final class OxAgentIdentityTool {
         : spec.startsWith('color:') && _hex.hasMatch(spec.substring(6))
         ? '名字首字 $initial，底色 ${spec.substring(6)}'
         : '默认头像，名字首字 $initial';
-    return jsonEncode({'name': name, 'avatar': avatar});
+    return jsonEncode({
+      'name': name,
+      'avatar': avatar,
+      if (imageOmitted) 'note': '当前模型未启用视觉，未附头像画面。',
+    });
   }
 
   static ({String? name, String? avatar, int? imageIndex}) parseUpdate(
@@ -212,9 +216,12 @@ abstract final class OxAgentIdentityTool {
             throw const OxToolExecutionError('view 应为布尔值。');
           }
           OxToolImage? photo;
-          if (args['view'] == true && self.avatar.trim().startsWith('image:')) {
+          final avatar = self.avatar.trim();
+          final viewImage = args['view'] == true &&
+              avatar.startsWith('image:') && avatar.length > 6;
+          if (viewImage && call.supportsToolImages) {
             final png = await _render(
-              self.avatar.trim().substring(6).trim(),
+              avatar.substring(6).trim(),
               checkCurrent,
             );
             checkCurrent();
@@ -234,7 +241,11 @@ abstract final class OxAgentIdentityTool {
               traceSummary: '查看了自己的头像',
             );
           }
-          return (text: describe(self), memorySources: null, image: photo);
+          return (
+            text: describe(self, imageOmitted: viewImage && photo == null),
+            memorySources: null,
+            image: photo,
+          );
         }
         final change = parseUpdate(args);
         final name = change.name ?? self.name;

@@ -90,6 +90,7 @@ void main() {
             replayId: null,
             previousWrites: const [],
             workflow: workflow,
+            supportsToolImages: true,
             identityImages: [
               if (imageDigest != null)
                 (
@@ -193,8 +194,14 @@ void main() {
     expect(await view.image!.stillAuthorized(), isFalse);
   });
 
-  for (final visual in [true, false]) {
-    test(visual ? '用户批准后使用本轮图片更换头像，视觉端收到实际像素' : '文字模型获得身份但不接收头像画面', () async {
+  for (final (visual, avatar, label) in [
+    (true, '', ''),
+    (false, 'image', '自定义图片'),
+    (false, 'emoji:🌙', '🌙'),
+    (false, 'color:#FF7733', '名字首字 青，底色 #FF7733'),
+    (false, '', '默认头像，名字首字 青'),
+  ]) {
+    test(visual ? '用户批准后使用本轮图片更换头像，视觉端收到实际像素' : '文字模型获得身份但不接收画面 · $label', () async {
       await HttpOverrides.runWithHttpOverrides(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
@@ -251,8 +258,12 @@ void main() {
             supportsVision: visual,
           ),
         );
-        if (!visual)
-          app.upsertAgent(self().copyWith(avatar: 'image:${image.path}'));
+        if (!visual) {
+          app.upsertAgent(self().copyWith(
+            avatar: avatar == 'image' ? 'image:${image.path}' : avatar,
+          ));
+          image.deleteSync();
+        }
         final chat = OxChatRuntimeController(
           appProviders: app,
           persistence: disk,
@@ -302,7 +313,18 @@ void main() {
           expect(jsonEncode(reply.toJson()), isNot(contains(encoded)));
           expect(image.readAsBytesSync(), base64Decode(_png));
         } else {
-          expect(last, contains('未启用视觉'));
+          expect(reply.toolChain.last.resolvedOutcome, OxToolCallOutcome.success);
+          final result = (received.last['messages'] as List).singleWhere(
+            (item) => item['role'] == 'tool',
+          );
+          final info = jsonDecode(result['content'] as String);
+          expect(info['name'], '青舟');
+          expect(info['avatar'], label);
+          if (avatar == 'image') {
+            expect(info['note'], contains('未启用视觉'));
+          } else {
+            expect(info['note'], isNull);
+          }
           expect(last, isNot(contains('data:image')));
         }
       }, _Loopback());

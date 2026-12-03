@@ -9224,15 +9224,6 @@ class OxChatRuntimeController extends ChangeNotifier {
         );
       }
     }
-    if (usesIdentity && spec.name == OxAgentIdentityTool.read &&
-        arguments['view'] == true && !supportsToolImages) {
-      return OxToolExecutionResult(
-        callId: trace.callId,
-        toolName: trace.toolName,
-        ok: false,
-        error: '当前模型未启用视觉。可读取自己的资料，但看不到头像图片。',
-      );
-    }
     if (spec.source == OxToolSource.builtin && spec.name == OxPhoneDisplayTools.spec.name &&
         !supportsToolImages && (arguments['action'] == 'view' || arguments['observe_after'] == true)) {
       return OxToolExecutionResult(
@@ -9371,6 +9362,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 workflow: workflow,
                 assistantRequestId: assistantRequestId,
                 identityImages: identityImages,
+                supportsToolImages: supportsToolImages,
                 webProviderId: webProviderId,
                 onDeviceUsageRead: readsDeviceUsage ? onDeviceUsageRead : null,
                 sharedDiary: readsDiary ? sharedDiary : null,
