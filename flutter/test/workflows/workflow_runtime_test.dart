@@ -198,6 +198,28 @@ void main() {
     expect(offered(owner),isFalse);
   });
 
+  test('同轮仅能使用刚查看的计划，外部改期和过期版本优先', () async {
+    final rule = willingness(OxContactMode.mood);
+    answer = (req, _) => response(req, {'content': '好。'});
+    await chat.sendMessageWithActiveConfig('聊聊那本书');
+    final turn = chat.messagesOf(owner).lastWhere((m) => m.isUser).id;
+    final api = app.agentContact!;
+    String call(Map<String, dynamic> args) =>
+        api.execute('desk', owner, turn, args);
+    const view = {'action': 'view'};
+    const feel = {'action': 'feel', 'intent': 'ready', 'feeling': '好奇', 'topic': '那本书'};
+    expect(() => call(feel), throwsFormatException);
+    call(view);
+    expect(() => call({...feel, 'version': 'old'}), throwsStateError);
+    call(feel);
+    expect(store.contactPlan(rule.id)['intent'], 'ready');
+    expect(() => call(feel), throwsFormatException);
+    call(view);
+    store.changeContact('desk', owner, store.contactVersion(rule), 'skip');
+    expect(() => call(feel), throwsStateError);
+    expect(store.contactPlan(rule.id)['action'], 'skip');
+  });
+
   test('聊天后可选绝对时间，改期会重查版本、最短间隔和未回复上限', () async {
     final rule=willingness(OxContactMode.both);
     final now=DateTime.now();

@@ -28,7 +28,7 @@ abstract final class OxAgentContactTool {
     policy: OxToolPolicy.auto,
     description:
         '用户授权你安排本会话的主动联系。结合这轮互动和自己当下的感受，决定是否想稍后续聊。'
-        '先 view 读计划、近期状态与 version。feel 表达自己的 feeling、想续聊的 topic 和 intent，不需设时间。'
+        '先 view 读计划和近期状态，同轮修改可省略 version。feel 表达自己的 feeling、想续聊的 topic 和 intent，不需设时间。'
         'ready 表示等待期满再聊，later 表示再等一段时间，none 暂不联系，无需话题。'
         'plan 指定明确时间，写明自己的 feeling、topic 和 at 或 delay_minutes。'
         'skip 本轮不发，cancel 仅在收到明确的暂停指令时使用。不要猜测用户的情绪或行踪。每轮用户消息重置计划。',
@@ -39,7 +39,7 @@ abstract final class OxAgentContactTool {
           'type': 'string',
           'enum': ['view', 'feel', 'plan', 'skip', 'cancel'],
         },
-        'version': {'type': 'string'},
+        'version': {'type': 'string', 'description': '原样使用 view 返回的版本，或在本轮查看后省略。'},
         'intent': {
           'type': 'string',
           'enum': ['none', 'later', 'ready'],
@@ -89,7 +89,7 @@ abstract final class OxAgentContactTool {
     if (!const {'view', 'feel', 'plan', 'skip', 'cancel'}.contains(action) ||
         args.keys.any((k) => !fields.contains(k)) ||
         action != 'view' && args['version'] is! String) {
-      throw const FormatException('请先 view 查看自己的计划，修改时提供 version。');
+      throw const FormatException('请先 view 查看自己的计划，再提交该操作需要的字段。');
     }
     final request = !plan && !feel
         ? null

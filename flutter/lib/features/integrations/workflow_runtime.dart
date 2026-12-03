@@ -70,6 +70,8 @@ class OxWorkflowRuntime extends ChangeNotifier {
   final OxChatRuntimeController chat;
   final Duration timeout;
   late final automation = OxWorkflowAutomation(this);
+  // Keep the read revision only while the originating user message exists.
+  final _contactReads = Expando<String>();
   late final OxAgentContactBinding _contactBinding = (
     available: (agent, session) => store.ownedContact(agent, session) != null,
     execute: _executeContact, feedback: _contactFeedback,

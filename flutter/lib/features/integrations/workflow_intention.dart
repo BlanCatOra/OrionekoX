@@ -30,8 +30,16 @@ extension OxWorkflowIntention on OxWorkflowRuntime {
             .any((t) => t.name == OxAgentContactTool.name)) {
       throw StateError('只可在已授权的收件会话中安排主动联系。');
     }
-    final request = OxAgentContactTool.parse(args);
-    if (request.action == 'view') return jsonEncode(store.viewContact(rule));
+    final viewed = _contactReads[last];
+    final request = OxAgentContactTool.parse({
+      if (args['action'] != 'view' && viewed != null) 'version': viewed,
+      ...args,
+    });
+    if (request.action == 'view') {
+      final snapshot = store.viewContact(rule);
+      _contactReads[last] = snapshot['version'] as String;
+      return jsonEncode(snapshot);
+    }
     final plan = store.changeContact(
       agent,
       session,
@@ -42,6 +50,7 @@ extension OxWorkflowIntention on OxWorkflowRuntime {
       topic: request.topic,
       intent: request.intent,
     );
+    _contactReads[last] = null;
     _intentChanged(rule.id);
     return jsonEncode(plan);
   }
