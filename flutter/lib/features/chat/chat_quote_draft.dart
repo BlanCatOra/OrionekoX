@@ -363,34 +363,141 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
   }
 }
 
-const oxChatReactionChoices = {
-  '👍': '点赞',
-  '❤️': '喜欢',
-  '😂': '大笑',
-  '😮': '惊讶',
-  '🥹': '感动',
-  '🎉': '庆祝',
-  '👏': '鼓掌',
-  '✨': '闪亮',
-  '🤝': '认同',
-  '🫂': '拥抱',
-  '😊': '微笑',
-  '🥰': '开心',
-  '🤔': '思考',
-  '🙌': '太好了',
-  '💡': '灵感',
-  '👀': '关注',
-  '🫡': '收到',
-  '😅': '尴尬',
-  '😢': '难过',
-  '😤': '生气',
-  '👎': '不同意',
-  '🙏': '感谢',
+const oxChatReactionGroups = <String, Map<String, String>>{
+  '常用': {
+    '👍': '点赞',
+    '❤️': '喜欢',
+    '😂': '大笑',
+    '🥹': '感动',
+    '😮': '惊讶',
+    '🤔': '思考',
+    '😢': '难过',
+    '🙏': '感谢',
+    '🫂': '拥抱',
+    '👏': '鼓掌',
+    '🎉': '庆祝',
+    '👎': '不同意',
+  },
+  '开心': {
+    '😊': '微笑',
+    '🥰': '开心',
+    '😄': '欢快',
+    '🤣': '笑倒',
+    '😘': '亲亲',
+    '😋': '美味',
+    '🤭': '偷笑',
+    '😜': '调皮',
+    '🥳': '派对',
+    '🤩': '崇拜',
+    '😎': '酷',
+    '😇': '天使',
+  },
+  '心情': {
+    '😅': '尴尬',
+    '😤': '生气',
+    '😭': '大哭',
+    '🥺': '委屈',
+    '😡': '愤怒',
+    '😱': '害怕',
+    '😴': '困了',
+    '😳': '脸红',
+    '🙃': '无奈',
+    '😶': '沉默',
+    '😌': '安心',
+    '🤯': '震撼',
+  },
+  '动作': {
+    '🤝': '认同',
+    '👀': '关注',
+    '🫡': '收到',
+    '🙌': '太好了',
+    '👌': '好的',
+    '💪': '加油',
+    '✌️': '胜利',
+    '🤞': '好运',
+    '👋': '招手',
+    '🤦': '扶额',
+    '🤷': '摊手',
+    '🤫': '安静',
+  },
+  '心意': {
+    '🫶': '比心',
+    '💕': '爱你',
+    '💞': '心动',
+    '💖': '闪亮心',
+    '💔': '心碎',
+    '❤️‍🔥': '热恋',
+    '❤️‍🩹': '安慰',
+    '💗': '心跳',
+    '🤍': '白心',
+    '💙': '蓝心',
+    '💜': '紫心',
+    '💛': '黄心',
+  },
+  '标记': {
+    '✨': '闪亮',
+    '💡': '灵感',
+    '🔥': '火热',
+    '💯': '满分',
+    '✅': '完成',
+    '❌': '错误',
+    '❓': '疑问',
+    '❗': '注意',
+    '⭐': '星标',
+    '📌': '重点',
+    '🎯': '目标',
+    '🏆': '奖杯',
+  },
+  '生活': {
+    '🌹': '玫瑰',
+    '🌸': '樱花',
+    '🍀': '幸运',
+    '🌞': '早安',
+    '🌙': '晚安',
+    '🌈': '彩虹',
+    '🎁': '礼物',
+    '🎂': '生日',
+    '☕': '咖啡',
+    '🥂': '干杯',
+    '🍉': '吃瓜',
+    '🚀': '出发',
+  },
+  '动物': {
+    '🐱': '猫咪',
+    '🐶': '小狗',
+    '🐰': '兔子',
+    '🐼': '熊猫',
+    '🦊': '狐狸',
+    '🐧': '企鹅',
+    '🐾': '爪印',
+    '🙈': '害羞',
+    '😻': '爱慕',
+    '🙀': '吃惊',
+    '😿': '伤心',
+    '😽': '亲吻',
+  },
 };
+
+final Map<String, String> oxChatReactionChoices = Map.unmodifiable({
+  for (final group in oxChatReactionGroups.values) ...group,
+});
+
+// Feedback accepts one emoji, including joined images, flags and keycaps.
+const _pictograph = r'(?=\p{Emoji})\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?';
+final _reactionEmoji = RegExp(
+  '^($_pictograph(?:\\u200D$_pictograph)*|'
+  r'\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)$',
+  unicode: true,
+);
+
+bool oxIsChatReaction(String value) =>
+    value.length <= 32 &&
+    (oxChatReactionChoices.containsKey(value) ||
+        (_reactionEmoji.hasMatch(value) && value.characters.length == 1));
 
 extension OxChatMessageReactions on OxChatRuntimeController {
   String? toggleMessageReaction(OxChatMessage message, String emoji) {
-    if (!oxChatReactionChoices.containsKey(emoji) ||
+    if (!oxIsChatReaction(emoji) ||
         message.isUser ||
         message.deliveryState == 'streaming' ||
         message

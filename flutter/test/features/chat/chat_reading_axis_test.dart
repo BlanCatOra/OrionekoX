@@ -268,6 +268,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(reply.reaction, '❤️');
     expect(find.text('❤️'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('❤️')).dy, greaterThan(tester.getBottomLeft(body).dy));
+    await tester.tap(find.text('❤️'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除回应 ❤️'));
+    await tester.pumpAndSettle();
+    expect(reply.reaction, isNull);
+    expect(chat.currentQuote?.excerpt, 'Bravo');
+    expect(chat.toggleMessageReaction(reply, '🧑🏽‍💻'), isNull);
+    expect(OxChatMessage.fromJson(reply.toJson()).reaction, '🧑🏽‍💻');
   });
 
   testWidgets('回复预览可保存为独立作品并从工作区重开', (tester) async {

@@ -1523,7 +1523,7 @@ class OxChatMessage {
     if (json['localReaction'] case {
       'emoji': final String emoji,
       'digest': final String digest,
-    } when !message.isUser && oxChatReactionChoices.containsKey(emoji) &&
+    } when !message.isUser && oxIsChatReaction(emoji) &&
         RegExp(r'^[0-9a-f]{64}$').hasMatch(digest)) {
       message._reaction = (emoji: emoji, digest: digest);
     }

@@ -52,6 +52,7 @@ import 'package:orionekox/features/chat/widgets/chat_rename_dialog.dart';
 import 'package:orionekox/features/cross_platform/terminal_reconnect_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_effect_layer.dart';
+import 'package:orionekox/features/chat/widgets/ox_chat_reaction_picker.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_search_match.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
@@ -1329,31 +1330,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final selected = await OxSheet.show<String>(
       context,
       title: '表情回应',
-      child: Builder(builder: (sheet) {
-        final spacing = OxThemeScope.of(sheet).spacing;
-        return Wrap(
-          spacing: spacing.sm,
-          runSpacing: spacing.sm,
-          alignment: WrapAlignment.center,
-          children: [
-            for (final entry in oxChatReactionChoices.entries)
-              Semantics(
-                label: entry.value,
-                selected: reaction == entry.key,
-                child: OxButton(
-                  label: entry.key,
-                  size: OxButtonSize.compact,
-                  tone: reaction == entry.key
-                      ? OxButtonTone.primary
-                      : OxButtonTone.secondary,
-                  onPressed: () => Navigator.of(sheet).pop(entry.key),
-                ),
-              ),
-          ],
-        );
-      }),
+      bodyHandlesScroll: true,
+      child: OxChatReactionPicker(selected: reaction),
     );
     if (!mounted || selected == null || !widget.chatVisible ||
+        _runtime.multiSelect || message.reaction != reaction ||
         revision != _runtime.sessionSelectionRevision || original != message.text) {
       return;
     }
@@ -3345,25 +3326,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             : () => _chooseMessageReaction(m),
         child: sticker == null
             ? surface
-            : Padding(
-                padding: EdgeInsets.only(bottom: t.spacing.xs),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    surface,
-                    PositionedDirectional(
-                      end: t.spacing.sm,
-                      bottom: -t.spacing.xs,
-                      child: Semantics(
-                        label: oxChatReactionChoices[sticker],
-                        child: OxBadge(
-                          label: sticker,
-                          tone: OxBadgeTone.accent,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  surface,
+                  OxReplyReaction(
+                    emoji: sticker,
+                    onTap: _runtime.multiSelect ? null : () => _chooseMessageReaction(m),
+                  ),
+                ],
               ),
       );
     }

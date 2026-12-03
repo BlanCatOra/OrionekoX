@@ -39,7 +39,7 @@ class _ChatFeedback {
             (kind == 'pat' && const {'user', 'agent'}.contains(value) ||
                 kind == 'reaction' &&
                     (value.isEmpty ||
-                        oxChatReactionChoices.containsKey(value)))) {
+                        oxIsChatReaction(value)))) {
       return _ChatFeedback(
         agent: agent,
         message: message,
