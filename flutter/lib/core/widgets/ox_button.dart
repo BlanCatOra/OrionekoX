@@ -31,6 +31,7 @@ class OxButton extends StatefulWidget {
     this.size = OxButtonSize.regular,
     this.icon,
     this.expanded = false,
+    this.wrapLabel = false,
     this.busy = false,
     this.semanticLabel,
     this.actionId,
@@ -44,6 +45,7 @@ class OxButton extends StatefulWidget {
   final OxButtonSize size;
   final IconData? icon;
   final bool expanded;
+  final bool wrapLabel;
   final bool busy;
   final String? semanticLabel;
 
@@ -300,8 +302,11 @@ class _OxButtonState extends State<OxButton>
             child: Text(
               widget.label,
               style: labelStyle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              textAlign: widget.wrapLabel ? TextAlign.center : null,
+              maxLines: widget.wrapLabel ? null : 1,
+              overflow: widget.wrapLabel
+                  ? TextOverflow.clip
+                  : TextOverflow.ellipsis,
             ),
           ),
         ],
@@ -377,7 +382,12 @@ class _OxButtonState extends State<OxButton>
 
 /// Fills the available action area. Large labels stack in reading order.
 class OxActionBar extends StatelessWidget {
-  const OxActionBar({super.key, required this.children});
+  const OxActionBar({super.key, required this.children}) : _panel = false;
+
+  /// Keep card actions close to their content on wide screens.
+  const OxActionBar.panel({super.key, required this.children}) : _panel = true;
+
+  final bool _panel;
 
   final List<OxButton> children;
 
@@ -385,7 +395,7 @@ class OxActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     if (children.isEmpty) return const SizedBox.shrink();
     final gap = OxThemeScope.of(context).spacing.sm;
-    return LayoutBuilder(
+    final bar = LayoutBuilder(
       builder: (context, bounds) {
         if (!bounds.hasBoundedWidth) {
           return Row(mainAxisSize: MainAxisSize.min, spacing: gap, children: children);
@@ -422,5 +432,11 @@ class OxActionBar extends StatelessWidget {
         );
       },
     );
+    return _panel
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: bar,
+          )
+        : bar;
   }
 }

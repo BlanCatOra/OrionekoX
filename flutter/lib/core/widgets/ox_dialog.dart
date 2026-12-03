@@ -249,29 +249,25 @@ abstract final class OxDialog {
                       SizedBox(height: sp.sm),
                       Text(message, style: t.typography.bodyMuted),
                       SizedBox(height: sp.lg),
-                      SizedBox(
-                        width: double.infinity,
-                        child: Wrap(
-                          alignment: WrapAlignment.end,
-                          spacing: sp.sm,
-                          runSpacing: sp.sm,
-                          children: <Widget>[
-                            OxButton(
-                              label: cancelLabel,
-                              tone: OxButtonTone.secondary,
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(false),
-                            ),
-                            OxButton(
-                              label: confirmLabel,
-                              tone: destructive
-                                  ? OxButtonTone.danger
-                                  : OxButtonTone.primary,
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(true),
-                            ),
-                          ],
-                        ),
+                      OxActionBar(
+                        children: [
+                          OxButton(
+                            wrapLabel: true,
+                            label: cancelLabel,
+                            tone: OxButtonTone.secondary,
+                            onPressed: () =>
+                                Navigator.of(dialogContext).pop(false),
+                          ),
+                          OxButton(
+                            wrapLabel: true,
+                            label: confirmLabel,
+                            tone: destructive
+                                ? OxButtonTone.danger
+                                : OxButtonTone.primary,
+                            onPressed: () =>
+                                Navigator.of(dialogContext).pop(true),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -315,7 +311,7 @@ abstract final class OxDialog {
             child: _wrapModalGlass(
               t: t,
               borderRadius: radius,
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: EdgeInsets.all(sp.lg),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -325,13 +321,12 @@ abstract final class OxDialog {
                     SizedBox(height: sp.sm),
                     Text(message, style: t.typography.bodyMuted),
                     SizedBox(height: sp.lg),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OxButton(
-                        label: closeLabel,
-                        tone: OxButtonTone.tintedCapsule,
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                      ),
+                    OxButton(
+                      wrapLabel: true,
+                      label: closeLabel,
+                      expanded: true,
+                      tone: OxButtonTone.tintedCapsule,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
                     ),
                   ],
                 ),
@@ -525,21 +520,20 @@ class _OxPromptState extends State<_OxPrompt> {
                   onSubmitted: (_) => _submit(),
                 ),
                 SizedBox(height: sp.lg),
-                SizedBox(
-                  width: double.infinity,
-                  child: Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: sp.sm,
-                    runSpacing: sp.sm,
-                    children: [
-                      OxButton(
-                        label: widget.cancelLabel,
-                        tone: OxButtonTone.secondary,
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
-                      OxButton(label: widget.confirmLabel, onPressed: _submit),
-                    ],
-                  ),
+                OxActionBar(
+                  children: [
+                    OxButton(
+                      wrapLabel: true,
+                      label: widget.cancelLabel,
+                      tone: OxButtonTone.secondary,
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                    OxButton(
+                      wrapLabel: true,
+                      label: widget.confirmLabel,
+                      onPressed: _submit,
+                    ),
+                  ],
                 ),
               ],
             ),

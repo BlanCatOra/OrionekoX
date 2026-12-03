@@ -62,10 +62,15 @@ class OxEmptyState extends StatelessWidget {
           SizedBox(height: sp.xs),
           Text(actionHint, style: t.typography.bodyMuted),
           SizedBox(height: sp.md),
-          OxButton(
-            label: actionLabel,
-            tone: actionTone,
-            onPressed: onAction,
+          OxActionBar.panel(
+            children: [
+              OxButton(
+                wrapLabel: true,
+                label: actionLabel,
+                tone: actionTone,
+                onPressed: onAction,
+              ),
+            ],
           ),
         ],
       ),
@@ -125,18 +130,18 @@ class OxErrorState extends StatelessWidget {
           ],
           if (onRetry != null || onSecondary != null) ...[
             SizedBox(height: sp.md),
-            Wrap(
-              spacing: sp.sm,
-              runSpacing: sp.sm,
+            OxActionBar.panel(
               children: [
                 if (onRetry != null)
                   OxButton(
+                    wrapLabel: true,
                     label: retryLabel,
                     tone: OxButtonTone.primary,
                     onPressed: onRetry,
                   ),
                 if (onSecondary != null && secondaryLabel != null)
                   OxButton(
+                    wrapLabel: true,
                     label: secondaryLabel!,
                     tone: OxButtonTone.secondary,
                     onPressed: onSecondary,
@@ -303,17 +308,17 @@ class OxBoundaryStateView extends StatelessWidget {
           ],
           if (primaryLabel != null && onPrimary != null) ...[
             SizedBox(height: sp.md),
-            Wrap(
-              spacing: sp.sm,
-              runSpacing: sp.sm,
+            OxActionBar.panel(
               children: [
                 OxButton(
+                  wrapLabel: true,
                   label: primaryLabel!,
                   tone: OxButtonTone.tintedCapsule,
                   onPressed: onPrimary,
                 ),
                 if (secondaryLabel != null && onSecondary != null)
                   OxButton(
+                    wrapLabel: true,
                     label: secondaryLabel!,
                     tone: OxButtonTone.secondary,
                     onPressed: onSecondary,

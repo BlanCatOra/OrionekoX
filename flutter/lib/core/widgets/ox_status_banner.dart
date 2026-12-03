@@ -137,11 +137,10 @@ class OxStatusBanner extends StatelessWidget {
             ],
             if (actionLabel != null && onAction != null) ...[
               SizedBox(height: sp.sm),
-              Wrap(
-                spacing: sp.sm,
-                runSpacing: sp.xs,
+              OxActionBar.panel(
                 children: [
                   OxButton(
+                    wrapLabel: true,
                     label: actionLabel!,
                     tone: highContrast || tone == OxStatusTone.error
                         ? OxButtonTone.secondary
@@ -151,8 +150,9 @@ class OxStatusBanner extends StatelessWidget {
                   ),
                   if (secondaryActionLabel != null && onSecondaryAction != null)
                     OxButton(
+                      wrapLabel: true,
                       label: secondaryActionLabel!,
-                      tone: OxButtonTone.ghost,
+                      tone: OxButtonTone.secondary,
                       size: OxButtonSize.compact,
                       onPressed: onSecondaryAction,
                     ),
