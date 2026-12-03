@@ -56,6 +56,21 @@ class OxButton extends StatefulWidget {
   /// 为 true 时，同步回调结束后立即释放动作占用。
   final bool releaseOnComplete;
 
+  TextStyle _labelStyle(BuildContext context) {
+    final body = OxThemeScope.of(context).typography.body;
+    final ratio = size == OxButtonSize.compact ? 0.87 : 0.93;
+    return body.copyWith(
+      fontSize: ((body.fontSize ?? 15.0) * ratio).clamp(11.5, 22.0),
+      height: 1.25,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0.1,
+    );
+  }
+
+  double _iconSize(TextStyle style) =>
+      (style.fontSize! * (size == OxButtonSize.compact ? 1.08 : 1.14))
+          .clamp(13.5, 22.0);
+
   @override
   State<OxButton> createState() => _OxButtonState();
 }
@@ -220,20 +235,8 @@ class _OxButtonState extends State<OxButton>
     final bool useChamfer =
         widget.tone == OxButtonTone.primary && t.id == 'terminal_mono';
 
-    final double bodySize = t.typography.body.fontSize ?? 15.0;
-    final double resolvedFontSize =
-        (isCompact ? bodySize * 0.87 : bodySize * 0.93).clamp(11.5, 22.0);
-    final double resolvedIconSize =
-        (isCompact ? resolvedFontSize * 1.08 : resolvedFontSize * 1.14)
-            .clamp(13.5, 22.0);
-
-    final TextStyle labelStyle = t.typography.body.copyWith(
-      fontSize: resolvedFontSize,
-      height: 1.25,
-      fontWeight: FontWeight.w600,
-      letterSpacing: 0.1,
-      color: fg,
-    );
+    final labelStyle = widget._labelStyle(context).copyWith(color: fg);
+    final resolvedIconSize = widget._iconSize(labelStyle);
 
     final Widget visualBox = AnimatedContainer(
       duration: motion.microDuration,
@@ -390,9 +393,20 @@ class OxActionBar extends StatelessWidget {
         final width = (bounds.maxWidth - gap * (children.length - 1)) / children.length;
         final scaler = MediaQuery.textScalerOf(context);
         final stack = children.length > 1 && children.any((action) {
-          final iconSpace = action.icon == null ? 0 : 26;
-          final size = scaler.scale(action.size == OxButtonSize.compact ? 14 : 16);
-          return action.label.runes.length * size + 36 + iconSpace > width;
+          final spacing = OxThemeScope.of(context).spacing;
+          final compact = action.size == OxButtonSize.compact;
+          final inset = compact ? spacing.md : spacing.lg;
+          final style = action._labelStyle(context);
+          final labelWidth = TextPainter.computeWidth(
+            text: TextSpan(text: action.label, style: style),
+            textDirection: Directionality.of(context),
+            textScaler: scaler,
+            locale: Localizations.maybeLocaleOf(context),
+            maxLines: 1,
+          );
+          // Reserve the spinner's space to keep busy actions on the same row.
+          final leading = action.icon == null ? 13.0 : action._iconSize(style);
+          return labelWidth + 2 * inset + leading + spacing.xs + 4 > width;
         });
         if (stack) {
           return Column(
