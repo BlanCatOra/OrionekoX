@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import signal
 import subprocess
 import unicodedata
 
@@ -492,6 +493,7 @@ class TerminalView:
         self.stage_text = ""
         self.stage_cells = 0
         self._stage_below_size = None
+        self._stage_resize_previous = None
         self.active_tools = {}
         self.tool_notices = []
         self.extra_tool_notices = {}
@@ -708,7 +710,35 @@ class TerminalView:
             prefix = f"\x01\x1b[1m\x02{prefix}\x01\x1b[0m\x02"
         return input(prefix)
 
+    def _watch_stage_resize(self, size):
+        winch = getattr(signal, "SIGWINCH", None)
+        if winch is None:
+            return
+        previous = signal.getsignal(winch)
+        if previous is None:
+            return
+
+        def resized(signum, frame):
+            # 终端可能在两个分片之间缩小后恢复，尺寸相同也需要重画。
+            self._stage_below_size = None
+            if callable(previous):
+                previous(signum, frame)
+
+        try:
+            if os.tcgetpgrp(self.status.fileno()) != os.getpgrp():
+                return
+            self._stage_below_size = size
+            signal.signal(winch, resized)
+        except (OSError, ValueError):
+            self._stage_below_size = None
+        else:
+            self._stage_resize_previous = previous
+
     def clear_stage(self):
+        self._stage_below_size = None
+        if self._stage_resize_previous is not None:
+            signal.signal(signal.SIGWINCH, self._stage_resize_previous)
+            self._stage_resize_previous = None
         if self.stage_text:
             size = self.terminal_size
             erase = "\x1b[J" if self.stage_cells > size.columns else "\x1b[2K"
@@ -718,7 +748,6 @@ class TerminalView:
             else:
                 self.write("\r" + erase)
             self.stage_text = ""
-            self._stage_below_size = None
 
     def write_stage_row(self, row):
         # IND 在终端底部滚动一行，并保持正文所在列。
@@ -753,8 +782,8 @@ class TerminalView:
         label = fit(text, width - 5, measure=conservative_cell_width)
         row = "  " + self.ink("┊") + " " + label
         if self.line_open:
+            self._watch_stage_resize(size)
             self.write_stage_row(row)
-            self._stage_below_size = size
         else:
             self.write(row + "\r")
         self.stage_text = text
@@ -806,6 +835,7 @@ class TerminalView:
                 and "\n" not in text
                 and self.answer.line_width < min(size.columns - 1, 88) - 1
                 and size == self.terminal_size
+                and self._stage_below_size is not None
             )
             if not same_row:
                 self.clear_stage()
