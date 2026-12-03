@@ -4282,7 +4282,12 @@ def pi_workspace_directory(cwd):
 
 
 def native_file_stamp(info):
-    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns
+    # Windows lstat and fstat can report creation and change time respectively
+    # as ctime. Use the explicit creation time on Python 3.12 and later.
+    stamp = info.st_ctime_ns
+    if sys.platform == "win32":
+        stamp = getattr(info, "st_birthtime_ns", stamp)
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, stamp
 
 
 @contextmanager

@@ -582,6 +582,27 @@ for line in sys.stdin:
 """
 
 
+class ProjectRouteFileTest(unittest.TestCase):
+    def test_windows_path_and_handle_compare_creation_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "project-routes.json"
+            routes = bridge.ProjectRoutes(path)
+            routes.command({"name": "内容审阅", "backend": "opencode", "make_default": True}, "route.set")
+            info = path.lstat()
+            fields = dict(st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
+                          st_mtime_ns=info.st_mtime_ns, st_size=info.st_size, st_birthtime_ns=10)
+            entry = mock.Mock(st_ctime_ns=10, **fields)
+            opened = mock.Mock(st_ctime_ns=20, **fields)
+            with mock.patch.object(routes, "file_entry", return_value=entry), \
+                    mock.patch.object(os, "fstat", return_value=opened), \
+                    mock.patch.object(sys, "platform", "win32"):
+                self.assertEqual(routes.load()[1], "内容审阅")
+                opened.st_ino += 1
+                with self.assertRaises(bridge.SessionOperationError) as error:
+                    routes.load()
+                self.assertEqual(error.exception.code, "route_storage_changed")
+
+
 class DevicePairingTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
