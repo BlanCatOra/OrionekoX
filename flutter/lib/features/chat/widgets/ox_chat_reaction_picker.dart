@@ -33,52 +33,16 @@ class _ReactionPickerState extends State<OxChatReactionPicker> {
     final t = OxThemeScope.of(context);
     final selected = widget.selected;
     if (!_more) {
-      return SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (selected != null)
-              Semantics(
-                button: true,
-                child: InkWell(
-                  onTap: () => _pick(selected),
-                  borderRadius: t.radius.controlBorderRadius,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Center(
-                      child: Text.rich(
-                        TextSpan(
-                          text: '移除回应 ',
-                          children: [
-                            TextSpan(
-                              text: selected,
-                              style: const TextStyle(
-                                fontFamilyFallback: _emojiFonts,
-                              ),
-                            ),
-                          ],
-                        ),
-                        style: t.typography.body,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            _grid(oxChatReactionGroups['常用']!),
-            SizedBox(height: t.spacing.sm),
-            OxButton(
-              label: '更多表情',
-              tone: OxButtonTone.secondary,
-              icon: Icons.add_reaction_outlined,
-              onPressed: _toggle,
-            ),
-          ],
-        ),
-      );
+      final quick = {...oxChatReactionGroups['常用']!}..remove('👏');
+      if (selected != null && !quick.containsKey(selected)) {
+        quick.remove('🎉');
+        quick[selected] = oxChatReactionChoices[selected] ?? '已选';
+      }
+      quick[''] = '更多';
+      return SingleChildScrollView(child: _grid(quick));
     }
 
-    final groups = oxChatReactionGroups.entries.skip(1).toList();
+    final groups = oxChatReactionGroups.entries.toList();
     final query = _query.trim();
     final hits = {
       if (oxIsChatReaction(query)) query: oxChatReactionChoices[query] ?? '使用',
@@ -169,7 +133,9 @@ class _ReactionPickerState extends State<OxChatReactionPicker> {
                   padding: const EdgeInsets.all(2),
                   child: Semantics(
                     button: true,
-                    label: item.value == '使用' ? item.key : item.value,
+                    label: item.key.isEmpty ? '更多表情'
+                        : item.value == '使用' ? item.key : item.value,
+                    hint: item.key == widget.selected ? '撤回回应' : null,
                     selected: item.key == widget.selected,
                     child: Material(
                       color: item.key == widget.selected
@@ -183,7 +149,7 @@ class _ReactionPickerState extends State<OxChatReactionPicker> {
                       ),
                       child: InkWell(
                         borderRadius: t.radius.controlBorderRadius,
-                        onTap: () => _pick(item.key),
+                        onTap: item.key.isEmpty ? _toggle : () => _pick(item.key),
                         child: ExcludeSemantics(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -193,7 +159,10 @@ class _ReactionPickerState extends State<OxChatReactionPicker> {
                                   height: glyph * 1.35,
                                   child: FittedBox(
                                     fit: BoxFit.scaleDown,
-                                    child: Text(
+                                    child: item.key.isEmpty
+                                        ? Icon(Icons.add_rounded,
+                                            size: glyph, color: t.colors.contentPrimary)
+                                        : Text(
                                       item.key,
                                       textScaler: TextScaler.noScaling,
                                       style: TextStyle(
@@ -205,7 +174,7 @@ class _ReactionPickerState extends State<OxChatReactionPicker> {
                                   ),
                                 ),
                                 Text(
-                                  item.value,
+                                  item.key == widget.selected ? '撤回' : item.value,
                                   textAlign: TextAlign.center,
                                   style: t.typography.body.copyWith(
                                     fontSize: 13,
@@ -236,36 +205,38 @@ class OxReplyReaction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final radius = t.radius.controlBorderRadius;
+    final c = t.colors;
     return Semantics(
       button: true,
       label: '更改表情回应 ${oxChatReactionChoices[emoji] ?? emoji}',
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: radius,
+          customBorder: const CircleBorder(),
           onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: SizedBox.square(
+            dimension: 48,
             child: Center(
-              widthFactor: 1,
-              child: DecoratedBox(
+              child: Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  borderRadius: radius,
-                  color: t.colors.selectionBg,
-                  border: Border.all(color: t.colors.accentInk),
+                  shape: BoxShape.circle,
+                  color: c.surfaceElevated.withAlpha(255),
+                  border: Border.all(color: c.borderSubtle),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 3,
-                  ),
-                  child: ExcludeSemantics(
+                child: ExcludeSemantics(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
                     child: Text(
                       emoji,
+                      textScaler: TextScaler.noScaling,
                       style: TextStyle(
+                        fontFamilyFallback: _ReactionPickerState._emojiFonts,
                         fontSize: 20,
-                        color: t.colors.contentPrimary,
+                        height: 1.2,
+                        color: c.contentPrimary,
                       ),
                     ),
                   ),

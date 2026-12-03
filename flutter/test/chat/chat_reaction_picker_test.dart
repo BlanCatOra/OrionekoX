@@ -68,7 +68,7 @@ void main() {
 
         await tap('打开');
         final cells = <double, int>{};
-        for (final emoji in oxChatReactionGroups['常用']!.keys) {
+        for (final emoji in [...oxChatReactionGroups['常用']!.keys.where((e) => e != '👏'), '更多']) {
           final box = tester.getRect(
             find
                 .ancestor(of: find.text(emoji), matching: find.byType(InkWell))
@@ -80,7 +80,8 @@ void main() {
         }
         expect(cells.values.toSet(), hasLength(1));
         expect(find.bySemanticsLabel('点赞'), findsOneWidget);
-        await tap('更多表情');
+        expect(find.text('撤回'), findsOneWidget);
+        await tap('更多');
         final input = find.byType(TextField);
         await tester.enterText(input, '猫咪');
         await tester.pumpAndSettle();

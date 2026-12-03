@@ -269,9 +269,15 @@ void main() {
     expect(reply.reaction, '❤️');
     expect(find.text('❤️'), findsOneWidget);
     expect(tester.getTopLeft(find.text('❤️')).dy, greaterThan(tester.getBottomLeft(body).dy));
+    final badge = tester.getRect(find.text('❤️'));
+    final stack = tester.getRect(find.ancestor(
+      of: find.text('❤️'), matching: find.byType(Stack),
+    ).first);
+    expect(badge.center.dy, closeTo(stack.bottom - 24, 1));
+    expect(badge.center.dx, closeTo(stack.right - 28, 1));
     await tester.tap(find.text('❤️'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('移除回应 ❤️'));
+    await tester.tap(find.text('撤回'));
     await tester.pumpAndSettle();
     expect(reply.reaction, isNull);
     expect(chat.currentQuote?.excerpt, 'Bravo');

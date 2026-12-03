@@ -3328,7 +3328,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         : bubbleInk ?? c.contentPrimary;
     Widget replySurface(Widget body, {bool last = true}) {
       final sticker = last && !isStreaming ? m.reaction : null;
-      final surface = paintBubble(body);
+      final surface = paintBubble(
+        sticker == null ? body : ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 42),
+          child: Padding(
+            padding: EdgeInsets.only(bottom: (20.0 - sp.sm - 2).clamp(0.0, 20.0)),
+            child: body,
+          ),
+        ),
+      );
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onLongPress: isStreaming || _runtime.multiSelect
@@ -3336,14 +3344,20 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             : () => _chooseMessageReaction(m),
         child: sticker == null
             ? surface
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+            : Stack(
                 children: [
-                  surface,
-                  OxReplyReaction(
-                    emoji: sticker,
-                    onTap: _runtime.multiSelect ? null : () => _chooseMessageReaction(m),
+                  // The touch target straddles the border, clear of the last line.
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 28),
+                    child: surface,
+                  ),
+                  PositionedDirectional(
+                    end: 4,
+                    bottom: 0,
+                    child: OxReplyReaction(
+                      emoji: sticker,
+                      onTap: _runtime.multiSelect ? null : () => _chooseMessageReaction(m),
+                    ),
                   ),
                 ],
               ),
