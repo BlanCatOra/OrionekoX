@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -20,7 +19,10 @@ void main() {
   testWidgets('窄窗聊天标题随滚动衔接并保留原入口', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(300, 760);
-    tester.view.padding = const FakeViewPadding(top: 24);
+    // Without a top viewInset, the status bar contributes equally to both.
+    const statusBar = FakeViewPadding(top: 24);
+    tester.view.viewPadding = statusBar;
+    tester.view.padding = statusBar;
     addTearDown(tester.view.reset);
 
     final temp = Directory.systemTemp.createTempSync('ox-compact-title-');
@@ -119,6 +121,11 @@ void main() {
     void checkCompact(String title) {
       final button = titleButton(title);
       expect(button.hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(button).dy, greaterThanOrEqualTo(statusBar.top));
+      expect(
+        tester.getCenter(button).dy,
+        closeTo(tester.getCenter(brand).dy, 1),
+      );
       expect(
         tester.getBottomRight(button).dy,
         lessThanOrEqualTo(toolbarBottom()),
@@ -159,6 +166,10 @@ void main() {
     final element = tester.element(heading);
     final expanded = tester.getRect(heading);
     final expandedSize = tester.widget<Text>(heading).style!.fontSize!;
+    expect(
+      tester.getTopLeft(titleButton(firstTitle)).dy,
+      greaterThan(toolbarBottom()),
+    );
     expect(expanded.top, greaterThan(toolbarBottom()));
 
     await scroll(31);
