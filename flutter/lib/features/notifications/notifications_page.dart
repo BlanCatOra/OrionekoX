@@ -139,6 +139,21 @@ class _NotificationsPageState extends State<NotificationsPage>
     return agent == null ? '对话回复' : '${agent.name}的回复';
   }
 
+  Widget _preferenceRow(
+    String title,
+    bool value,
+    ValueChanged<bool>? update, {
+    String? subtitle,
+    bool showDivider = true,
+  }) => OxListTile(
+    title: title,
+    subtitle: subtitle,
+    showDivider: showDivider,
+    toggled: value,
+    onTap: update == null ? null : () => update(!value),
+    trailing: OxSwitch(value: value, onChanged: update),
+  );
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -209,13 +224,10 @@ class _NotificationsPageState extends State<NotificationsPage>
           padding: EdgeInsets.zero,
           child: Column(
             children: [
-              OxListTile(
-                title: '应用通知',
-                trailing: OxSwitch(
-                  value: _enabled,
-                  semanticLabel: '应用通知',
-                  onChanged: (v) => _updatePrefs(enabled: v),
-                ),
+              _preferenceRow(
+                '应用通知',
+                _enabled,
+                (value) => _updatePrefs(enabled: value),
               ),
               if (_enabled &&
                   _permission != 'unavailable' &&
@@ -228,15 +240,10 @@ class _NotificationsPageState extends State<NotificationsPage>
                     onPressed: () => _checkPermission(request: true),
                   ),
                 ),
-              OxListTile(
-                title: '长任务完成通知',
-                trailing: OxSwitch(
-                  value: _enabled && _taskComplete,
-                  semanticLabel: '长任务完成通知',
-                  onChanged: _enabled
-                      ? (v) => _updatePrefs(taskComplete: v)
-                      : null,
-                ),
+              _preferenceRow(
+                '长任务完成通知',
+                _enabled && _taskComplete,
+                _enabled ? (value) => _updatePrefs(taskComplete: value) : null,
               ),
               if (_liveUpdate case final String status when _enabled)
                 OxListTile(
@@ -252,30 +259,17 @@ class _NotificationsPageState extends State<NotificationsPage>
                     if (!opened && context.mounted) OxToast.show(context, '系统设置无法打开');
                   },
                 ),
-              OxListTile(
-                title: '高危工具审批通知',
-                trailing: OxSwitch(
-                  value: _enabled && _toolApproval,
-                  semanticLabel: '高危工具审批通知',
-                  onChanged: _enabled
-                      ? (v) => _updatePrefs(toolApproval: v)
-                      : null,
-                ),
+              _preferenceRow(
+                '高危工具审批通知',
+                _enabled && _toolApproval,
+                _enabled ? (value) => _updatePrefs(toolApproval: value) : null,
               ),
-              OxListTile(
-                title: '安静时段',
+              _preferenceRow(
+                '安静时段',
+                _enabled && _quietHours,
+                _enabled ? (value) => _updatePrefs(quietHours: value) : null,
                 subtitle: '23:00–07:00',
                 showDivider: false,
-                onTap: _enabled
-                    ? () => _updatePrefs(quietHours: !_quietHours)
-                    : null,
-                trailing: OxSwitch(
-                  value: _enabled && _quietHours,
-                  semanticLabel: '安静时段',
-                  onChanged: _enabled
-                      ? (v) => _updatePrefs(quietHours: v)
-                      : null,
-                ),
               ),
             ],
           ),

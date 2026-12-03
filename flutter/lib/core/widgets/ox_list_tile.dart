@@ -18,6 +18,7 @@ class OxListTile extends StatefulWidget {
     this.trailing,
     this.onTap,
     this.onLongPress,
+    this.toggled,
     this.selected = false,
     this.destructive = false,
     this.titleColor,
@@ -37,6 +38,7 @@ class OxListTile extends StatefulWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final bool? toggled;
   final bool selected;
   final bool destructive;
   final Color? titleColor;
@@ -58,6 +60,8 @@ class _OxListTileState extends State<OxListTile> {
     final c = t.colors;
     final motion = OxMotionScope.of(context);
     final hasTap = widget.onTap != null || widget.onLongPress != null;
+    final trailing = widget.trailing;
+    final toggled = widget.toggled;
     const leadingWidth = 22.0;
     final leadingSpacing = widget.leading == null ? 0.0 : leadingWidth + sp.md;
     final baseFontSize = t.typography.body.fontSize ?? 16.0;
@@ -156,9 +160,12 @@ class _OxListTileState extends State<OxListTile> {
                       ),
                     ),
                   ),
-                  if (widget.trailing != null) ...<Widget>[
+                  if (trailing != null) ...<Widget>[
                     SizedBox(width: sp.sm),
-                    widget.trailing!,
+                    if (toggled == null)
+                      trailing
+                    else
+                      ExcludeFocus(child: ExcludeSemantics(child: trailing)),
                   ],
                   if (widget.showChevron) ...<Widget>[
                     SizedBox(width: widget.trailing != null ? 6.0 : sp.sm),
@@ -218,9 +225,11 @@ class _OxListTileState extends State<OxListTile> {
           );
 
     final control = Semantics(
-      button: widget.onTap != null,
+      button: toggled == null && widget.onTap != null,
+      toggled: toggled,
+      enabled: toggled == null ? null : widget.onTap != null,
       selected: widget.selected,
-      explicitChildNodes: widget.trailing != null,
+      explicitChildNodes: trailing != null && toggled == null,
       label: (widget.subtitle?.isEmpty ?? true)
           ? widget.title
           : '${widget.title}，${widget.subtitle}',

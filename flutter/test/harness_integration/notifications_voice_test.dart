@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart' show OxListTile, OxSwitch;
 import 'package:orionekox/features/notifications/notifications_page.dart';
 
 void main() {
@@ -119,6 +120,53 @@ void main() {
       await tester.pump(const Duration(milliseconds: 150));
       expect(providers.notifyQuietHours, isTrue);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('通知开关可点整行，子项禁用时保留偏好', (tester) async {
+      tester.view.physicalSize = const Size(376, 810);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester, NotificationsPage(providers: providers));
+      var updates = 0;
+      providers.addListener(() => updates++);
+
+      Finder track(String title) => find.descendant(
+        of: find.widgetWithText(OxListTile, title),
+        matching: find.byType(OxSwitch),
+      );
+      Future<void> tap(Finder target, int mutations) async {
+        await tester.ensureVisible(target);
+        final prior = updates;
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+        expect(updates - prior, mutations);
+      }
+
+      for (final (title, read) in <(String, bool Function())>[
+        ('长任务完成通知', () => providers.notifyTaskComplete),
+        ('高危工具审批通知', () => providers.notifyToolApproval),
+        ('安静时段', () => providers.notifyQuietHours),
+      ]) {
+        final before = read();
+        await tap(find.text(title), 1);
+        expect(read(), !before);
+        await tap(track(title), 1);
+        expect(read(), before);
+      }
+
+      await tap(find.text('长任务完成通知'), 1);
+      await tap(find.text('应用通知'), 1);
+      expect(providers.notificationsEnabled, isFalse);
+      await tap(find.text('高危工具审批通知'), 0);
+      await tap(track('高危工具审批通知'), 0);
+      expect(providers.notifyToolApproval, isTrue);
+      expect(providers.notifyTaskComplete, isFalse);
+      await tap(track('应用通知'), 1);
+      final restored = OxAppProviders(persistence: providers.persistence!)..restoreFromDisk();
+      addTearDown(restored.dispose);
+      expect(restored.notificationsEnabled, isTrue);
+      expect(restored.notifyTaskComplete, isFalse);
+      expect(restored.notifyToolApproval, isTrue);
     });
 
     testWidgets('窄屏与 2 倍字号不溢出', (tester) async {
