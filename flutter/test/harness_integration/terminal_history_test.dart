@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -69,6 +70,48 @@ void main() {
       at: '2026-11-16T19:00:00',
     );
   }
+
+  test('导入终端历史先按时间和标识归并，再按上限持久化', () async {
+    final localStart = DateTime.utc(2026, 11, 16, 18);
+    for (var number = 0; number < OxTerminalHistoryStore.defaultMaxEntries; number++) {
+      providers.terminalHistory.add(OxTerminalHistoryEntry(
+        id: 'local-$number', command: 'echo $number', output: '本机 $number',
+        exitCode: 0, at: localStart.add(Duration(minutes: number)).toIso8601String(),
+      ));
+    }
+    providers.persistNow();
+    final document = jsonEncode({
+      'format': 'orionekox.backup', 'version': 1, 'scope': 'all',
+      'data': {
+        'terminalHistory': {
+          'entries': [
+            {'id': 'imported-new', 'command': 'echo new', 'output': '最新导入',
+              'at': '2026-11-16T21:00:00+01:00', 'exitCode': 0},
+            {'id': 'local-99', 'command': 'echo old', 'output': '备份旧版本',
+              'at': '2026-11-15T20:00:00Z', 'exitCode': 0},
+          ],
+        },
+      },
+    });
+    final preflight = await providers.backupService.preflightDocument(document);
+    expect(preflight.ok, isTrue);
+    expect(preflight.terminalHistorySummary, '终端历史保留 100 条，1 条超出保留上限。');
+    expect(preflight.entries, 1);
+    expect(preflight.preservedLocal, 99);
+    expect(preflight.needsConfirmation, isTrue);
+
+    await providers.importBackupJson(document);
+    final history = providers.terminalHistory.entries;
+    expect(history, hasLength(100));
+    expect(history.first.id, 'imported-new');
+    expect(history[1].output, '本机 99');
+    expect(history.any((row) => row.id == 'local-0'), isFalse);
+
+    providers.updateFontScale(1.16);
+    final reopened = await OxPersistenceService.create(overrideFilePath: providers.persistence!.filePath);
+    final stored = reopened.loadSync()['terminalHistory']['entries'] as List;
+    expect(stored, history.map((row) => row.toJson()).toList());
+  });
 
   testWidgets('无历史时显示空态', (tester) async {
     await pump(tester, TerminalHistoryPage(providers: providers));

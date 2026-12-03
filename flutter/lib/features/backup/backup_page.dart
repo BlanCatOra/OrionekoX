@@ -596,6 +596,7 @@ class _BackupPageState extends State<BackupPage> {
           '将覆盖 ${preflight.conflicts} 项，保留本地 ${preflight.preservedLocal} 项，跳过 ${preflight.missingSources} 项缺失。',
         if (preflight.missingWallpaper) '缺少壁纸原图，保留本机壁纸。',
         if (preflight.workflowSummary.isNotEmpty) preflight.workflowSummary,
+        if (preflight.terminalHistorySummary.isNotEmpty) preflight.terminalHistorySummary,
         if (preflight.chatSourceSummary.isNotEmpty) preflight.chatSourceSummary,
         ...preflight.memoryDeletion.summary,
         if (preflight.workspace case final workspace?) workspace.summary,
@@ -933,6 +934,8 @@ class _BackupPageState extends State<BackupPage> {
                                   Text(workspace.summary, style: t.typography.body),
                                 if (_preflight!.workflowSummary.isNotEmpty)
                                   Text(_preflight!.workflowSummary, style: t.typography.body),
+                                if (_preflight!.terminalHistorySummary.isNotEmpty)
+                                  Text(_preflight!.terminalHistorySummary, style: t.typography.body),
                                 if (_preflight!.chatSourceSummary.isNotEmpty)
                                   Text(_preflight!.chatSourceSummary, style: t.typography.body),
                                 for (final summary in _preflight!.memoryDeletion.summary)

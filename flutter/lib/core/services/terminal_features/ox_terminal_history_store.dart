@@ -76,7 +76,48 @@ typedef _RemovedSessionSnapshot = ({
 ///
 /// 只保留最近 [maxEntries] 条，避免无限增长。
 class OxTerminalHistoryStore {
-  OxTerminalHistoryStore({this.maxEntries = 100});
+  OxTerminalHistoryStore({this.maxEntries = defaultMaxEntries});
+
+  static const defaultMaxEntries = 100;
+
+  static ({List<Map<String, dynamic>> entries, int overflow, int imported}) mergeBackupEntries(
+    Object? local,
+    List incoming,
+  ) {
+    final records = <String, ({Map<String, dynamic> row, int? time, bool exited, bool imported})>{};
+    int compareTime(int? a, int? b) {
+      if (a == null) return b == null ? 0 : -1;
+      return b == null ? 1 : a.compareTo(b);
+    }
+
+    for (final source in [if (local is List) local, incoming]) {
+      for (final row in source.whereType<Map<String, dynamic>>()) {
+        final id = row['id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        final time = DateTime.tryParse(row['at']?.toString() ?? '')?.microsecondsSinceEpoch;
+        final code = row['exitCode'];
+        if (code != null && code is! num) continue;
+        final exited = code is num && code >= 0;
+        final prior = records[id];
+        if (prior != null && (prior.exited && !exited ||
+            prior.exited == exited && compareTime(time, prior.time) < 0)) {
+          continue;
+        }
+        records[id] = (row: row, time: time, exited: exited, imported: identical(source, incoming));
+      }
+    }
+
+    final newest = records.entries.toList()..sort((a, b) {
+      final byTime = compareTime(b.value.time, a.value.time);
+      return byTime != 0 ? byTime : a.key.compareTo(b.key);
+    });
+    final retained = newest.take(defaultMaxEntries);
+    return (
+      entries: retained.map((e) => e.value.row).toList(),
+      overflow: newest.length > defaultMaxEntries ? newest.length - defaultMaxEntries : 0,
+      imported: retained.where((e) => e.value.imported).length,
+    );
+  }
 
   /// 最多保留的条目数。
   final int maxEntries;

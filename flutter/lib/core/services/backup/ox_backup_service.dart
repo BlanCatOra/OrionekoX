@@ -18,6 +18,7 @@ import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_state.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_legacy_skin_presets.dart';
+import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
@@ -62,6 +63,7 @@ class OxBackupPreflight {
     this.hasWallpaper = false,
     this.missingWallpaper = false,
     this.workflowSummary = '',
+    this.terminalHistory,
     this.chatSourceCopies = const {},
     this.memoryDeletion = const OxBackupMemoryDeletionImpact._(),
     this.workspace,
@@ -95,13 +97,21 @@ class OxBackupPreflight {
   final bool hasWallpaper;
   final bool missingWallpaper;
   final String workflowSummary;
+  final ({int retained, int overflow})? terminalHistory;
+  String get terminalHistorySummary {
+    final history = terminalHistory;
+    if (history == null) return '';
+    final overflow = history.overflow > 0 ? '，${history.overflow} 条超出保留上限' : '';
+    return '终端历史保留 ${history.retained} 条$overflow。';
+  }
   final OxBackupMemoryDeletionImpact memoryDeletion;
   final OxWorkspaceBackupCounts? workspace;
   final OxWaifuBackupReview? waifu;
 
   /// 是否需要在导入前提示用户。
   bool get needsConfirmation =>
-      conflicts > 0 || missingSources > 0 || memoryDeletion.hasImpact;
+      conflicts > 0 || missingSources > 0 || memoryDeletion.hasImpact ||
+      (terminalHistory?.overflow ?? 0) > 0;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'ok': ok,
@@ -116,6 +126,7 @@ class OxBackupPreflight {
         if (hasWallpaper) 'hasWallpaper': true,
         if (missingWallpaper) 'missingWallpaper': true,
         if (workflowSummary.isNotEmpty) 'workflowSummary': workflowSummary,
+        if (terminalHistorySummary.isNotEmpty) 'terminalHistorySummary': terminalHistorySummary,
         if (chatSourceSummary.isNotEmpty) 'chatSourceSummary': chatSourceSummary,
         if (memoryDeletion.skippedIncoming > 0)
           'skippedDeletedIncoming': memoryDeletion.skippedIncoming,
@@ -707,6 +718,17 @@ class OxBackupService {
     }
     entries -= memoryDeletion._skippedRows;
 
+    ({int retained, int overflow})? terminalHistory;
+    if (data['terminalHistory'] case {'entries': final List imported} when imported.isNotEmpty) {
+      final localHistory = current['terminalHistory'];
+      final timeline = OxTerminalHistoryStore.mergeBackupEntries(
+        localHistory is Map ? localHistory['entries'] : null,
+        imported,
+      );
+      terminalHistory = (retained: timeline.entries.length, overflow: timeline.overflow);
+      entries += timeline.imported;
+      preserved += timeline.entries.length - timeline.imported;
+    }
     var workflowSummary = '';
     if (workflow != null && workflowCounts != null) {
       final c = workflowCounts;
@@ -724,6 +746,7 @@ class OxBackupService {
     return OxBackupPreflight(
       ok: true,
       workflowSummary: workflowSummary,
+      terminalHistory: terminalHistory,
       chatSourceCopies: chatSources.copies,
       memoryDeletion: memoryDeletion,
       workspace: workspace,
@@ -1242,6 +1265,9 @@ class OxBackupService {
   /// [path] 是从根到当前值的键路径，用于判断身份规则。
   dynamic _mergeValue(dynamic existing, dynamic incoming, [List<String> path = const []]) {
     if (incoming is List) {
+      if (path.length == 2 && path[0] == 'terminalHistory' && path[1] == 'entries') {
+        return OxTerminalHistoryStore.mergeBackupEntries(existing, incoming).entries;
+      }
       final keyOf = _identityKeyFor(path);
       final isEntityWithSecrets = path.length == 1 &&
           (path.single == 'providers' ||
