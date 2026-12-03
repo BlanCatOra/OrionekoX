@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_v4_drawer.dart' show OxV4NavDestination;
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
@@ -45,6 +46,7 @@ class SearchResultHit {
     this.memory,
     this.query = '',
     this.setting,
+    this.settingValue,
     this.workspace,
     this.tool,
   });
@@ -61,6 +63,7 @@ class SearchResultHit {
   final OxMemoryRecord? memory;
   final String query;
   final OxSearchSetting? setting;
+  final String? settingValue;
   final OxWorkspaceSearchHit? workspace;
   final OxToolSpec? tool;
 }
@@ -593,6 +596,11 @@ class _SearchPageState extends State<SearchPage> {
           snippet: '',
           score: score,
           setting: setting,
+          settingValue: setting == OxSearchSetting.startup
+              ? OxV4NavDestination.labelForStartupKey(
+                  providers.defaultStartupRoot,
+                )
+              : null,
         ));
       }
     }
@@ -677,6 +685,13 @@ class _SearchPageState extends State<SearchPage> {
     final sp = t.spacing;
     final key = _hitKey(hit);
     final selected = key == _selection;
+    final metadataStyle = t.typography.label.copyWith(color: c.inkMuted);
+    final location = Text(
+      hit.locationPath,
+      maxLines: hit.tool == null ? 1 : null,
+      overflow: hit.tool == null ? TextOverflow.ellipsis : TextOverflow.visible,
+      style: metadataStyle,
+    );
     final row = InkWell(
       onTap: () => _openHit(hit),
       onFocusChange: _desktop
@@ -710,7 +725,7 @@ class _SearchPageState extends State<SearchPage> {
                             fontWeight: FontWeight.w600,
                             color: c.contentPrimary,
                           ),
-                          maxLines: 1,
+                          maxLines: hit.settingValue == null ? 1 : 2,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -721,14 +736,25 @@ class _SearchPageState extends State<SearchPage> {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    hit.locationPath,
-                    maxLines: hit.tool == null ? 1 : null,
-                    overflow: hit.tool == null
-                        ? TextOverflow.ellipsis
-                        : TextOverflow.visible,
-                    style: t.typography.label.copyWith(color: c.inkMuted),
-                  ),
+                  if (hit.settingValue case final value?)
+                    Wrap(
+                      spacing: sp.sm,
+                      runSpacing: sp.xxs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        location,
+                        Text(
+                          value,
+                          semanticsLabel: '当前值 $value',
+                          style: metadataStyle.copyWith(
+                            color: c.contentPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    location,
                   if (hit.tool case final tool?) ...[
                     Text(
                       tool.permissionLabel,

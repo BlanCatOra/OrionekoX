@@ -3956,7 +3956,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         title: OxSearchSetting.startup.title,
                         trailing: _trailingValueText(
                           t,
-                          _startupRootLabel(widget.providers.defaultStartupRoot),
+                          OxV4NavDestination.labelForStartupKey(
+                            widget.providers.defaultStartupRoot,
+                          ),
                         ),
                         showChevron: true,
                         onTap: () => _openStartupRootSheet(context),
@@ -5156,13 +5158,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   Future<void> _openStartupRootSheet(BuildContext context) async {
+    final current = widget.providers.defaultStartupRoot;
     final options = [
       for (final dest in OxV4NavDestination.values)
         (key: dest.startupKey, label: dest.label),
-      if (widget.providers.defaultStartupRoot == 'memory')
-        (key: 'memory', label: '记忆'),
-      if (widget.providers.defaultStartupRoot == 'workspace')
-        (key: 'workspace', label: '工作区'),
+      if (current == 'memory' || current == 'workspace')
+        (key: current, label: OxV4NavDestination.labelForStartupKey(current)),
     ];
     await OxSheet.show<void>(
       context,
@@ -5174,7 +5175,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             OxListTile(
               title: options[i].label,
               showDivider: i < options.length - 1,
-              trailing: widget.providers.defaultStartupRoot == options[i].key
+              trailing: current == options[i].key
                   ? const OxBadge(label: '当前', tone: OxBadgeTone.accent)
                   : null,
               onTap: () {
@@ -5185,17 +5186,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ],
       ),
     );
-  }
-
-  String _startupRootLabel(String key) {
-    for (final destination in OxV4NavDestination.values) {
-      if (destination.startupKey == key) return destination.label;
-    }
-    return switch (key) {
-      'memory' => '记忆',
-      'workspace' => '工作区',
-      _ => OxV4NavDestination.chat.label,
-    };
   }
 
 }

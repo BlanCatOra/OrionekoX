@@ -36,6 +36,17 @@ enum OxV4NavDestination {
   final String startupKey;
   final String label;
   final OxIconGlyph icon;
+
+  static String labelForStartupKey(String key) {
+    for (final destination in values) {
+      if (destination.startupKey == key) return destination.label;
+    }
+    return switch (key) {
+      'memory' => '记忆',
+      'workspace' => '工作区',
+      _ => chat.label,
+    };
+  }
 }
 
 /// 左侧导航栏和会话抽屉，搜索与新建操作位于底部。
