@@ -366,6 +366,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   final Set<String> _expandedToolCards = <String>{};
   final Set<String> _initialMessageIds = <String>{};
   bool _composerFocused = false;
+  final _composerControls = ValueNotifier<int>(0);
+  late final _editorChanges = Listenable.merge([_composerControls, _inputCtrl]);
   OxChatSessionMeta? _attachmentPickOwner;
   final _failedAttachmentBatches = <OxChatSessionMeta, _PickedAttachmentBatch>{};
   ({String message, VoidCallback retry, OxChatAttachment? replace})? _attachmentError;
@@ -429,8 +431,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final tray = widget.attachmentTrayOpen;
     if (tray == null) {
       _standaloneTrayOpen = open;
-      if (!open) _attachmentTrayReturnFocus = null;
-      _trayRevision++;
+      _handleTrayChange();
     } else {
       tray.value = open;
     }
@@ -606,7 +607,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   void _handleTrayChange() {
     if (!_attachmentTrayOpen) _attachmentTrayReturnFocus = null;
-    setState(() => _trayRevision++);
+    _trayRevision++;
+    _composerControls.value++;
   }
 
   bool get _canPresentChatEffect {
@@ -862,7 +864,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   void _awaitKeyboard(Duration timeout) {
     _keyboardHandoff?.cancel();
     _keyboardHandoff = Timer(timeout, () {
-      if (mounted) setState(_cancelKeyboardHandoff);
+      if (!mounted) return;
+      _cancelKeyboardHandoff();
+      _composerControls.value++;
     });
   }
 
@@ -886,9 +890,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (inset < previous) return;
     final covered = inset - view.viewPadding.bottom / view.devicePixelRatio;
     if (covered >= _heldTrayHeight - 1) {
-      setState(_cancelKeyboardHandoff);
+      _cancelKeyboardHandoff();
+      _composerControls.value++;
     } else {
-      _awaitKeyboard(const Duration(milliseconds: 120));
+      _awaitKeyboard(const Duration(milliseconds: 220));
     }
   }
 
@@ -897,10 +902,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (!hasFocus) _pasteEpoch++;
     if (!mounted) return;
     if (_composerFocused != hasFocus) {
-      setState(() {
-        _composerFocused = hasFocus;
-        if (!hasFocus) _cancelKeyboardHandoff();
-      });
+      _composerFocused = hasFocus;
+      if (!hasFocus) _cancelKeyboardHandoff();
+      _composerControls.value++;
     }
     if (hasFocus && _attachmentTrayOpen) {
       _closeAttachmentTray(toKeyboard: true);
@@ -942,18 +946,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (!_attachmentTrayOpen) return;
     final platform = Theme.of(context).platform;
     final height = _attachmentTrayLayoutKey.currentContext?.size?.height ?? 0;
-    setState(() {
-      if (toKeyboard && height > 0 &&
-          (platform == TargetPlatform.android || platform == TargetPlatform.iOS)) {
-        final view = View.of(context);
-        _heldTrayHeight = height;
-        _observedKeyboardInset = view.viewInsets.bottom / view.devicePixelRatio;
-        _awaitKeyboard(const Duration(milliseconds: 450));
-      }
-      _resumeKeyboardAfterTray = false;
-      _attachmentError = null;
-      _attachmentTrayOpen = false;
-    });
+    if (toKeyboard && height > 0 &&
+        (platform == TargetPlatform.android || platform == TargetPlatform.iOS)) {
+      final view = View.of(context);
+      _heldTrayHeight = height;
+      _observedKeyboardInset = view.viewInsets.bottom / view.devicePixelRatio;
+      // 从已显示的软键盘切回时，为慢速输入法保留原来的高度。
+      _awaitKeyboard(Duration(milliseconds: _resumeKeyboardAfterTray ? 760 : 450));
+    }
+    _resumeKeyboardAfterTray = false;
+    _attachmentError = null;
+    _attachmentTrayOpen = false;
     if (toKeyboard) _inputFocusNode.requestFocus();
   }
 
@@ -984,10 +987,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       );
     }
     _inputFocusNode.unfocus();
-    setState(() {
-      _attachmentError = null;
-      _attachmentTrayOpen = true;
-    });
+    _attachmentError = null;
+    _attachmentTrayOpen = true;
   }
 
   void _restoreKeyboardAfterPicker() {
@@ -1151,6 +1152,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     }
     _scrollCtrl.dispose();
     _laidOutScrollOffset.dispose();
+    _composerControls.dispose();
     _inputFocusNode.dispose();
     _inputCtrl.dispose();
     _draftInvitationChanges.dispose();
@@ -1802,7 +1804,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         final hasNavigation = buildNavigation != null;
         final isSelecting = _runtime.multiSelect;
         final pinNavigation = hasNavigation && !isSelecting;
-        final inset = MediaQuery.paddingOf(context).top;
+        final inset = MediaQuery.viewPaddingOf(context).top;
         const navHeight = ChatWorkbenchPage.navigationHeight;
         const controlWidth = 44.0;
         final topReserve = pinNavigation ? inset + navHeight : 0.0;
@@ -2021,8 +2023,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 ],
               ),
             ),
-            Builder(
-              builder: (context) => _buildInputAccessory(
+            ListenableBuilder(
+              listenable: _composerControls,
+              builder: (context, _) => _buildInputAccessory(
                 t, readingWidth, context, viewport,
               ),
             ),
@@ -2048,12 +2051,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
     final content = LayoutBuilder(builder: buildContent);
     if (widget.attachmentTrayOpen != null) return content;
-    return PopScope<Object?>(
-      canPop: !_attachmentTrayOpen,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) dismissAttachmentTray();
-      },
+    return ListenableBuilder(
+      listenable: _composerControls,
       child: content,
+      builder: (context, child) => PopScope<Object?>(
+        canPop: !_attachmentTrayOpen,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) dismissAttachmentTray();
+        },
+        child: child!,
+      ),
     );
   }
 
@@ -4588,8 +4595,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                         ? ValueListenableBuilder<List<OxMusicInvitation>>(
                             valueListenable: _draftInvitationChanges,
                             builder: (context, invitations, _) =>
-                                ValueListenableBuilder<TextEditingValue>(
-                                  valueListenable: _inputCtrl,
+                                ListenableBuilder(
+                                  listenable: _editorChanges,
                                   child: _buildDraftItems(
                                     t,
                                     context,
@@ -4597,7 +4604,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                     invitations,
                                     compact: space.compactAttachments,
                                   ),
-                                  builder: (context, value, draftItems) =>
+                                  builder: (context, draftItems) =>
                                       _buildFloatingComposerWrap(
                                         t,
                                         composerWidth,

@@ -1912,9 +1912,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             child: Builder(
               builder: (themedContext) {
                 final t = OxThemeScope.of(themedContext);
-                final media = MediaQuery.of(themedContext);
+                final width = MediaQuery.sizeOf(themedContext).width;
+                final topPadding = MediaQuery.viewPaddingOf(themedContext).top;
                 final isWide =
-                    media.size.width >= OxV4DrawerPanel.wideBreakpoint;
+                    width >= OxV4DrawerPanel.wideBreakpoint;
                 final activeSub = widget.router.activeSubEntry;
                 final isDarkTerminal =
                     activeSub?.subRoute == OxSubRouteId.terminal;
@@ -1935,13 +1936,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 };
                 final chatOwnsTopBar = !rootSubActive && rootIndex == 0;
                 final topBarPadding = EdgeInsets.only(
-                  top: media.padding.top + ChatWorkbenchPage.navigationHeight,
+                  top: topPadding + ChatWorkbenchPage.navigationHeight,
                 );
-                final drawerMaxW = OxV4DrawerPanel.widthFor(media.size.width);
+                final drawerMaxW = OxV4DrawerPanel.widthFor(width);
                 final topAnchoredDrawer = OxV4DrawerPanel.usesTopAnchoredRail(
-                  media.size.width,
+                  width,
                 );
-                final screenW = media.size.width <= 0 ? 400.0 : media.size.width;
+                final screenW = width <= 0 ? 400.0 : width;
                 final shellCanPop = widget.router.hasSubRoute ||
                     _isDevicesPairSubView ||
                     overlaySecondary ||
@@ -2079,7 +2080,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             child: _placeDesktopToast(
                               themedContext,
                               t,
-                              media,
                               drawerMaxW,
                               Scaffold(
                           backgroundColor: const Color(0x00000000),
@@ -2483,18 +2483,20 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   if (!_isMoreMenuVisible) {
                                     return const SizedBox.shrink();
                                   }
-                                  return _buildMoreMenuOverlay(t, child!);
+                                  return _buildMoreMenuOverlay(context, t, child!);
                                 },
-                                child: _buildMoreMenuCard(
-                                  themedContext,
-                                  t,
-                                  isDarkTerminal: isDarkTerminal,
+                                child: Builder(
+                                  builder: (context) => _buildMoreMenuCard(
+                                    context,
+                                    t,
+                                    isDarkTerminal: isDarkTerminal,
+                                  ),
                                 ),
                               ),
                               if (!isWide)
                                 Positioned(
                                   left: 0,
-                                  top: media.padding.top + 54,
+                                  top: topPadding + 54,
                                   bottom: 0,
                                   width: overlaySecondary ? 44 : 68,
                                   child: GestureDetector(
@@ -2539,11 +2541,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   Widget _placeDesktopToast(
     BuildContext context,
     OxThemeTokens t,
-    MediaQueryData media,
     double drawerWidth,
     Widget child,
   ) {
     if (!OxToast.usesDesktopPlacement) return child;
+    final media = MediaQuery.of(context);
     final theme = SnackBarTheme.of(context);
     final width = math.max(0.0, media.size.width - media.padding.horizontal);
     final gap = math.min(t.spacing.pageHorizontal, width / 8);
@@ -3662,7 +3664,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildMoreMenuOverlay(OxThemeTokens t, Widget menu) {
+  Widget _buildMoreMenuOverlay(BuildContext context, OxThemeTokens t, Widget menu) {
     final media = MediaQuery.of(context);
     final rawP = _moreMenuCtrl.value;
     final clampedP = rawP.clamp(0.0, 1.0);
