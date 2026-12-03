@@ -12,13 +12,13 @@ import unicodedata
 
 
 COMMANDS = (
-    (":help", "查看命令和快捷键"),
-    (":context", "查看当前会话"),
-    (":cat", "查看扣尾"),
-    (":multi", "逐行写入草稿"),
-    (":history", "输入历史，可接页码或关键词"),
-    (":edit [编号]", "打开编辑器，或编辑指定历史草稿"),
-    (":exit", "退出当前对话"),
+    (":help", "查看命令和快捷键", "快捷键"),
+    (":context", "查看当前会话", "会话信息"),
+    (":cat", "查看扣尾", "查看扣尾"),
+    (":multi", "逐行写入草稿", "多行草稿"),
+    (":history", "输入历史，可接页码或关键词", "输入历史"),
+    (":edit [编号]", "打开编辑器，或编辑指定历史草稿", "草稿"),
+    (":exit", "退出当前对话", "退出"),
 )
 
 # 扣尾的单色点阵待机帧，16 列 × 6 行。
@@ -452,17 +452,17 @@ class Answer:
 
 
 class TerminalView:
-    command_names = tuple(command.partition(" ")[0] for command, _ in COMMANDS)
+    command_names = tuple(command.partition(" ")[0] for command, _, _ in COMMANDS)
 
     @classmethod
-    def create(cls, input_stream, output, status):
+    def create(cls, input_stream, output, status, *, minimum_width=24):
         if (not all(stream.isatty() for stream in (input_stream, output, status))
                 or not supports_vt(output) or not supports_vt(status)):
             return None
         if os.name != "nt" and os.ttyname(output.fileno()) != os.ttyname(status.fileno()):
             return None
         view = cls(input_stream, output, status)
-        return view if view.width >= 24 else None
+        return view if view.width >= minimum_width else None
 
     def __init__(self, input_stream, output, status):
         self.input, self.output, self.status = input_stream, output, status
@@ -645,17 +645,34 @@ class TerminalView:
             size += width
         self.write("  " + "   ".join(row) + "\n\n")
 
-    def help(self, editing):
-        self.heading("输入帮助")
-        for command, summary in COMMANDS:
-            self.option(command, summary, width=13)
+    def help(self, editing, *, completion=True, notes=()):
+        options = list(COMMANDS)
         if editing:
-            self.option("↑ / ↓", "浏览历史", width=13)
-            self.option("Tab", "补全命令和历史编号", width=13)
-        self.option("Ctrl+C", "放弃草稿或停止本轮", width=13)
+            options.append(("↑ / ↓", "浏览历史", "浏览历史"))
+            if completion:
+                options.append(("Tab", "补全命令和历史编号", "补全命令"))
+        options.append(("Ctrl+C", "放弃草稿或停止本轮", "取消/停止"))
         if os.name != "nt":
-            self.option("Ctrl+D", "在空输入时退出", width=13)
+            options.append(("Ctrl+D", "在空输入时退出", "空行退出"))
+
+        width = self.width
+        compact = width < 36
+        self.heading("输入帮助")
+        for command, summary, short in options:
+            if not compact:
+                self.option(command, summary, width=13)
+            elif columns(command) + columns(short) + 1 <= width:
+                self.write(styled(command, "1") + " " + short + "\n")
+            else:
+                self.write(styled(command, "1") + "\n")
+                for line in wrapped(short, width - 1):
+                    self.write(" " + line + "\n")
         self.write("\n")
+        for note, short_lines in notes:
+            if compact:
+                self.write("\n".join(short_lines) + "\n")
+            else:
+                self.notice(note)
 
     def option(self, label, value, *, width=4):
         label = display_text(label)

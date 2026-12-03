@@ -337,6 +337,25 @@ def local_command(line):
     return ":edit" if line.startswith(":edit ") else ""
 
 
+def show_input_help(bridge, view, readline, input_adapter):
+    help_view = view
+    if help_view is None and (module := bridge.desktop_module("ox_tui")) is not None:
+        help_view = module.TerminalView.create(sys.stdin, sys.stdout, sys.stderr, minimum_width=0)
+    if input_adapter is not None and input_adapter.supports_paste():
+        paste_note = ("括号粘贴的命令按正文发送。直接键入命令可执行。", ("括号粘贴作正文",))
+    else:
+        paste_note = ("要发送命令本身，可用 :edit 写入草稿，或用 :multi 逐行输入。",
+                      ("发送命令原文", ":edit 或 :multi"))
+    notes = (paste_note, ("编辑失败后用 :edit 重开草稿，或用 :edit discard 放弃。",
+                          ("编辑失败后", ":edit 重开", ":edit discard", " 放弃保留草稿")))
+    if help_view is not None:
+        help_view.help(readline is not None, completion=view is not None, notes=notes)
+    else:
+        print(":context 查看当前会话 · :cat 查看扣尾",
+              ":multi 多行输入 · :edit [编号] 编辑草稿 · :history [页码] [关键词] 历史 · :exit 退出",
+              *(note for note, _ in notes), sep="\n", file=sys.stderr)
+
+
 def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context):
     readline, gnu_readline, bracketed_paste = editor
 
@@ -412,17 +431,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                         notice("扣尾，Ox 的奶牛猫。")
                     continue
                 if command == ":help":
-                    if view is None:
-                        print(":context 查看当前会话 · :cat 查看扣尾",
-                              ":multi 多行输入 · :edit [编号] 编辑草稿 · :history [页码] [关键词] 历史 · :exit 退出",
-                              sep="\n", file=sys.stderr)
-                    else:
-                        view.help(readline is not None)
-                    if input_adapter is not None and input_adapter.supports_paste():
-                        notice("括号粘贴的命令按正文发送。直接键入命令可执行。")
-                    else:
-                        notice("要发送命令本身，可用 :edit 写入草稿，或用 :multi 逐行输入。")
-                    notice("编辑失败后用 :edit 重开草稿，或用 :edit discard 放弃。")
+                    show_input_help(bridge, view, readline, input_adapter)
                     continue
                 if command == ":history":
                     show_input_history(history, line[len(":history"):], view, bridge)

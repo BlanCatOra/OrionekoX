@@ -1495,6 +1495,60 @@ print(pane, terminal, mode if initial != "mismatch" else "0", sep="\\t")
         for line in tui.display_text(context).splitlines():
             self.assertLessEqual(tui.columns(line), 48, line)
 
+    def test_help_adapts_to_both_resize_directions_in_a_resumed_session(self):
+        import fcntl
+        import termios
+
+        _, port = self.controller()
+        seeded = self.terminal("First survey", "--backend", "claude", "--model", "fixture/review")
+        _, logs = seeded.communicate(timeout=12)
+        self.assertEqual(seeded.returncode, 0, logs.decode())
+        sid = re.search(r"oxs_[0-9a-f]{16}", logs.decode())[0]
+        tui = bridge.desktop_module("ox_tui")
+        messages = ["First survey"]
+        for initial, current in ((82, 18), (18, 82)):
+            with self.subTest(initial=initial, current=current):
+                env = {"NO_COLOR": "1"} if initial == 18 else {}
+                terminal = self.terminal_pty("--resume", sid, cols=initial, rows=30, env=env)
+                prompt = "发送 › " if initial == 18 else "你 ❯ "
+                terminal.expect(prompt)
+                terminal.send(":he")
+                terminal.expect(":he")
+                fcntl.ioctl(terminal.master, termios.TIOCSWINSZ, struct.pack("HHHH", 30, current, 0, 0))
+                terminal.send("lp\r")
+                terminal.expect(r"输入帮助(?:\x1b\[0m)?\r?\n")
+                start = terminal.cursor
+                terminal.expect(prompt)
+                raw = terminal.transcript[start:terminal.cursor]
+                lines = tui.display_text(raw.decode()).splitlines()[:-1]
+                self.assertTrue(all(tui.columns(line) < current for line in lines), lines)
+                self.assertFalse(any(re.fullmatch(r"[\u3000-\u9fff]", line.strip()) for line in lines), lines)
+                self.assertTrue(any(re.fullmatch(r"\s*:cat +查看扣尾", line) for line in lines), lines)
+                if current == 18:
+                    self.assertLess(len(lines), 24, lines)
+                    self.assertIn(":edit discard", lines)
+                    self.assertIn(":context 会话信息", lines)
+                else:
+                    self.assertNotRegex(raw, rb"\x1b\[[0-9;]*m")
+                    self.assertTrue(any("输入历史，可接页码或关键词" in line for line in lines), lines)
+                    self.assertFalse(any("Tab" in line for line in lines), lines)
+                message = f"Continue at {current} columns"
+                terminal.send(message + "\r")
+                terminal.expect("工程 文件 --resume")
+                terminal.expect(prompt)
+                terminal.send(":exit\r")
+                self.assertEqual(terminal.wait(), 0)
+                messages.append(message)
+
+        token = (self.state / "token").read_text().strip()
+        uri = urllib.parse.urlsplit(f"http://127.0.0.1:{port}")
+        status, result = self.project_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after=0")
+        self.assertEqual(status, 200, result)
+        self.assertEqual([row["user_text"] for row in json.loads(result)["continuations"]], messages)
+        with closing(sqlite3.connect(self.state / "prompt-history.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT text FROM history ORDER BY id").fetchall(),
+                             [(message,) for message in messages[1:]])
+
     def test_terminal_presentation_distinguishes_tool_approval_and_default_rejection(self):
         fixture = ACP_FIXTURE.replace('status="completed",',
                                       'status="failed" if tool_id == "call-a" else "completed",', 1)
