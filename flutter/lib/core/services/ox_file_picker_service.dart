@@ -78,8 +78,13 @@ class OxFilePickResult {
 /// 平台文件选择器桥接：Android 通过 MethodChannel 调用 SAF，Linux 通过桌面选择器，
 /// 统一校验单文件大小上限（默认 16 MiB）与取消/无权限状态。
 class OxFilePickerService {
-  OxFilePickerService({bool? useDesktopPicker})
-    : _useDesktopPicker = useDesktopPicker ?? Platform.isLinux;
+  OxFilePickerService({bool? useDesktopPicker, bool chatAttachment = false})
+    : _useDesktopPicker = useDesktopPicker ?? Platform.isLinux,
+      _chatAttachment = chatAttachment;
+
+  final bool _chatAttachment;
+  bool get _androidPicker =>
+      !_useDesktopPicker && defaultTargetPlatform == TargetPlatform.android;
 
   /// Linux 旧版宿主可用外部桌面选择器。无图形环境的调用方可关闭它。
   final bool _useDesktopPicker;
@@ -179,6 +184,8 @@ class OxFilePickerService {
             <String, dynamic>{
               'allowMultiple': allowMultiple,
               if (avatar && !_useDesktopPicker) 'avatar': true,
+              if (_androidPicker && _chatAttachment && !avatar && !wallpaper)
+                'chatAttachment': true,
             },
           );
         }
@@ -275,8 +282,8 @@ class OxFilePickerService {
           'pickFiles',
           {
             'allowMultiple': allowMultiple,
-            if (!_useDesktopPicker && defaultTargetPlatform == TargetPlatform.android)
-              'includeMime': true,
+            if (_androidPicker) 'includeMime': true,
+            if (_androidPicker && _chatAttachment) 'chatAttachment': true,
           },
         );
         paths = [];

@@ -105,6 +105,22 @@ void main() {
     });
   });
 
+  test('仅聊天添加文件和图片时允许在进程重建后恢复选择', () async {
+    final calls = <Object?>[];
+    installFake((call) async {
+      calls.add((call.arguments as Map?)?['chatAttachment']);
+      return null;
+    });
+    final chat = OxFilePickerService(useDesktopPicker: false, chatAttachment: true);
+    await chat.pickFiles();
+    await chat.pickImages();
+    await chat.pickImages(avatar: true);
+    await chat.pickWallpaperSource();
+    await service().pickFiles();
+    await service().pickImages();
+    expect(calls, [true, true, null, null, null, null]);
+  });
+
   test('头像使用单张照片通道并区分拒绝、取消与超限', () async {
     for (final code in ['cancel', 'PERMISSION_DENIED', 'FILE_TOO_LARGE']) {
       installFake((call) async {
