@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart' show TickerCanceled;
 import 'package:flutter/widgets.dart';
 
 import 'ox_motion_spec.dart';
@@ -11,13 +12,10 @@ import 'ox_motion_spec.dart';
 /// 再执行主题切换回调，随后以点击坐标为圆心平滑扩散揭晓新主题（减少动态模式下直接切换）。
 class OxRadialThemeRevealController {
   Future<void> Function(Offset globalOrigin, VoidCallback applyChange)?
-      _handler;
+  _handler;
 
   /// 从 [globalOrigin] 发起圆形扩散揭示并执行 [applyChange]。
-  Future<void> revealFrom(
-    Offset globalOrigin,
-    VoidCallback applyChange,
-  ) async {
+  Future<void> revealFrom(Offset globalOrigin, VoidCallback applyChange) async {
     final handler = _handler;
     if (handler == null) {
       applyChange();
@@ -53,7 +51,10 @@ class _OxRadialThemeRevealState extends State<OxRadialThemeReveal>
   late final AnimationController _anim;
   ui.Image? _snapshot;
   Offset _origin = Offset.zero;
-  bool _revealing = false;
+  int _requestRevision = 0;
+
+  Duration get _motionDuration =>
+      OxMotionScope.of(context).scale(widget.duration);
 
   @override
   void initState() {
@@ -68,13 +69,24 @@ class _OxRadialThemeRevealState extends State<OxRadialThemeReveal>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_motionDuration == Duration.zero) {
+      _anim.stop(canceled: false);
+      _clearSnapshot();
+    }
+  }
+
+  @override
   void didUpdateWidget(OxRadialThemeReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller._handler = null;
       widget.controller._handler = _handleReveal;
+      _requestRevision++;
+      _anim.stop(canceled: false);
+      _clearSnapshot();
     }
-    _anim.duration = widget.duration;
   }
 
   @override
@@ -89,26 +101,29 @@ class _OxRadialThemeRevealState extends State<OxRadialThemeReveal>
 
   void _clearSnapshot() {
     final old = _snapshot;
-    setState(() {
-      _snapshot = null;
-      _revealing = false;
-    });
-    old?.dispose();
+    if (old == null) return;
+    setState(() => _snapshot = null);
+    old.dispose();
   }
 
   Future<void> _handleReveal(
     Offset globalOrigin,
     VoidCallback applyChange,
   ) async {
-    final motion = OxMotionScope.of(context);
-    if (!motion.physicsEnabled) {
+    final request = ++_requestRevision;
+    // 先停在当前波纹，再捕获屏幕上的组合画面，避免新波纹回到上一目标整帧。
+    _anim.stop(canceled: false);
+    if (_motionDuration == Duration.zero) {
+      _clearSnapshot();
       applyChange();
       return;
     }
 
-    final boundary = _boundaryKey.currentContext?.findRenderObject()
-        as RenderRepaintBoundary?;
+    final boundary =
+        _boundaryKey.currentContext?.findRenderObject()
+            as RenderRepaintBoundary?;
     if (boundary == null || !boundary.hasSize || boundary.size.isEmpty) {
+      _clearSnapshot();
       applyChange();
       return;
     }
@@ -121,12 +136,15 @@ class _OxRadialThemeRevealState extends State<OxRadialThemeReveal>
       captured = null;
     }
 
-    if (!mounted) {
+    if (!mounted || request != _requestRevision) {
       captured?.dispose();
       return;
     }
 
-    if (captured == null) {
+    final duration = _motionDuration;
+    if (captured == null || duration == Duration.zero) {
+      captured?.dispose();
+      _clearSnapshot();
       applyChange();
       return;
     }
@@ -136,48 +154,47 @@ class _OxRadialThemeRevealState extends State<OxRadialThemeReveal>
     setState(() {
       _snapshot = captured;
       _origin = localOrigin;
-      _revealing = true;
     });
     old?.dispose();
 
     applyChange();
-    _anim.duration = motion.scale(widget.duration);
-    if (_anim.duration == Duration.zero) {
-      _clearSnapshot();
-      return;
+    _anim.duration = duration;
+    try {
+      await _anim.forward(from: 0.0).orCancel;
+    } on TickerCanceled {
+      // 页面退出时，进行中的过渡随控制器一同释放。
     }
-    await _anim.forward(from: 0.0);
   }
 
   @override
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
-    return Stack(
-      fit: StackFit.passthrough,
-      children: <Widget>[
-        RepaintBoundary(
-          key: _boundaryKey,
-          child: widget.child,
-        ),
-        if (_revealing && snapshot != null)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: AnimatedBuilder(
-                animation: _anim,
-                builder: (context, _) {
-                  final t = Curves.easeOutCubic.transform(_anim.value);
-                  return CustomPaint(
-                    painter: _InvertedCircularRevealPainter(
-                      snapshot: snapshot,
-                      origin: _origin,
-                      progress: t,
-                    ),
-                  );
-                },
+    return RepaintBoundary(
+      key: _boundaryKey,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: <Widget>[
+          RepaintBoundary(child: widget.child),
+          if (snapshot != null)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _anim,
+                  builder: (context, _) {
+                    final t = Curves.easeOutCubic.transform(_anim.value);
+                    return CustomPaint(
+                      painter: _InvertedCircularRevealPainter(
+                        snapshot: snapshot,
+                        origin: _origin,
+                        progress: t,
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
