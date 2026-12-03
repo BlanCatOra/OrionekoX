@@ -27,6 +27,25 @@ void main() {
     }
   });
 
+  testWidgets('最近一次选用的额外表情只占用更多旁的位置', (tester) async {
+    Future<void> render(String? selected, String? recent) => tester.pumpWidget(
+      MaterialApp(home: OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: Scaffold(body: OxChatReactionPicker(selected: selected, recent: recent)),
+      )),
+    );
+    await render(null, null);
+    final down = tester.getCenter(find.text('👎'));
+    final slot = tester.getCenter(find.text('🎉'));
+    await render(null, '🧑🏽‍💻');
+    expect((tester.getCenter(find.text('🧑🏽‍💻')) - slot).distance, lessThan(0.01));
+    expect(tester.getCenter(find.text('👎')), down);
+    await render('🐱', '🧑🏽‍💻');
+    expect((tester.getCenter(find.text('🐱')) - slot).distance, lessThan(0.01));
+    expect(find.text('撤回'), findsOneWidget);
+    expect(tester.getCenter(find.text('👎')), down);
+  });
+
   for (final variant in OxThemeVariant.values) {
     for (final dark in [false, true]) {
       testWidgets('回应网格、更多和单枚表情 · $variant · 深色 $dark', (tester) async {

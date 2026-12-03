@@ -1324,6 +1324,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _setPendingQuote(message, selectedText: quote);
   }
 
+  final _recentReaction = Expando<String>();
+
   Future<void> _chooseMessageReaction(OxChatMessage message, int? segment) async {
     if (_runtime.multiSelect || !widget.chatVisible) return;
     final revision = _runtime.sessionSelectionRevision;
@@ -1335,7 +1337,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       context,
       title: '表情回应',
       bodyHandlesScroll: true,
-      child: OxChatReactionPicker(selected: reaction),
+      child: OxChatReactionPicker(
+        selected: reaction,
+        recent: _recentReaction[_runtime.activeSession],
+      ),
     );
     if (!mounted || selected == null || !widget.chatVisible ||
         _runtime.multiSelect || !identical(parts, message.replySegments) ||
@@ -1344,7 +1349,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       return;
     }
     final error = _runtime.toggleMessageReaction(message, selected, segment: segment);
-    if (error != null) OxToast.show(context, error);
+    if (error != null) {
+      OxToast.show(context, error);
+    } else if (selected != reaction &&
+        (selected == '👏' || selected == '🎉' ||
+            !oxChatReactionGroups['常用']!.containsKey(selected))) {
+      _recentReaction[_runtime.activeSession] = selected;
+    }
   }
 
   void _patMessageAvatar(OxChatMessage message) {

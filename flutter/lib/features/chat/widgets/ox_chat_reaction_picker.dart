@@ -4,9 +4,10 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class OxChatReactionPicker extends StatefulWidget {
-  const OxChatReactionPicker({super.key, required this.selected});
+  const OxChatReactionPicker({super.key, required this.selected, this.recent});
 
   final String? selected;
+  final String? recent;
 
   @override
   State<OxChatReactionPicker> createState() => _ReactionPickerState();
@@ -33,11 +34,16 @@ class _ReactionPickerState extends State<OxChatReactionPicker> {
     final t = OxThemeScope.of(context);
     final selected = widget.selected;
     if (!_more) {
-      final quick = {...oxChatReactionGroups['常用']!}..remove('👏');
-      if (selected != null && !quick.containsKey(selected)) {
-        quick.remove('🎉');
-        quick[selected] = oxChatReactionChoices[selected] ?? '已选';
-      }
+      final quick = {...oxChatReactionGroups['常用']!}
+        ..remove('👏')
+        ..remove('🎉');
+      final recent = widget.recent;
+      final extra = selected != null && !quick.containsKey(selected)
+          ? selected
+          : recent != null && !quick.containsKey(recent) && oxIsChatReaction(recent)
+          ? recent
+          : '🎉';
+      quick[extra] = oxChatReactionChoices[extra] ?? '最近';
       quick[''] = '更多';
       return SingleChildScrollView(child: _grid(quick));
     }
