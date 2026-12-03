@@ -202,13 +202,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 150));
 
       expect(find.byType(OxScrollFocusStrip), findsOneWidget);
-      expect(find.text('orreryAstral'), findsOneWidget);
-
+      await tester.scrollUntilVisible(find.text('主题参数'), 120, scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.text('主题参数'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('orreryAstral'),
         150,
         scrollable: find.byType(Scrollable).first,
       );
+      expect(find.text('orreryAstral'), findsOneWidget);
       await tester.tap(find.text('orreryAstral'));
       await tester.pump(const Duration(milliseconds: 150));
       expect(ctrl.value, OxThemeVariant.orreryAstral);

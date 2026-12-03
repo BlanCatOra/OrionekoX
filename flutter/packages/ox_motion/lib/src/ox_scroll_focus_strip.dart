@@ -13,6 +13,7 @@ class OxScrollFocusStrip extends StatefulWidget {
     required this.itemCount,
     required this.itemBuilder,
     this.initialIndex = 0,
+    this.controller,
     this.viewportFraction = 0.72,
     this.padEnds = true,
     this.minScale = 0.85,
@@ -23,8 +24,9 @@ class OxScrollFocusStrip extends StatefulWidget {
 
   final int itemCount;
   final Widget Function(BuildContext context, int index, double focus)
-      itemBuilder;
+  itemBuilder;
   final int initialIndex;
+  final PageController? controller;
   final double viewportFraction;
   final bool padEnds;
   final double minScale;
@@ -44,30 +46,33 @@ class _OxScrollFocusStripState extends State<OxScrollFocusStrip> {
   @override
   void initState() {
     super.initState();
-    final safeInit =
-        widget.itemCount <= 0 ? 0 : widget.initialIndex.clamp(0, widget.itemCount - 1);
-    _currentPage = safeInit.toDouble();
-    _lastReportedIndex = safeInit;
-    _pageCtrl = PageController(
-      initialPage: safeInit,
-      viewportFraction: widget.viewportFraction.clamp(0.35, 0.95),
-    )..addListener(_onScroll);
+    _bindController(widget.initialIndex);
+  }
+
+  void _bindController(int index) {
+    final page = widget.itemCount == 0
+        ? 0
+        : index.clamp(0, widget.itemCount - 1);
+    _pageCtrl =
+        widget.controller ??
+        PageController(
+          initialPage: page,
+          viewportFraction: widget.viewportFraction.clamp(0.35, 0.95),
+        );
+    _currentPage = _pageCtrl.initialPage.toDouble();
+    _lastReportedIndex = _pageCtrl.initialPage;
+    _pageCtrl.addListener(_onScroll);
   }
 
   @override
   void didUpdateWidget(OxScrollFocusStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.viewportFraction != widget.viewportFraction) {
-      final page = _currentPage.round().clamp(
-        0,
-        widget.itemCount > 0 ? widget.itemCount - 1 : 0,
-      );
+    if (oldWidget.controller != widget.controller ||
+        (widget.controller == null &&
+            oldWidget.viewportFraction != widget.viewportFraction)) {
       _pageCtrl.removeListener(_onScroll);
-      _pageCtrl.dispose();
-      _pageCtrl = PageController(
-        initialPage: page,
-        viewportFraction: widget.viewportFraction.clamp(0.35, 0.95),
-      )..addListener(_onScroll);
+      if (oldWidget.controller == null) _pageCtrl.dispose();
+      _bindController(_currentPage.round());
     }
   }
 
@@ -89,7 +94,7 @@ class _OxScrollFocusStripState extends State<OxScrollFocusStrip> {
   @override
   void dispose() {
     _pageCtrl.removeListener(_onScroll);
-    _pageCtrl.dispose();
+    if (widget.controller == null) _pageCtrl.dispose();
     super.dispose();
   }
 

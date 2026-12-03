@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
+import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -10,38 +13,54 @@ import 'package:ox_glass/ox_glass.dart';
 ///
 /// 顶部以 [OxScrollFocusStrip] 横向轮播展示全部内置主题的真实令牌微缩标本，
 /// 居中项自动平滑放大聚焦；下方保留完整索引列表便于快速对比与一键切换。
-class ThemePresetsPage extends StatelessWidget {
+class ThemePresetsPage extends StatefulWidget {
   const ThemePresetsPage({super.key, required this.controller});
 
   final OxThemeController controller;
 
-  static ({String title, String tagline, String sampleLine, String contrastTag})
-      _metaOf(OxThemeVariant v) {
+  @override
+  State<ThemePresetsPage> createState() => _ThemePresetsPageState();
+}
+
+class _ThemePresetsPageState extends State<ThemePresetsPage> {
+  late final PageController _pages;
+  late int _visiblePage;
+  bool _details = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _visiblePage = widget.controller.value.index;
+    _pages = PageController(initialPage: _visiblePage, viewportFraction: .86);
+  }
+
+  void _select(OxThemeVariant v) {
+    widget.controller.select(v);
+    if (!_pages.hasClients || _pages.page == v.index.toDouble()) return;
+    final motion = OxMotionScope.of(context);
+    if (motion.isReduced || MediaQuery.disableAnimationsOf(context)) {
+      _pages.jumpToPage(v.index);
+    } else {
+      _pages.animateToPage(
+        v.index,
+        duration: motion.expandDuration,
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  static ({String title, String tagline}) _metaOf(OxThemeVariant v) {
     return switch (v) {
-      OxThemeVariant.paperInk => (
-        title: v.label,
-        tagline: '暖纸色与陶土橙',
-        sampleLine: '纸页留白间，保持克制清晰的阅读秩序。',
-        contrastTag: 'AAA 14.2:1',
-      ),
-      OxThemeVariant.obsidianGlass => (
-        title: v.label,
-        tagline: '蓝灰色毛玻璃',
-        sampleLine: '低眩光深空层次，让夜间思考与终端协作更专注。',
-        contrastTag: 'AAA 16.4:1',
-      ),
-      OxThemeVariant.terminalMono => (
-        title: v.label,
-        tagline: '等宽字与琥珀色',
-        sampleLine: '所有数字、路径与命令严格按等宽字符网格对齐。',
-        contrastTag: 'AAA 15.1:1',
-      ),
-      OxThemeVariant.orreryAstral => (
-        title: v.label,
-        tagline: '灰白底色与衬线字',
-        sampleLine: '灰白画布与细分隔线。',
-        contrastTag: 'AAA 16.8:1',
-      ),
+      OxThemeVariant.paperInk => (title: v.label, tagline: '陶土橙与衬线字'),
+      OxThemeVariant.obsidianGlass => (title: v.label, tagline: '蓝灰色毛玻璃'),
+      OxThemeVariant.terminalMono => (title: v.label, tagline: '等宽字与琥珀色'),
+      OxThemeVariant.orreryAstral => (title: v.label, tagline: '灰阶底色与细分隔线'),
     };
   }
 
@@ -51,39 +70,25 @@ class ThemePresetsPage extends StatelessWidget {
     final sp = t.spacing;
     final c = t.colors;
     const variants = OxThemeVariant.values;
-    final initialIdx =
-        variants.indexOf(controller.value).clamp(0, variants.length - 1);
 
     return OxPageScaffold(
       title: '主题预设库',
-      subtitle: '当前：${_metaOf(controller.value).title} · 左右滑动预览全部主题标本',
       children: [
-        ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (bounds) => const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: <Color>[
-              Color(0xFFFFFFFF),
-              Color(0xFFFFFFFF),
-              Color(0x00FFFFFF),
-            ],
-            stops: <double>[0.0, 0.85, 0.99],
-          ).createShader(bounds),
-          child: OxScrollFocusStrip(
-            itemCount: variants.length,
-            initialIndex: initialIdx,
-            viewportFraction: 0.90,
-            padEnds: false,
-            minScale: 0.94,
-            minOpacity: 0.80,
-            height: 188 +
-                ((MediaQuery.textScalerOf(context).scale(1.0) *
-                                t.typography.scaleFactor) -
-                            1.0)
-                        .clamp(0.0, 0.8) *
-                    78.0,
-            itemBuilder: (ctx, index, focus) {
+        OxScrollFocusStrip(
+          itemCount: variants.length,
+          controller: _pages,
+          onSelectedChanged: (page) => setState(() => _visiblePage = page),
+          padEnds: false,
+          minScale: 0.94,
+          minOpacity: 0.80,
+          height:
+              188 +
+              ((MediaQuery.textScalerOf(context).scale(1.0) *
+                              t.typography.scaleFactor) -
+                          1.0)
+                      .clamp(0.0, 0.8) *
+                  78.0,
+          itemBuilder: (ctx, index, focus) {
             final v = variants[index];
             final preview = OxThemes.of(
               v,
@@ -91,7 +96,7 @@ class ThemePresetsPage extends StatelessWidget {
             );
             final pc = preview.colors;
             final meta = _metaOf(v);
-            final active = controller.value == v;
+            final active = widget.controller.value == v;
             final isDarkPreview = preview.brightness == Brightness.dark;
             final parallaxShift = Offset(
               (1.0 - focus) * (index.isEven ? 0.55 : -0.55),
@@ -106,7 +111,7 @@ class ThemePresetsPage extends StatelessWidget {
               ),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => controller.select(v),
+                onTap: () => _select(v),
                 child: Container(
                   decoration: BoxDecoration(
                     color: pc.canvas,
@@ -138,395 +143,358 @@ class ThemePresetsPage extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: Text(
-                                      meta.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: preview.typography.cardTitle
-                                          .copyWith(
-                                        fontSize: t.typography.sp(17.5, max: 24.1),
-                                        fontWeight: FontWeight.w700,
-                                        color: pc.contentPrimary,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3.5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: active
-                                          ? pc.brandPrimary
-                                          : pc.surfaceSubtle,
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: active
-                                          ? null
-                                          : Border.all(
-                                              color: pc.borderDefault,
-                                              width: 0.8,
-                                            ),
-                                    ),
-                                    child: Text(
-                                      active ? '当前使用' : meta.contrastTag,
-                                      style: preview.typography.mono.copyWith(
-                                        fontSize: t.typography.sp(10.0, max: 13.8),
-                                        fontWeight: FontWeight.w600,
-                                        color: active
-                                            ? pc.accentOn
-                                            : pc.contentSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                meta.tagline,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: preview.typography.bodyMuted.copyWith(
-                                  fontSize: t.typography.sp(12.0, max: 16.6),
-                                  color: pc.contentSecondary,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              // 微缩卡片标本
-                              Expanded(
-                                child: Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: pc.surface,
-                                    borderRadius: OxConcentricRadius.circular(
-                                      preview.radius.lg,
-                                      6,
-                                    ),
-                                    border: Border.all(
-                                      color: pc.borderDefault,
-                                      width: 0.85,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: <Widget>[
-                                      Text(
-                                        meta.sampleLine,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: preview
-                                            .typography.resolvedBodyReading
-                                            .copyWith(
-                                          fontSize: 12.5,
-                                          height: 1.48,
-                                          fontWeight: FontWeight.w400,
-                                          color: pc.contentSecondary,
-                                        ),
-                                      ),
-                                      Row(
-                                        children: <Widget>[
-                                          for (final sw in <Color>[
-                                            pc.canvas,
-                                            pc.surface,
-                                            pc.brandPrimary,
-                                            pc.contentPrimary,
-                                          ])
-                                            Container(
-                                              width: 15,
-                                              height: 15,
-                                              margin: const EdgeInsets.only(
-                                                right: 6,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: sw,
-                                                shape: BoxShape.circle,
-                                                border: Border.all(
-                                                  color: isDarkPreview
-                                                      ? const Color(0x73FFFFFF)
-                                                      : const Color(0x42000000),
-                                                  width: 1.0,
-                                                ),
-                                              ),
-                                            ),
-                                          Expanded(
-                                            child: Text(
-                                              preview.id,
-                                              textAlign: TextAlign.right,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: preview.typography.mono
-                                                  .copyWith(
-                                                fontSize: t.typography.sp(10.0, max: 13.8),
-                                                fontWeight: FontWeight.w500,
-                                                color: pc.contentSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                  ),
-                ),
-              ),
-            );
-          },
-          ),
-        ),
-        SizedBox(height: sp.lg),
-        Text(
-          '全部内置预设',
-          style: t.typography.label.copyWith(
-            fontSize: t.typography.sp(12.5, max: 17.2),
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.35,
-            color: c.contentSecondary,
-          ),
-        ),
-        SizedBox(height: sp.sm),
-        ...variants.map((v) {
-          final active = controller.value == v;
-          final meta = _metaOf(v);
-          final preview = OxThemes.of(
-            v,
-            dark: t.brightness == Brightness.dark,
-          );
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: OxPressScale(
-              pressedScale: 0.99,
-              onTap: () => controller.select(v),
-              child: Container(
-                padding: EdgeInsets.all(sp.cardPadding),
-                decoration: BoxDecoration(
-                  color: c.surface,
-                  borderRadius: t.radius.cardBorderRadius,
-                  border: Border.all(
-                    color: c.borderDefault,
-                    width: 0.9,
-                  ),
-                  boxShadow: t.resolvedCardShadows,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: preview.colors.canvas,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: c.borderStrong.withValues(alpha: 0.48),
-                          width: 1.1,
-                        ),
-                      ),
-                      alignment: Alignment.center,
-                      child: Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: preview.colors.brandPrimary,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: preview.brightness == Brightness.dark
-                                ? const Color(0x66FFFFFF)
-                                : const Color(0x44000000),
-                            width: 1.0,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
                           Row(
                             children: <Widget>[
-                              Flexible(
+                              Expanded(
                                 child: Text(
                                   meta.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: t.typography.cardTitle,
+                                  style: preview.typography.cardTitle.copyWith(
+                                    fontSize: t.typography.sp(17.5, max: 24.1),
+                                    fontWeight: FontWeight.w700,
+                                    color: pc.contentPrimary,
+                                  ),
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              Flexible(
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? pc.brandPrimary
+                                      : pc.surfaceSubtle,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: active
+                                      ? null
+                                      : Border.all(
+                                          color: pc.borderDefault,
+                                          width: 0.8,
+                                        ),
+                                ),
                                 child: Text(
-                                  v.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.typography.mono.copyWith(
-                                    fontSize: t.typography.sp(11.0, max: 15.2),
-                                    color: c.contentPrimary.withValues(
-                                      alpha: t.brightness == Brightness.dark
-                                          ? 0.78
-                                          : 0.72,
-                                    ),
+                                  active ? '当前' : _inkContrast(preview),
+                                  style: preview.typography.mono.copyWith(
+                                    fontSize: t.typography.sp(10.0, max: 13.8),
+                                    fontWeight: FontWeight.w600,
+                                    color: active
+                                        ? pc.accentOn
+                                        : pc.contentSecondary,
                                   ),
                                 ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Row(
-                            children: <Widget>[
-                              Flexible(
-                                flex: 0,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 5.0,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: c.surfaceMuted,
-                                    borderRadius: BorderRadius.circular(5),
-                                    border: Border.all(
-                                      color: c.borderStrong
-                                          .withValues(alpha: 0.34),
-                                      width: 0.75,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    meta.contrastTag,
-                                    maxLines: 1,
+                          Text(
+                            meta.tagline,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: preview.typography.bodyMuted.copyWith(
+                              fontSize: t.typography.sp(12.0, max: 16.6),
+                              color: pc.contentSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          // 微缩卡片标本
+                          Expanded(
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: pc.surface,
+                                borderRadius: OxConcentricRadius.circular(
+                                  preview.radius.lg,
+                                  6,
+                                ),
+                                border: Border.all(
+                                  color: pc.borderDefault,
+                                  width: 0.85,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: <Widget>[
+                                  Text(
+                                    '周五，下午 3:30 见。',
+                                    maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: t.typography.mono.copyWith(
-                                      fontSize: t.typography.sp(10.2, max: 13.5),
-                                      fontWeight: FontWeight.w600,
-                                      color: c.contentPrimary,
-                                    ),
+                                    style: preview
+                                        .typography
+                                        .resolvedBodyReading
+                                        .copyWith(
+                                          fontSize: 12.5,
+                                          height: 1.48,
+                                          fontWeight: FontWeight.w400,
+                                          color: pc.contentPrimary,
+                                        ),
                                   ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  meta.tagline.split(' × ').take(2).join(' × '),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.typography.bodyMuted.copyWith(
-                                    fontSize: t.typography.sp(12.0, max: 15.5),
-                                    color: c.contentPrimary.withValues(
-                                      alpha: t.brightness == Brightness.dark
-                                          ? 0.78
-                                          : 0.74,
-                                    ),
+                                  Row(
+                                    children: <Widget>[
+                                      for (final sw in <Color>[
+                                        pc.canvas,
+                                        pc.surface,
+                                        pc.brandPrimary,
+                                        pc.contentPrimary,
+                                      ])
+                                        Container(
+                                          width: 15,
+                                          height: 15,
+                                          margin: const EdgeInsets.only(
+                                            right: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: sw,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: isDarkPreview
+                                                  ? const Color(0x73FFFFFF)
+                                                  : const Color(0x42000000),
+                                              width: 1.0,
+                                            ),
+                                          ),
+                                        ),
+                                      Expanded(
+                                        child: Text(
+                                          'Aa · 0123',
+                                          textAlign: TextAlign.right,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: preview.typography.mono
+                                              .copyWith(
+                                                fontSize: t.typography.sp(
+                                                  10.0,
+                                                  max: 13.8,
+                                                ),
+                                                fontWeight: FontWeight.w500,
+                                                color: pc.contentSecondary,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 64),
-                      child: active
-                          ? Container(
-                              constraints: const BoxConstraints(minHeight: 28),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: c.surfaceTinted,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: c.brandPrimary.withValues(alpha: 0.34),
-                                  width: 0.9,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Icon(
-                                    Icons.check_rounded,
-                                    size: 13,
-                                    color: c.accentInk,
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    '当前',
-                                    style: t.typography.label.copyWith(
-                                      fontSize: t.typography.sp(11.5, max: 15.9),
-                                      fontWeight: FontWeight.w600,
-                                      color: c.accentInk,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                          : Container(
-                              height: 28,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
-                              decoration: BoxDecoration(
-                                color: c.surfaceElevated,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: c.borderStrong.withValues(alpha: 0.76),
-                                  width: 1.0,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                '应用',
-                                style: t.typography.label.copyWith(
-                                  fontSize: t.typography.sp(12.0, max: 16.6),
-                                  fontWeight: FontWeight.w600,
-                                  color: c.contentPrimary,
-                                ),
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }),
-        const SizedBox(height: 6),
-        OxCard(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(
-            children: <Widget>[
-              Icon(
-                Icons.tune_rounded,
-                size: 18,
-                color: c.contentSecondary,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '共 ${variants.length} 套内置主题预设 · 返回外观中心可调整圆角、间距密度与 JSON 导入导出。',
-                  style: t.typography.bodyMuted.copyWith(
-                    fontSize: t.typography.sp(12.5, max: 17.2),
-                    height: 1.5,
-                    color: c.contentSecondary,
                   ),
                 ),
               ),
-            ],
+            );
+          },
+        ),
+        SizedBox(height: sp.lg),
+        Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OxButton(
+                  label: _details ? '收起参数' : '主题参数',
+                  tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
+                  onPressed: () => setState(() => _details = !_details),
+                ),
+              ),
+            ),
+            Text(
+              '${_visiblePage + 1} / ${variants.length}',
+              semanticsLabel:
+                  '预览第 ${_visiblePage + 1} 款，共 ${variants.length} 款',
+              style: t.typography.mono.copyWith(color: c.contentSecondary),
+            ),
+          ],
+        ),
+        SizedBox(height: sp.sm),
+        ...variants.map((v) {
+          final active = widget.controller.value == v;
+          final meta = _metaOf(v);
+          final preview = OxThemes.of(v, dark: t.brightness == Brightness.dark);
+          return Padding(
+            padding: EdgeInsets.only(bottom: sp.sm),
+            child: _PresetRow(
+              variant: v,
+              description: meta.tagline,
+              preview: preview,
+              active: active,
+              details: _details,
+              onSelect: () => _select(v),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+}
+
+String _inkContrast(OxThemeTokens t) =>
+    '${OxContrastAudit.contrastRatio(t.colors.contentPrimary, t.colors.surface).toStringAsFixed(1)}:1';
+
+class _PresetRow extends StatelessWidget {
+  const _PresetRow({
+    required this.variant,
+    required this.description,
+    required this.preview,
+    required this.active,
+    required this.details,
+    required this.onSelect,
+  });
+
+  final OxThemeVariant variant;
+  final String description;
+  final OxThemeTokens preview;
+  final bool active;
+  final bool details;
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final ratio = _inkContrast(preview);
+    final title = Text(variant.label, style: t.typography.cardTitle);
+    final detail = Text(description, style: t.typography.bodyMuted);
+    final stats = Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          variant.name,
+          style: t.typography.mono.copyWith(
+            color: c.contentSecondary,
+            fontSize: t.typography.sp(11, max: 15.2),
+          ),
+        ),
+        Text(
+          '正文对比度 $ratio',
+          style: t.typography.mono.copyWith(
+            color: c.contentSecondary,
+            fontSize: t.typography.sp(11, max: 15.2),
           ),
         ),
       ],
+    );
+    final swatch = Container(
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+        color: preview.colors.canvas,
+        border: Border.all(color: c.borderStrong),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      alignment: Alignment.center,
+      child: Container(
+        width: 13,
+        height: 13,
+        decoration: BoxDecoration(
+          color: preview.colors.brandPrimary,
+          shape: BoxShape.circle,
+        ),
+      ),
+    );
+    final action = DecoratedBox(
+      decoration: BoxDecoration(
+        color: active ? c.surfaceTinted : c.surfaceElevated,
+        borderRadius: BorderRadius.circular(100),
+        border: Border.all(color: active ? c.accentInk : c.borderDefault),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (active) ...[
+              Icon(Icons.check_rounded, size: 14, color: c.accentInk),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              active ? '当前' : '应用',
+              style: t.typography.label.copyWith(
+                color: active ? c.accentInk : c.contentPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return Semantics(
+      label: details
+          ? '${variant.label}，$description，${variant.name}，正文对比度 $ratio'
+          : '${variant.label}，$description',
+      selected: active,
+      button: true,
+      onTap: onSelect,
+      excludeSemantics: true,
+      child: OxKeyboardAction(
+        surfaceColor: c.surface,
+        borderRadius: t.radius.cardBorderRadius,
+        onActivate: onSelect,
+        child: OxPressScale(
+          pressedScale: 0.99,
+          onTap: onSelect,
+          child: Container(
+            key: ValueKey('preset-row-${variant.name}'),
+            padding: EdgeInsets.all(t.spacing.cardPadding),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: t.radius.cardBorderRadius,
+              border: Border.all(color: active ? c.accentInk : c.borderDefault),
+            ),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final em = MediaQuery.textScalerOf(context)
+                    .scale(t.typography.label.fontSize ?? 12);
+                final compact = box.maxWidth < 16 * em + 64;
+                final summary = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (compact) ...[
+                      Row(
+                        children: [
+                          swatch,
+                          const SizedBox(width: 10),
+                          Expanded(child: title),
+                          const SizedBox(width: 4),
+                          action,
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      detail,
+                    ] else
+                      Row(
+                        children: [
+                          swatch,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Wrap(
+                              spacing: 10,
+                              runSpacing: 2,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [title, detail],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          action,
+                        ],
+                      ),
+                    if (details) ...[const SizedBox(height: 8), stats],
+                  ],
+                );
+                return summary;
+              },
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

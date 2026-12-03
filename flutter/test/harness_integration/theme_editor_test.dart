@@ -121,7 +121,9 @@ void main() {
         ThemePresetsPage(controller: providers.themeController),
       );
 
-      // 三个变体名都出现。
+      await tester.ensureVisible(find.text('主题参数'));
+      await tester.tap(find.text('主题参数'));
+      await tester.pumpAndSettle();
       for (final variant in OxThemeVariant.values) {
         expect(find.text(variant.name), findsWidgets);
       }
@@ -135,7 +137,12 @@ void main() {
         ThemePresetsPage(controller: providers.themeController),
       );
 
-      await tester.tap(find.text(OxThemeVariant.terminalMono.name).first);
+      await tester.ensureVisible(find.text('主题参数'));
+      await tester.tap(find.text('主题参数'));
+      await tester.pumpAndSettle();
+      final name = find.text(OxThemeVariant.terminalMono.name).first;
+      await tester.ensureVisible(name);
+      await tester.tap(name);
       await tester.pump(const Duration(milliseconds: 150));
 
       expect(providers.themeController.value, OxThemeVariant.terminalMono);

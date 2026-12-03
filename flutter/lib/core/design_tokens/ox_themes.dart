@@ -35,6 +35,7 @@ const List<String> cjkFontFallback = <String>[
   'PingFang SC',
   'Hiragino Sans GB',
   'Microsoft YaHei',
+  paperFontFamily,
   'sans-serif',
 ];
 
