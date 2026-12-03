@@ -920,6 +920,13 @@ void main() {
       expect(room.conversation.phase, OxVoicePhase.failed);
       expect(phases, isNot(contains(OxVoicePhase.recording)));
       expect(room.conversation.notice, contains('权限'));
+      final denied = room.conversation.deniedMicrophone!;
+      room.conversation.microphoneRestored('other');
+      expect(room.conversation.phase, OxVoicePhase.failed);
+      room.conversation.microphoneRestored(denied);
+      expect(room.conversation.phase, OxVoicePhase.idle);
+      expect(room.conversation.deniedMicrophone, isNull);
+      expect(phases, isNot(contains(OxVoicePhase.recording)));
       room.audio.denied = false;
       await room.conversation.start(room.settings);
       await room.conversation.finish();

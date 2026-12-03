@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show MethodChannel, PlatformException, MissingPluginException;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/ox_providers.dart';
@@ -195,9 +196,36 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     binding.ensureVisualUpdate();
   }
 
+  static const _permissions = MethodChannel('orionekox/lifecycle');
+
+  Future<void> _openMicrophoneSettings() async {
+    try {
+      if (await _permissions.invokeMethod<bool>('openPermissionSetting', 'app') == true) return;
+    } on PlatformException {
+      // Some launchers do not expose the app settings activity.
+    } on MissingPluginException {
+      // Secondary windows may have no settings channel.
+    }
+    if (mounted) OxToast.show(context, '请在系统设置中为 OrionekoX 开启麦克风。');
+  }
+
+  Future<void> _checkMicrophone(String turn) async {
+    try {
+      final state = await _permissions.invokeMethod<Object?>('permissionState');
+      if (mounted && state is Map && state['microphone'] == true) {
+        call.microphoneRestored(turn);
+      }
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (call.deniedMicrophone case final turn?) unawaited(_checkMicrophone(turn));
       _reloadLocalSpeech();
       _scheduleStartOnFocus();
       return;
@@ -468,7 +496,19 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (!call.active)
+                          if (!call.active && call.deniedMicrophone != null)
+                            OxActionBar(children: [
+                              OxButton(
+                                label: '重新说话',
+                                tone: OxButtonTone.secondary,
+                                onPressed: ready ? _start : null,
+                              ),
+                              OxButton(
+                                label: '麦克风权限',
+                                onPressed: _openMicrophoneSettings,
+                              ),
+                            ])
+                          else if (!call.active)
                             OxButton(
                               label: retry ? '重新说话' : '开始录音',
                               icon: Icons.mic_none_rounded,

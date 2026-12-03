@@ -122,6 +122,16 @@ class OxVoiceConversation extends OxVoiceChainService {
   bool get audioInterrupted => _audioInterrupted;
   int get recordedMs => _capture?.milliseconds ?? 0;
   String heard = '', replyText = '', notice = '';
+  String? _deniedMicrophone;
+  String? get deniedMicrophone => _deniedMicrophone;
+
+  void microphoneRestored(String turn) {
+    if (_disposed || turn != _deniedMicrophone || phase != OxVoicePhase.failed) return;
+    _deniedMicrophone = null;
+    notice = '';
+    recoverToIdle();
+  }
+
   final meter = ValueNotifier<(int, List<double>)>((0, const []));
   bool get ownsSession =>
       (_assistant || chat.activeSessionId == session) &&
@@ -305,6 +315,7 @@ class OxVoiceConversation extends OxVoiceChainService {
     _settings = settings;
     _voiceProfile = profile;
     _chatDestination = _currentChatDestination();
+    _deniedMicrophone = null;
     _opening = true;
     _ending = false;
     _audioInterrupted = false;
@@ -465,6 +476,8 @@ class OxVoiceConversation extends OxVoiceChainService {
   }
 
   Future<void> _fail(String t, Object e) async {
+    _deniedMicrophone = e is PlatformException && e.code == 'VOICE_PERMISSION'
+        ? t : null;
     notice = _describe(e);
     _lastTurnEnd = (ticket: t, replyRevision: null);
     _opening = false;
