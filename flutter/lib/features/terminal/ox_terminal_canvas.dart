@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
+import 'package:orionekox/core/widgets/ox_badge.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 
 /// 原生终端帧画布：屏幕本身是唯一 IME 输入焦点面，无任何可见命令输入框；
@@ -348,6 +350,13 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     }
   }
 
+  void _retryViewport() {
+    final grid = _targetGrid;
+    if (grid != null && _isBindingCurrent) {
+      unawaited(widget.controller.updateViewportGrid(grid.rows, grid.columns));
+    }
+  }
+
   Widget _buildScreen(
     BoxConstraints constraints,
     OxPtySessionEntry? session,
@@ -450,7 +459,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
           _screenDescription = frame?.extractPlainText().trimRight() ?? '';
         }
         final horizontalPad = isV4 ? t.spacing.pageHorizontal : 12.0;
-        return Focus(
+        final screen = Focus(
           focusNode: _hardwareFocus,
           onKeyEvent: _handleHardwareKey,
           onFocusChange: (focused) {
@@ -500,6 +509,36 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
               ),
             ),
           ),
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            screen,
+            if (_isBindingCurrent && widget.controller.viewportResizeFailed)
+              PositionedDirectional(
+                top: t.spacing.sm,
+                start: horizontalPad,
+                end: horizontalPad,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: t.spacing.xs,
+                  children: [
+                    Semantics(
+                      liveRegion: true,
+                      child: const OxBadge(label: '终端尺寸未同步', tone: OxBadgeTone.warning),
+                    ),
+                    OxButton(
+                      label: '重试',
+                      semanticLabel: '重试同步终端尺寸',
+                      size: OxButtonSize.compact,
+                      tone: OxButtonTone.secondary,
+                      onPressed: _retryViewport,
+                    ),
+                  ],
+                ),
+              ),
+          ],
         );
       },
     );

@@ -9,6 +9,8 @@ enum OxModifierState { off, oneshot, locked }
 
 enum OxTerminalCursorStyle { block, bar }
 
+typedef _TerminalGrid = ({int rows, int columns});
+
 /// 与 TerminalPty.key / OxTerminalScreen 键值表完全对齐的特殊功能键码。
 abstract final class OxPtyKeyCode {
   static const int enter = 1;
@@ -60,6 +62,9 @@ class OxPtySessionEntry {
   int _frameScrollOffset;
   int lastScrollTotal = 0;
   int frameEpoch = 0;
+  _TerminalGrid? _appliedGrid;
+  _TerminalGrid? _failedGrid;
+  ({_TerminalGrid grid, Future<void> done})? _viewportWork;
   String? occupiedByAgentName;
   bool directIme = false;
   bool get starting => pid < 0 && exitCode == null && errorMessage == null;
@@ -67,6 +72,7 @@ class OxPtySessionEntry {
 
   void _setFrame(OxTerminalFrame frame, {required int scroll}) {
     this.frame = frame;
+    _appliedGrid ??= (rows: frame.rows, columns: frame.columns);
     if (scroll == 0 && !frame.alternate) _historyFrame = frame;
     _frameScrollOffset = scroll;
     lastScrollTotal = frame.scrollTotal;
@@ -135,8 +141,7 @@ class OxTerminalController extends ChangeNotifier {
       bridge,
     _ => null,
   };
-  int _lastRows = 24;
-  int _lastColumns = 80;
+  _TerminalGrid _viewport = (rows: 24, columns: 80);
 
   bool _displayPaused = false;
   bool _shortcutCollapsed = false;
@@ -186,6 +191,10 @@ class OxTerminalController extends ChangeNotifier {
       : null;
 
   String? get activeOccupiedByAgentName => activeSession?.occupiedByAgentName;
+  bool get viewportResizeFailed {
+    final session = activeSession;
+    return session != null && session.alive && session._failedGrid == _viewport;
+  }
 
   Future<bool> restoreRunning() {
     final bridge = _native;
@@ -392,16 +401,15 @@ class OxTerminalController extends ChangeNotifier {
     _renewInputBinding();
     notifyListeners();
 
-    final spawnRows = _lastRows;
-    final spawnColumns = _lastColumns;
+    final spawnGrid = _viewport;
     try {
       final info = await _bridge.createSession(
         sessionId: id,
         shell: sessionShell,
         cwd: cwd,
         ubuntuStartupCommand: ubuntuStartupCommand,
-        rows: spawnRows,
-        columns: spawnColumns,
+        rows: spawnGrid.rows,
+        columns: spawnGrid.columns,
         history: _historyLines,
       );
       if (_disposed || !_sessions.any((s) => s.id == id)) {
@@ -414,10 +422,11 @@ class OxTerminalController extends ChangeNotifier {
       entry.cwd = info.cwd;
       entry.alive = entry.exitCode == null;
       entry.errorMessage = null;
+      entry._appliedGrid = spawnGrid;
       _needsPowerShell = false;
       if (entry.alive &&
           identical(entry, activeSession) &&
-          (spawnRows != _lastRows || spawnColumns != _lastColumns)) {
+          spawnGrid != _viewport) {
         await _resizeActiveFrame(entry, readFrame: false);
       }
       final initialFrameEpoch = ++entry.frameEpoch;
@@ -564,44 +573,63 @@ class OxTerminalController extends ChangeNotifier {
   }
 
   Future<void> updateViewportGrid(int rows, int columns) async {
-    final boundedRows = rows.clamp(2, 300);
-    final boundedCols = columns.clamp(2, 512);
-    if (_lastRows == boundedRows && _lastColumns == boundedCols) return;
-    _lastRows = boundedRows;
-    _lastColumns = boundedCols;
-    final s = activeSession;
-    if (s == null || !s.alive) return;
-    await _resizeActiveFrame(s);
+    if (_disposed) return;
+    _viewport = (rows: rows.clamp(2, 300), columns: columns.clamp(2, 512));
+    final session = activeSession;
+    if (session == null || !session.alive) return;
+    if (session._appliedGrid == _viewport &&
+        session._failedGrid == null &&
+        session._viewportWork == null) {
+      return;
+    }
+    await _resizeActiveFrame(session);
   }
+
+  bool _ownsViewport(OxPtySessionEntry session, _TerminalGrid grid) =>
+      !_disposed && identical(session, activeSession) && _viewport == grid;
 
   Future<void> _resizeActiveFrame(
     OxPtySessionEntry session, {
     bool readFrame = true,
   }) async {
-    if (!identical(session, activeSession)) return;
-    final rows = _lastRows;
-    final columns = _lastColumns;
-    if (session.alive) {
-      try {
-        await _bridge.resize(session.id, rows: rows, columns: columns);
-      } on PlatformException catch (error) {
-        if (_disposed ||
-            !session.alive ||
-            !_sessions.contains(session) ||
-            rows != _lastRows ||
-            columns != _lastColumns) {
-          return;
-        }
-        session.errorMessage = error.message ?? error.code;
-        if (identical(session, activeSession)) notifyListeners();
-        return;
-      }
+    final grid = _viewport;
+    if (!_ownsViewport(session, grid)) return;
+    while (session._viewportWork != null) {
+      final pending = session._viewportWork!;
+      await pending.done;
+      // 同一尺寸共用在途结果，期间经过的中间尺寸不再发送。
+      if (pending.grid == grid || !_ownsViewport(session, grid)) return;
     }
-    if (readFrame &&
-        identical(session, activeSession) &&
-        rows == _lastRows &&
-        columns == _lastColumns) {
-      await _fetchSessionFrame(session);
+    final done = _syncViewport(session, grid, readFrame: readFrame)
+        .whenComplete(() {
+          session._viewportWork = null;
+        });
+    session._viewportWork = (grid: grid, done: done);
+    await done;
+  }
+
+  Future<void> _syncViewport(
+    OxPtySessionEntry session,
+    _TerminalGrid grid, {
+    required bool readFrame,
+  }) async {
+    try {
+      if (session.alive && session._appliedGrid != grid) {
+        await _bridge.resize(session.id, rows: grid.rows, columns: grid.columns);
+        if (_disposed || !_sessions.contains(session)) return;
+        session._appliedGrid = grid;
+      }
+      if (!_ownsViewport(session, grid)) return;
+      if (readFrame) await _fetchSessionFrame(session);
+      if (_ownsViewport(session, grid) && session._failedGrid != null) {
+        session._failedGrid = null;
+        notifyListeners();
+      }
+    } on PlatformException {
+      if (_ownsViewport(session, grid) && session.alive && session._failedGrid != grid) {
+        session._failedGrid = grid;
+        notifyListeners();
+      }
     }
   }
 
