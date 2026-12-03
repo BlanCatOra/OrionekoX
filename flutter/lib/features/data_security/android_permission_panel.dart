@@ -61,12 +61,11 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
     } on MissingPluginException {
       status = null;
     }
-    final permission = await notifications;
     if (!mounted || revision != _revision) return;
-    setState(() {
-      _status = status ?? const {};
-      if (permission != 'unavailable') _notifications = permission;
-    });
+    setState(() => _status = status ?? const {});
+    final permission = await notifications;
+    if (!mounted || revision != _revision || permission == 'unavailable') return;
+    if (_notifications != permission) setState(() => _notifications = permission);
   }
 
   Future<void> _change(String permission, {bool request = false}) async {
@@ -89,8 +88,30 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
             ) ??
             false;
       }
-    } on PlatformException {
-      opened = false;
+    } on PlatformException catch (e) {
+      if (e.code == 'permission_settings' && mounted &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        final label = switch (permission) {
+          'microphone' => '麦克风',
+          'photos' => '照片',
+          _ => '存储',
+        };
+        final go = await OxDialog.confirm(
+          context,
+          title: '开启$label权限',
+          message: '请在系统的应用权限中允许使用$label。',
+          confirmLabel: '打开设置',
+          cancelLabel: '稍后',
+        );
+        if (!mounted || !go) return;
+        try {
+          opened = await _channel.invokeMethod<bool>('openPermissionSetting', 'app') ?? false;
+        } on PlatformException {
+          opened = false;
+        } on MissingPluginException {
+          opened = false;
+        }
+      }
     } on MissingPluginException {
       opened = false;
     } finally {
@@ -101,11 +122,11 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
     await _refresh();
   }
 
-  String? _label(String key) {
+  String _label(String key, String usage) {
     return switch (_status[key]) {
       true => '已授权',
-      false => '未授权',
-      null => null,
+      false => '$usage · 未授权',
+      null => usage,
     };
   }
 
@@ -121,7 +142,7 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
             leading: const Icon(Icons.notifications_none_rounded, size: 20),
             subtitle: switch (_notifications) {
               'allowed' => '已授权',
-              'ask' || 'settings' => '未授权',
+              'ask' || 'settings' => '回复与审批 · 未授权',
               _ => null,
             },
             showChevron: true,
@@ -130,7 +151,7 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
           OxListTile(
             title: '麦克风',
             leading: const Icon(Icons.mic_none_rounded, size: 20),
-            subtitle: _label('microphone'),
+            subtitle: _label('microphone', '语音对话'),
             showChevron: true,
             onTap: _busy == null
                 ? () {
@@ -149,7 +170,7 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
                 ? '已授权'
                 : _status['selectedPhotos'] == true
                 ? '部分照片'
-                : _label('photos'),
+                : _label('photos', '浏览相册'),
             showChevron: true,
             onTap: _busy == null
                 ? () {
@@ -164,7 +185,7 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
           OxListTile(
             title: '共享存储',
             leading: const Icon(Icons.folder_outlined, size: 20),
-            subtitle: _label('sharedStorage'),
+            subtitle: _label('sharedStorage', '查找本机文件'),
             showChevron: true,
             onTap: _busy == null
                 ? () => _change('sharedStorage', request: true)
@@ -172,6 +193,7 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
           ),
           OxListTile(
             title: '无障碍',
+            subtitle: '操作手机',
             leading: const Icon(Icons.accessibility_new_rounded, size: 20),
             showChevron: true,
             onTap: _busy == null ? () => _change('accessibility') : null,

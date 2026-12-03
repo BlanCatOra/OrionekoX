@@ -111,10 +111,18 @@ object OxAndroidSettings {
             }
         }
 
-        fun complete(request: Int): Boolean {
+        fun complete(request: Int, permissions: Array<String>, results: IntArray): Boolean {
             if (request != REQUEST) return false
-            pending?.success(true)
+            val result = pending
             pending = null
+            val blocked = results.isNotEmpty() && permissions.size == results.size &&
+                results.all { it == PackageManager.PERMISSION_DENIED } &&
+                permissions.none { activity.shouldShowRequestPermissionRationale(it) }
+            if (blocked) {
+                result?.error("permission_settings", null, null)
+            } else {
+                result?.success(true)
+            }
             return true
         }
 

@@ -444,7 +444,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (androidPermissionRequests.complete(requestCode)) return
+        if (androidPermissionRequests.complete(requestCode, permissions, grantResults)) return
         if (systemAssistant.wakePermissionResult(requestCode)) return
         if (voiceAudio?.permissionResult(requestCode, grantResults) == true) return
         replyNotifications?.permissionReturned(requestCode)

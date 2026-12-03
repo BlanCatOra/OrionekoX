@@ -416,6 +416,8 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
         Text('权限申请与等级', style: t.typography.display),
         SizedBox(height: t.spacing.md),
         if (OxAndroidPermissionPanel.supported) ...[
+          Text('可跳过，稍后在「设置 → 权限」开启。', style: t.typography.bodyMuted),
+          SizedBox(height: t.spacing.sm),
           const OxAndroidPermissionPanel(),
           SizedBox(height: t.spacing.lg),
         ],
