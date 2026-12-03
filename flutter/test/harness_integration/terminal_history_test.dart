@@ -274,6 +274,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('活动终端历史删除后重开不出现，撤销恢复原记录', (tester) async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    const methods = MethodChannel('test/terminal/history/remove');
+    const events = EventChannel('test/terminal/history/remove/events');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      MethodChannel(events.name),
+      (_) async => null,
+    );
+    var reads = 0;
+    final at = DateTime.utc(2026, 1, 1).millisecondsSinceEpoch;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      expect(call.method, 'readHistory');
+      return [
+        {
+          'sessionId': 'reading-room',
+          'name': '阅览室',
+          'output': '合成的终端输出',
+          'exitCode': -1,
+          'atMs': at + reads++,
+        },
+      ];
+    });
+    final controller = OxTerminalController(
+      bridge: MethodChannelOxTerminalBridge(
+        methodChannel: methods,
+        eventChannel: events,
+        platformSupportedOverride: true,
+      ),
+    );
+    addTearDown(() {
+      controller.dispose();
+      messenger.setMockMethodCallHandler(methods, null);
+      messenger.setMockMethodCallHandler(MethodChannel(events.name), null);
+    });
+
+    TerminalHistoryPage history(String key) => TerminalHistoryPage(
+      key: ValueKey(key),
+      providers: app,
+      controller: controller,
+    );
+    await pump(tester, history('first'));
+    expect(reads, 1);
+    final original = app.terminalHistory.entries.single;
+    await tester.tap(find.byTooltip('删除记录'));
+    await tester.pumpAndSettle();
+    expect(app.terminalHistory.entries, isEmpty);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(app.terminalHistory.entries.single.toJson(), original.toJson());
+
+    await tester.tap(find.byTooltip('删除记录'));
+    await tester.pumpAndSettle();
+    await pump(tester, history('reopened'));
+    expect(reads, 2);
+    expect(find.text('暂无终端历史'), findsOneWidget);
+    expect(app.terminalHistory.entries, isEmpty);
+  });
+
   testWidgets('打开历史即读取活动会话缓冲区，并保留退出后的完整记录', (tester) async {
     const methods = MethodChannel('test/terminal/history');
     const events = EventChannel('test/terminal/events');

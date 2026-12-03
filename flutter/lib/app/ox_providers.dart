@@ -2599,43 +2599,33 @@ class OxAppProviders extends ChangeNotifier {
     return _changeTerminalHistory((store) => store.add(entry));
   }
 
-  Future<void> removeTerminalHistory(String id) =>
+  Future<OxTerminalHistoryEntry?> removeTerminalHistory(String id) =>
       _changeTerminalHistory((store) => store.remove(id));
 
+  Future<void> restoreTerminalHistory(OxTerminalHistoryEntry entry) =>
+      _changeTerminalHistory((store) => store.restoreRemoved(entry));
+
   Future<void> rememberTerminalSessions(Iterable<OxTerminalHistoryEntry> snapshots) {
-    final previous = {for (final item in terminalHistory.entries) item.id: item};
-    final changed = snapshots.where((item) {
-      final old = previous[item.id];
-      return old?.screenTitle != item.screenTitle ||
-          old?.output != item.output ||
-          old?.exitCode != item.exitCode;
-    }).toList();
-    if (changed.isEmpty) return Future<void>.value();
+    final incoming = snapshots.toList(growable: false);
+    if (!incoming.any(terminalHistory.shouldRemember)) {
+      return Future<void>.value();
+    }
     return _changeTerminalHistory((store) {
-      final latest = {for (final item in store.entries) item.id: item};
-      for (final item in changed) {
-        final prior = latest[item.id];
-        if (prior != null) {
-          final finalPrior = prior.exitCode >= 0;
-          final finalItem = item.exitCode >= 0;
-          if ((finalPrior && !finalItem) ||
-              (finalPrior == finalItem && prior.at.compareTo(item.at) > 0)) {
-            continue;
-          }
-        }
-        store.add(item);
+      for (final item in incoming) {
+        store.remember(item);
       }
     });
   }
 
-  Future<void> _changeTerminalHistory(void Function(OxTerminalHistoryStore) change) =>
+  Future<T> _changeTerminalHistory<T>(T Function(OxTerminalHistoryStore) change) =>
       _enqueueConfirmedMutation(() async {
         late Map<String, dynamic> next;
+        late T result;
         Map<String, dynamic> stage() {
           if (_disposed) throw StateError('终端历史已关闭');
           final store = OxTerminalHistoryStore(maxEntries: terminalHistory.maxEntries)
             ..restore(terminalHistory.toJson());
-          change(store);
+          result = change(store);
           return next = store.toJson();
         }
         void publish() => terminalHistory.restore(next);
@@ -2647,6 +2637,7 @@ class OxAppProviders extends ChangeNotifier {
           await disk.saveTerminalHistoryConfirmed(_composeStateMap(), historyAtCommit: stage, publish: publish);
         }
         if (!_disposed) notifyListeners();
+        return result;
       });
 
 

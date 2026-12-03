@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 /// 一条终端会话历史记录。
 class OxTerminalHistoryEntry {
   const OxTerminalHistoryEntry({
@@ -62,6 +66,12 @@ class OxTerminalHistoryEntry {
   }
 }
 
+typedef _RemovedSessionSnapshot = ({
+  String outputHash,
+  int exitCode,
+  String at,
+});
+
 /// 终端历史存储：保留已关闭会话的命令与输出，供回放。
 ///
 /// 只保留最近 [maxEntries] 条，避免无限增长。
@@ -72,6 +82,8 @@ class OxTerminalHistoryStore {
   final int maxEntries;
 
   final List<OxTerminalHistoryEntry> _entries = <OxTerminalHistoryEntry>[];
+  final _removedSessions = <String, _RemovedSessionSnapshot>{};
+  static final _hashPattern = RegExp(r'^[a-f0-9]{64}$');
 
   /// 全部记录，最新的在前。
   List<OxTerminalHistoryEntry> get entries =>
@@ -79,7 +91,12 @@ class OxTerminalHistoryStore {
 
   /// 追加一条记录。超出上限时丢弃最旧的。
   void add(OxTerminalHistoryEntry entry) {
-    if (entry.id.isEmpty || (entry.isScreen ? entry.output.trim().isEmpty : entry.command.trim().isEmpty)) return;
+    if (!_hasContent(entry)) return;
+    _removedSessions.remove(entry.id);
+    _insert(entry);
+  }
+
+  void _insert(OxTerminalHistoryEntry entry) {
     _entries.removeWhere((item) => item.id == entry.id);
     _entries.insert(0, entry);
     if (_entries.length > maxEntries) {
@@ -87,24 +104,121 @@ class OxTerminalHistoryStore {
     }
   }
 
+  bool _hasContent(OxTerminalHistoryEntry entry) =>
+      entry.id.isNotEmpty &&
+      (entry.isScreen ? entry.output : entry.command).trim().isNotEmpty;
+
+  OxTerminalHistoryEntry? _entryFor(String id) =>
+      _entries.where((entry) => entry.id == id).firstOrNull;
+
+  _RemovedSessionSnapshot _snapshotOf(OxTerminalHistoryEntry entry) => (
+    outputHash: sha256.convert(utf8.encode(entry.output)).toString(),
+    exitCode: entry.exitCode,
+    at: entry.at,
+  );
+
+  /// 活动会话只有正文变化或真实退出后才重新归档。
+  bool shouldRemember(OxTerminalHistoryEntry entry) {
+    if (!_hasContent(entry)) return false;
+    final removed = entry.isSession ? _removedSessions[entry.id] : null;
+    if (removed != null) {
+      if (removed.exitCode >= 0) return false;
+      if (entry.exitCode < 0 &&
+          (entry.at.compareTo(removed.at) < 0 ||
+              _snapshotOf(entry).outputHash == removed.outputHash)) {
+        return false;
+      }
+    }
+    final prior = _entryFor(entry.id);
+    if (prior == null) return true;
+    final wasExited = prior.exitCode >= 0;
+    final hasExited = entry.exitCode >= 0;
+    if ((wasExited && !hasExited) ||
+        (wasExited == hasExited && prior.at.compareTo(entry.at) > 0)) {
+      return false;
+    }
+    return prior.screenTitle != entry.screenTitle ||
+        prior.output != entry.output ||
+        prior.exitCode != entry.exitCode;
+  }
+
+  void remember(OxTerminalHistoryEntry entry) {
+    if (!shouldRemember(entry)) return;
+    if (entry.exitCode >= 0) _removedSessions.remove(entry.id);
+    _insert(entry);
+  }
+
   /// 按标识删除。
-  void remove(String id) {
+  OxTerminalHistoryEntry? remove(String id) {
+    final removed = _entryFor(id);
+    if (removed == null) return null;
+    if (removed.isSession) {
+      _removedSessions.remove(id);
+      _removedSessions[id] = _snapshotOf(removed);
+      _trimExitedRemovals();
+    }
     _entries.removeWhere((e) => e.id == id);
+    return removed;
+  }
+
+  /// 撤销当前删除，保留这期间产生的更新记录。
+  void restoreRemoved(OxTerminalHistoryEntry entry) {
+    if (_entryFor(entry.id) != null) return;
+    final removed = entry.isSession ? _removedSessions[entry.id] : null;
+    if (removed != null && removed != _snapshotOf(entry)) return;
+    add(entry);
+  }
+
+  void _trimExitedRemovals() {
+    final exited = _removedSessions.entries
+        .where((item) => item.value.exitCode >= 0)
+        .map((item) => item.key)
+        .toList();
+    final overflow = exited.length - maxEntries;
+    if (overflow <= 0) return;
+    for (final id in exited.take(overflow)) {
+      _removedSessions.remove(id);
+    }
   }
 
   /// 清空。
   void clear() {
     _entries.clear();
+    _removedSessions.clear();
   }
 
   /// 序列化。
   Map<String, dynamic> toJson() => <String, dynamic>{
         'entries': _entries.map((e) => e.toJson()).toList(),
+        if (_removedSessions.isNotEmpty)
+          'removedSessions': {
+            for (final item in _removedSessions.entries)
+              item.key: {
+                'outputHash': item.value.outputHash,
+                'exitCode': item.value.exitCode,
+                'at': item.value.at,
+              },
+          },
       };
 
   /// 恢复。损坏条目跳过。
   void restore(Map<String, dynamic> json) {
-    _entries.clear();
+    clear();
+    final removed = json['removedSessions'];
+    if (removed is Map) {
+      for (final item in removed.entries) {
+        if (item.key case final String id when id.startsWith('session_')) {
+          if (item.value case {
+            'outputHash': final String hash,
+            'exitCode': final int exitCode,
+            'at': final String at,
+          } when _hashPattern.hasMatch(hash)) {
+            _removedSessions[id] = (outputHash: hash, exitCode: exitCode, at: at);
+          }
+        }
+      }
+      _trimExitedRemovals();
+    }
     final raw = json['entries'];
     if (raw is! List) return;
     for (final item in raw) {

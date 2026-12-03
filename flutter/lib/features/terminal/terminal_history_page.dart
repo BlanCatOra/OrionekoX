@@ -165,8 +165,8 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     final providers = widget.providers;
     if (providers == null) return;
     try {
-      await providers.removeTerminalHistory(entry.id);
-      if (mounted && widget.providers == providers) {
+      final removed = await providers.removeTerminalHistory(entry.id);
+      if (removed != null && mounted && widget.providers == providers) {
         OxToast.show(
           context,
           '已删除记录',
@@ -174,7 +174,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           duration: const Duration(seconds: 6),
           onAction: () async {
             try {
-              await providers.rememberTerminalSessions([entry]);
+              await providers.restoreTerminalHistory(removed);
             } on Exception {
               if (mounted) {
                 OxToast.show(context, '记录未恢复', tone: OxToastTone.error);
