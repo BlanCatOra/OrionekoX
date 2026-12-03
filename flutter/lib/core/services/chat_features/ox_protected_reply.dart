@@ -316,6 +316,8 @@ String _legacyPlain(String s, {required bool first, required bool last}) {
   String text, {
   required bool short,
   required bool preserve,
+  bool conversational = false,
+  bool splitClauses = true,
 }) {
   final spans = _MarkdownRanges(text).scan();
   final slices = <({int start, int end})>[];
@@ -339,12 +341,14 @@ String _legacyPlain(String s, {required bool first, required bool last}) {
     while (has) {
       final cluster = clusters.current;
       var end = i + cluster.length;
-      final sentence = _sentence(text, i, limit);
+      final sentence = (!conversational || short) && _sentence(text, i, limit);
       final newline = cluster.startsWith('\n') || cluster.startsWith('\r');
       final long = short && end - start >= 15;
       has = clusters.moveNext();
       final spaceOrComma =
-          _space.hasMatch(cluster) || ',，、;；'.contains(cluster);
+          conversational
+              ? splitClauses && '，；'.contains(cluster)
+              : _space.hasMatch(cluster) || ',，、;；'.contains(cluster);
       if (sentence || newline || long && spaceOrComma) {
         if (sentence) {
           while (has && '。！？!?….'.contains(clusters.current[0])) {
@@ -361,7 +365,7 @@ String _legacyPlain(String s, {required bool first, required bool last}) {
           has = clusters.moveNext();
         }
         emit(end);
-      } else if (long &&
+      } else if (!conversational && long &&
           has &&
           _han.hasMatch(cluster) &&
           _han.hasMatch(clusters.current)) {

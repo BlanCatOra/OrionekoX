@@ -11,10 +11,14 @@ class OxScheduledReply extends StatefulWidget {
     required this.segments,
     required this.buildSegment,
     required this.onReveal,
+    this.waiting,
+    this.receiving = false,
   });
   final List<OxReplySegment> segments;
   final Widget Function(String, int) buildSegment;
   final VoidCallback onReveal;
+  final bool receiving;
+  final Widget Function(int remaining)? waiting;
 
   @override
   State<OxScheduledReply> createState() => _OxScheduledReplyState();
@@ -101,6 +105,8 @@ class _OxScheduledReplyState extends State<OxScheduledReply>
             padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
             child: widget.buildSegment(_parts[i], i),
           ),
+      if (widget.waiting != null && (widget.receiving || _visible < _parts.length))
+        widget.waiting!(_parts.length - _visible),
     ],
   );
 }

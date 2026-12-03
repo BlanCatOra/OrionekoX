@@ -1,3 +1,5 @@
+import 'dart:math' show Random;
+
 import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -127,6 +129,18 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
     }
   }
 
+  String _ruleSummary() {
+    try {
+      final rules = OxReplyRules.parse(_editor.text)
+          .resolve(widget.providers.replyMode);
+      if (rules.mode == 'off') return '关闭 · 连续显示原文';
+      final mode = OxReplyMode.fromName(rules.mode).label;
+      return '$mode · ${rules.live ? '边生成边显示' : '生成后显示'}';
+    } on FormatException {
+      return '请检查规则文件';
+    }
+  }
+
   Future<void> _configure() async {
     final source = _editor.text;
     final owner = widget.agent.id;
@@ -134,6 +148,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
     try {
       final initial = OxReplyRules.parse(source).toJson();
       final fields = Map<String, Object>.of(initial);
+      var advanced = false;
       String? rangeError;
       final applied = await OxSheet.show<bool>(
         context,
@@ -147,6 +162,23 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
             builder: (sheet, setDraft) {
               final t = OxThemeScope.of(sheet);
               final sp = t.spacing;
+              final rules = OxReplyRules.fromFields(fields)
+                  .resolve(providers.replyMode);
+              void updateRange() => setDraft(() {
+                final low = int.tryParse(delays[0].text.trim());
+                final high = int.tryParse(delays[1].text.trim());
+                if (low == null ||
+                    high == null ||
+                    low < 0 ||
+                    high > 30000 ||
+                    low > high) {
+                  rangeError = '请输入 0–30000 ms 的有效间隔范围。';
+                  return;
+                }
+                rangeError = null;
+                fields['min_delay_ms'] = low;
+                fields['max_delay_ms'] = high;
+              });
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -162,123 +194,154 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
                     onChanged: (mode) => setDraft(() => fields['mode'] = mode),
                   ),
                   SizedBox(height: sp.md),
-                  _WaifuLivePreview(
-                    rules: OxReplyRules.parse(
-                      OxReplyRules.updateDocument(
-                        OxReplyRules.template,
-                        fields,
-                      ),
-                    ).resolve(providers.replyMode),
-                  ),
-                  SizedBox(height: sp.md),
-                  OxCard(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        OxListTile(
-                          title: '保留标点',
-                          trailing: OxSwitch(
-                            value: fields['punctuation'] == 'preserve',
-                            semanticLabel: '保留标点',
-                            onChanged: (on) => setDraft(() {
-                              fields['punctuation'] = on
-                                  ? 'preserve'
-                                  : 'legacy';
-                            }),
-                          ),
-                        ),
-                        OxListTile(
-                          title: '按字数调整间隔',
-                          showDivider: false,
-                          trailing: OxSwitch(
-                            value: fields['timing'] == 'typing',
-                            semanticLabel: '按字数调整间隔',
-                            onChanged: (on) => setDraft(() {
-                              fields['timing'] = on ? 'typing' : 'calibrated';
-                            }),
-                          ),
-                        ),
+                  if (rules.mode != 'off') ...[
+                    Text('回复节奏', style: t.typography.label),
+                    SizedBox(height: sp.xs),
+                    OxChoiceChipGroup<(int, int)>(
+                      compact: true,
+                      items: const [
+                        OxSegmentItem(value: (0, 0), label: '无停顿'),
+                        OxSegmentItem(value: (120, 1100), label: '紧凑'),
+                        OxSegmentItem(value: (250, 3000), label: '自然'),
+                        OxSegmentItem(value: (700, 5500), label: '从容'),
                       ],
-                    ),
-                  ),
-                  SizedBox(height: sp.md),
-                  if (fields['timing'] == 'typing') ...[
-                    OxParameterSlider(
-                      label: '每字间隔',
-                      min: 0,
-                      max: 200,
-                      divisions: 40,
-                      value: (fields['typing_ms_per_char']! as int).toDouble(),
-                      formatValue: (value) => '${value.round()} ms',
-                      onChanged: (value) => setDraft(() {
-                        fields['typing_ms_per_char'] = value.round();
-                      }),
+                      selectedValue: rangeError == null
+                          ? (rules.minMs, rules.maxMs)
+                          : (-1, -1),
+                      onChanged: (value) {
+                        delays[0].text = '${value.$1}';
+                        delays[1].text = '${value.$2}';
+                        updateRange();
+                      },
                     ),
                     SizedBox(height: sp.sm),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OxTextField(
-                            label: '最短间隔（ms）',
-                            controller: delays[0],
-                            keyboardType: TextInputType.number,
-                            onChanged: (_) => setDraft(() => rangeError = null),
+                    _WaifuLivePreview(rules: rules),
+                    SizedBox(height: sp.sm),
+                    OxCard(
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          OxListTile(
+                            title: '边生成边显示',
+                            subtitle: rules.live ? null : '生成完成后显示',
+                            trailing: OxSwitch(
+                              value: fields['delivery'] == 'stream',
+                              semanticLabel: '边生成边显示',
+                              onChanged: (on) => setDraft(() {
+                                fields['delivery'] = on ? 'stream' : 'complete';
+                              }),
+                            ),
                           ),
+                          OxListTile(
+                            title: '保留标点',
+                            trailing: OxSwitch(
+                              value: fields['punctuation'] == 'preserve',
+                              semanticLabel: '保留标点',
+                              onChanged: (on) => setDraft(() {
+                                fields['punctuation'] = on
+                                    ? 'preserve'
+                                    : 'legacy';
+                              }),
+                            ),
+                          ),
+                          OxListTile(
+                            title: '间隔与段数',
+                            showDivider: false,
+                            subtitle:
+                                '${rules.minMs}–${rules.maxMs} ms · 最多 ${rules.limit} 段',
+                            trailing: Icon(
+                              advanced
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                            ),
+                            onTap: () => setDraft(() => advanced = !advanced),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (advanced || rangeError != null) ...[
+                      SizedBox(height: sp.sm),
+                      OxListTile(
+                        title: '按字数调整间隔',
+                        subtitle: fields['timing'] == 'typing'
+                            ? null
+                            : '随语气和句长自然停顿',
+                        showDivider: false,
+                        trailing: OxSwitch(
+                          value: fields['timing'] == 'typing',
+                          semanticLabel: '按字数调整间隔',
+                          onChanged: (on) => setDraft(() {
+                            fields['timing'] = on ? 'typing' : 'calibrated';
+                          }),
                         ),
-                        SizedBox(width: sp.sm),
-                        Expanded(
-                          child: OxTextField(
-                            label: '最长间隔（ms）',
-                            controller: delays[1],
-                            keyboardType: TextInputType.number,
-                            onChanged: (_) => setDraft(() => rangeError = null),
+                      ),
+                      if (fields['timing'] == 'typing') ...[
+                        OxParameterSlider(
+                          label: '每字间隔',
+                          min: 0,
+                          max: 200,
+                          divisions: 40,
+                          value: (fields['typing_ms_per_char']! as int)
+                              .toDouble(),
+                          formatValue: (value) => '${value.round()} ms',
+                          onChanged: (value) => setDraft(() {
+                            fields['typing_ms_per_char'] = value.round();
+                          }),
+                        ),
+                        SizedBox(height: sp.sm),
+                      ],
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OxTextField(
+                              label: '最短间隔（ms）',
+                              controller: delays[0],
+                              keyboardType: TextInputType.number,
+                              onChanged: (_) => updateRange(),
+                            ),
+                          ),
+                          SizedBox(width: sp.sm),
+                          Expanded(
+                            child: OxTextField(
+                              label: '最长间隔（ms）',
+                              controller: delays[1],
+                              keyboardType: TextInputType.number,
+                              onChanged: (_) => updateRange(),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (rangeError != null) ...[
+                        SizedBox(height: sp.xs),
+                        Text(
+                          rangeError!,
+                          style: t.typography.label.copyWith(
+                            color: t.colors.statusError,
                           ),
                         ),
                       ],
-                    ),
-                    if (rangeError != null) ...[
-                      SizedBox(height: sp.xs),
-                      Text(
-                        rangeError!,
-                        style: t.typography.label.copyWith(
-                          color: t.colors.statusError,
-                        ),
+                      SizedBox(height: sp.sm),
+                      OxParameterSlider(
+                        label: '最大段数',
+                        min: 1,
+                        max: 128,
+                        divisions: 127,
+                        value: (fields['max_segments']! as int).toDouble(),
+                        formatValue: (value) => '${value.round()} 段',
+                        onChanged: (value) => setDraft(() {
+                          fields['max_segments'] = value.round();
+                        }),
                       ),
                     ],
-                    SizedBox(height: sp.sm),
-                  ],
-                  OxParameterSlider(
-                    label: '最大段数',
-                    min: 1,
-                    max: 128,
-                    divisions: 127,
-                    value: (fields['max_segments']! as int).toDouble(),
-                    formatValue: (value) => '${value.round()} 段',
-                    onChanged: (value) => setDraft(() {
-                      fields['max_segments'] = value.round();
-                    }),
-                  ),
+                  ] else
+                    _WaifuLivePreview(rules: rules),
                   SizedBox(height: sp.md),
                   OxButton(
                     label: '应用',
                     expanded: true,
                     onPressed: () {
-                      if (fields['timing'] == 'typing') {
-                        final minimum = int.tryParse(delays[0].text.trim());
-                        final maximum = int.tryParse(delays[1].text.trim());
-                        if (minimum == null ||
-                            maximum == null ||
-                            minimum < 0 ||
-                            maximum > 30000 ||
-                            minimum > maximum) {
-                          setDraft(
-                            () => rangeError = '请输入 0–30000 ms 的有效间隔范围。',
-                          );
-                          return;
-                        }
-                        fields['min_delay_ms'] = minimum;
-                        fields['max_delay_ms'] = maximum;
-                      }
+                      updateRange();
+                      if (rangeError != null && rules.mode != 'off') return;
                       Navigator.of(sheet).pop(true);
                     },
                   ),
@@ -324,8 +387,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
         _previous = raw;
         _error = null;
       });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('已保存，从下一轮回复生效')));
+      OxToast.show(context, '已保存，从下一轮回复生效', tone: OxToastTone.success);
     } on Exception catch (error) {
       _ruleError(error);
     }
@@ -511,9 +573,11 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
           Text(
             _unreadable
                 ? '无法读取 waifu.md'
+                : _dirty
+                ? '修改尚未保存'
                 : _previous == null
                 ? '当前沿用全局设置 · ${widget.providers.replyMode.label}'
-                : 'waifu.md · 保存后从下一轮回复生效',
+                : '此 Agent 的回复节奏',
             style: t.typography.bodyMuted,
           ),
           SizedBox(height: t.spacing.md),
@@ -522,6 +586,8 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
               padding: EdgeInsets.zero,
               child: OxListTile(
                 title: '切句设置',
+                subtitle: _ruleSummary(),
+                subtitleMaxLines: null,
                 leading: const Icon(Icons.tune_rounded, size: 19),
                 showChevron: true,
                 showDivider: false,

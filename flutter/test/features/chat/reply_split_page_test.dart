@@ -88,7 +88,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('回复生成时保持增量，完成后可从全量正文编辑', (tester) async {
+  void checkIncremental(bool paced) => testWidgets('回复生成时保持增量，完成后可从全量正文编辑 · ${paced ? '逐句' : '连续'}', (tester) async {
     final folder = Directory.systemTemp.createTempSync('ox-stream-edit-');
     addTearDown(() => folder.deleteSync(recursive: true));
     final disk = OxPersistenceService(filePath: '${folder.path}/state.json');
@@ -132,6 +132,13 @@ void main() {
     addTearDown(pv.dispose);
     addTearDown(chat.dispose);
     chat.createSession('收录', agentId: 'catalog');
+    if (paced) {
+      pv.waifuStore.save(
+        'catalog', OxReplyRules.updateDocument(OxReplyRules.template, {
+          'mode': 'short', 'min_delay_ms': 30000, 'max_delay_ms': 30000,
+        }), previous: pv.waifuStore.read('catalog'),
+      );
+    }
     await tester.pumpWidget(wrap(ChatWorkbenchPage(
       providers: pv, runtime: chat, showTopBar: false,
     )));
@@ -150,6 +157,10 @@ void main() {
     await tester.pump();
     final reply = chat.messages.last;
     expect(reply.text, '画册一。');
+    if (paced) {
+      expect(find.text('正在输入…'), findsOneWidget);
+      expect(find.text('连续显示'), findsOneWidget);
+    }
     await tester.longPress(find.text('图册助手').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('回复操作'), findsOneWidget);
@@ -167,6 +178,12 @@ void main() {
     expect(reply.deliveryState, 'sent');
     expect(reply.text, '画册一。画册二。画册三。');
     expect(paths, ['/v1/chat/completions']);
+    if (paced) {
+      expect(find.text('正在输入…'), findsNothing);
+      expect(find.text('还有 2 段已收到'), findsOneWidget);
+      await _tapVisible(tester, find.text('立即显示'));
+      expect(find.text('立即显示'), findsNothing);
+    }
     await tester.longPress(find.text('图册助手').hitTestable());
     await tester.pumpAndSettle();
     await _tapVisible(tester, find.text('编辑内容'));
@@ -180,6 +197,9 @@ void main() {
     expect(saved.last['text'], '画册目录。');
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  checkIncremental(false);
+  checkIncremental(true);
 
   testWidgets('复制分句回答时读取当下可见的原文，普通模式直接流式显示', (tester) async {
     final pv = OxAppProviders();
@@ -222,6 +242,7 @@ void main() {
         .widgetList<OxEditorialMarkdown>(find.byType(OxEditorialMarkdown))
         .map((w) => w.text);
     expect(visible(), ['第一句。']);
+    expect(find.text('还有 1 段已收到'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('选择文本').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('复制原文'));
@@ -229,10 +250,8 @@ void main() {
     expect(copied, '第一句。');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    split.replySegments = [
-      OxReplySegment('第一句。', now - 10),
-      OxReplySegment('第二句。', now - 1),
-    ];
+    await _tapVisible(tester, find.text('立即显示'));
+    expect(find.text('还有 1 段已收到'), findsNothing);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('选择文本').first);
@@ -264,7 +283,9 @@ void main() {
     );
     await tester.pump();
     expect(visible(), isEmpty);
-    pending.replyRules = null;
+    expect(find.text('正在输入…'), findsOneWidget);
+    await _tapVisible(tester, find.text('连续显示'));
+    expect(pending.replyRules, isNull);
     await tester.pumpWidget(
       wrap(
         ChatWorkbenchPage(

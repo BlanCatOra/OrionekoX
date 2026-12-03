@@ -51,6 +51,7 @@ class OxReplyRules {
     this.minMs,
     this.maxMs,
     this.limit,
+    this._delivery,
   );
 
   static const legacy = OxReplyRules._(
@@ -61,13 +62,16 @@ class OxReplyRules {
     250,
     3000,
     0,
+    null,
   );
+  static final defaults = parse(template);
   static const maxBytes = 32768;
   static const template = '''# 宿主切句规则
 
 mode 可选 inherit（跟随全局）、off、short、longform 或 auto。
 punctuation 选择 preserve 保留标点，或 legacy 沿用短句标点规则。
-timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准间隔。
+delivery 选择 stream 边生成边显示，或 complete 生成完再显示。
+timing 选择 typing 按本段字数计时，或 calibrated 根据语气和句长调整间隔。
 第一段立即显示，超过 max_segments 的段落合并到最后一段。
 
 ```ox-waifu
@@ -75,10 +79,11 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
   "version": 1,
   "mode": "inherit",
   "punctuation": "preserve",
-  "timing": "typing",
+  "delivery": "stream",
+  "timing": "calibrated",
   "typing_ms_per_char": 40,
-  "min_delay_ms": 250,
-  "max_delay_ms": 3000,
+  "min_delay_ms": 120,
+  "max_delay_ms": 1100,
   "max_segments": 64
 }
 ```
@@ -87,6 +92,8 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
   final String mode;
   final bool preserve;
   final bool typing;
+  final String? _delivery;
+  bool get live => _delivery == 'stream';
   final int charMs, minMs, maxMs, limit;
 
   static Never _invalid(String message) =>
@@ -179,6 +186,9 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
     );
   }
 
+  factory OxReplyRules.fromFields(Map<String, Object> fields) =>
+      _fromFields(fields);
+
   static OxReplyRules _fromFields(
     Map<String, dynamic> fields, [
     Never Function(String key, String message)? locate,
@@ -190,6 +200,7 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
 
     const names = {
       'version',
+      'delivery',
       'mode',
       'punctuation',
       'timing',
@@ -236,6 +247,9 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
       min,
       max,
       integer('max_segments', 64, 1, 128),
+      fields.containsKey('delivery')
+          ? choice('delivery', ['complete', 'stream'])
+          : null,
     );
   }
 
@@ -248,11 +262,13 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
           minMs,
           maxMs,
           limit,
+          _delivery,
         )
       : this;
 
   Map<String, Object> toJson() => {
     'version': 1,
+    if (_delivery != null) 'delivery': _delivery,
     'mode': mode,
     'punctuation': preserve ? 'preserve' : 'legacy',
     'timing': typing ? 'typing' : 'calibrated',
@@ -274,7 +290,61 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
     }
   }
 
-  List<OxReplySegment> schedule(String body, int now, {Random? random}) {
+  // Only preview plain prose. Wait for the complete syntax of code, tables,
+  // links and structured output before splitting those portions.
+  static final _line = RegExp(r'[\r\n]');
+  static final _stop = RegExp(r'[。！？!?…\r\n]|\.\s');
+  static final _markup = RegExp(
+    r'[`~*_\[\]{}<>|$\\]|https?://|^([ \t]*([-+#]|\d+[.)])\s|    |\t)',
+    caseSensitive: false,
+    multiLine: true,
+  );
+
+  List<OxReplySegment> streaming(
+    String body,
+    String delta,
+    int now,
+    List<OxReplySegment> previous,
+  ) {
+    if (!live ||
+        limit <= 1 ||
+        body.length > 8192 ||
+        previous.length >= limit - 1 ||
+        (!_stop.hasMatch(delta) && !delta.startsWith(' '))) {
+      return previous;
+    }
+    final plainEnd = _markup.firstMatch(body)?.start ?? body.length;
+    final plain = body.substring(0, plainEnd);
+    final boundary = mode == 'longform' ? _line : _stop;
+    final stop = boundary.allMatches(plain).lastOrNull;
+    if (stop == null ||
+        stop.end <= body.length - delta.length ||
+        _systemMarker.hasMatch(plain.trimLeft())) {
+      return previous;
+    }
+    // The last slot is reserved for the rest of the response.
+    return _schedule(
+      plain.substring(0, stop.end),
+      now,
+      partial: true,
+      previous: previous,
+    );
+  }
+
+  List<OxReplySegment> schedule(
+    String body,
+    int now, {
+    Random? random,
+    List<OxReplySegment> previous = const [],
+  }) => _schedule(body, now, random: random, previous: previous);
+
+  List<OxReplySegment> _schedule(
+    String body,
+    int now, {
+    Random? random,
+    bool partial = false,
+    required List<OxReplySegment> previous,
+  }) {
     if (mode == 'off' || mode == 'inherit' || body.trim().isEmpty) {
       return const [];
     }
@@ -288,16 +358,25 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
       }
     }
     if (!preserve && _systemMarker.hasMatch(body.trim())) return const [];
+    final conversational = _delivery != null;
     final short =
         mode == 'short' ||
+        (conversational && mode == 'auto') ||
         (mode == 'auto' &&
             body.length <= 120 &&
             '\n'.allMatches(body).length < 2 &&
             (body.length <= 60 || RegExp('[。！？]').allMatches(body).length < 3));
-    final split = splitProtectedReply(body, short: short, preserve: preserve);
+    final split = splitProtectedReply(
+      body,
+      short: short,
+      preserve: preserve,
+      conversational: conversational,
+      splitClauses: mode != 'auto',
+    );
     var parts = split.parts;
     final rng = random ?? Random();
-    if (!preserve &&
+    if (!conversational &&
+        !preserve &&
         short &&
         !split.hasBlocks &&
         !(body.length > 25 && RegExp(r'[\s，,]').hasMatch(body))) {
@@ -313,25 +392,44 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
         ];
       }
     }
-    if (limit > 0 && parts.length > limit) {
+    if (partial && parts.length >= limit) {
+      parts = parts.sublist(0, limit - 1);
+    } else if (limit > 0 && parts.length > limit) {
       parts = [
         ...parts.take(limit - 1),
         parts.skip(limit - 1).join(preserve ? '' : '\n'),
       ];
     }
-    if (parts.length < 2) return const [];
-    var due = now;
-    return [
-      for (var i = 0; i < parts.length; i++)
-        OxReplySegment(
-          parts[i],
-          due += i == 0
-              ? 0
-              : typing
-              ? (parts[i].runes.length * charMs).clamp(minMs, maxMs)
-              : _calibratedGap(parts[i - 1].length, parts[i], rng),
-        ),
-    ];
+    if (!partial && parts.length < 2) return const [];
+    final result = <OxReplySegment>[];
+    var matching = true;
+    for (var i = 0; i < parts.length; i++) {
+      final part = parts[i];
+      if (matching &&
+          i < previous.length &&
+          part.trimRight().startsWith(previous[i].text.trimRight())) {
+        result.add(OxReplySegment(part, previous[i].availableAt));
+        continue;
+      }
+      matching = false;
+      final gap = i == 0
+          ? 0
+          : typing
+          ? (part.runes.length * charMs).clamp(minMs, maxMs)
+          : _gap(parts[i - 1], part, rng);
+      final due = i == 0 ? now : max(now, result.last.availableAt + gap);
+      result.add(OxReplySegment(part, due));
+    }
+    return result;
+  }
+
+  int _gap(String previous, String next, Random rng) {
+    final sample = _calibratedGap(previous.runes.length, next, rng);
+    // Map the long tail into the configured range without bunching
+    // ordinary pauses at the maximum.
+    final brief = next.trim().runes.length <= 4 && !_strong.hasMatch(next);
+    final weight = sample / (sample + (brief ? 22000 : 14000));
+    return minMs + ((maxMs - minMs) * weight).round();
   }
 
   static final _systemMarker = RegExp(

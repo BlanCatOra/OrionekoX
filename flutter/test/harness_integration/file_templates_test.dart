@@ -33,7 +33,8 @@ void main() {
       final rules = OxReplyRules.parse(t);
       expect(rules.mode, 'inherit');
       expect(rules.preserve, isTrue);
-      expect(rules.typing, isTrue);
+      expect(rules.live, isTrue);
+      expect(rules.typing, isFalse);
       expect(rules.resolve(OxReplyMode.off).schedule('甲。乙。', 0), isEmpty);
     });
   });

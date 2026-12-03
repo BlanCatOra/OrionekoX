@@ -382,7 +382,7 @@ class _OxAssistantReply {
           };
     final preview = _preview(
       reply?.holdsStreamingText == true
-          ? ''
+          ? reply!.visibleTextAt(DateTime.now().millisecondsSinceEpoch)
           : reply?.text ?? voice?.replyText ?? '',
     );
     final heard = _preview(voice?.heard ?? '');

@@ -29,6 +29,101 @@ class _SegmentPersistence extends OxPersistenceService {
 }
 
 void main() {
+  for (final stop in [false, true]) {
+    test('真实增量首句先到，切换会话后${stop ? '打断' : '继续'}和重开', () async {
+      final dir = Directory.systemTemp.createTempSync('live-reply-');
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final complete = Completer<void>();
+      addTearDown(() => dir.deleteSync(recursive: true));
+      addTearDown(() => server.close(force: true));
+      addTearDown(() {
+        if (!complete.isCompleted) complete.complete();
+      });
+      server.listen((request) async {
+        await request.drain<void>();
+        final out = request.response;
+        out.headers.contentType = ContentType(
+          'text', 'event-stream', charset: 'utf-8',
+        );
+        out.bufferOutput = false;
+        void send(String s) => out.write(
+          'data: ${jsonEncode({'choices': [{'delta': {'content': s}}]})}\n\n',
+        );
+        send('第一句。第二');
+        await out.flush();
+        await complete.future;
+        if (stop) return;
+        send('句。第三句。');
+        out.write('data: [DONE]\n\n');
+        await out.close();
+      });
+      final disk = _SegmentPersistence(filePath: '${dir.path}/state.json');
+      final app = OxAppProviders(persistence: disk);
+      addTearDown(app.dispose);
+      app.upsertProvider(OxProviderConfig(
+        id: 'local', name: '本机',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['model'], selectedModel: 'model',
+      ));
+      app.upsertAgent(const OxAgentSummary(
+        id: 'reader', name: '读者', providerId: 'local',
+      ));
+      app.waifuStore.save('reader',
+        document('short', delay: 30000).replaceFirst('"version":1',
+          '"version":1,"delivery":"stream"'),
+        previous: app.waifuStore.read('reader'),
+      );
+      final chat = OxChatRuntimeController(
+        appProviders: app, seedInitialDemo: false,
+      );
+      addTearDown(chat.dispose);
+      chat.createSession('另一个会话', agentId: 'reader');
+      final other = chat.activeSessionId;
+      chat.saveDraft('未发送');
+      chat.createSession('读信', agentId: 'reader');
+      final owner = chat.activeSessionId;
+      final first = Completer<OxChatMessage>();
+      chat.addListener(() {
+        final m = chat.messages.lastOrNull;
+        if (m != null && !first.isCompleted && m.displaySegments.isNotEmpty) {
+          first.complete(m);
+        }
+      });
+      final run = chat.sendMessageWithActiveConfig('读信');
+      final reply = await first.future.timeout(const Duration(seconds: 5));
+      int now() => DateTime.now().millisecondsSinceEpoch;
+      expect(reply.visibleTextAt(now()), '第一句。');
+      final when = reply.displaySegments.single.availableAt;
+      expect(reply.deliveryState, 'streaming');
+      chat.switchSession(other);
+      expect(chat.currentDraft, '未发送');
+      if (stop) chat.stopStream();
+      complete.complete();
+      await run.timeout(const Duration(seconds: 5));
+      expect(chat.revealReplyNow(reply), isFalse);
+      chat.switchSession(owner);
+      if (stop) {
+        expect(reply.deliveryState, 'interrupted');
+        expect(reply.visibleTextAt(now()), '第一句。第二');
+      } else {
+        expect(reply.replySegments.first.availableAt, when);
+        expect(reply.visibleTextAt(now()), '第一句。');
+        disk.failNextSegmentWrite = true;
+        expect(chat.revealReplyNow(reply), isFalse);
+        expect(reply.visibleTextAt(now()), '第一句。');
+        expect(chat.revealReplyNow(reply), isTrue);
+        expect(reply.visibleTextAt(now()), answer);
+      }
+      final cold = OxChatRuntimeController(
+        appProviders: app, seedInitialDemo: false,
+      );
+      addTearDown(cold.dispose);
+      expect(cold.messagesOf(owner).last.visibleTextAt(now()),
+        stop ? '第一句。第二' : answer);
+      cold.switchSession(other);
+      expect(cold.currentDraft, '未发送');
+    });
+  }
   test('Provider 收完原文后一次落盘，下一轮只重放一条完整回复', () async {
     final dir = await Directory.systemTemp.createTemp('reply_split_');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

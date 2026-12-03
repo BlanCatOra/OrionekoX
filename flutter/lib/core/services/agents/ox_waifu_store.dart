@@ -87,7 +87,7 @@ class OxWaifuStore {
 
   OxReplyRules resolve(String id, OxReplyMode global) {
     final raw = read(id);
-    return (raw == null ? OxReplyRules.legacy : OxReplyRules.parse(raw))
+    return (raw == null ? OxReplyRules.defaults : OxReplyRules.parse(raw))
         .resolve(global);
   }
 

@@ -1179,6 +1179,23 @@ class OxChatMessage {
   String rawMarkdown;
   OxReplyRules? replyRules;
   List<OxReplySegment> replySegments;
+  List<OxReplySegment> _streamSegments = const [];
+  String? _streamBody;
+  List<OxReplySegment> get displaySegments => holdsStreamingText
+      ? (identical(_streamBody, text) ? _streamSegments : const [])
+      : replySegments;
+
+  void _appendReplyText(String delta) {
+    final prior = displaySegments;
+    text += delta;
+    final rules = replyRules;
+    if (rules == null || !rules.live) return;
+    _streamBody = text;
+    _streamSegments = rules.streaming(
+      text, delta, DateTime.now().millisecondsSinceEpoch, prior,
+    );
+  }
+
   bool awaitingSegmentCommit = false;
   bool get holdsStreamingText =>
       replyRules != null && deliveryState == 'streaming';
@@ -1186,18 +1203,26 @@ class OxChatMessage {
   /// 只检索此刻已经在会话正文中展示的内容。
   String visibleTextAt(int epochMs) {
     if (isUser) return text;
-    if (holdsStreamingText || awaitingSegmentCommit) return '';
+    if (awaitingSegmentCommit) return '';
+    if (holdsStreamingText) {
+      return displaySegments.takeWhile((part) => part.availableAt <= epochMs)
+          .map((part) => part.text).join('\n');
+    }
     if (replySegments.isEmpty || replySegments.last.availableAt <= epochMs) return text;
     return replySegments.takeWhile((segment) => segment.availableAt <= epochMs)
         .map((segment) => segment.text).join('\n');
   }
 
-  /// 只有协议确认结束的普通正文才建立展示队列。工具、思考和签名块各自保留。
+  /// 协议结束后保存完整的展示计划，沿用已显示短句的时刻。
   void _finishReplySegments() {
     final rules = replyRules;
     replyRules = null;
     if (rules == null || text.isEmpty) return;
-    replySegments = rules.schedule(text, DateTime.now().millisecondsSinceEpoch);
+    replySegments = rules.schedule(
+      text, DateTime.now().millisecondsSinceEpoch, previous: _streamSegments,
+    );
+    _streamBody = null;
+    _streamSegments = const [];
     awaitingSegmentCommit = replySegments.isNotEmpty;
   }
 
@@ -2615,6 +2640,29 @@ class OxChatRuntimeController extends ChangeNotifier {
       reply.awaitingSegmentCommit = false;
     }
     _uncommittedReplies.clear();
+  }
+
+  bool revealReplyNow(OxChatMessage reply) {
+    if (!messages.contains(reply)) return false;
+    if (reply.holdsStreamingText) {
+      reply.replyRules = null;
+      reply._streamBody = null;
+      reply._streamSegments = const [];
+      _notifySafely();
+      return true;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final prior = reply.replySegments;
+    if (reply.deliveryState != 'sent' || reply.awaitingSegmentCommit ||
+        prior.isEmpty || prior.last.availableAt <= now) return false;
+    reply.replySegments = [
+      for (final part in prior)
+        part.availableAt <= now ? part : OxReplySegment(part.text, now),
+    ];
+    final saved = _persistSafely();
+    if (!saved) reply.replySegments = prior;
+    _notifySafely();
+    return saved;
   }
 
   void _completeReplyBody(OxChatMessage reply) {
@@ -5437,7 +5485,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         observeModelStage(OxAgentTaskStage.responding);
         reply._receivingThought = false;
         reply._harnessAttachmentProgress = null;
-        reply.text += piece;
+        reply._appendReplyText(piece);
         reply.rawMarkdown = reply.text;
         reply.branches = <String>[reply.text];
         saveContainerProgress('text', piece);
@@ -7730,7 +7778,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             reply._providerAttachmentProgress = null;
             reply._receivingThought = false;
             final changed = reply._markAgentTaskStage(OxAgentTaskStage.responding);
-            reply.text += delta;
+            reply._appendReplyText(delta);
             reply.rawMarkdown = reply.text;
             reply.branches = <String>[reply.text];
             if (changed || first) {

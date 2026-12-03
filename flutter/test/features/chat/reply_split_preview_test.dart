@@ -65,6 +65,46 @@ Future<void> _generate(WidgetTester tester, String heading) async {
 }
 
 void main() {
+  testWidgets('逐句节奏可预览、调整和保存，错误间隔不改动文档', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final folder = Directory.systemTemp.createTempSync('live-rules-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final app = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${folder.path}/ox.json'),
+    )..updateReplyMode(OxReplyMode.short);
+    addTearDown(app.dispose);
+    final before = app.waifuStore.read('ox');
+    await tester.pumpWidget(_page(app));
+    Future<void> tap(String text) async {
+      final button = find.text(text).last;
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    await tap('切句设置');
+    expect(find.text('边生成边显示'), findsOneWidget);
+    expect(find.textContaining('间隔 ').evaluate(), isNotEmpty);
+    await tap('从容');
+    await tap('间隔与段数');
+    await tester.enterText(_field('最长间隔（ms）'), '5');
+    await tap('应用');
+    expect(find.textContaining('有效间隔范围'), findsOneWidget);
+    expect(app.waifuStore.read('ox'), before);
+    await tap('自然');
+    await tap('应用');
+    expect(app.waifuStore.read('ox'), before);
+    await tap('保存');
+    final toast = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(toast.backgroundColor, OxThemes.paperInk.colors.surfaceElevated);
+    final saved = app.waifuStore.resolve('ox', app.replyMode);
+    expect(saved.live, isTrue);
+    expect(saved.minMs, 250);
+    expect(saved.maxMs, 3000);
+  });
+
   testWidgets('当前草稿继承全局模式并使用自己的时长，保留试写文本且不写入配置或会话', (tester) async {
     tester.view.physicalSize = const Size(375, 800);
     tester.view.devicePixelRatio = 1;

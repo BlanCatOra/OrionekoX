@@ -3283,7 +3283,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final parkedTerminalReply = _runtime.parkedTerminalReplyFor(m);
     final hasReply =
         !m.isImageGenerationReply &&
-        !m.holdsStreamingText &&
+        (!m.holdsStreamingText || m.displaySegments.isNotEmpty) &&
         !m.awaitingSegmentCommit &&
         m.text.trim().isNotEmpty;
     final failedInput =
@@ -3537,10 +3537,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     )
                   : hasReply
                   ? matchedBody(
-                      m.replySegments.isNotEmpty
+                      m.displaySegments.isNotEmpty
                           ? OxScheduledReply(
                               key: ValueKey('segments_${m.id}'),
-                              segments: m.replySegments,
+                              segments: m.displaySegments,
+                              waiting: (remaining) => _replyPacingStatus(
+                                t, m, remaining,
+                              ),
+                              receiving: isStreaming,
                               onReveal: _scheduleFollowLatest,
                               buildSegment: (text, index) => replySurface(
                                 _buildReply(
@@ -3551,7 +3555,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                   segmentIndex: index,
                                   bodyColor: replyInk,
                                 ),
-                                last: index + 1 == m.replySegments.length,
+                                last: index + 1 == m.displaySegments.length,
                               ),
                             )
                           : replySurface(
@@ -3563,7 +3567,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                 bodyColor: replyInk,
                               ),
                             ),
-                      content: (m.text, m.replySegments, isStreaming),
+                      content: (m.text, m.displaySegments, isStreaming),
                     )
                   : Padding(padding: contentInset, child: replyStatus!),
             ),
@@ -3859,7 +3863,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final owner = _runtime.activeSession;
     final agent = owner.agentId;
     final revision = _runtime.sessionSelectionRevision;
-    final replySegments = message.replySegments;
+    final replySegments = message.displaySegments;
     final wholeReply = !message.isUser && fenceOrdinal == null && segment == null;
     OxChatMessage? currentReply() {
       if (!mounted ||
@@ -3907,8 +3911,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         if (current == null) return null;
         final now = DateTime.now().millisecondsSinceEpoch;
         if (segment != null &&
-            (!identical(current.replySegments, replySegments) ||
-                current.replySegments[segment.index].availableAt > now)) {
+            (!identical(current.displaySegments, replySegments) ||
+                current.displaySegments[segment.index].availableAt > now)) {
           return null;
         }
         final source = segment?.text ?? current.visibleTextAt(now);
@@ -3917,7 +3921,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             : OxEditorialMarkdown.markdownFenceAt(source, fenceOrdinal);
         if (fenceOrdinal != null && fence == null) return null;
         final nextUpdate = segment == null
-            ? current.replySegments
+            ? current.displaySegments
                 .where((item) => item.availableAt > now)
                 .firstOrNull?.availableAt
             : null;
@@ -4134,6 +4138,40 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     }
   }
 
+  Widget _replyPacingStatus(
+    OxThemeTokens t, OxChatMessage reply, int remaining,
+  ) {
+    final receiving = reply.holdsStreamingText;
+    if (remaining == 0 &&
+        (_runtime.phase == OxStreamPhase.reconnecting ||
+            reply.receivingThought ||
+            reply.approvalStatus == OxApprovalStatus.pending ||
+            reply.toolChain.any((s) => !s.resolvedOutcome.isTerminal))) {
+      return const SizedBox.shrink();
+    }
+    return Wrap(
+      spacing: t.spacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            remaining > 0 ? '还有 $remaining 段已收到' : '正在输入…',
+            style: t.typography.bodyMuted,
+          ),
+        ),
+        OxButton(
+          label: receiving ? '连续显示' : '立即显示',
+          size: OxButtonSize.compact,
+          tone: OxButtonTone.ghost,
+          onPressed: () {
+            if (_runtime.revealReplyNow(reply)) _scheduleFollowLatest();
+          },
+        ),
+      ],
+    );
+  }
+
   Widget? _buildReplyStatus(
     OxThemeTokens t,
     OxChatMessage message,
@@ -4174,6 +4212,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
         ],
       );
+    }
+    if (message.holdsStreamingText && message.text.trim().isNotEmpty) {
+      return _replyPacingStatus(t, message, 0);
     }
     final label = _replyEndLabel(message) ??
         (message.deliveryState == 'sent' &&
@@ -4792,7 +4833,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     }
     if (reply != null &&
         (reply.awaitingSegmentCommit ||
-            (!reply.holdsStreamingText && reply.text.trim().isNotEmpty) ||
+            reply.text.trim().isNotEmpty ||
             (reply.receivingThought && reply.thinkingText.trim().isNotEmpty) ||
             reply.approvalStatus == OxApprovalStatus.pending ||
             reply.toolChain.any((step) => !step.resolvedOutcome.isTerminal))) {

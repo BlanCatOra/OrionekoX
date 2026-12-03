@@ -134,7 +134,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('预览当前草稿').first);
     await tester.pumpAndSettle();
     expect(find.text('当前草稿 · 按行切分'), findsOneWidget);
-    await tester.enterText(editor('待切回复'), '第一句。第二句。');
+    await tester.enterText(editor('待切回复'), '第一句。\n第二句。');
     await tester.pump();
     final generate = find.text('生成预览');
     await tester.ensureVisible(generate);

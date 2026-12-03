@@ -4,41 +4,56 @@ class _WaifuLivePreview extends StatelessWidget {
   const _WaifuLivePreview({required this.rules});
 
   final OxReplyRules rules;
-  static const _example = '下午有空吗？我想去河边走走。\n晚一点也可以。';
+  static const _example = '有空吗？\n我想去河边走走。';
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final parts = _previewReply((rules: rules, text: _example));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('预览 · ${parts.length} 段', style: t.typography.label),
-        SizedBox(height: t.spacing.xs),
-        for (final part in parts)
-          Padding(
-            padding: EdgeInsets.only(bottom: t.spacing.xs),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: t.colors.surfaceTinted,
-                borderRadius: t.radius.controlBorderRadius,
-              ),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: t.spacing.md,
-                  vertical: t.spacing.sm,
+    final parts = _previewReply((
+      rules: rules,
+      text: _example,
+    ), random: Random(7));
+    return OxCard(
+      padding: EdgeInsets.all(t.spacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            parts.length < 2
+                ? '整段显示'
+                : '预览 · 间隔 ${parts[1].availableAt} ms',
+            style: t.typography.label,
+          ),
+          SizedBox(height: t.spacing.xs),
+          for (final part in parts) ...[
+            Padding(
+              padding: EdgeInsets.only(bottom: t.spacing.xs),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: t.colors.surfaceTinted,
+                  borderRadius: t.radius.controlBorderRadius,
                 ),
-                child: Text(part.text, style: t.typography.body),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: t.spacing.md,
+                    vertical: t.spacing.xs,
+                  ),
+                  child: Text(part.text.trimRight(), style: t.typography.body),
+                ),
               ),
             ),
-          ),
-      ],
+          ],
+        ],
+      ),
     );
   }
 }
 
-List<OxReplySegment> _previewReply(({OxReplyRules rules, String text}) sample) {
-  final segments = sample.rules.schedule(sample.text, 0);
+List<OxReplySegment> _previewReply(
+  ({OxReplyRules rules, String text}) sample, {
+  Random? random,
+}) {
+  final segments = sample.rules.schedule(sample.text, 0, random: random);
   if (segments.isEmpty) return [OxReplySegment(sample.text, 0)];
   final formatted = formatScheduledReplyParts(
     segments.map((part) => part.text).toList(),
@@ -112,11 +127,13 @@ void _showWaifuPreview(
                 Text(
                   parts.length == 1
                       ? '整段显示'
+                      : rules.live
+                      ? '本次共 ${parts.length} 段 · 从第一段起算'
                       : '本次共 ${parts.length} 段 · 从回复完成时起算',
                   style: t.typography.cardTitle,
                 ),
                 if (parts.length > 1 && !rules.typing)
-                  Text('校准间隔为本次随机取样值。', style: t.typography.bodyMuted),
+                  Text('自然停顿每次略有不同。', style: t.typography.bodyMuted),
                 for (final (i, part) in parts.indexed) ...[
                   SizedBox(height: t.spacing.sm),
                   if (parts.length > 1)
