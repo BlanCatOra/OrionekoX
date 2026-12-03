@@ -8,10 +8,12 @@ class _ChatFeedback {
     required this.kind,
     required this.value,
     required this.at,
+    this.segment,
   });
 
   final String agent, message, digest, kind, value;
   final int at;
+  final int? segment;
 
   Map<String, Object> toJson() => {
     'agent': agent,
@@ -20,6 +22,7 @@ class _ChatFeedback {
     'kind': kind,
     'value': value,
     'at': at,
+    if (segment != null) 'segment': segment!,
   };
 
   static _ChatFeedback? fromJson(Object? raw) {
@@ -47,6 +50,7 @@ class _ChatFeedback {
         kind: kind,
         value: value,
         at: at,
+        segment: switch (raw) { {'segment': int i} => i, _ => null },
       );
     }
     return null;
@@ -75,14 +79,15 @@ extension OxChatFeedback on OxChatRuntimeController {
     OxChatSessionMeta session,
     OxChatMessage message,
     String kind,
-    String value,
-  ) {
+    String value, {
+    int? segment,
+  }) {
     if (!_acceptsChatFeedback(session, message)) return false;
     session._pendingChatFeedback.removeWhere(
       (event) =>
           event.agent == session.agentId &&
           event.message == message.id &&
-          event.kind == kind,
+          event.kind == kind && event.segment == segment,
     );
     session._pendingChatFeedback.add(
       _ChatFeedback(
@@ -91,6 +96,7 @@ extension OxChatFeedback on OxChatRuntimeController {
         digest: OxHarnessDigest.sha256Hex(message.text),
         kind: kind,
         value: value,
+        segment: segment,
         at: DateTime.now().microsecondsSinceEpoch,
       ),
     );
@@ -132,16 +138,20 @@ extension OxChatFeedback on OxChatRuntimeController {
           event.agent != session.agentId ||
           event.digest != OxHarnessDigest.sha256Hex(target.text))
         continue;
+      final part = event.segment;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (part != null && (part < 0 || part >= target.replySegments.length ||
+          target.replySegments[part].availableAt > now)) continue;
+      final excerpt = part == null
+          ? target.visibleTextAt(now)
+          : target.replySegments[part].text;
       events.add(event);
       rows.add({
         'kind': event.kind,
         'target': target.isUser ? 'user' : 'agent',
         if (event.kind == 'reaction') 'emoji': event.value,
-        'excerpt': target
-            .visibleTextAt(DateTime.now().millisecondsSinceEpoch)
-            .characters
-            .take(80)
-            .join(),
+        if (part != null) 'part': part + 1,
+        'excerpt': excerpt.characters.take(80).join(),
       });
     }
     return (events: events, json: rows.isEmpty ? '' : jsonEncode(rows));

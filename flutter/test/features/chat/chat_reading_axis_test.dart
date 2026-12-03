@@ -6,6 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -223,6 +224,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('消息操作'), findsOneWidget);
     expect(find.text('引用回复'), findsOneWidget);
+  });
+
+  testWidgets('切句表情跟随长按的那一句，可分别恢复和撤回', (tester) async {
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    final chat = _session(providers);
+    final reply = _assistant('split', 'First. Second.')
+      ..replySegments = const [OxReplySegment('First.', 0), OxReplySegment('Second.', 0)];
+    chat.messages.add(reply);
+    await _openChat(tester, chat, providers, size: const Size(390, 844));
+    await tester.longPress(_reply('First.'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('❤️'));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(find.text('❤️')).dy,
+        lessThan(tester.getTopLeft(_reply('Second.')).dy));
+    expect(chat.toggleMessageReaction(reply, '👍', segment: 1), isNull);
+    final saved = OxChatMessage.fromJson(reply.toJson());
+    expect(saved.reactionAt(0), '❤️');
+    expect(saved.reactionAt(1), '👍');
+    expect(chat.toggleMessageReaction(reply, '❤️', segment: 0), isNull);
+    expect(reply.reactionAt(0), isNull);
+    expect(reply.reactionAt(1), '👍');
+    saved.text = 'Edited';
+    expect(saved.reactionAt(0), isNull);
+    expect(saved.reactionAt(1), isNull);
   });
 
   testWidgets('选择文本引用选区，长按把表情贴到原回复', (tester) async {

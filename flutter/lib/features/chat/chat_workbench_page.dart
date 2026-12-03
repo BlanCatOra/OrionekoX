@@ -1324,11 +1324,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _setPendingQuote(message, selectedText: quote);
   }
 
-  Future<void> _chooseMessageReaction(OxChatMessage message) async {
+  Future<void> _chooseMessageReaction(OxChatMessage message, int? segment) async {
     if (_runtime.multiSelect || !widget.chatVisible) return;
     final revision = _runtime.sessionSelectionRevision;
     final original = message.text;
-    final reaction = message.reaction;
+    final parts = message.replySegments;
+    final reaction = message.reactionAt(segment);
     unawaited(HapticFeedback.selectionClick());
     final selected = await OxSheet.show<String>(
       context,
@@ -1337,11 +1338,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       child: OxChatReactionPicker(selected: reaction),
     );
     if (!mounted || selected == null || !widget.chatVisible ||
-        _runtime.multiSelect || message.reaction != reaction ||
+        _runtime.multiSelect || !identical(parts, message.replySegments) ||
+        message.reactionAt(segment) != reaction ||
         revision != _runtime.sessionSelectionRevision || original != message.text) {
       return;
     }
-    final error = _runtime.toggleMessageReaction(message, selected);
+    final error = _runtime.toggleMessageReaction(message, selected, segment: segment);
     if (error != null) OxToast.show(context, error);
   }
 
@@ -3326,8 +3328,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final replyInk = selected || isHighlighted
         ? c.contentPrimary
         : bubbleInk ?? c.contentPrimary;
-    Widget replySurface(Widget body, {bool last = true}) {
-      final sticker = last && !isStreaming ? m.reaction : null;
+    Widget replySurface(Widget body, {int? segment}) {
+      final sticker = isStreaming ? null : m.reactionAt(segment);
       final surface = paintBubble(
         sticker == null ? body : ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 42),
@@ -3341,7 +3343,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         behavior: HitTestBehavior.opaque,
         onLongPress: isStreaming || _runtime.multiSelect
             ? null
-            : () => _chooseMessageReaction(m),
+            : () => _chooseMessageReaction(m, segment),
         child: sticker == null
             ? surface
             : Stack(
@@ -3356,7 +3358,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     bottom: 0,
                     child: OxReplyReaction(
                       emoji: sticker,
-                      onTap: _runtime.multiSelect ? null : () => _chooseMessageReaction(m),
+                      onTap: _runtime.multiSelect ? null : () => _chooseMessageReaction(m, segment),
                     ),
                   ),
                 ],
@@ -3570,7 +3572,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                   segmentIndex: index,
                                   bodyColor: replyInk,
                                 ),
-                                last: index + 1 == m.displaySegments.length,
+                                segment: index,
                               ),
                             )
                           : replySurface(

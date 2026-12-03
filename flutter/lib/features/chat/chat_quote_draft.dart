@@ -496,7 +496,13 @@ bool oxIsChatReaction(String value) =>
         (_reactionEmoji.hasMatch(value) && value.characters.length == 1));
 
 extension OxChatMessageReactions on OxChatRuntimeController {
-  String? toggleMessageReaction(OxChatMessage message, String emoji) {
+  String? toggleMessageReaction(OxChatMessage message, String emoji, {int? segment}) {
+    final parts = message.replySegments;
+    final index = segment ?? (parts.isEmpty ? null : parts.length - 1);
+    if (index != null && (index < 0 || index >= parts.length ||
+        parts[index].availableAt > DateTime.now().millisecondsSinceEpoch)) {
+      return '这段回复还没显示。';
+    }
     if (!oxIsChatReaction(emoji) ||
         message.isUser ||
         message.deliveryState == 'streaming' ||
@@ -513,19 +519,32 @@ extension OxChatMessageReactions on OxChatRuntimeController {
     final previous = message._reaction;
     final session = activeSession;
     final previousFeedback = session._pendingChatFeedback.toList();
-    message._reaction = message.reaction == emoji
-        ? null
-        : (emoji: emoji, digest: OxHarnessDigest.sha256Hex(message.text));
+    final previousSegments = message._segmentReactions;
+    final remove = message.reactionAt(index) == emoji;
+    if (index == null || index == parts.length - 1) {
+      message._reaction = remove
+          ? null
+          : (emoji: emoji, digest: OxHarnessDigest.sha256Hex(message.text));
+    } else {
+      final stamps = {...?previousSegments};
+      if (remove) {
+        stamps.remove(index);
+      } else {
+        stamps[index] = (emoji: emoji, digest: message._segmentDigest(index));
+      }
+      message._segmentReactions = stamps;
+    }
     final recorded = _stageChatFeedback(
-      session, message, 'reaction', message.reaction ?? '',
+      session, message, 'reaction', remove ? '' : emoji, segment: index,
     );
     if (!_persistSafely()) {
       message._reaction = previous;
+      message._segmentReactions = previousSegments;
       session._pendingChatFeedback = previousFeedback;
       return '表情未保存，请重试。';
     }
     if (recorded) {
-      if (message.reaction == null) {
+      if (remove) {
         _cancelChatFeedbackProbe();
       } else {
         _scheduleChatFeedback(session);

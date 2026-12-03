@@ -1109,9 +1109,34 @@ class OxChatMessage {
   }
 
   ({String emoji, String digest})? _reaction;
+  Map<int, ({String emoji, String digest})>? _segmentReactions;
+
+  String? reactionAt(int? index) {
+    if (index == null) return reaction;
+    if (index < 0 || index >= replySegments.length) return null;
+    if (index == replySegments.length - 1) return reaction;
+    final stamp = _segmentReactions?[index];
+    return stamp != null && stamp.digest == _segmentDigest(index)
+        ? stamp.emoji
+        : null;
+  }
+
+  ({String source, String digest})? _reactionSource;
+  String get _reactionDigest {
+    final cached = _reactionSource;
+    if (cached != null && identical(cached.source, text)) return cached.digest;
+    final digest = OxHarnessDigest.sha256Hex(text);
+    _reactionSource = (source: text, digest: digest);
+    return digest;
+  }
+
+  String _segmentDigest(int index) => OxHarnessDigest.sha256Hex(
+    jsonEncode([_reactionDigest, index, replySegments[index].text]),
+  );
+
   String? get reaction {
     final stamp = _reaction;
-    return stamp != null && stamp.digest == OxHarnessDigest.sha256Hex(text)
+    return stamp != null && stamp.digest == _reactionDigest
         ? stamp.emoji
         : null;
   }
@@ -1433,6 +1458,11 @@ class OxChatMessage {
     'text': text,
     if (sentQuote case final quote?) 'sentQuote': quote.toJson(),
     if (_deliveredChatFeedback.isNotEmpty) 'deliveredChatFeedback': _deliveredChatFeedback,
+    if (_segmentReactions case final stamps? when stamps.isNotEmpty)
+      'segmentReactions': [
+        for (final entry in stamps.entries)
+          {'part': entry.key, 'emoji': entry.value.emoji, 'digest': entry.value.digest},
+      ],
     if (_reaction case final stamp?)
       'localReaction': {'emoji': stamp.emoji, 'digest': stamp.digest},
     'rawMarkdown': rawMarkdown,
@@ -1580,6 +1610,15 @@ class OxChatMessage {
     if (json['deliveredChatFeedback'] case final String feedback
         when message.isUser && feedback.length <= 8192) {
       message._deliveredChatFeedback = feedback;
+    }
+    if (json['segmentReactions'] case final List rows when !message.isUser) {
+      for (final row in rows.take(message.replySegments.length)) {
+        if (row case {'part': int part, 'emoji': String emoji, 'digest': String digest}
+            when part >= 0 && part < message.replySegments.length - 1 &&
+                oxIsChatReaction(emoji) && digest == message._segmentDigest(part)) {
+          (message._segmentReactions ??= {})[part] = (emoji: emoji, digest: digest);
+        }
+      }
     }
     if (json['localReaction'] case {
       'emoji': final String emoji,
