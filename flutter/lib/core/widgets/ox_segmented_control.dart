@@ -6,6 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_horizontal_scroll_fade.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
 /// 分段控件单项定义。
@@ -33,12 +34,16 @@ class OxSegmentedControl<T> extends StatelessWidget {
     required this.selectedValue,
     required this.onChanged,
     this.allowSlidingBar = true,
+    this.stackWhenNarrow = false,
   });
 
   final List<OxSegmentItem<T>> items;
   final T selectedValue;
   final ValueChanged<T> onChanged;
   final bool allowSlidingBar;
+
+  /// 并列的表单选项在宽度不足时改为等宽列表。
+  final bool stackWhenNarrow;
 
   int get _activeIndex {
     final idx = items.indexWhere((element) => element.value == selectedValue);
@@ -56,7 +61,7 @@ class OxSegmentedControl<T> extends StatelessWidget {
         !maxWidth.isFinite) {
       return false;
     }
-    const double innerPad = 6.0;
+    final double innerPad = 8.0 + t.components.borderThin * 2;
     final double slotWidth = (maxWidth - innerPad) / items.length;
     if (slotWidth < 56.0) return false;
 
@@ -77,8 +82,9 @@ class OxSegmentedControl<T> extends StatelessWidget {
         textDirection: dir,
       )..layout();
       final double needed = painter.width + (item.icon != null ? 24.0 : 14.0);
+      final fits = needed <= slotWidth && painter.height <= 37.0;
       painter.dispose();
-      if (needed > slotWidth) return false;
+      if (!fits) return false;
     }
     return true;
   }
@@ -92,6 +98,30 @@ class OxSegmentedControl<T> extends StatelessWidget {
       builder: (context, constraints) {
         if (_canFitSlidingBar(context, t, constraints.maxWidth)) {
           return _buildSlidingBar(context, t, constraints.maxWidth);
+        }
+        if (stackWhenNarrow && constraints.hasBoundedWidth) {
+          final motion = OxMotionScope.of(context);
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final (index, item) in items.indexed)
+              OxListTile(
+                key: ValueKey(item.value),
+                title: item.label,
+                wrapTitle: true,
+                selected: selectedValue == item.value,
+                horizontalPadding: t.spacing.sm,
+                showDivider: index + 1 < items.length,
+                leading: Icon(
+                  selectedValue == item.value ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                  size: 18,
+                  color: selectedValue == item.value ? t.colors.brandPrimary : t.colors.inkMuted,
+                ),
+                onTap: () {
+                  if (selectedValue == item.value) return;
+                  OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
+                  onChanged(item.value);
+                },
+              ),
+          ]);
         }
         return OxChoiceChipGroup<T>(
           items: items,

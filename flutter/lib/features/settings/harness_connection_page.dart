@@ -1173,6 +1173,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           SizedBox(height: sp.sm),
           if (widget.remoteEndpointDraft == null)
             OxSegmentedControl<String>(
+              stackWhenNarrow: true,
               items: [
                 OxSegmentItem(value: 'api', label: _backendDisplayName('api')),
                 if (!_editingHost && _harness != 'api')
@@ -1248,6 +1249,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             ),
             SizedBox(height: sp.xs),
             OxSegmentedControl<String>(
+              stackWhenNarrow: true,
               items: _authModes
                   .map(
                     (mode) => OxSegmentItem<String>(

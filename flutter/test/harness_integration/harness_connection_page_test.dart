@@ -12,6 +12,8 @@ import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/core/widgets/ox_segmented_control.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 
 class _PendingHealthTransport extends OxHarnessTransport {
@@ -84,6 +86,50 @@ void main() {
       expect(find.byType(HarnessConnectionPage), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('连接方式在手机等宽排列，放大文字后保留完整选项', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final (width, scale) in [(411.0, 1.0), (320.0, 1.8)]) {
+        tester.view.physicalSize = Size(width, 820);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await pumpPage(tester);
+        final group = find.byWidgetPredicate((w) => w is OxSegmentedControl<String> &&
+          w.items.any((item) => item.value == 'remote'));
+        Finder choice(String label) => find.descendant(
+          of: group, matching: find.bySemanticsLabel(label),
+        ).first;
+        const labels = ['本地 Provider (API)', '远端主机', '本机 Ubuntu'];
+        await tester.ensureVisible(group);
+        await tester.pumpAndSettle();
+        final boxes = labels.map((label) => tester.getRect(choice(label))).toList();
+        final stacked = (boxes.first.top - boxes.last.top).abs() >= 1;
+        for (final (i, rect) in boxes.indexed) {
+          expect(rect.width, closeTo(boxes.first.width, 1));
+          expect(rect.height, greaterThanOrEqualTo(44));
+          if (stacked) {
+            expect(rect.left, closeTo(boxes.first.left, 1));
+            if (i > 0) expect(rect.top, greaterThanOrEqualTo(boxes[i - 1].bottom - 1));
+          } else {
+            expect(rect.top, closeTo(boxes.first.top, 1));
+          }
+        }
+        if (scale > 1) {
+          expect(stacked, isTrue);
+          final rows = tester.widgetList<OxListTile>(
+            find.descendant(of: group, matching: find.byType(OxListTile)));
+          expect(rows.every((row) => row.wrapTitle), isTrue);
+        }
+        await tester.tap(choice('远端主机'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<OxSegmentedControl<String>>(group).selectedValue, 'remote');
+        await tester.tap(choice('本机 Ubuntu'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ubuntu 容器'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     testWidgets('窄屏 360dp 不溢出', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
