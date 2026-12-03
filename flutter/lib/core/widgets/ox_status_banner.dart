@@ -37,34 +37,53 @@ class OxStatusBanner extends StatelessWidget {
     final isDark = t.brightness == Brightness.dark;
     final (Color accent, IconData icon) = switch (tone) {
       OxStatusTone.info => (
-          isDark ? c.statusInfo : c.contentSecondary,
-          Icons.info_outline,
-        ),
+        isDark ? c.statusInfo : c.contentSecondary,
+        Icons.info_outline,
+      ),
       OxStatusTone.success => (c.statusSuccess, Icons.check_circle_outline),
       OxStatusTone.warning => (c.statusWarning, Icons.warning_amber_rounded),
       OxStatusTone.error => (c.statusError, Icons.error_outline),
     };
 
-    final Color bgColor = (tone == OxStatusTone.info && !isDark)
+    final highContrast = MediaQuery.highContrastOf(context);
+    final Color bgColor = highContrast
+        ? c.surfaceElevated
+        : tone == OxStatusTone.info && !isDark
         ? c.surface
-        : accent.withValues(alpha: isDark ? 0.14 : 0.09);
-    final Color borderColor = (tone == OxStatusTone.info && !isDark)
+        : Color.alphaBlend(
+            accent.withValues(alpha: isDark ? .09 : .055),
+            c.surfaceElevated,
+          );
+    final Color borderColor = highContrast
+        ? c.borderStrong
+        : tone == OxStatusTone.info && !isDark
         ? c.borderDefault
-        : accent.withValues(alpha: 0.34);
-
-    final lines = message == null
-        ? const <String>[]
-        : message!
-            .split('\n')
-            .map((e) => e.trim())
-            .where((e) => e.isNotEmpty)
-            .toList();
-
-    final double bodySize = t.typography.body.fontSize ?? 15.0;
-    final double titleSize = (bodySize * 0.94).clamp(12.5, 22.0);
-    final double msgSize = (bodySize * 0.87).clamp(11.5, 20.0);
-    final double rowSize = (bodySize * 0.83).clamp(11.0, 19.0);
-    final double prefixWidth = (74.0 * (bodySize / 15.0)).clamp(72.0, 112.0);
+        : Color.alphaBlend(accent.withValues(alpha: .20), c.borderDefault);
+    final lines = (message ?? '')
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList(growable: false);
+    final bodySize = t.typography.body.fontSize ?? 15.0;
+    final titleStyle = t.typography.body.copyWith(
+      fontSize: (bodySize * .94).clamp(12.5, 22.0),
+      height: 1.35,
+      fontWeight: FontWeight.w600,
+      color: c.contentPrimary,
+    );
+    final proseStyle = t.typography.bodyMuted.copyWith(
+      fontSize: (bodySize * .87).clamp(11.5, 20.0),
+      height: 1.5,
+      color: highContrast ? c.contentPrimary : c.contentSecondary,
+    );
+    final labelStyle = proseStyle.copyWith(
+      fontSize: (bodySize * .80).clamp(11.0, 19.0),
+      fontWeight: FontWeight.w500,
+      height: 1.3,
+    );
+    final scaler = MediaQuery.textScalerOf(context);
+    final iconSize = scaler.scale(titleStyle.fontSize!).clamp(17.0, 22.0);
+    final firstLine = scaler.scale(titleStyle.fontSize!) * titleStyle.height!;
 
     return Semantics(
       container: true,
@@ -83,74 +102,49 @@ class OxStatusBanner extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
+          children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                Icon(icon, size: 17, color: accent),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: t.typography.body.copyWith(
-                      fontSize: titleSize,
-                      fontWeight: FontWeight.w600,
-                      height: 1.35,
-                      color: c.contentPrimary,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(child: Text(title, style: titleStyle)),
+                SizedBox(width: sp.sm),
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: (firstLine - iconSize).clamp(0.0, firstLine) / 2,
+                  ),
+                  child: ExcludeSemantics(
+                    child: Icon(
+                      icon,
+                      size: iconSize,
+                      color: highContrast ? c.contentPrimary : accent,
                     ),
                   ),
                 ),
               ],
             ),
             if (lines.length == 1) ...[
-              const SizedBox(height: 6),
-              Text(
-                lines.first,
-                style: t.typography.bodyMuted.copyWith(
-                  fontSize: msgSize,
-                  height: 1.6,
-                  color: c.contentSecondary,
-                ),
-              ),
+              SizedBox(height: sp.xs),
+              Text(lines.single, style: proseStyle),
             ] else if (lines.length > 1) ...[
-              const SizedBox(height: 8),
-              for (var i = 0; i < lines.length; i++) ...[
-                if (i > 0)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1, bottom: 7),
-                    child: SizedBox(
-                      height: 0.8,
-                      width: double.infinity,
-                      child: ColoredBox(color: c.borderSubtle),
-                    ),
-                  ),
-                Padding(
-                  padding: EdgeInsets.only(
-                    bottom: i == lines.length - 1 ? 0 : 7,
-                  ),
-                  child: _buildStructuredLine(
-                    lines[i],
-                    t.typography.bodyMuted.copyWith(
-                      fontSize: rowSize,
-                      height: 1.55,
-                      color: c.contentSecondary,
-                    ),
-                    c.contentPrimary,
-                    prefixWidth: prefixWidth,
-                  ),
-                ),
-              ],
+              SizedBox(height: sp.sm),
+              _StatusDetails(
+                lines: lines,
+                labelStyle: labelStyle,
+                valueStyle: proseStyle.copyWith(color: c.contentPrimary),
+                proseStyle: proseStyle,
+              ),
             ],
             if (actionLabel != null && onAction != null) ...[
               SizedBox(height: sp.sm),
               Wrap(
                 spacing: sp.sm,
                 runSpacing: sp.xs,
-                children: <Widget>[
+                children: [
                   OxButton(
                     label: actionLabel!,
-                    tone: tone == OxStatusTone.error
-                        ? OxButtonTone.danger
+                    tone: highContrast || tone == OxStatusTone.error
+                        ? OxButtonTone.secondary
                         : OxButtonTone.tintedCapsule,
                     size: OxButtonSize.compact,
                     onPressed: onAction,
@@ -170,42 +164,92 @@ class OxStatusBanner extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _buildStructuredLine(
-    String line,
-    TextStyle bodyStyle,
-    Color labelColor, {
-    double prefixWidth = 74.0,
-  }) {
-    final colonIndex = line.indexOf('：');
-    if (colonIndex > 0 && colonIndex <= 8) {
-      final prefix = line.substring(0, colonIndex);
-      final rest = line.substring(colonIndex + 1).trim();
-      final subSize = ((bodyStyle.fontSize ?? 12.5) * 0.96).clamp(10.5, 18.0);
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          SizedBox(
-            width: prefixWidth,
-            child: Text(
-              prefix,
-              style: bodyStyle.copyWith(
-                fontSize: subSize,
-                color: labelColor,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              rest,
-              style: bodyStyle.copyWith(fontSize: subSize, height: 1.5),
-            ),
-          ),
-        ],
-      );
+class _StatusDetails extends StatelessWidget {
+  const _StatusDetails({
+    required this.lines,
+    required this.labelStyle,
+    required this.valueStyle,
+    required this.proseStyle,
+  });
+
+  final List<String> lines;
+  final TextStyle labelStyle;
+  final TextStyle valueStyle;
+  final TextStyle proseStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final direction = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final rows = lines
+        .map((line) {
+          final colon = line.indexOf('：');
+          return colon > 0 && colon <= 8
+              ? (line.substring(0, colon), line.substring(colon + 1).trim())
+              : (null, line);
+        })
+        .toList(growable: false);
+    double labelWidth = 0;
+    for (final (label, _) in rows) {
+      if (label == null) continue;
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: labelStyle),
+        textDirection: direction,
+        textScaler: scaler,
+        locale: Localizations.maybeLocaleOf(context),
+        maxLines: 1,
+      )..layout();
+      if (painter.width > labelWidth) labelWidth = painter.width.ceilToDouble();
+      painter.dispose();
     }
-    return Text(line, style: bodyStyle);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 为字段值保留一段连续的阅读宽度，列宽不足时按字段名、值的顺序换行。
+        final stackValues =
+            constraints.maxWidth <
+            labelWidth + sp.md + 12 * scaler.scale(valueStyle.fontSize!);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (index, field) in rows.indexed) ...[
+              if (index > 0)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: sp.xs + sp.xxs),
+                  child: Divider(
+                    height: t.components.borderThin,
+                    thickness: t.components.borderThin,
+                    color: MediaQuery.highContrastOf(context)
+                        ? t.colors.borderStrong
+                        : t.colors.borderSubtle,
+                  ),
+                ),
+              if (field.$1 == null)
+                Text(field.$2, style: proseStyle)
+              else if (stackValues) ...[
+                Text(field.$1!, style: labelStyle),
+                SizedBox(height: sp.xxs),
+                Text(field.$2, style: valueStyle),
+              ] else
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: labelWidth,
+                      child: Text(field.$1!, style: labelStyle),
+                    ),
+                    SizedBox(width: sp.md),
+                    Expanded(child: Text(field.$2, style: valueStyle)),
+                  ],
+                ),
+            ],
+          ],
+        );
+      },
+    );
   }
 }
