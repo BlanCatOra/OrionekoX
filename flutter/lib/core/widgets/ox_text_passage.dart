@@ -19,6 +19,7 @@ class OxTextPassage extends StatefulWidget {
     this.scrollBody = false,
     this.footer,
     this.onSelectedText,
+    this.pageSelectionBuilder,
   });
   static const pageLength = 1600;
 
@@ -28,6 +29,7 @@ class OxTextPassage extends StatefulWidget {
   final bool finding, scrollBody;
   final Widget? footer;
   final ValueChanged<String?>? onSelectedText;
+  final Widget Function(Widget body, int start)? pageSelectionBuilder;
 
   @override
   State<OxTextPassage> createState() => _OxTextPassageState();
@@ -213,7 +215,9 @@ class _OxTextPassageState extends State<OxTextPassage> {
       onSelectionChanged: widget.onSelectedText == null
           ? null
           : (content) => widget.onSelectedText!(content?.plainText),
-      child: body,
+      child: paged
+          ? widget.pageSelectionBuilder?.call(body, _start) ?? body
+          : body,
     );
     if (widget.scrollBody) {
       passage = Flexible(
@@ -282,6 +286,7 @@ class OxExcerptReader extends StatefulWidget {
     this.initialOffset = 0,
     this.searchShortText = false,
     this.initialQuery = '',
+    this.pageSelectionBuilder,
   });
 
   final String text, searchLabel, initialQuery;
@@ -289,6 +294,7 @@ class OxExcerptReader extends StatefulWidget {
   final bool searchShortText;
   final TextStyle style;
   final ValueChanged<String?>? onSelection;
+  final Widget Function(Widget body, int start)? pageSelectionBuilder;
   final Widget? footer;
 
   @override
@@ -334,6 +340,7 @@ class _OxExcerptReaderState extends State<OxExcerptReader> {
                   finding: _query.isNotEmpty,
                   style: widget.style,
                   onSelectedText: widget.onSelection,
+                  pageSelectionBuilder: widget.pageSelectionBuilder,
                   scrollBody: true,
                   footer: widget.footer,
                 )

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_router.dart';
@@ -380,15 +381,43 @@ void main() {
         of: find.byType(OxExcerptReader),
         matching: find.byType(SelectionArea),
       );
-      final original = tester
-          .widget<Text>(find.descendant(of: area, matching: find.byType(Text)))
-          .data!;
-      tester
-          .state<SelectableRegionState>(
-            find.descendant(of: area, matching: find.byType(SelectableRegion)),
-          )
-          .selectAll(SelectionChangedCause.keyboard);
+      final body = find.descendant(of: area, matching: find.byType(Text));
+      final selection = tester.state<SelectableRegionState>(
+        find.descendant(of: area, matching: find.byType(SelectableRegion)),
+      );
+      selection.selectAll(SelectionChangedCause.keyboard);
       await tester.pump();
+      await press(find.text(pending ? '用选区替换待发附件' : '将选区加入草稿'));
+      expect(find.textContaining('8000 字符上限'), findsOneWidget);
+      expect(runtime.currentDraft, expectedDraft);
+      expect(runtime.pendingAttachments.single.id, 'log');
+      selection.clearSelection();
+      await tester.pump();
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: body, matching: find.byType(RichText)).first,
+      );
+      final letter = paragraph
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: 1),
+          )
+          .first;
+      await tester.longPressAt(paragraph.localToGlobal(letter.toRect().center));
+      await tester.pumpAndSettle();
+      final selected = tester
+          .widgetList<SelectionContainer>(
+            find.descendant(
+              of: area,
+              matching: find.byType(SelectionContainer),
+            ),
+          )
+          .firstWhere((w) => w.delegate != null)
+          .delegate!
+          .getSelectedContent();
+      final original = selected!.plainText;
+      expect(original, isNotEmpty);
+      expect(original.length, lessThan(OxTextPassage.pageLength));
+      expect(text.startsWith(original), isTrue);
+      expect(find.text('已选片段'), findsOneWidget);
       await press(find.text(pending ? '用选区替换待发附件' : '将选区加入草稿'));
       await tester.pumpAndSettle();
       expect(find.byType(OxExcerptReader), findsNothing);

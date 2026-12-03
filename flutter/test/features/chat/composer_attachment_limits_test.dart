@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart' show SemanticsProperties;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -152,7 +153,12 @@ class _Fixture {
     addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
     await _press(tester, find.bySemanticsLabel('添加附件'));
     await _press(tester, find.text(album ? '相册图片' : '文件'));
-    await _waitFor(tester, find.text(file.uri.pathSegments.last));
+    await _waitFor(
+      tester,
+      find.bySemanticsLabel(
+        RegExp('预览附件 ${RegExp.escape(file.uri.pathSegments.last)}'),
+      ),
+    );
     expect(calls, [album ? 'pickImages' : 'pickFiles']);
     expect(runtime.pendingAttachments.single.bytes, file.lengthSync());
   }
@@ -263,7 +269,12 @@ void main() {
     expect(fixture.runtime.pendingAttachments, isEmpty);
 
     result.complete([file.path]);
-    await _waitFor(tester, find.text(file.uri.pathSegments.last));
+    await _waitFor(
+      tester,
+      find.bySemanticsLabel(
+        RegExp('预览附件 ${RegExp.escape(file.uri.pathSegments.last)}'),
+      ),
+    );
     expect(find.text('正在读取附件，完成后可发送'), findsNothing);
     expect(fixture.runtime.pendingAttachments.single.path, file.path);
     expect(fixture.runtime.pendingAttachments.single.sha256, hasLength(64));
@@ -368,17 +379,38 @@ void main() {
         .selectAll(SelectionChangedCause.keyboard);
     await tester.pump();
     await _press(tester, find.text('用选区替换待发附件'));
-    expect(find.byType(OxExcerptReader), findsNothing);
-    expect(
-      fixture.runtime.currentDraft,
-      startsWith('$_draft\n\nSelected sample.'),
+    expect(find.textContaining('8000 字符上限'), findsOneWidget);
+    expect(fixture.runtime.pendingAttachments.single.name, '长记录.txt');
+    expect(fixture.runtime.currentDraft, _draft);
+    tester.state<SelectableRegionState>(region).clearSelection();
+    await tester.pump();
+    final body = find.descendant(
+      of: region,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is RichText &&
+            w.text.toPlainText().startsWith('Selected sample.'),
+      ),
     );
+    final paragraph = tester.renderObject<RenderParagraph>(body);
+    final letter = paragraph
+        .getBoxesForSelection(
+          const TextSelection(baseOffset: 1, extentOffset: 2),
+        )
+        .first;
+    await tester.longPressAt(paragraph.localToGlobal(letter.toRect().center));
+    await tester.pumpAndSettle();
+    expect(find.text('已选片段'), findsOneWidget);
+    await _press(tester, find.text('用选区替换待发附件'));
+    expect(find.byType(OxExcerptReader), findsNothing);
+    expect(fixture.runtime.currentDraft, '$_draft\n\nSelected');
     expect(fixture.runtime.pendingAttachments, isEmpty);
     expect(find.textContaining('每份 UTF-8 文本最多 64 KiB'), findsNothing);
     await fixture.send(tester);
     final excerptRequest = jsonEncode(fixture.requests.single.body);
     expect(excerptRequest, contains(_draft));
-    expect(excerptRequest, contains('Selected sample.'));
+    expect(excerptRequest, contains('Selected'));
+    expect(excerptRequest, isNot(contains('sample.')));
     expect(excerptRequest, isNot(contains('长记录.txt')));
 
     await fixture.pick(tester, withinLimit);

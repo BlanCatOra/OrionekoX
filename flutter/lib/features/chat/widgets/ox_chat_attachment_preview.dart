@@ -1,5 +1,12 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart'
+    show
+        SelectedContent,
+        SelectedContentRange,
+        SelectionEvent,
+        SelectionEventType,
+        SelectionResult;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/attachments/ox_attachment_text.dart';
@@ -263,13 +270,19 @@ class _AttachmentReaderState extends State<_AttachmentReader> {
         return const OxLoadingTrack(label: '正在读取全文');
       }
       if (snapshot.hasError) return Text(_readError(snapshot.error));
+      final text = snapshot.requireData;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Flexible(
             child: OxExcerptReader(
-              text: snapshot.requireData,
+              text: text,
+              pageSelectionBuilder: (body, start) => _AttachmentPageSelection(
+                document: text,
+                start: start,
+                child: body,
+              ),
               style: OxThemeScope.of(context).typography.body,
               searchLabel: '查找附件正文',
               searchShortText: true,
@@ -281,20 +294,34 @@ class _AttachmentReaderState extends State<_AttachmentReader> {
           ),
           ValueListenableBuilder<String?>(
             valueListenable: _selection,
-            builder: (context, value, _) => OxButton(
-              label: widget.label,
-              icon: Icons.edit_note_rounded,
-              expanded: true,
-              onPressed: value == null || value.trim().isEmpty
-                  ? null
-                  : () {
-                      final error = widget.usePassage(value);
-                      if (error == null) {
-                        Navigator.of(context).pop(true);
-                      } else {
-                        setState(() => _error = error);
-                      }
-                    },
+            builder: (context, value, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (value != null && value.isNotEmpty)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      value == text ? '已选全文' : '已选片段',
+                      style: OxThemeScope.of(context).typography.label,
+                    ),
+                  ),
+                OxButton(
+                  label: widget.label,
+                  icon: Icons.edit_note_rounded,
+                  expanded: true,
+                  onPressed: value == null || value.trim().isEmpty
+                      ? null
+                      : () {
+                          final error = widget.usePassage(value);
+                          if (error == null) {
+                            Navigator.of(context).pop(true);
+                          } else {
+                            setState(() => _error = error);
+                          }
+                        },
+                ),
+              ],
             ),
           ),
           if (_error case final message?) Text(message),
@@ -302,4 +329,70 @@ class _AttachmentReaderState extends State<_AttachmentReader> {
       );
     },
   );
+}
+
+class _AttachmentPageSelection extends StatefulWidget {
+  const _AttachmentPageSelection({
+    required this.document,
+    required this.start,
+    required this.child,
+  });
+
+  final String document;
+  final int start;
+  final Widget child;
+
+  @override
+  State<_AttachmentPageSelection> createState() =>
+      _AttachmentPageSelectionState();
+}
+
+class _AttachmentPageSelectionState extends State<_AttachmentPageSelection> {
+  late final _AttachmentSelectionDelegate _delegate =
+      _AttachmentSelectionDelegate(widget.document, widget.start);
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      SelectionContainer(delegate: _delegate, child: widget.child);
+}
+
+/// 手柄选择使用可见段内的实际范围。全选操作使用附件正文的完整范围。
+class _AttachmentSelectionDelegate extends StaticSelectionContainerDelegate {
+  _AttachmentSelectionDelegate(this.document, this.start);
+
+  final String document;
+  final int start;
+  bool _entireDocument = false;
+
+  @override
+  SelectionResult dispatchSelectionEvent(SelectionEvent event) {
+    _entireDocument = event.type == SelectionEventType.selectAll;
+    return super.dispatchSelectionEvent(event);
+  }
+
+  @override
+  int get contentLength => document.length;
+
+  @override
+  SelectedContentRange? getSelection() {
+    final page = super.getSelection();
+    if (page == null) return null;
+    return _entireDocument
+        ? SelectedContentRange(startOffset: 0, endOffset: document.length)
+        : SelectedContentRange(
+            startOffset: start + page.startOffset,
+            endOffset: start + page.endOffset,
+          );
+  }
+
+  @override
+  SelectedContent? getSelectedContent() => _entireDocument
+      ? SelectedContent(plainText: document)
+      : super.getSelectedContent();
 }
