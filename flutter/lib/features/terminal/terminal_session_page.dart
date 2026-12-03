@@ -543,7 +543,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     final state = (session.starting, session.exitCode, session.errorMessage);
     final label = switch (state) {
       (true, _, _) => '正在启动终端',
-      (_, final int code, _) when code >= 0 => '终端已退出，退出码 $code',
+      (_, final int code, _) when code >= 0 => '退出码 $code',
       (_, _, final String error) when session.pid < 0 => '终端启动失败。$error',
       _ => '终端已退出',
     };
@@ -564,6 +564,10 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         children: [
           Semantics(
             liveRegion: true,
+            excludeSemantics: true,
+            label: session.exitCode != null && session.exitCode! >= 0
+                ? '终端已退出，$label'
+                : label,
             child: Text(
               label,
               maxLines: 3,
@@ -572,11 +576,22 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
             ),
           ),
           if (session.pid > 0 || session.exitCode != null)
-            OxButton(
-              label: '关闭会话',
-              tone: OxButtonTone.secondary,
-              size: OxButtonSize.compact,
-              onPressed: () => unawaited(_closeV4Session(session)),
+            OxThemeScope(
+              tokens: t.copyWith(
+                brightness: Brightness.dark,
+                colors: t.colors.copyWith(
+                  canvas: OxPalette.ptyBarSurface,
+                  surfaceTinted: OxPalette.ptyInkPrimary.withValues(alpha: 0.07),
+                  accent: OxPalette.ptyInkMuted,
+                  accentInk: OxPalette.ptyInkPrimary,
+                ),
+              ),
+              child: OxButton(
+                label: '关闭会话',
+                tone: OxButtonTone.tintedCapsule,
+                size: OxButtonSize.compact,
+                onPressed: () => unawaited(_closeV4Session(session)),
+              ),
             ),
         ],
       ),

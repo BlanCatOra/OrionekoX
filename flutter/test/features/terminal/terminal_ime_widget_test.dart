@@ -283,7 +283,8 @@ void main() {
 
     bridge._events.add(OxTerminalExitEvent(original.id, 23));
     await tester.pumpAndSettle();
-    final status = find.text('终端已退出，退出码 23');
+    final status = find.text('退出码 23');
+    expect(find.bySemanticsLabel('终端已退出，退出码 23'), findsOneWidget);
     final close = find.text('关闭会话');
     expect(status.hitTestable(), findsOneWidget);
     expect(close.hitTestable(), findsOneWidget);
