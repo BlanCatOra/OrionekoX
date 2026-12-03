@@ -40,8 +40,10 @@ class _OxTextPassageState extends State<OxTextPassage> {
   RegExp? _pattern;
   int _selected = 0;
   int _revision = 0;
+  int _scrollRevision = 0;
   bool _loading = false;
   bool _scanning = false;
+  bool _keepPositionOnRefresh = false;
   int _page = 0;
   int _focus = 0;
 
@@ -88,18 +90,37 @@ class _OxTextPassageState extends State<OxTextPassage> {
     _page = 0;
   }
 
-  void _locate() {
+  void _applyMatches(OxTextMatches matches) {
+    final previous = _match;
+    _matches = matches;
+    if (_keepPositionOnRefresh) {
+      if (previous == null && matches.count == 0) return;
+      if (previous != null && _selected < matches.count) {
+        final current = matches.at(widget.text, _pattern!, _selected);
+        if (current.start == previous.start && current.end == previous.end) {
+          _match = current;
+          return;
+        }
+      }
+    }
+    _select(0);
+  }
+
+  void _locate({bool keepPosition = false}) {
     _revision++;
+    _keepPositionOnRefresh = keepPosition;
     final text = widget.text;
     final query = widget.query.trim();
     _pattern = query.isEmpty ? null : OxSearchText.literal(query);
-    _matches = OxTextMatches.empty;
     _loading = false;
-    _select(0);
+    if (!keepPosition) {
+      _scrollRevision++;
+      _matches = OxTextMatches.empty;
+      _select(0);
+    }
     if (query.isEmpty) return;
     if (text.length <= OxTextMatches.backgroundThreshold) {
-      _matches = OxTextMatches.scan(text, query);
-      _select(0);
+      _applyMatches(OxTextMatches.scan(text, query));
       return;
     }
     _loading = true;
@@ -120,8 +141,7 @@ class _OxTextPassageState extends State<OxTextPassage> {
         widget.onSelectedText?.call(null);
         setState(() {
           _loading = false;
-          _matches = matches;
-          _select(0);
+          _applyMatches(matches);
         });
       }
     } finally {
@@ -143,10 +163,10 @@ class _OxTextPassageState extends State<OxTextPassage> {
   @override
   void didUpdateWidget(OxTextPassage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.text != widget.text ||
-        oldWidget.query != widget.query ||
-        oldWidget.initialOffset != widget.initialOffset) {
-      _locate();
+    final sameQuery = oldWidget.query == widget.query &&
+        oldWidget.initialOffset == widget.initialOffset;
+    if (!sameQuery || oldWidget.text != widget.text) {
+      _locate(keepPosition: sameQuery && widget.text.startsWith(oldWidget.text));
     }
   }
 
@@ -199,7 +219,7 @@ class _OxTextPassageState extends State<OxTextPassage> {
       passage = Flexible(
         child: SingleChildScrollView(
           primary: false,
-          key: ValueKey((_revision, _start, _selected)),
+          key: ValueKey((_scrollRevision, _start, _selected)),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [passage, ?widget.footer],

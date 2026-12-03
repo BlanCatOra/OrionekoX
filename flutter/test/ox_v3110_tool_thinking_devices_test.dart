@@ -5,6 +5,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
@@ -650,6 +651,81 @@ void main() {
       Navigator.of(tester.element(title)).pop();
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('查看工具参数时追加文本保留匹配项和滚动位置', (tester) async {
+      tester.view.physicalSize = const Size(440, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const query = '目录标记';
+      var payload = '{"text":"$query 壹 ${'清单 ' * 620} $query 贰 ${'记录 ' * 680}';
+      late StateSetter update;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: OxMotionScope(
+          config: const OxMotionConfig(reduceMotion: true),
+          child: OxThemeScope(tokens: OxThemes.paperInk, child: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return OxToolCallCard(
+                expanded: true, highlighted: false, onToggle: () {},
+                message: OxChatMessage(
+                  id: 'catalog-message', isUser: false, text: '', deliveryState: 'streaming',
+                  toolChain: [OxToolCallTrace(
+                    id: 'catalog-trace', callId: 'catalog-call', toolName: 'workspace_publish',
+                    argsSummary: payload, outputSummary: '', durationMs: 0, success: false,
+                    outcome: OxToolCallOutcome.pending,
+                  )],
+                ),
+              );
+            },
+          )),
+        )),
+      ));
+      await tester.tap(find.text('输入参数'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看输入参数'), findsOneWidget);
+      final input = find.byType(EditableText).hitTestable();
+      await tester.enterText(input, query);
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.tap(find.byTooltip('下一处匹配'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      final passage = find.byType(OxTextPassage);
+      ScrollPosition reading() => tester.state<ScrollableState>(
+        find.descendant(of: passage, matching: find.byType(Scrollable)).first,
+      ).position;
+      final originalScroll = reading();
+      final offset = originalScroll.maxScrollExtent / 2;
+      expect(offset, greaterThan(10));
+      originalScroll.jumpTo(offset);
+      await tester.pump();
+
+      update(() => payload += ' 后记');
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(reading(), same(originalScroll));
+      expect(reading().pixels, closeTo(offset, 0.5));
+      expect(tester.widget<OxTextPassage>(passage).text, payload);
+
+      update(() => payload += ' ${'长附录 ' * 15000}');
+      final deadline = DateTime.now().add(const Duration(seconds: 4));
+      do {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+        await tester.pump();
+      } while (find.text('2 / 2').evaluate().isEmpty && DateTime.now().isBefore(deadline));
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(reading().pixels, closeTo(offset, 0.5));
+
+      await tester.enterText(input, '后记');
+      final next = DateTime.now().add(const Duration(seconds: 4));
+      do {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+        await tester.pump();
+      } while (find.text('1 / 1').evaluate().isEmpty && DateTime.now().isBefore(next));
+      expect(find.text('1 / 1'), findsOneWidget);
+      expect(reading(), isNot(same(originalScroll)));
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('长日志可定位尾部，关闭阅读后保留聊天位置', (tester) async {
