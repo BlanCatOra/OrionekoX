@@ -786,6 +786,8 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                             config: _draftConfig,
                                             onChanged: _updateDraft,
                                             onSelectFont: _discardPendingFont,
+                                            fontScaleOverride:
+                                                widget.providers?.fontScaleOverride,
                                           ),
                                           if (widget.providers != null) ...[
                                             const SizedBox(height: 16),

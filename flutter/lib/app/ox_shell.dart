@@ -4633,10 +4633,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return AppearanceCenterPage(
           themeController: widget.providers.themeController,
           providers: widget.providers,
-          initialFontScale: widget.providers.fontScale,
+          initialFontScale: widget.providers.themeFontScale,
           preferredRefreshRate: widget.providers.preferredRefreshRate,
           onMotionChanged: widget.providers.updateMotion,
-          onFontScaleChanged: widget.providers.updateFontScale,
           onRefreshRateChanged: (hz) async {
             final applied = await OxDisplayService.setPreferredRefreshRate(hz);
             if (mounted && applied) widget.providers.setPreferredRefreshRate(hz);

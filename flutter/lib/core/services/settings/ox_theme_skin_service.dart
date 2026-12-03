@@ -752,8 +752,12 @@ class OxThemeSkinService extends ChangeNotifier {
     OxThemeController? controller,
     OxChatStyleSettings? chatStyle,
   }) {
+    final fontScale = OxAppearanceConfig.normalizeFontScale(config.fontScale);
+    final storedConfig = config.fontScale == fontScale
+        ? config
+        : config.copyWith(fontScale: fontScale);
     final syncedDoc = OxSkinProjection.syncConfigToDocument(
-      config,
+      storedConfig,
       baseVariant: variant,
       baseDocument: document,
     );
@@ -765,7 +769,7 @@ class OxThemeSkinService extends ChangeNotifier {
       'format': 'oxskin.envelope/1',
       'revision': nextRev,
       'baseVariant': variant.name,
-      'config': config.toJson(),
+      'config': storedConfig.toJson(),
       'document': syncedDoc.toJson(),
       if (selectedStyle != null)
         'chatStyle': {
@@ -781,7 +785,7 @@ class OxThemeSkinService extends ChangeNotifier {
     _revision = nextRev;
     final snap = OxSkinSavedSnapshot(
       baseVariant: variant,
-      config: config,
+      config: storedConfig,
       document: syncedDoc,
       revision: nextRev,
       isCustomized: true,
@@ -796,7 +800,7 @@ class OxThemeSkinService extends ChangeNotifier {
       _controllerBindings[targetCtrl] = this;
       targetCtrl.applyCommittedSkin(
         variant: variant,
-        config: config,
+        config: storedConfig,
         document: syncedDoc,
       );
     }

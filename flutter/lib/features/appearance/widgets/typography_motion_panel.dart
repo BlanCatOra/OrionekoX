@@ -12,11 +12,13 @@ class TypographyMotionPanel extends StatelessWidget {
     required this.config,
     required this.onChanged,
     this.onSelectFont,
+    this.fontScaleOverride,
   });
 
   final OxAppearanceConfig config;
   final void Function(OxAppearanceConfig next) onChanged;
   final void Function(OxSkinAssetKind kind)? onSelectFont;
+  final double? fontScaleOverride;
 
   static const List<({String id, String label, String sample, String? family, List<String> fallback})>
   _uiFonts = <({String id, String label, String sample, String? family, List<String> fallback})>[
@@ -363,15 +365,22 @@ class TypographyMotionPanel extends StatelessWidget {
               OxParameterSlider(
                 sliderKey: const ValueKey<String>('ox_slider_font_scale'),
                 label: '字号缩放',
-                value: config.fontScale.clamp(0.8, 1.5),
-                min: 0.8,
-                max: 1.5,
+                value: OxAppearanceConfig.normalizeFontScale(config.fontScale),
+                min: OxAppearanceConfig.minFontScale,
+                max: OxAppearanceConfig.maxFontScale,
                 defaultValue: 1.0,
                 formatValue: (v) => '${v.toStringAsFixed(2)}x',
-                lowHint: '0.8x',
-                highHint: '1.5x',
+                lowHint: '${OxAppearanceConfig.minFontScale.toStringAsFixed(2)}x',
+                highHint: '${OxAppearanceConfig.maxFontScale.toStringAsFixed(2)}x',
                 onChanged: (v) => onChanged(config.copyWith(fontScale: v)),
               ),
+              if (fontScaleOverride case final scale?) ...[
+                SizedBox(height: sp.xs),
+                Text(
+                  '全局字号当前为 ${scale.toStringAsFixed(2)}x。在「字体设置」选择「跟随主题」后应用方案字号。',
+                  style: t.typography.bodyMuted,
+                ),
+              ],
               SizedBox(height: sp.xs),
               OxParameterSlider(
                 sliderKey: const ValueKey<String>('ox_slider_line_height'),

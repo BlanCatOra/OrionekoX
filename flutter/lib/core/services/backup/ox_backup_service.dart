@@ -258,6 +258,7 @@ class OxBackupPreferencesChanged extends FormatException {
 
   static const _labels = {
     'fontScale': '字号',
+    'fontScaleFollowsTheme': '字号来源',
     'highContrast': '高对比度',
     'theme': '主题',
     'customWallpaperPath': '壁纸',
@@ -943,6 +944,9 @@ class OxBackupService {
         merged[key] = _mergeValue(merged[key], incoming, [key]);
       }
     }
+    if (data.containsKey('fontScale') && !data.containsKey('fontScaleFollowsTheme')) {
+      merged.remove('fontScaleFollowsTheme');
+    }
     final workspace = archive.workspace;
     if (workspace != null && workspace.files.isNotEmpty) {
       merged[OxBackupWorkspace.localKey] = workspace.merge(current[OxBackupWorkspace.localKey]).state;
@@ -994,6 +998,7 @@ class OxBackupService {
     };
     final included = {
       ...incoming.keys.whereType<String>(),
+      if (incoming.containsKey('fontScale')) 'fontScaleFollowsTheme',
       if (archive.wallpaper.hasImage) 'customWallpaperPath',
       if (archive.appearance != null) OxLegacySkinPresets.stateKey,
     };
@@ -1458,6 +1463,7 @@ class OxBackupService {
     'defaultStartupRoot',
     'activeProviderId',
     'fontScale',
+    'fontScaleFollowsTheme',
     'highContrast',
     'backgroundIntensity',
     'wallpaperPreset',

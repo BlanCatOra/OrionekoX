@@ -357,7 +357,7 @@ abstract final class OxSkinProjection {
       customCodeFontPath: validCodeFontPath,
       clearCustomCodeFontPath:
           rawCodeFontPath != null && validCodeFontPath == null,
-      fontScale: rawScale?.clamp(0.8, 1.5),
+      fontScale: rawScale,
       lineHeight: rawLineHeight?.clamp(0.8, 2.2),
       fontWeightValue: rawWeight?.clamp(300, 700),
       wallpaperPreset: validWallpaperPath != null
@@ -1017,7 +1017,9 @@ abstract final class OxSkinProjection {
       monoFamily:
           previewFonts?.code ?? OxSkinFont.familyAtPath(config.customCodeFontPath) ?? monoFamily,
       monoFallback: monoFallback,
-      fontScale: (config.fontScale * externalFontScale).clamp(0.75, 1.65),
+      fontScale: (OxAppearanceConfig.normalizeFontScale(config.fontScale) *
+              externalFontScale)
+          .clamp(0.75, 1.65),
       bodyLineHeight: config.lineHeight,
       bodyFontWeight: _resolveFontWeight(config.fontWeightValue),
       inkPrimary: colors.inkPrimary,

@@ -96,6 +96,12 @@ class OxAppearancePreset {
 
 @immutable
 class OxAppearanceConfig {
+  static const minFontScale = 0.85;
+  static const maxFontScale = 1.35;
+
+  static double normalizeFontScale(double value) =>
+      value.isFinite ? value.clamp(minFontScale, maxFontScale) : 1.0;
+
   const OxAppearanceConfig({
     this.customRadius = 12.0,
     this.customSpacingScale = 1.0,
@@ -160,7 +166,7 @@ class OxAppearanceConfig {
         OxThemeVariant.terminalMono => 'monospace',
         _ => 'System',
       },
-      fontScale: fontScale.clamp(0.85, 1.35),
+      fontScale: normalizeFontScale(fontScale),
       lineHeight: base.typography.body.height ?? 1.6,
       fontWeightValue: 400,
       wallpaperPreset: wallpaper,
@@ -296,7 +302,7 @@ class OxAppearanceConfig {
       customCodeFontPath: clearCustomCodeFontPath
           ? null
           : (customCodeFontPath ?? this.customCodeFontPath),
-      fontScale: fontScale ?? this.fontScale,
+      fontScale: normalizeFontScale(fontScale ?? this.fontScale),
       lineHeight: lineHeight ?? this.lineHeight,
       fontWeightValue: fontWeightValue ?? this.fontWeightValue,
       wallpaperPreset: wallpaperPreset ?? this.wallpaperPreset,
@@ -418,10 +424,9 @@ class OxAppearanceConfig {
       customCodeFontPath: _nullableStr(
         json['codeFontPath'] ?? json['customCodeFontPath'],
       ),
-      fontScale: _numDouble(
-        json['fontScale'],
-        defaults.fontScale,
-      ).clamp(0.8, 1.5),
+      fontScale: normalizeFontScale(
+        _numDouble(json['fontScale'], defaults.fontScale),
+      ),
       lineHeight: _numDouble(
         json['lineHeight'],
         defaults.lineHeight,

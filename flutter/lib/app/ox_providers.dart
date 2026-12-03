@@ -2768,7 +2768,7 @@ class OxAppProviders extends ChangeNotifier {
   String _activeProviderId = 'openai_compatible';
   OxConnectionSummary _connections = const OxConnectionSummary();
   OxMotionConfig _motion = const OxMotionConfig();
-  double _fontScale = 1.0;
+  double? _fontScaleOverride;
   bool _highContrast = false;
   double _backgroundIntensity = 1.0;
   bool _semanticLabels = false;
@@ -3516,7 +3516,11 @@ class OxAppProviders extends ChangeNotifier {
   String get activeProviderId => _activeProviderId;
   OxConnectionSummary get connections => _connections;
   OxMotionConfig get motion => _motion;
-  double get fontScale => _fontScale;
+  double get themeFontScale => OxAppearanceConfig.normalizeFontScale(
+    themeController.committedConfig?.fontScale ?? 1.0,
+  );
+  double? get fontScaleOverride => _fontScaleOverride;
+  double get fontScale => _fontScaleOverride ?? themeFontScale;
   bool get highContrast => _highContrast;
   double get backgroundIntensity => _backgroundIntensity;
 
@@ -4315,7 +4319,6 @@ class OxAppProviders extends ChangeNotifier {
     final selected = snapshot.chatStyle;
     if (selected == null || selected.commit == _chatStyleCommit) return;
     // 当前皮肤已写入时，用其中的方案补齐尚未写入的偏好镜像。
-    _fontScale = snapshot.config.fontScale.clamp(0.85, 1.35);
     _chatStyle = selected.settings;
     _chatStyleCommit = selected.commit;
   }
@@ -4474,6 +4477,7 @@ class OxAppProviders extends ChangeNotifier {
         controller: themeController,
         legacyPresets: data?[OxLegacySkinPresets.stateKey],
       );
+      if (!motionOnly && data != null) _restoreFontScale(data);
       final skin = themeController.committedConfig;
       if (!motionOnly && skin != null) {
         _restoreCommittedChatStyle();
@@ -4499,6 +4503,20 @@ class OxAppProviders extends ChangeNotifier {
     } finally {
       _suppressThemeSave = false;
     }
+  }
+
+  void _restoreFontScale(Map<String, dynamic> data) {
+    final followsTheme = data['fontScaleFollowsTheme'];
+    if (followsTheme == true) {
+      _fontScaleOverride = null;
+      return;
+    }
+    final raw = data['fontScale'];
+    if (raw is! num || !raw.isFinite) return;
+    final scale = OxAppearanceConfig.normalizeFontScale(raw.toDouble());
+    // 旧状态用接近 1.00 的值继承皮肤，也会把皮肤字号镜像到主状态。
+    final inherited = (scale - 1.0).abs() <= 0.005 || scale == themeFontScale;
+    _fontScaleOverride = followsTheme == false || !inherited ? scale : null;
   }
 
   void _applyLoadedData(Map<String, dynamic> data) {
@@ -4622,9 +4640,6 @@ class OxAppProviders extends ChangeNotifier {
           if (rules.isNotEmpty) _phoneSystemApprovals[agent.id] = rules;
         }
       }
-    }
-    if (data['fontScale'] is num) {
-      _fontScale = (data['fontScale'] as num).toDouble().clamp(0.85, 1.35);
     }
     if (data['semanticLabels'] is bool) {
       _semanticLabels = data['semanticLabels'] as bool;
@@ -4874,7 +4889,8 @@ class OxAppProviders extends ChangeNotifier {
       'agents': effectiveAgents.map((a) => a.toJson()).toList(),
       'agentId': currentAgentOverride ?? _currentAgentId,
       'sessionId': _currentSessionId,
-      'fontScale': _fontScale,
+      'fontScale': fontScale,
+      'fontScaleFollowsTheme': _fontScaleOverride == null,
       'motion': _motionState(_motion),
       'highContrast': _highContrast,
       'semanticLabels': _semanticLabels,
@@ -6192,12 +6208,22 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void updateFontScale(double scale, {bool exact = false}) {
-    final clamped = scale.clamp(0.85, 1.35);
-    if (_fontScale == clamped ||
-        (!exact && (_fontScale - clamped).abs() < 0.005)) {
+    final clamped = OxAppearanceConfig.normalizeFontScale(scale);
+    final current = _fontScaleOverride;
+    if (current != null &&
+        (current == clamped || (!exact && (current - clamped).abs() < 0.005))) {
       return;
     }
-    _fontScale = clamped;
+    _saveFontScaleChoice(clamped);
+  }
+
+  void followThemeFontScale() {
+    if (_fontScaleOverride == null) return;
+    _saveFontScaleChoice(null);
+  }
+
+  void _saveFontScaleChoice(double? override) {
+    _fontScaleOverride = override;
     persistNow();
     notifyListeners();
   }

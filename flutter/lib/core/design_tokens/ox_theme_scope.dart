@@ -128,19 +128,19 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
   }
 
   OxThemeTokens resolveTokens({
-    double fontScale = 1.0,
+    double? fontScale,
     bool highContrast = false,
     Brightness? platformBrightness,
   }) {
     final dark = isDarkActive(platformBrightness: platformBrightness);
     final cfg = _committedConfig;
+    final effectiveScale = OxAppearanceConfig.normalizeFontScale(
+      fontScale ?? cfg?.fontScale ?? 1.0,
+    );
     if (cfg == null) {
       return OxThemes.of(value, dark: dark)
-          .withAccessibility(fontScale: fontScale, highContrast: highContrast);
+          .withAccessibility(fontScale: effectiveScale, highContrast: highContrast);
     }
-    final effectiveScale = (fontScale - 1.0).abs() > 0.005
-        ? fontScale
-        : cfg.fontScale;
     final config = cfg.copyWith(fontScale: effectiveScale);
     return OxSkinProjection.project(
       config,
@@ -201,13 +201,13 @@ class OxThemeHost extends StatelessWidget {
     super.key,
     required this.controller,
     required this.child,
-    this.fontScale = 1.0,
+    this.fontScale,
     this.highContrast = false,
   });
 
   final OxThemeController controller;
   final Widget child;
-  final double fontScale;
+  final double? fontScale;
   final bool highContrast;
 
   @override

@@ -9,7 +9,6 @@ import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_parameter_slider.dart';
 import 'package:orionekox/core/widgets/ox_search_field.dart';
-import 'package:orionekox/core/widgets/ox_segmented_control.dart';
 import 'package:orionekox/features/appearance/font_settings_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/main.dart';
@@ -18,7 +17,8 @@ const _compact = '紧凑 0.85x';
 const _standard = '标准 1.00x';
 const _comfortable = '舒适 1.15x';
 const _large = '大字 1.30x';
-const _presets = [_compact, _standard, _comfortable, _large];
+const _follow = '跟随主题';
+const _presets = [_follow, _compact, _standard, _comfortable, _large];
 final _android = TargetPlatformVariant.only(TargetPlatform.android);
 final _page = find.byType(FontSettingsPage);
 final _heading = find.text('实时排版样本');
@@ -184,6 +184,8 @@ void main() {
       tester.getRect(_metrics).center.dy,
       closeTo(tester.getRect(_heading).center.dy, .5),
     );
+    _expectSelection(tester, _follow);
+    await _tap(tester, _presetLabel(_standard));
     _expectSelection(tester, _standard);
     Color? titleColor(String name) =>
         tester.widget<Text>(find.text(name)).style?.color;
@@ -192,7 +194,9 @@ void main() {
     final slider = find.descendant(of: _scale, matching: find.byType(Slider));
     await tester.ensureVisible(slider);
     final track = tester.getRect(slider);
-    await tester.tapAt(Offset(track.left + track.width * .45, track.center.dy));
+    await tester.tapAt(
+      Offset(track.left + track.width * .408, track.center.dy),
+    );
     await tester.pumpAndSettle();
     final chosen = providers.fontScale;
     expect(chosen.toStringAsFixed(2), '1.05');
@@ -208,15 +212,6 @@ void main() {
     _withinPage(tester, customStatus);
     _expectSelection(tester, null);
     expect(titleColor(_standard), titleColor(_compact));
-    expect(
-      tester
-          .widget<OxChoiceChipGroup<double?>>(
-            find.byType(OxChoiceChipGroup<double?>),
-          )
-          .selectedValue,
-      isNull,
-    );
-
     await tester.pumpWidget(const SizedBox.shrink());
     final cold = OxAppProviders(
       persistence: OxPersistenceService(filePath: path),

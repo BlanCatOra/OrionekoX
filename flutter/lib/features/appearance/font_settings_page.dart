@@ -1,9 +1,28 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_appearance_types.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_chat/ox_chat.dart';
+
+enum _FontScalePreset {
+  theme('跟随主题'),
+  compact('紧凑', OxAppearanceConfig.minFontScale),
+  standard('标准', 1.0),
+  comfortable('舒适', 1.15),
+  large('大字', 1.30);
+
+  const _FontScalePreset(this.title, [this.scale]);
+
+  final String title;
+  final double? scale;
+
+  String get label {
+    final value = scale;
+    return value == null ? title : '$title ${value.toStringAsFixed(2)}x';
+  }
+}
 
 class FontSettingsPage extends StatefulWidget {
   const FontSettingsPage({super.key, this.providers});
@@ -17,14 +36,7 @@ class FontSettingsPage extends StatefulWidget {
 
 class _FontSettingsPageState extends State<FontSettingsPage> {
   double _lineHeight = 1.45;
-  double _localScale = 1.0;
-
-  static const List<(double, String)> _scalePresets = <(double, String)>[
-    (0.85, '紧凑'),
-    (1.00, '标准'),
-    (1.15, '舒适'),
-    (1.30, '大字'),
-  ];
+  double? _localScale;
 
   @override
   void initState() {
@@ -43,16 +55,21 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
   }
 
   /// 当前字号缩放：有 providers 时读真实状态。
-  double get _scale => widget.providers?.fontScale ?? _localScale;
+  double get _scale => widget.providers?.fontScale ?? _localScale ?? 1.0;
+  double? get _scaleOverride => widget.providers == null
+      ? _localScale
+      : widget.providers!.fontScaleOverride;
 
   /// 修改字号缩放：有 providers 时写回。
-  void _setScale(double value, {bool exact = false}) {
+  void _setScale(double? value, {bool exact = false}) {
     final providers = widget.providers;
-    if (providers != null) {
+    if (providers == null) {
+      setState(() => _localScale = value);
+    } else if (value == null) {
+      providers.followThemeFontScale();
+    } else {
       providers.updateFontScale(value, exact: exact);
-      return;
     }
-    setState(() => _localScale = value);
   }
 
   @override
@@ -61,9 +78,10 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
     final c = t.colors;
     final sp = t.spacing;
     final scale = _scale;
-    final selectedPreset = _scalePresets.any((preset) => preset.$1 == scale)
-        ? scale
-        : null;
+    final overrideScale = _scaleOverride;
+    final selectedPreset = _FontScalePreset.values
+        .where((preset) => preset.scale == overrideScale)
+        .firstOrNull;
     final scaleValue = scale.toStringAsFixed(2);
     final sectionStyle = t.typography.label.copyWith(
       fontSize: 12.5,
@@ -147,17 +165,14 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
           selectedPreset == null ? '自定义 ${scaleValue}x' : null,
         ),
         SizedBox(height: sp.xs),
-        OxChoiceChipGroup<double?>(
+        OxChoiceChipGroup<_FontScalePreset?>(
           items: [
-            for (final (value, name) in _scalePresets)
-              OxSegmentItem(
-                value: value,
-                label: '$name ${value.toStringAsFixed(2)}x',
-              ),
+            for (final preset in _FontScalePreset.values)
+              OxSegmentItem(value: preset, label: preset.label),
           ],
           selectedValue: selectedPreset,
-          onChanged: (value) {
-            if (value != null) _setScale(value, exact: true);
+          onChanged: (preset) {
+            if (preset != null) _setScale(preset.scale, exact: true);
           },
           compact: true,
         ),
@@ -171,13 +186,15 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
               OxParameterSlider(
                 label: '字号缩放',
                 description: '等比缩放全局正文、标题与代码字体',
-                value: scale.clamp(0.85, 1.3),
-                min: 0.85,
-                max: 1.3,
+                value: scale,
+                min: OxAppearanceConfig.minFontScale,
+                max: OxAppearanceConfig.maxFontScale,
                 defaultValue: 1.0,
                 formatValue: (v) => '${v.toStringAsFixed(2)}x',
-                lowHint: '0.85x 紧凑',
-                highHint: '1.30x 大字',
+                lowHint:
+                    '${OxAppearanceConfig.minFontScale.toStringAsFixed(2)}x',
+                highHint:
+                    '${OxAppearanceConfig.maxFontScale.toStringAsFixed(2)}x',
                 onChanged: _setScale,
               ),
               SizedBox(height: sp.sm),
