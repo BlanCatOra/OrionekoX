@@ -1376,7 +1376,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           visibleDraft(session) != raw) {
         return;
       }
-      _inputFocusNode.unfocus();
       if (widget.chatVisible) {
         unawaited(_scrollToLatest());
       }
@@ -1858,6 +1857,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           );
         }
 
+        Widget? emptyContent;
+        final pinnedNavigation = <bool, Widget>{};
         final body = Column(
           children: [
             if (widget.showTopBar) _buildTopBar(t),
@@ -1932,7 +1933,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                               reserved - topReserve,
                                         ),
                                       ),
-                                      child: Column(
+                                      child: emptyContent ??= Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.stretch,
                                         mainAxisAlignment:
@@ -2007,14 +2008,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                           final composerSpace = _composerSpace(
                             context, t, area, topReserve,
                           );
-                          return navigation(
+                          final compact = composerSpace.compactAttachments;
+                          return pinnedNavigation[compact] ??= navigation(
                             (bar, leading, title) => _buildPinnedNavigation(
                               bar,
                               heading: heading,
                               compactLeft: sp.pageHorizontal + leading + 4,
                               compactWidth: title - 8,
                               inset: inset,
-                              compactAttachments: composerSpace.compactAttachments,
+                              compactAttachments: compact,
                             ),
                           );
                         },
@@ -4566,6 +4568,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final question = widget.chatVisible && !_runtime.multiSelect
         ? _runtime.pendingUserQuestion
         : null;
+    // 键盘逐帧改变可用高度时，只在输入行数、附件布局或宽度变化时重建内容。
+    final editors = <(int, bool, double), Widget>{};
     return LayoutBuilder(
       builder: (context, area) {
         final space = _composerSpace(context, t, area, topReserve);
@@ -4573,6 +4577,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           readingWidth,
           math.max(0.0, area.maxWidth - 2 * t.spacing.pageHorizontal),
         );
+        final lines = space.height < 160 ? 2 : 5;
+        final layout = (lines, space.compactAttachments, composerWidth);
         return Align(
           alignment: Alignment.bottomCenter,
           child: NotificationListener<SizeChangedLayoutNotification>(
@@ -4591,7 +4597,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     key: ValueKey(question),
                     primary: false,
                     reverse: question == null,
-                    child: question == null
+                    child: editors[layout] ??= question == null
                         ? ValueListenableBuilder<List<OxMusicInvitation>>(
                             valueListenable: _draftInvitationChanges,
                             builder: (context, invitations, _) =>
@@ -4608,7 +4614,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                       _buildFloatingComposerWrap(
                                         t,
                                         composerWidth,
-                                        maxLines: space.height < 160 ? 2 : 5,
+                                        maxLines: lines,
                                         compactAttachments:
                                             space.compactAttachments,
                                         draftItems: draftItems,

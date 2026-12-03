@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/main.dart';
@@ -149,6 +150,119 @@ Future<void> _observeNetwork(WidgetTester tester) async {
 
 void main() {
   _LoopbackBinding();
+  testWidgets('发送后保留输入，消息操作与详情从屏幕底部进场', (tester) async {
+    final fixture = await _Fixture.open(tester, attach: false);
+    tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 24);
+    Future<void> inset(double height) async {
+      tester.view.padding = FakeViewPadding(
+        top: 24,
+        bottom: height == 0 ? 24 : 0,
+      );
+      tester.view.viewInsets = FakeViewPadding(bottom: height);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    fixture.runtime.messages.addAll([
+      for (var i = 0; i < 60; i++)
+        OxChatMessage(id: 'turn-$i', isUser: i.isEven, text: '记录 $i'),
+    ]);
+    fixture.runtime.notifyListeners();
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(_input);
+    for (final height in [0, 6, 24, 64, 124, 203, 245, 268, 279, 280]) {
+      await inset(height.toDouble());
+    }
+    await tester.enterText(_input, _prefix);
+    await tester.pumpAndSettle();
+    final field = tester.widget<EditableText>(_input);
+    final before = tester.getRect(_input);
+    await tester.runAsync(() => tester.tap(_send));
+    final end = DateTime.now().add(const Duration(seconds: 5));
+    while (fixture.runtime.messages.lastOrNull?.text != _reply &&
+        DateTime.now().isBefore(end)) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 16)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(fixture.runtime.messages.last.text, _reply);
+    expect((tester.getCenter(_input) - before.center).distance, lessThan(0.5));
+    final keptFocus = field.focusNode.hasPrimaryFocus;
+    await tester.enterText(_input, '下一条');
+    await tester.pumpAndSettle();
+    final sent = find.text(_prefix, findRichText: true);
+    expect(sent.hitTestable(), findsOneWidget);
+    await tester.longPress(sent);
+    await tester.pump();
+    final action = find.text('消息操作');
+    final positions = <double>[];
+    for (final height in [
+      280,
+      280,
+      280,
+      280,
+      278,
+      263,
+      244,
+      215,
+      178,
+      139,
+      98,
+      64,
+      39,
+      24,
+      7,
+      0,
+    ]) {
+      await inset(height.toDouble());
+      positions.add(tester.getTopLeft(action).dy);
+    }
+    await tester.pumpAndSettle();
+    positions.add(tester.getTopLeft(action).dy);
+    final detail = find.text('查看消息详情');
+    await tester.ensureVisible(detail);
+    await tester.tap(detail);
+    await tester.pumpAndSettle();
+    expect(find.text('消息详情'), findsOneWidget);
+    expect(field.focusNode.hasPrimaryFocus, isFalse);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(_input);
+    await inset(280);
+    await tester.pumpAndSettle();
+    expect(field.controller.text, '下一条');
+    expect((tester.getCenter(_input) - before.center).distance, lessThan(0.5));
+    expect(keptFocus, isTrue);
+    for (var i = 1; i < positions.length; i++) {
+      expect(positions[i], lessThanOrEqualTo(positions[i - 1] + 1));
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: _android);
+
+  testWidgets('弹层中的编辑框接手未收完的键盘', (tester) async {
+    await _Fixture.open(tester, attach: false);
+    await tester.enterText(_input, '原草稿');
+    tester.view.viewInsets = _keyboard;
+    await tester.pumpAndSettle();
+    OxSheet.show<void>(
+      tester.element(_input),
+      title: '编辑',
+      child: const TextField(autofocus: true),
+    );
+    await tester.pumpAndSettle();
+    final editor = find.byType(EditableText).last;
+    expect(
+      tester.widget<EditableText>(editor).focusNode.hasPrimaryFocus,
+      isTrue,
+    );
+    expect(
+      tester.getRect(editor).bottom,
+      lessThan(_viewport.height - _keyboard.bottom),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: _android);
+
   for (final (label, confirmed, attach) in [
     ('候选选字', '$_prefix 书', true),
     ('取消候选', _prefix, false),
@@ -235,6 +349,8 @@ void main() {
       expect(fixture.runtime.messages.last.text, _reply);
       expect(fixture.runtime.messages.last.deliveryState, 'sent');
       expect(fixture.runtime.pendingAttachments, isEmpty);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
       if (fixture.attachment case final attached?) {
         expect(user.attachments.single.path, attached.path);
       }

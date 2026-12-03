@@ -622,6 +622,7 @@ abstract final class OxSheet {
         motion: OxMotionScope.of(context),
         backdrop: _backdropFor(navigator),
         hostSafeBottom: MediaQuery.viewPaddingOf(context).bottom,
+        closingKeyboard: View.of(context).viewInsets.bottom > 0,
         bodyHandlesScroll: bodyHandlesScroll,
         bodyBuilder: bodyBuilder,
       ),
@@ -726,9 +727,11 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     required this.motion,
     required this.backdrop,
     required this.hostSafeBottom,
+    required bool closingKeyboard,
     required this.bodyHandlesScroll,
     required this.bodyBuilder,
-  }) : _opened = triggerBounds == null ? null : (Stopwatch()..start());
+  }) : _closingKeyboard = closingKeyboard,
+       _opened = triggerBounds == null ? null : (Stopwatch()..start());
 
   final String title;
   final Rect? triggerBounds;
@@ -738,6 +741,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
   final OxMotionConfig motion;
   final _OxSheetBackdrop backdrop;
   final double hostSafeBottom;
+  bool _closingKeyboard;
   final bool bodyHandlesScroll;
   final Widget Function(Widget header) bodyBuilder;
 
@@ -778,6 +782,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
   void install() {
     super.install();
     _lift = AnimationController.unbounded(vsync: navigator!);
+    if (_closingKeyboard) FocusManager.instance.addListener(_checkEditor);
     if (motion.physicsEnabled) {
       animation!.addListener(_syncBackdrop);
     }
@@ -789,9 +794,29 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
       animation!.removeListener(_syncBackdrop);
       backdrop.remove(this);
     }
+    _acceptKeyboard();
     _dismissing.dispose();
     _lift.dispose();
     super.dispose();
+  }
+
+  // 面板从屏幕底部进场，忽略上一页正在收起的键盘。
+  // 若新编辑框直接接手输入，系统可能始终不发高度为零的帧。
+  void _checkEditor() {
+    final field = FocusManager.instance.primaryFocus?.context;
+    if (field == null ||
+        field.findAncestorStateOfType<EditableTextState>() == null ||
+        ModalRoute.of(field) != this) {
+      return;
+    }
+    _acceptKeyboard();
+    changedExternalState();
+  }
+
+  void _acceptKeyboard() {
+    if (!_closingKeyboard) return;
+    _closingKeyboard = false;
+    FocusManager.instance.removeListener(_checkEditor);
   }
 
   void _syncBackdrop() => backdrop.update(this, _progress);
@@ -952,7 +977,9 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    final keyboardHeight = MediaQuery.viewInsetsOf(context).bottom;
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (inset == 0) _acceptKeyboard();
+    final keyboardHeight = _closingKeyboard ? 0.0 : inset;
     final safeInsets = MediaQuery.viewPaddingOf(context);
     final viewportHeight = MediaQuery.sizeOf(context).height;
     final safeBottom = math.max(safeInsets.bottom, hostSafeBottom);
