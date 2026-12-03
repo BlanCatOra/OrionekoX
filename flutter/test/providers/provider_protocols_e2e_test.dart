@@ -2292,7 +2292,7 @@ void main() {
     });
   });
 
-  group('跨协议工具审批、六轮预算、取消与失败恢复', () {
+  group('跨协议工具审批、多轮续调、取消与失败恢复', () {
     for (final proto in <String>[
       'openai',
       'openai-responses',
@@ -2678,7 +2678,7 @@ void main() {
     }
   });
 
-  group('协议持久化恢复后经 sendMessageWithActiveConfig 发送与六轮预算', () {
+  group('协议持久化恢复后经 sendMessageWithActiveConfig 发送与多轮续调', () {
     test('自定义 Provider 默认保持 OpenAI 并持久化显式协议值', () async {
       final h = await setupProtocolHarness(
         buildProvider: (port) => OxProviderConfig(
@@ -2729,7 +2729,7 @@ void main() {
       );
       expect(h.runtime.messages.last.text, 'custom-default-ok');
     });
-    test('自定义 Provider 显式协议持久化恢复后走真实协议端点并遵守 6 轮工具预算', () async {
+    test('自定义 Provider 显式协议持久化恢复后连续八轮调用后收到正文', () async {
       var requests = 0;
       var toolRuns = 0;
       final h = await setupProtocolHarness(
@@ -2749,6 +2749,15 @@ void main() {
             'text',
             'event-stream',
           );
+          if (requests > 8) {
+            request.response.write(
+              'data: {"type":"content_block_delta","index":0,'
+              '"delta":{"type":"text_delta","text":"finished"}}\n\n',
+            );
+            writeSuccessfulStreamEnd(request.response, 'anthropic');
+            await request.response.close();
+            return;
+          }
           request.response.write(
             'data: ${jsonEncode({
               'type': 'content_block_start',
@@ -2789,12 +2798,12 @@ void main() {
       addTearDown(restoredRuntime.dispose);
 
       await restoredRuntime.sendMessageWithActiveConfig('budget loop');
-      expect(requests, 6);
-      expect(toolRuns, 6);
+      expect(requests, 9);
+      expect(toolRuns, 8);
       expect(h.recorded.first.uri.path, '/v1/messages');
       expect(h.recorded.first.headers['x-api-key'], 'synth-persisted-key');
-      expect(restoredRuntime.messages.last.deliveryState, 'failed');
-      expect(restoredRuntime.lastErrorMessage, contains('上限'));
+      expect(restoredRuntime.messages.last.deliveryState, 'sent');
+      expect(restoredRuntime.messages.last.text, 'finished');
       expect(restoredRuntime.activeOperationToken, isNull);
     });
   });

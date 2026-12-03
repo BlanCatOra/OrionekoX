@@ -1405,11 +1405,16 @@ void main() {
       expect(h.runtime.activeOperationToken, isNull);
     });
 
-    test('达到产品既定 6 轮预算上限时停止并清理状态', () async {
+    test('用户停止第八轮工具后清理状态', () async {
       var requests = 0;
       var invocations = 0;
       final h = await createHarness((request, index, body) async {
         requests += 1;
+        if (requests > 8) {
+          request.response.statusCode = 400;
+          await request.response.close();
+          return;
+        }
         request.response.headers.contentType = ContentType(
           'text',
           'event-stream',
@@ -1438,15 +1443,15 @@ void main() {
       );
       h.providers.toolExecutor.registerHandler('alpha', (args) async {
         invocations += 1;
+        if (invocations == 8) h.runtime.stopStream();
         return 'looped';
       });
 
       await h.runtime.sendMessageWithActiveConfig('loop forever');
-      expect(requests, 6);
-      expect(invocations, 6);
-      expect(h.runtime.messages.last.deliveryState, 'failed');
-      expect(h.runtime.lastErrorMessage, contains('上限'));
-      expect(h.runtime.phase, OxStreamPhase.error);
+      expect(requests, 8);
+      expect(invocations, 8);
+      expect(h.runtime.messages.last.deliveryState, 'interrupted');
+      expect(h.runtime.phase, OxStreamPhase.idle);
       expect(h.runtime.streamingSessionId, isNull);
       expect(h.runtime.activeOperationToken, isNull);
     });
