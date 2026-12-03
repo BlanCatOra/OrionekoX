@@ -13,6 +13,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 import 'transcript_import_sheet.dart';
 import 'widgets/chat_rename_dialog.dart';
+import 'widgets/session_deletion_review.dart';
 
 part 'session_history_search.dart';
 
@@ -75,6 +76,8 @@ class _SessionListPageState extends State<SessionListPage> {
     if (oldWidget.runtime == widget.runtime) return;
     oldWidget.runtime?.removeListener(_onRuntimeChanged);
     widget.runtime?.addListener(_onRuntimeChanged);
+    _selected.clear();
+    _batchMode = false;
     _hits = {};
     _shownQuery = '';
     _rescan();
@@ -291,26 +294,34 @@ class _SessionListPageState extends State<SessionListPage> {
     }
   }
 
-  Future<void> _deleteSelected() async {
+  Future<void> _deleteSelected(Set<String> visible) async {
     final runtime = widget.runtime;
     if (runtime == null || _selected.isEmpty || _confirmingDelete) return;
-    final targets = runtime.sessions
-        .where((session) => _selected.contains(session.id))
-        .map((session) => session.id)
-        .toList(growable: false);
+    final targets = {
+      for (final session in runtime.sessions)
+        if (_selected.contains(session.id)) session.id: session,
+    };
     if (targets.isEmpty) return;
     _confirmingDelete = true;
     try {
-      final confirmed = await OxDialog.confirm(
-        context,
-        title: '删除对话',
-        message: '将删除 ${targets.length} 个所选对话及其消息。',
-        confirmLabel: '删除',
-        destructive: true,
-      );
-      if (!mounted || !confirmed || !identical(runtime, widget.runtime)) return;
-      for (final id in targets) {
-        runtime.deleteSession(id);
+      final chosen = await reviewSessionDeletion(context, [
+        for (final session in targets.values)
+          (
+            id: session.id,
+            title: session.title,
+            agent: _historyAgentName(runtime, widget.providers, session.agentId),
+            outsideFilter: !visible.contains(session.id),
+          ),
+      ]);
+      if (!mounted || chosen == null || !identical(runtime, widget.runtime)) return;
+      final remaining = runtime.sessions.where((session) =>
+          chosen.contains(session.id) && identical(targets[session.id], session)).toList();
+      if (remaining.isNotEmpty && remaining.length == runtime.sessions.length) {
+        runtime.clearAllSessions();
+      } else {
+        for (final session in remaining) {
+          runtime.deleteSession(session.id);
+        }
       }
       setState(() {
         _selected.clear();
@@ -375,6 +386,10 @@ class _SessionListPageState extends State<SessionListPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final filtered = _sessions();
+    final visible = _batchMode ? filtered.map((row) => row.id).toSet() : const <String>{};
+    final hiddenCount = _batchMode && _query.isNotEmpty
+        ? _selected.where((id) => !visible.contains(id)).length
+        : 0;
 
     return OxPageScaffold(
       title: '会话历史',
@@ -398,7 +413,7 @@ class _SessionListPageState extends State<SessionListPage> {
               label: '删除 ${_selected.length}',
               tone: OxButtonTone.danger,
               size: OxButtonSize.compact,
-              onPressed: _deleteSelected,
+              onPressed: () => _deleteSelected(visible),
             ),
             SizedBox(width: sp.xs),
           ],
@@ -436,6 +451,10 @@ class _SessionListPageState extends State<SessionListPage> {
           onChanged: (g) => setState(() => _groupBy = g),
         ),
         SizedBox(height: sp.md),
+        if (hiddenCount > 0) Padding(
+          padding: EdgeInsets.only(bottom: sp.sm),
+          child: Text('已选中筛选结果外的 $hiddenCount 个对话', style: t.typography.bodyMuted),
+        ),
         if (filtered.isEmpty)
           OxCard(
             child: Padding(

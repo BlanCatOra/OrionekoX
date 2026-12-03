@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -294,6 +295,74 @@ void main() {
     await tester.pumpAndSettle();
     expect(runtime.sessions.map((session) => session.id), ['home']);
     expect(runtime.currentDraft, '北岸的草稿');
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.chatSessions);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('跨筛选核对删除对象，取消保留原选择，只删除最终勾选项', (tester) async {
+    final (:runtime, :router) = await history(tester);
+    runtime.renameSession('home', '海湾测站');
+    runtime.renameSession('south', '山地测站');
+    final field = find.descendant(of: find.byType(SessionListPage), matching: find.byType(TextField));
+    await tester.tap(find.text('多选'));
+    Future<void> select(String title) async {
+      await tester.enterText(field, title);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byWidgetPredicate((w) => w is OxListTile && w.title == title));
+      await tester.pumpAndSettle();
+    }
+    await select('海湾测站');
+    await select('山地测站');
+    expect(find.text('已选中筛选结果外的 1 个对话'), findsOneWidget);
+    Future<void> review() async {
+      await tester.tap(find.text('删除 2'));
+      await tester.pumpAndSettle();
+    }
+    await review();
+    final outside = find.byWidgetPredicate((w) => w is OxListTile && w.subtitle == '北岸 · 筛选结果外');
+    expect(tester.widget<OxListTile>(outside).title, '海湾测站');
+    expect(find.text('已选 2 个对话，其中 1 个在筛选结果外。消息也会删除。'), findsOneWidget);
+    await tester.tap(outside);
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 个对话。消息也会删除。'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(runtime.sessions, hasLength(2));
+    await review();
+    expect(tester.widget<OxListTile>(outside).selected, isTrue);
+    await tester.tap(outside);
+    await tester.pumpAndSettle();
+    final inside = find.byWidgetPredicate((w) => w is OxListTile && w.title == '山地测站' && w.subtitle == '南岸');
+    await tester.tap(inside);
+    await tester.pumpAndSettle();
+    final remove = find.byWidgetPredicate((w) => w is OxButton && w.label == '删除');
+    expect(tester.widget<OxButton>(remove).onPressed, isNull);
+    await tester.tap(inside);
+    await tester.pumpAndSettle();
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(runtime.sessions.map((s) => s.id), ['home']);
+    expect(runtime.currentDraft, '北岸的草稿');
+    expect(tester.widget<TextField>(field).controller!.text, '山地测站');
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.chatSessions);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.linux}));
+
+  testWidgets('删除全部勾选对话后保留空会话', (tester) async {
+    final (:runtime, :router) = await history(tester);
+    await tester.tap(find.text('多选'));
+    await tester.pumpAndSettle();
+    await tester.tap(hit('北岸'));
+    await tester.tap(hit('南岸'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除 2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(runtime.sessions, hasLength(1));
+    expect(runtime.activeSession.title, '新对话');
+    expect(runtime.messages, isEmpty);
+    expect(runtime.currentDraft, isEmpty);
     expect(router.activeSubEntry?.subRoute, OxSubRouteId.chatSessions);
     await tester.pumpWidget(const SizedBox.shrink());
   });
