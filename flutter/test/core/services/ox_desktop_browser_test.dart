@@ -87,7 +87,7 @@ void main() {
         await browser.close();
         browser.dispose();
         await server.close(force: true);
-        await root.delete(recursive: true);
+        await _removeProfile(root);
       });
       const owner = (agentId: 'workspace', sessionId: 'form');
       const otherOwner = (agentId: 'workspace', sessionId: 'other');
@@ -247,7 +247,7 @@ void main() {
         chat.dispose();
         state.dispose();
         await network.close(force: true);
-        await root.delete(recursive: true);
+        await _removeProfile(root);
       });
       final offered = <Set<String>>[];
       final calls = <Map>[];
@@ -357,4 +357,23 @@ void main() {
         ? 'Set OX_TEST_DESKTOP_BROWSER=1 on a desktop with Chromium installed.'
         : false,
   );
+}
+
+// Windows may keep a profile open briefly while Chromium workers exit.
+Future<void> _removeProfile(Directory root) async {
+  final elapsed = Stopwatch()..start();
+  const retry = Duration(milliseconds: 200);
+  while (true) {
+    try {
+      await root.delete(recursive: true);
+      return;
+    } on FileSystemException catch (e) {
+      if (!Platform.isWindows ||
+          e.osError?.errorCode != 32 ||
+          elapsed.elapsed + retry > const Duration(seconds: 10)) {
+        rethrow;
+      }
+      await Future<void>.delayed(retry);
+    }
+  }
 }
