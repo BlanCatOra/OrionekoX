@@ -55,3 +55,7 @@ add_executable(ox-linux-pty-test EXCLUDE_FROM_ALL tests/pty_session_test.cc ox_p
 target_include_directories(ox-linux-pty-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ox-linux-pty-test PRIVATE ox_vterm PkgConfig::GTK)
 target_compile_features(ox-linux-pty-test PRIVATE cxx_std_17)
+
+add_executable(ox-linux-file-filter-test EXCLUDE_FROM_ALL tests/file_filter_test.cc ox_document_writer.cc)
+target_link_libraries(ox-linux-file-filter-test PRIVATE flutter PkgConfig::GTK)
+target_compile_features(ox-linux-file-filter-test PRIVATE cxx_std_17)

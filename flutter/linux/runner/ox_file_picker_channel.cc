@@ -1,8 +1,8 @@
 #include "ox_file_picker_channel.h"
 #include "ox_document_writer.h"
 
-#include <cstring>
 #include <initializer_list>
+#include <string>
 
 namespace {
 struct Picker {
@@ -63,6 +63,25 @@ FlValue* option(FlValue* args, const char* key, FlValueType type) {
   return value != nullptr && fl_value_get_type(value) == type ? value : nullptr;
 }
 
+void add_extension(GtkFileFilter* filter, const char* ext) {
+  if (*ext == '\0') return;
+  // Keep a single glob per suffix so the same filter can travel to a portal.
+  std::string pattern = "*.";
+  for (; *ext; ++ext) {
+    if (g_ascii_isalpha(*ext)) {
+      pattern += '[';
+      pattern += g_ascii_tolower(*ext);
+      pattern += g_ascii_toupper(*ext);
+      pattern += ']';
+    } else if (g_ascii_isdigit(*ext)) {
+      pattern += *ext;
+    } else {
+      return;
+    }
+  }
+  gtk_file_filter_add_pattern(filter, pattern.c_str());
+}
+
 void add_filter(GtkFileChooser* chooser, bool images, FlValue* extensions) {
   if (!images && extensions == nullptr) return;
   GtkFileFilter* filter = gtk_file_filter_new();
@@ -71,16 +90,14 @@ void add_filter(GtkFileChooser* chooser, bool images, FlValue* extensions) {
     for (const auto mime : {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"}) {
       gtk_file_filter_add_mime_type(filter, mime);
     }
+    for (const auto ext : {"png", "jpg", "jpeg", "gif", "webp", "bmp"}) {
+      add_extension(filter, ext);
+    }
   } else {
     for (size_t i = 0; i < fl_value_get_length(extensions); ++i) {
       FlValue* value = fl_value_get_list_value(extensions, i);
       if (fl_value_get_type(value) != FL_VALUE_TYPE_STRING) continue;
-      const char* ext = fl_value_get_string(value);
-      if (*ext == '\0' || std::strspn(ext, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != std::strlen(ext)) continue;
-      g_autofree gchar* pattern = g_strdup_printf("*.%s", ext);
-      g_autofree gchar* upper = g_ascii_strup(pattern, -1);
-      gtk_file_filter_add_pattern(filter, pattern);
-      gtk_file_filter_add_pattern(filter, upper);
+      add_extension(filter, fl_value_get_string(value));
     }
   }
   gtk_file_chooser_add_filter(chooser, filter);

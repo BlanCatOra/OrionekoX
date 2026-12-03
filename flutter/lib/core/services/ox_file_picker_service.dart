@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart';
 
 import 'attachments/ox_attachment_bytes.dart';
@@ -77,18 +77,39 @@ class OxFilePickerService {
   static const MethodChannel _channel = MethodChannel('orionekox/file_picker');
   static const int maxAttachmentBytes = 16 * 1024 * 1024;
 
+  static const _archiveExtensions = ['zip'];
+
+  static String _zenityFilter(String label, List<String> extensions) {
+    final patterns = extensions.map((ext) {
+      final suffix = ext.replaceAllMapped(RegExp('[a-zA-Z]'), (match) {
+        final letter = match[0]!;
+        return '[${letter.toLowerCase()}${letter.toUpperCase()}]';
+      });
+      return '*.$suffix';
+    });
+    return '--file-filter=$label | ${patterns.join(' ')}';
+  }
+
+  @visibleForTesting
+  static final archiveFilter = _zenityFilter('ZIP', _archiveExtensions);
+
+  @visibleForTesting
+  static final imageFilter = _zenityFilter('Images', [
+    'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp',
+  ]);
+
   /// 让归档读取器直接打开用户选中的本机路径，大型模型按自身的校验规则读取。
   static Future<String?> pickDesktopArchive({bool directory = false}) async {
     try {
       final paths = await _channel.invokeListMethod<String>(
         directory ? 'pickDirectory' : 'pickFiles',
-        directory ? null : {'allowMultiple': false, 'extensions': ['zip']},
+        directory ? null : {'allowMultiple': false, 'extensions': _archiveExtensions},
       );
       return paths?.singleOrNull;
     } on MissingPluginException {
       final choice = await Process.run('zenity', [
         '--file-selection',
-        if (directory) '--directory' else '--file-filter=ZIP | *.zip *.ZIP',
+        if (directory) '--directory' else archiveFilter,
       ]);
       if (choice.exitCode == 1) return null;
       if (choice.exitCode != 0) throw const FormatException('无法打开系统文件选择器。');
@@ -157,7 +178,7 @@ class OxFilePickerService {
         final result = await Process.run('zenity', <String>[
           '--file-selection',
           if (allowMultiple) '--multiple',
-          '--file-filter=Images | *.png *.PNG *.jpg *.JPG *.jpeg *.JPEG *.webp *.WEBP *.gif *.GIF *.bmp *.BMP',
+          imageFilter,
           if (allowMultiple) '--separator=|',
         ]);
         if (result.exitCode == 1) {
