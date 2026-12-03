@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
@@ -88,6 +89,133 @@ void main() {
     expect(await providers.deleteCustomVaultEntry(providers.customVaultEntries.single), isTrue);
     expect(persistence.loadForBackupExportSync()['customVaultEntries'], isEmpty);
   });
+
+  testWidgets('启动解封重试填充已打开的凭据详情和剪贴板', (tester) async {
+    const secret = 'synthetic-vault-recovered';
+    final vault = (await tester.runAsync(() async => _StartupVault()))!;
+    final file = File(statePath);
+    file.writeAsStringSync(jsonEncode({
+      'customVaultEntries': [
+        {'id': 'fixture', 'name': '接入凭据', 'secret': vault.encodeForCurrentDevice(secret)},
+      ],
+    }));
+    final original = file.readAsStringSync();
+    final persistence = (await tester.runAsync(() => OxPersistenceService.create(
+      overrideFilePath: statePath,
+      vaultClient: vault,
+    )))!;
+    final providers = OxAppProviders(persistence: persistence);
+    addTearDown(providers.dispose);
+    addTearDown(vault.releaseRetry);
+    await tester.runAsync(() async {
+      providers.restoreFromDisk();
+      await vault.retryStarted.future;
+    });
+    final locked = providers.customVaultEntries.single;
+    expect(locked.secret, isEmpty);
+    await pumpThemed(tester, providers, CredentialsPage(providers: providers));
+    await tester.tap(find.text('接入凭据'));
+    await tester.pumpAndSettle();
+    expect(find.text('待补填'), findsOneWidget);
+
+    await tester.runAsync(() async {
+      vault.releaseRetry();
+      await providers.flushPersistence();
+    });
+    await tester.pumpAndSettle();
+    final reveal = find.byWidgetPredicate(
+      (widget) => widget is OxIconButton && widget.semanticLabel == '显示凭据',
+    );
+    final copy = find.byWidgetPredicate(
+      (widget) => widget is OxIconButton && widget.semanticLabel == '复制凭据',
+    );
+    expect(find.text('待补填'), findsNothing);
+    await tester.tap(reveal);
+    await tester.pump();
+    expect(find.text(secret), findsOneWidget);
+    String? copied;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(copied, secret);
+    expect(file.readAsStringSync(), original);
+    final edited = OxCustomVaultEntry(
+      id: locked.id, name: '接入凭据已改名', scope: locked.scope, secret: '', updatedAt: '刚刚',
+    );
+    expect(await tester.runAsync(() => providers.saveCustomVaultEntry(edited, expected: locked)), isTrue);
+    expect(providers.customVaultEntries.single.secret, secret);
+    expect(persistence.loadSync()['customVaultEntries'].single['name'], edited.name);
+    expect(file.readAsStringSync(), isNot(contains(secret)));
+  });
+
+  test('解封期间排队的凭据更新和删除保持提交结果', () async {
+    final vault = _StartupVault();
+    addTearDown(vault.releaseRetry);
+    File(statePath).writeAsStringSync(jsonEncode({
+      'customVaultEntries': [
+        for (final id in ['edit', 'delete'])
+          {'id': id, 'name': id, 'secret': vault.encodeForCurrentDevice('stored-$id')},
+      ],
+    }));
+    final persistence = await OxPersistenceService.create(overrideFilePath: statePath, vaultClient: vault);
+    final providers = OxAppProviders(persistence: persistence);
+    addTearDown(providers.dispose);
+    providers.restoreFromDisk();
+    final [edit, delete] = providers.customVaultEntries;
+    final changed = providers.saveCustomVaultEntry(
+      const OxCustomVaultEntry(id: 'edit', name: '新版', scope: '通用', secret: 'new-fixture', updatedAt: '刚刚'),
+      expected: edit,
+    );
+    final removed = providers.deleteCustomVaultEntry(delete);
+    vault.releaseRetry();
+    expect(await changed, isTrue);
+    expect(await removed, isTrue);
+    await providers.flushPersistence(throwOnError: true);
+    expect(providers.customVaultEntries.single.secret, 'new-fixture');
+    final reopened = await OxPersistenceService.create(overrideFilePath: statePath, vaultClient: vault);
+    expect(reopened.loadSync()['customVaultEntries'].single['id'], 'edit');
+    expect(reopened.loadSync()['customVaultEntries'].single['secret'], 'new-fixture');
+  });
+
+  for (final (code, message) in [
+    ('KEYRING_LOCKED', '系统钥匙环已锁定，请解锁后重试。'),
+    ('KEYRING_NO_DEFAULT', '请在系统钥匙环中设置默认集合后重试。'),
+    ('KEYRING_VOLATILE', '当前钥匙环会在注销时清空，请选择持久化集合后重试。'),
+  ]) {
+    testWidgets('凭据表单显示 $code 的操作指引并用原输入重试', (tester) async {
+      final vault = _StartupVault()
+        ..wrapError = OxVaultException(message, code: code);
+      final persistence = OxPersistenceService(filePath: statePath, vaultClient: vault);
+      final providers = OxAppProviders(persistence: persistence);
+      addTearDown(providers.dispose);
+      await pumpThemed(tester, providers, CredentialsPage(providers: providers));
+      await tester.tap(find.text('添加凭据'));
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), '测试凭据');
+      await tester.enterText(fields.at(1), '工作区');
+      await tester.enterText(fields.at(2), 'synthetic-retry');
+      await tester.ensureVisible(find.text('保存'));
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text(message).hitTestable(), findsOneWidget);
+      expect(tester.widget<TextField>(fields.at(2)).controller?.text, 'synthetic-retry');
+      expect(providers.customVaultEntries, isEmpty);
+      expect(File(statePath).existsSync(), isFalse);
+      vault.wrapError = null;
+      await tester.ensureVisible(find.text('保存'));
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(providers.customVaultEntries.single.secret, 'synthetic-retry');
+      expect(File(statePath).readAsStringSync(), isNot(contains('synthetic-retry')));
+    });
+  }
 
   group('Platform vault channel and non-Android status reporting', () {
     const channel = MethodChannel(OxVaultClient.channelName);
@@ -1094,4 +1222,31 @@ void main() {
       },
     );
   });
+}
+
+class _StartupVault extends SyntheticKeyedVault {
+  final _retry = Completer<void>();
+  final retryStarted = Completer<void>();
+  var _attempts = 0;
+  OxVaultException? wrapError;
+
+  void releaseRetry() {
+    if (!_retry.isCompleted) _retry.complete();
+  }
+
+  @override
+  Future<Map<String, OxUnwrapItem>> unwrapBatch(Map<String, String> entries) async {
+    if (++_attempts == 1) {
+      throw const OxVaultException('系统钥匙环已锁定，请解锁后重试。', code: 'KEYRING_LOCKED');
+    }
+    if (!retryStarted.isCompleted) retryStarted.complete();
+    await _retry.future;
+    return super.unwrapBatch(entries);
+  }
+
+  @override
+  Future<Map<String, String>> wrapBatch(Map<String, String> entries) async {
+    if (wrapError case final error?) throw error;
+    return super.wrapBatch(entries);
+  }
 }

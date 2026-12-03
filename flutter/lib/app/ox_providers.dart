@@ -2814,6 +2814,7 @@ class OxAppProviders extends ChangeNotifier {
   final List<OxTerminalShortcutItem> _terminalShortcuts =
       List<OxTerminalShortcutItem>.of(OxTerminalShortcutItem.defaults());
   final List<OxCustomVaultEntry> _customVaultEntries = <OxCustomVaultEntry>[];
+  final _vaultEntriesBeforeUnlock = Expando<OxCustomVaultEntry>();
   String _appLanguage = 'system';
   bool _notificationsEnabled = true;
   bool _notifyTaskComplete = true;
@@ -2831,6 +2832,18 @@ class OxAppProviders extends ChangeNotifier {
       List<OxTerminalShortcutItem>.unmodifiable(_terminalShortcuts);
   List<OxCustomVaultEntry> get customVaultEntries =>
       List<OxCustomVaultEntry>.unmodifiable(_customVaultEntries);
+
+  OxCustomVaultEntry? currentCustomVaultEntry(OxCustomVaultEntry expected) {
+    final current = _customVaultEntries
+        .where((entry) => entry.id == expected.id)
+        .firstOrNull;
+    if (current == null) return null;
+    return identical(current, expected) ||
+            identical(_vaultEntriesBeforeUnlock[current], expected)
+        ? current
+        : null;
+  }
+
   String get appLanguage => _appLanguage;
   bool get notificationsEnabled => _notificationsEnabled;
   bool get notifyTaskComplete => _notifyTaskComplete;
@@ -3338,28 +3351,45 @@ class OxAppProviders extends ChangeNotifier {
   Future<bool> saveCustomVaultEntry(
     OxCustomVaultEntry entry, {
     OxCustomVaultEntry? expected,
-  }) => _commitCustomVaultEntry(entry.id, entry, expected);
+    ValueChanged<String>? onFailure,
+  }) async {
+    final error = await _commitCustomVaultEntry(entry.id, entry, expected);
+    if (error == null) return true;
+    onFailure?.call(error);
+    return false;
+  }
 
-  Future<bool> deleteCustomVaultEntry(OxCustomVaultEntry entry) =>
-      _commitCustomVaultEntry(entry.id, null, entry);
+  Future<bool> deleteCustomVaultEntry(OxCustomVaultEntry entry) async =>
+      await _commitCustomVaultEntry(entry.id, null, entry) == null;
 
-  Future<bool> _commitCustomVaultEntry(
+  Future<String?> _commitCustomVaultEntry(
     String id,
     OxCustomVaultEntry? replacement,
     OxCustomVaultEntry? expected,
   ) => _enqueueConfirmedMutation(() async {
-    bool isCurrent() => !_disposed && identical(
-      expected,
-      _customVaultEntries.where((entry) => entry.id == id).firstOrNull,
-    );
-    if (!isCurrent()) return false;
+    bool isCurrent() => !_disposed && (expected == null
+        ? !_customVaultEntries.any((entry) => entry.id == id)
+        : currentCustomVaultEntry(expected) != null);
+    const entryChanged = '凭据已变更，请重新打开后编辑。';
+    if (!isCurrent()) return entryChanged;
     if (replacement != null && (replacement.name.trim().isEmpty ||
-        (replacement.secret.trim().isEmpty && expected == null))) return false;
-    List<OxCustomVaultEntry> snapshot() => [
-      if (expected == null && replacement != null) replacement,
-      for (final entry in _customVaultEntries)
-        if (entry.id != id) entry else if (replacement != null) replacement,
-    ];
+        (replacement.secret.trim().isEmpty && expected == null))) {
+      return '请填写名称和凭据。';
+    }
+    List<OxCustomVaultEntry> snapshot() {
+      var nextEntry = replacement;
+      if (nextEntry != null && nextEntry.secret.isEmpty && expected != null) {
+        final current = currentCustomVaultEntry(expected);
+        if (current != null && current.secret.isNotEmpty) {
+          nextEntry = nextEntry.withSecret(current.secret);
+        }
+      }
+      return [
+        if (expected == null && nextEntry != null) nextEntry,
+        for (final entry in _customVaultEntries)
+          if (entry.id != id) entry else if (nextEntry != null) nextEntry,
+      ];
+    }
     var next = snapshot();
     void publish() {
       _customVaultEntries
@@ -3371,7 +3401,7 @@ class OxAppProviders extends ChangeNotifier {
     final svc = persistence;
     if (svc == null) {
       publish();
-      return true;
+      return null;
     }
     final changed = StateError('凭据已变更');
     try {
@@ -3385,13 +3415,15 @@ class OxAppProviders extends ChangeNotifier {
         },
         publish: publish,
       );
-      return true;
+      return null;
     } catch (error) {
-      if (!identical(error, changed)) {
-        _lastCredentialError = _describeVaultError(error);
-        if (!_disposed) notifyListeners();
-      }
-      return false;
+      if (identical(error, changed)) return entryChanged;
+      final message = error is OxVaultException
+          ? error.message
+          : '无法保存凭据，请检查存储空间和写入权限。';
+      _lastCredentialError = message;
+      if (!_disposed) notifyListeners();
+      return message;
     }
   });
 
@@ -4315,6 +4347,24 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   void _refreshUnlockedCredentialsFromData(Map<String, dynamic> data) {
+    if (data['customVaultEntries'] case final List entries) {
+      final unlocked = {
+        for (final entry in entries.whereType<Map<String, dynamic>>())
+          if (entry['id'] case final String id) id: OxCustomVaultEntry.fromJson(entry),
+      };
+      for (var index = 0; index < _customVaultEntries.length; index++) {
+        final current = _customVaultEntries[index];
+        final stored = unlocked[current.id];
+        if (stored == null || stored.secret.isEmpty || current.secret.isNotEmpty ||
+            stored.name != current.name || stored.scope != current.scope ||
+            stored.updatedAt != current.updatedAt) {
+          continue;
+        }
+        final hydrated = current.withSecret(stored.secret);
+        _vaultEntriesBeforeUnlock[hydrated] = current;
+        _customVaultEntries[index] = hydrated;
+      }
+    }
     final rawProviders = data['providers'];
     if (rawProviders is List) {
       for (final raw in rawProviders) {

@@ -162,6 +162,7 @@ class OxCredentialsPanel extends StatelessWidget {
                 busy = true;
                 error = null;
               });
+              String? failure;
               final saved = await providers.saveCustomVaultEntry(
                 OxCustomVaultEntry(
                   id: entry?.id ?? 'vault_${now.microsecondsSinceEpoch}',
@@ -174,6 +175,7 @@ class OxCredentialsPanel extends StatelessWidget {
                       .replaceFirst('T', ' '),
                 ),
                 expected: entry,
+                onFailure: (message) => failure = message,
               );
               if (!sheet.mounted) return;
               if (saved && ModalRoute.of(sheet)?.isCurrent == true) {
@@ -181,7 +183,7 @@ class OxCredentialsPanel extends StatelessWidget {
               } else {
                 update(() {
                   busy = false;
-                  error = saved ? null : '凭据保存失败，请重试';
+                  error = failure;
                 });
               }
             }
@@ -231,11 +233,19 @@ class OxCredentialsPanel extends StatelessWidget {
     final action = await OxSheet.show<_VaultAction>(
       context,
       title: entry.name,
-      child: _VaultEntrySheet(entry: entry, providers: providers),
+      child: ListenableBuilder(
+        listenable: providers,
+        builder: (context, _) {
+          final current = providers.currentCustomVaultEntry(entry);
+          if (current == null) return const Text('凭据已变更，请重新打开。');
+          return _VaultEntrySheet(entry: current, providers: providers);
+        },
+      ),
     );
     if (!context.mounted || action == null) return;
     if (action == _VaultAction.edit) {
-      await _edit(context, providers, entry: entry);
+      final current = providers.currentCustomVaultEntry(entry);
+      if (current != null) await _edit(context, providers, entry: current);
       return;
     }
     final confirmed = await OxDialog.confirm(

@@ -653,6 +653,14 @@ class OxCustomVaultEntry {
   final String secret;
   final String updatedAt;
 
+  OxCustomVaultEntry withSecret(String value) => OxCustomVaultEntry(
+    id: id,
+    name: name,
+    scope: scope,
+    secret: value,
+    updatedAt: updatedAt,
+  );
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'name': name,
