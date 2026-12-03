@@ -106,6 +106,77 @@ void main() {
     });
   });
 
+  group('主状态恢复', () {
+    test('损坏的主文件和候选保留到明确选择恢复', () async {
+      final file = File(service('recover').filePath);
+      const broken = '{"userNickname":';
+      const first = '{"userNickname":"早期记录"}';
+      const second = '{"userNickname":"最新记录"}';
+      file.writeAsStringSync(broken);
+      final legacy = File('${file.path}.tmp')..writeAsStringSync(first);
+      final numbered = File('${file.path}.1823_2.tmp')..writeAsStringSync(second);
+      final opened = await OxPersistenceService.create(overrideFilePath: file.path);
+
+      expect(opened.stateUnavailable, isTrue);
+      expect(await opened.load(), isEmpty);
+      expect(() => opened.saveSync({'fontScale': 1.08}), throwsStateError);
+      expect(file.readAsStringSync(), broken);
+      expect(legacy.readAsStringSync(), first);
+      expect(numbered.readAsStringSync(), second);
+
+      final selected = opened.stateRecoveryCandidates().singleWhere(
+        (item) => item.name.endsWith('.1823_2.tmp'),
+      );
+      numbered.writeAsStringSync('{"userNickname":"另一份记录"}');
+      expect(() => opened.restoreStateCandidate(selected), throwsStateError);
+      expect(file.readAsStringSync(), broken);
+      numbered.writeAsStringSync(second);
+      opened.restoreStateCandidate(selected);
+
+      final restored = await OxPersistenceService.create(overrideFilePath: file.path);
+      expect(restored.stateUnavailable, isFalse);
+      expect(restored.loadSync(), {'userNickname': '最新记录'});
+      final archive = dir.listSync().whereType<Directory>().single;
+      expect(File('${archive.path}/recover.json').readAsStringSync(), broken);
+      expect(File('${archive.path}/recover.json.tmp').readAsStringSync(), first);
+      expect(File('${archive.path}/recover.json.1823_2.tmp').readAsStringSync(), second);
+      restored.saveSync({'userNickname': '最新记录', 'fontScale': 1.08});
+      expect(restored.loadSync()['fontScale'], 1.08);
+    });
+
+    test('主文件缺失时可回到待提交状态，已修复的主文件优先', () async {
+      final file = File(service('before-rename').filePath);
+      final pending = File('${file.path}.1823_1.tmp')
+        ..writeAsStringSync('{"fontScale":1.2}');
+      final opened = await OxPersistenceService.create(overrideFilePath: file.path);
+      expect(opened.stateUnavailable, isTrue);
+      expect(pending.existsSync(), isTrue);
+      final selected = opened.stateRecoveryCandidates().single;
+
+      file.writeAsStringSync('{"fontScale":1.4}');
+      expect(() => opened.restoreStateCandidate(selected), throwsStateError);
+      expect(file.readAsStringSync(), '{"fontScale":1.4}');
+      expect(pending.existsSync(), isTrue);
+
+      file.deleteSync();
+      opened.restoreStateCandidate(selected);
+      final restored = await OxPersistenceService.create(overrideFilePath: file.path);
+      expect(restored.stateUnavailable, isFalse);
+      expect(restored.loadSync()['fontScale'], 1.2);
+    });
+
+    test('空主文件和不可读取的候选都留在磁盘', () async {
+      final file = File(service('no-candidate').filePath)..writeAsStringSync('');
+      final pending = File('${file.path}.tmp')..writeAsStringSync('[]');
+      final opened = await OxPersistenceService.create(overrideFilePath: file.path);
+      expect(opened.stateUnavailable, isTrue);
+      expect(opened.stateRecoveryCandidates(), isEmpty);
+      expect(() => opened.saveSync({'fontScale': 1.2}), throwsStateError);
+      expect(file.lengthSync(), 0);
+      expect(pending.readAsStringSync(), '[]');
+    });
+  });
+
   group('清理残片失败不影响主流程', () {
     test('残片路径不可删时不抛异常', () async {
       final s = service('undeletable');

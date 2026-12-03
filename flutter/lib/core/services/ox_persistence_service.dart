@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
@@ -19,6 +20,20 @@ class OxVaultImportResult {
   /// 因跨设备密钥不匹配或密文损坏而未覆盖本机状态的凭据槽位数。
   final int skippedUnreadableSecrets;
   final String? warningMessage;
+}
+
+class OxStateRecoveryCandidate {
+  const OxStateRecoveryCandidate._(
+    this._path,
+    this.name,
+    this.modified,
+    this._digest,
+  );
+
+  final String _path;
+  final String name;
+  final DateTime modified;
+  final Digest _digest;
 }
 
 /// 将状态写入本地 JSON，凭据由当前平台的原生通道加密。
@@ -162,8 +177,10 @@ class OxPersistenceService {
       vaultClient: vaultClient,
     );
     await service.discardInterruptedWrite();
-    await service.initializeVault();
-    service._isolateSavedNamedDesktopChats();
+    if (!service.stateUnavailable) {
+      await service.initializeVault();
+      service._isolateSavedNamedDesktopChats();
+    }
     return service;
   }
 
@@ -226,6 +243,7 @@ class OxPersistenceService {
   }
 
   Future<Map<String, dynamic>> load() async {
+    if (stateUnavailable) return <String, dynamic>{};
     final raw = await _readRawDiskMapAsync();
     if (raw.isEmpty) return <String, dynamic>{};
 
@@ -247,7 +265,7 @@ class OxPersistenceService {
   }
 
   Map<String, dynamic> loadSync() {
-    if (_legacyTargetUnavailable) return <String, dynamic>{};
+    if (stateUnavailable) return <String, dynamic>{};
     final raw = _readRawDiskMapSync();
     if (raw.isEmpty) return <String, dynamic>{};
     return _hydrateFromDiskMap(raw, scheduleMigrationIfNeeded: true);
@@ -255,11 +273,17 @@ class OxPersistenceService {
 
   bool _legacyTargetUnavailable = false;
   bool get legacyTargetUnavailable => _legacyTargetUnavailable;
+  bool _stateNeedsRecovery = false;
+  bool get stateUnavailable => _stateNeedsRecovery || _legacyTargetUnavailable;
 
   /// 在应用启动期间读取旧版数据，并把导入收据和记录一起提交。
   Future<void> migrateLegacyAndroidState(
     Future<Map<String, dynamic>?> Function(Map<String, dynamic> current) plan,
   ) async {
+    if (_stateNeedsRecovery) {
+      _inspectStateOnDisk();
+      if (_stateNeedsRecovery) return;
+    }
     final Map<String, dynamic> raw;
     try {
       raw = _readMigrationTarget();
@@ -730,6 +754,7 @@ class OxPersistenceService {
   ///   [OxVaultException]，迁移进行中则延迟整次写盘至异步加密完成后统一原子写入。
   void saveSync(Map<String, dynamic> state) {
     _ensureDiskStateInitializedSync();
+    _ensureStateWritable();
     final deletedSlots = Set<String>.of(_pendingSyncDeletedSlots);
     final snapshot = OxStateSecretCodec.deepCopyMap(state)
       ..remove(groupConversationsKey);
@@ -1122,31 +1147,160 @@ class OxPersistenceService {
     });
   }
 
-  /// 清理上次写入被中断时残留的临时文件（含历史固定 `.tmp` 与并发序号 `.tmp`）。
+  /// 检查主文件后再回收中断的写入。主文件不可用时保留恢复候选。
   Future<void> discardInterruptedWrite() async {
     discardInterruptedWriteSync();
   }
 
   void discardInterruptedWriteSync() {
+    _inspectStateOnDisk();
+    if (stateUnavailable || _interruptedWriteFiles().isEmpty) return;
     try {
-      final legacyTemp = File('$_filePath$_tempSuffix');
-      if (legacyTemp.existsSync()) legacyTemp.deleteSync();
-    } catch (_) {}
-    try {
-      final target = File(_filePath);
-      final dir = target.parent;
-      if (!dir.existsSync()) return;
-      final prefix = '${target.uri.pathSegments.last}.';
-      for (final entity in dir.listSync(followLinks: false)) {
-        if (entity is! File) continue;
-        final name = entity.uri.pathSegments.last;
-        if (name.startsWith(prefix) && name.endsWith(_tempSuffix)) {
+      _withStateCommitLock(() {
+        _inspectStateOnDisk();
+        if (stateUnavailable) return;
+        for (final file in _interruptedWriteFiles()) {
           try {
-            entity.deleteSync();
-          } catch (_) {}
+            file.deleteSync();
+          } on FileSystemException {
+            // 文件可能已被清理，仍可以读取已提交的状态。
+          }
+        }
+      });
+    } on FileSystemException {
+      // 只读目录仍可加载现有的主文件。
+    }
+  }
+
+  void _inspectStateOnDisk() {
+    final targetType = FileSystemEntity.typeSync(_filePath, followLinks: false);
+    if (targetType == FileSystemEntityType.notFound) {
+      _stateNeedsRecovery = _interruptedWriteFiles().any(
+        (file) => _readStateCandidate(file) != null,
+      );
+      return;
+    }
+    try {
+      OxNamedDesktopChatState.decode(_readDiskDocumentSync());
+      _stateNeedsRecovery = false;
+    } on OxNamedDesktopChatStateException {
+      _legacyTargetUnavailable = true;
+      _stateNeedsRecovery = true;
+    } on FileSystemException {
+      _stateNeedsRecovery = true;
+    } on FormatException {
+      _stateNeedsRecovery = true;
+    }
+  }
+
+  List<File> _interruptedWriteFiles() {
+    final target = File(_filePath);
+    final filename = target.uri.pathSegments.last;
+    try {
+      return [
+        for (final entity in target.parent.listSync(followLinks: false))
+          if (entity is File &&
+              entity.uri.pathSegments.last.startsWith('$filename.') &&
+              entity.path.endsWith(_tempSuffix))
+            entity,
+      ];
+    } on PathNotFoundException {
+      return const [];
+    } on FileSystemException {
+      return const [];
+    }
+  }
+
+  ({Map<String, dynamic> document, Digest digest, DateTime modified})?
+      _readStateCandidate(File file) {
+    try {
+      if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+      final bytes = file.readAsBytesSync();
+      final document = _decodeDiskDocument(utf8.decode(bytes));
+      OxStateSecretCodec.assertNoPlaintextSecrets(
+        OxNamedDesktopChatState.decode(document),
+      );
+      return (
+        document: document,
+        digest: sha256.convert(bytes),
+        modified: file.lastModifiedSync(),
+      );
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    } on OxVaultException {
+      return null;
+    }
+  }
+
+  List<OxStateRecoveryCandidate> stateRecoveryCandidates() {
+    if (!_stateNeedsRecovery) return const [];
+    final candidates = [
+      for (final file in _interruptedWriteFiles())
+        if (_readStateCandidate(file) case final candidate?)
+          OxStateRecoveryCandidate._(
+            file.path,
+            file.uri.pathSegments.last,
+            candidate.modified,
+            candidate.digest,
+          ),
+    ];
+    candidates.sort((a, b) {
+      final byTime = b.modified.compareTo(a.modified);
+      return byTime == 0 ? a.name.compareTo(b.name) : byTime;
+    });
+    return candidates;
+  }
+
+  /// 保留原主文件，明确选择候选后再恢复。调用方随后重新打开状态服务。
+  void restoreStateCandidate(OxStateRecoveryCandidate selected) {
+    _withStateCommitLock(() {
+      _inspectStateOnDisk();
+      if (!_stateNeedsRecovery) {
+        throw StateError('主文件已经可以读取，请重试。');
+      }
+      if (!_interruptedWriteFiles().any((file) => file.path == selected._path)) {
+        throw StateError('恢复文件已移动，请重试。');
+      }
+      final candidate = _readStateCandidate(File(selected._path));
+      if (candidate == null || candidate.digest != selected._digest) {
+        throw StateError('恢复文件已变化，请重新选择。');
+      }
+      final target = File(_filePath);
+      final targetType = FileSystemEntity.typeSync(_filePath, followLinks: false);
+      if (targetType != FileSystemEntityType.notFound &&
+          targetType != FileSystemEntityType.file) {
+        throw FileSystemException('无法保留原主文件。', _filePath);
+      }
+      final archive = target.parent.createTempSync('.ox-state-recovery-');
+      File? archived;
+      try {
+        if (targetType == FileSystemEntityType.file) {
+          archived = target.renameSync(
+            '${archive.path}/${target.uri.pathSegments.last}',
+          );
+        }
+        _replaceStateFileSync(candidate.document);
+      } catch (_) {
+        if (archived != null &&
+            FileSystemEntity.typeSync(_filePath, followLinks: false) ==
+                FileSystemEntityType.notFound) {
+          archived.renameSync(_filePath);
+        }
+        rethrow;
+      }
+      for (final file in _interruptedWriteFiles()) {
+        try {
+          file.renameSync('${archive.path}/${file.uri.pathSegments.last}');
+        } on FileSystemException {
+          // 已恢复的状态仍可用，保留未能移入存档的文件。
         }
       }
-    } catch (_) {}
+    });
   }
 
   // ---------------------------------------------------------------- 内部实现
@@ -1495,13 +1649,17 @@ class OxPersistenceService {
   }
 
   Map<String, dynamic> _readDiskDocumentSync() {
-    final decoded = jsonDecode(File(_filePath).readAsStringSync());
+    return _decodeDiskDocument(File(_filePath).readAsStringSync());
+  }
+
+  static Map<String, dynamic> _decodeDiskDocument(String raw) {
+    final decoded = jsonDecode(raw);
     if (decoded is Map<String, dynamic>) return decoded;
     throw const FormatException('应用状态应为 JSON 对象');
   }
 
   void _isolateSavedNamedDesktopChats() {
-    if (_legacyTargetUnavailable) return;
+    if (stateUnavailable) return;
     final Map<String, dynamic> disk;
     try {
       disk = _readDiskDocumentSync();
@@ -1536,6 +1694,10 @@ class OxPersistenceService {
         rethrow;
       }
       return <String, dynamic>{};
+    } on FormatException {
+      _stateNeedsRecovery = true;
+      if (strict) rethrow;
+      return <String, dynamic>{};
     } catch (_) {
       if (strict) rethrow;
       return <String, dynamic>{};
@@ -1549,13 +1711,29 @@ class OxPersistenceService {
   }
 
   void _writeAtomicSync(Map<String, dynamic> diskSafeState) {
-    if (_legacyTargetUnavailable) {
-      throw StateError('应用状态暂时无法读取。');
-    }
+    _ensureStateWritable();
     diskSafeState = OxNamedDesktopChatState.encode(diskSafeState);
     OxStateSecretCodec.assertNoPlaintextSecrets(diskSafeState);
+    _withStateCommitLock(() => _replaceStateFileSync(diskSafeState));
+  }
+
+  void _ensureStateWritable() {
+    if (stateUnavailable) throw StateError('应用状态暂时无法读取。');
+  }
+
+  void _withStateCommitLock(void Function() commit) {
+    File(_filePath).parent.createSync(recursive: true);
+    final lock = File('$_filePath.lock').openSync(mode: FileMode.append);
+    try {
+      lock.lockSync(FileLock.blockingExclusive);
+      commit();
+    } finally {
+      lock.closeSync();
+    }
+  }
+
+  void _replaceStateFileSync(Map<String, dynamic> diskSafeState) {
     final file = File(_filePath);
-    file.parent.createSync(recursive: true);
     final temp = File(_nextTempFilePath());
     try {
       temp.writeAsStringSync(jsonEncode(diskSafeState), flush: true);

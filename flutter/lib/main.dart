@@ -41,11 +41,15 @@ Future<void> workflowWorker() async {
   final path = await channel.invokeMethod<String>('files');
   if (path == null) throw StateError('无法定位工作流存储。');
   final persistence = await _openAppPersistence(overrideFilePath: path);
-  if (persistence.legacyTargetUnavailable) {
+  if (persistence.stateUnavailable) {
     unawaited(OxSystemAssistant.replyChannel.invokeMethod<void>('ready', false));
     channel.setMethodCallHandler((call) async {
       if (call.method == 'showUi') {
-        runApp(const _OxStateRecovery(onRetry: workflowWorker));
+        runApp(_OxStateRecovery(
+          key: ObjectKey(persistence),
+          persistence: persistence,
+          onRetry: workflowWorker,
+        ));
       }
       if (call.method == 'runDue') return false;
       return null;
@@ -86,8 +90,12 @@ Future<void> main() async {
   OxFrameTelemetry.instance.attach();
   final persistence = await _openAppPersistence();
   runApp(
-    persistence.legacyTargetUnavailable
-        ? const _OxStateRecovery(onRetry: main)
+    persistence.stateUnavailable
+        ? _OxStateRecovery(
+            key: ObjectKey(persistence),
+            persistence: persistence,
+            onRetry: main,
+          )
         : OxApp(persistence: persistence),
   );
 }
@@ -98,7 +106,8 @@ Future<OxPersistenceService> _openAppPersistence({
   final persistence = await OxPersistenceService.create(
     overrideFilePath: overrideFilePath,
   );
-  if (!Platform.isAndroid ||
+  if (persistence.stateUnavailable ||
+      !Platform.isAndroid ||
       const String.fromEnvironment('OX_STATE_DIR').isNotEmpty) {
     return persistence;
   }
@@ -120,8 +129,13 @@ Future<OxPersistenceService> _openAppPersistence({
 }
 
 class _OxStateRecovery extends StatefulWidget {
-  const _OxStateRecovery({required this.onRetry});
+  const _OxStateRecovery({
+    super.key,
+    required this.persistence,
+    required this.onRetry,
+  });
 
+  final OxPersistenceService persistence;
   final Future<void> Function() onRetry;
 
   @override
@@ -130,6 +144,25 @@ class _OxStateRecovery extends StatefulWidget {
 
 class _OxStateRecoveryState extends State<_OxStateRecovery> {
   bool _retrying = false;
+  String? _error;
+  late final _candidates = widget.persistence.stateRecoveryCandidates();
+
+  Future<void> _retry([OxStateRecoveryCandidate? candidate]) async {
+    setState(() {
+      _retrying = true;
+      _error = null;
+    });
+    try {
+      if (candidate != null) widget.persistence.restoreStateCandidate(candidate);
+      await widget.onRetry();
+    } on StateError catch (error) {
+      if (mounted) setState(() => _error = error.message.toString());
+    } on FileSystemException {
+      if (mounted) setState(() => _error = '恢复未完成，请检查资料目录的访问权限。');
+    } finally {
+      if (mounted) setState(() => _retrying = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -137,25 +170,41 @@ class _OxStateRecoveryState extends State<_OxStateRecovery> {
     home: Scaffold(
       body: SafeArea(
         child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('无法读取本机数据'),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _retrying
-                    ? null
-                    : () async {
-                        setState(() => _retrying = true);
-                        try {
-                          await widget.onRetry();
-                        } finally {
-                          if (mounted) setState(() => _retrying = false);
-                        }
-                      },
-                child: const Text('重试'),
-              ),
-            ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(24),
+              children: [
+                const Text('无法读取本机数据'),
+                if (_candidates.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text('选择要恢复的文件。恢复前会保留原有资料。'),
+                  const SizedBox(height: 8),
+                  for (final item in _candidates)
+                    ListTile(
+                      title: Text(item.name),
+                      subtitle: Text(item.modified.toLocal().toString().split('.').first),
+                      trailing: OutlinedButton(
+                        onPressed: _retrying ? null : () => _retry(item),
+                        child: const Text('恢复'),
+                      ),
+                    ),
+                ],
+                if (_error case final message?) ...[
+                  const SizedBox(height: 12),
+                  Text(message),
+                ],
+                const SizedBox(height: 16),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FilledButton(
+                    onPressed: _retrying ? null : () => _retry(),
+                    child: const Text('重试'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
