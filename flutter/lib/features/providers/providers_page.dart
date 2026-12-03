@@ -505,7 +505,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final confirmed = await OxDialog.confirm(
       context,
       title: '删除 Provider',
-      message: '确认移除「${target.name}」及其本机保存的密钥？',
+      message: _store.providerRemovalMessage(target),
       confirmLabel: '删除',
       destructive: true,
     );

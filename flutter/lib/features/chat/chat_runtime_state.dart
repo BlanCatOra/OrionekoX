@@ -4499,9 +4499,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (destination == null) {
       _setSessionError(
         session.id,
-        session.providerOverride.isEmpty
-            ? '尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。'
-            : '此会话所选服务商或模型不可用，请在「会话设置」重新选择服务商和模型。',
+        session.providerOverride.isNotEmpty
+            ? '此会话所选服务商或模型不可用，请在「会话设置」重新选择服务商和模型。'
+            : agent.providerId.isNotEmpty &&
+                providersState.resolveProviderForAgent(agent) == null
+            ? '请在 Agent 设置中重新选择 Provider，或在会话设置中指定模型。'
+            : '尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。',
         needsModelSetup: composer != null && !session.usesDesktopSettings,
       );
       notifyListeners();

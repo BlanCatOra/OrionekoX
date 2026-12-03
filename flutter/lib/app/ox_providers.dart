@@ -4175,12 +4175,28 @@ class OxAppProviders extends ChangeNotifier {
     return _providers.any((p) => p.id != 'ollama_local' && p.isConfigured);
   }
 
-  OxProviderConfig? get activeProvider {
-    if (_providers.isEmpty) return null;
-    final available = _providers.where(
+  OxProviderConfig? get activeProvider => _defaultProvider();
+
+  String providerRemovalMessage(OxProviderConfig target) {
+    final names = _agents.where((a) => a.providerId == target.id).map((a) => a.name);
+    final next = _defaultProvider(excluding: target.id);
+    return [
+      '删除「${target.name}」及其本机密钥？',
+      if (names.isNotEmpty)
+        '${names.take(3).join('、')}${names.length > 3 ? ' 等 ${names.length} 位 Agent' : ''}需要重新选择 Provider。',
+      if (activeProvider?.id == target.id)
+        next == null || !next.isConfigured
+            ? '请重新设置默认 Provider。'
+            : '跟随默认的会话将使用「${next.name}」。',
+    ].join('\n');
+  }
+
+  OxProviderConfig? _defaultProvider({String? excluding}) {
+    final entries = _providers.where((p) => p.id != excluding);
+    final available = entries.where(
       (p) => !p.id.startsWith(oxLegacyProviderPrefix),
     );
-    final selected = _providers.where((p) => p.id == _activeProviderId)
+    final selected = entries.where((p) => p.id == _activeProviderId)
         .firstOrNull ?? available.firstOrNull;
     if (selected == null || selected.isConfigured ||
         selected.id.startsWith(oxLegacyProviderPrefix)) {
@@ -4222,9 +4238,7 @@ class OxAppProviders extends ChangeNotifier {
     if (_providers.isEmpty) return null;
     if (agent.providerId.isNotEmpty) {
       if (agent.providerId == oxLegacyOfflineProviderId) return null;
-      final matched = _providers.where((p) => p.id == agent.providerId);
-      if (matched.isNotEmpty) return matched.first;
-      if (agent.providerId.startsWith(oxLegacyProviderPrefix)) return null;
+      return _providers.where((p) => p.id == agent.providerId).firstOrNull;
     }
     return activeProvider;
   }
