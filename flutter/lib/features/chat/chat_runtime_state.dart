@@ -826,6 +826,12 @@ class _ReplyFork {
   }
 }
 
+typedef OxTranscriptImportMatch = ({
+  OxChatSessionMeta session,
+  bool canSaveVersion,
+  int? previousSourceCount,
+});
+
 class OxChatSessionMeta {
   OxChatSessionMeta({
     required this.id,
@@ -837,6 +843,7 @@ class OxChatSessionMeta {
     this.memoryBinding = '',
     this.desktopPetId = '',
     this.transcriptDigest = '',
+    this.transcriptRevision,
   });
 
   final String id;
@@ -848,6 +855,7 @@ class OxChatSessionMeta {
   String memoryBinding;
   String desktopPetId;
   final String transcriptDigest;
+  final ({String digest, int rowCount})? transcriptRevision;
   _ReplyFork? _fork;
   _DesktopProjectChatBinding? _projectBinding;
   bool _namedDesktopProfileHistory = false;
@@ -882,6 +890,8 @@ class OxChatSessionMeta {
     if (memoryBinding.isNotEmpty) 'memoryBinding': memoryBinding,
     if (desktopPetId.isNotEmpty) 'desktopPetId': desktopPetId,
     if (transcriptDigest.isNotEmpty) 'transcriptDigest': transcriptDigest,
+    if (transcriptRevision case final revision?)
+      'transcriptRevision': [revision.digest, revision.rowCount],
     if (_pendingChatFeedback.isNotEmpty)
       'pendingChatFeedback': _pendingChatFeedback.map((event) => event.toJson()).toList(),
     if (_fork != null) 'replyFork': _fork!.toJson(),
@@ -898,6 +908,11 @@ class OxChatSessionMeta {
   };
 
   factory OxChatSessionMeta.fromJson(Map<String, dynamic> json) {
+    final transcriptRevision = switch (json['transcriptRevision']) {
+      [String digest, int rowCount] when digest.isNotEmpty && rowCount > 0 =>
+        (digest: digest, rowCount: rowCount),
+      _ => null,
+    };
     final meta = OxChatSessionMeta(
       id: json['id'] as String? ?? 's_main',
       title: json['title'] as String? ?? '新会话',
@@ -905,6 +920,7 @@ class OxChatSessionMeta {
       updatedAt: json['updatedAt'] as String? ?? '刚刚',
       modelOverride: json['modelOverride'] as String? ?? '',
       transcriptDigest: json['transcriptDigest'] is String ? json['transcriptDigest'] as String : '',
+      transcriptRevision: transcriptRevision,
       desktopPetId: json['desktopPetId'] is String ? json['desktopPetId'] as String : '',
       memoryScope: OxHarnessMemoryScope.fromKey(json['memoryScope']),
       memoryBinding: json['memoryBinding'] is String
@@ -3348,17 +3364,45 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxChatSessionMeta? importedTranscriptSession(String agentId, String digest) =>
       sessions.where((s) => s.agentId == agentId && s.transcriptDigest == digest).firstOrNull;
 
+  OxTranscriptImportMatch? transcriptImportMatch(
+    String agentId,
+    OxImportedTranscript document,
+  ) {
+    OxChatSessionMeta? priorVersion;
+    for (final session in sessions) {
+      if (session.agentId != agentId) continue;
+      final digest = session.transcriptDigest;
+      if (digest != document.digest && !document.legacyDigests.contains(digest)) {
+        continue;
+      }
+      if (document.revision.isEmpty ||
+          session.transcriptRevision?.digest == document.revision) {
+        return (session: session, canSaveVersion: false, previousSourceCount: null);
+      }
+      priorVersion ??= session;
+    }
+    if (priorVersion == null) return null;
+    return (
+      session: priorVersion,
+      canSaveVersion: true,
+      previousSourceCount: priorVersion.transcriptRevision?.rowCount,
+    );
+  }
+
   OxChatSessionMeta importTranscript(
     OxImportedTranscript document, {
     required String agentId,
     required String title,
+    bool saveNewVersion = false,
   }) {
     if (_appProviders != null && _appProviders.activeAgentById(agentId) == null) {
       throw const FormatException('所选 Agent 已不可用，请返回会话列表。');
     }
     if (document.unavailable.isNotEmpty) throw FormatException(document.unavailable);
-    final existing = importedTranscriptSession(agentId, document.digest);
-    if (existing != null) return existing;
+    final existing = transcriptImportMatch(agentId, document);
+    if (existing != null && (!existing.canSaveVersion || !saveNewVersion)) {
+      return existing.session;
+    }
     final id = _allocateSessionId();
     final session = OxChatSessionMeta(
       id: id,
@@ -3366,6 +3410,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       title: _deduplicateSessionTitle(title.trim().isEmpty ? '导入的对话' : title.trim()),
       updatedAt: '刚刚',
       transcriptDigest: document.digest,
+      transcriptRevision: document.revision.isEmpty
+          ? null
+          : (digest: document.revision, rowCount: document.rows.length),
     );
     _sessionMessages[id] = [
       for (final (index, row) in document.rows.indexed)

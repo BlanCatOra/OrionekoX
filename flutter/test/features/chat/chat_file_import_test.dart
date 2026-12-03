@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
@@ -168,6 +169,11 @@ void main() {
     expect(chat.activeSession.title, '本地卷一');
     chat.renameSession(chat.activeSessionId, '校订本');
     chat.saveDraft('校订批注');
+    await tester.runAsync(
+      () => file.writeAsString(
+        '{\n  "messages": [{"text":"原文", "role":"assistant"}],\n  "session":"卷一"\n}',
+      ),
+    );
     await openPreview('打开已有会话');
     expect(find.text('此文件已导入到「校订本」。'), findsOneWidget);
     await tester.tap(find.text('打开已有会话'));
@@ -191,9 +197,74 @@ void main() {
     expect(document.rows.single.text, text);
     expect(document.digest, hasLength(64));
     expect(
-      document.digest,
-      sha256.convert(await file.readAsBytes()).toString(),
+      document.legacyDigests,
+      contains(sha256.convert(await file.readAsBytes()).toString()),
     );
+  });
+
+  test('旧版 Ox 导出会话重排后冷读查重，来源署名变化仍可单独导入', () async {
+    final transcript = OxChatTranscript('旧图册', [
+      (
+        id: 'hello', user: false, summary: false, authorId: 'artist',
+        author: '开场者', timestamp: '旧图册', timestampMs: 1741264070123,
+        sourceAuthor: null, tokens: 0, text: '翻开第一页', markdown: '',
+      ),
+      (
+        id: 'summary', user: false, summary: true, authorId: '', author: '',
+        timestamp: '旧图册', timestampMs: 1741264070150,
+        sourceAuthor: '编目员', tokens: 3, text: '旧摘要', markdown: '',
+      ),
+    ]);
+    final exported = transcript.chunks(OxExportFormat.json).join();
+    await file.writeAsString(exported);
+    final first = await OxImportedTranscript.readFile(file.path);
+    final store = OxPersistenceService(filePath: '${folder.path}/legacy.json');
+    OxChatRuntimeController open() => OxChatRuntimeController(
+      persistence: store, seedInitialDemo: false, resumeHarness: false,
+    );
+    var chat = open();
+    addTearDown(() => chat.dispose());
+    final owner = chat.activeSession.agentId;
+    final original = chat.importTranscript(first, agentId: owner, title: first.title);
+    chat.switchSession(original.id);
+    chat.renameSession(original.id, '校订图册');
+    chat.editMessage(chat.messages.last.id, '本地评注');
+    chat.saveDraft('本地草稿');
+    chat.flushDraftNow();
+    chat.dispose();
+    final legacy = store.loadSync();
+    final session = (legacy['chatSessions'] as List).whereType<Map>()
+        .singleWhere((row) => row['id'] == original.id);
+    session['transcriptDigest'] = sha256.convert(utf8.encode(exported)).toString();
+    store.saveSync(legacy);
+
+    final data = jsonDecode(exported) as Map<String, dynamic>;
+    Object? reorder(Object? value) => switch (value) {
+      Map<String, dynamic> map => {
+        for (final key in map.keys.toList().reversed) key: reorder(map[key]),
+      },
+      List<dynamic> list => list.map(reorder).toList(),
+      _ => value,
+    };
+    await file.writeAsString(const JsonEncoder.withIndent('  ').convert(reorder(data)));
+    final same = await OxImportedTranscript.readFile(file.path);
+    expect(same.digest, first.digest);
+    expect(same.rows, first.rows);
+    chat = open();
+    final before = File(store.filePath).readAsBytesSync();
+    expect(chat.importTranscript(same, agentId: owner, title: same.title).id, original.id);
+    expect(File(store.filePath).readAsBytesSync(), before);
+    expect(chat.activeSession.title, '校订图册');
+    expect(chat.messages.last.text, '本地评注');
+    expect(chat.currentDraft, '本地草稿');
+
+    (data['messages'] as List).last['sourceAuthor'] = '另一署名';
+    await file.writeAsString(jsonEncode(data));
+    final revised = await OxImportedTranscript.readFile(file.path);
+    expect(revised.digest, isNot(first.digest));
+    final copy = chat.importTranscript(revised, agentId: owner, title: revised.title);
+    expect(copy.id, isNot(original.id));
+    expect(chat.messagesOf(copy.id).last.transcriptAuthor, '另一署名');
   });
 
   test('旧 JSON 与带署名的导出均保留完整正文，忽略外部执行状态、身份及用量', () async {

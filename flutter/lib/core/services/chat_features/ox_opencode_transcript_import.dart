@@ -87,10 +87,20 @@ OxImportedTranscript _readOpenCode(Map info, List messages) {
   } else {
     unavailable = '';
   }
+  final displayTitle = title is String && title.trim().isNotEmpty
+      ? title
+      : 'OpenCode 会话';
   return OxImportedTranscript._(
-    title is String && title.trim().isNotEmpty ? title : 'OpenCode 会话',
+    displayTitle,
     unavailable.isEmpty ? UnmodifiableListView(rows) : const [],
     sha256.convert(utf8.encode('opencode-session\u0000$sessionId')).toString(),
+    revision: unavailable.isEmpty
+        ? OxImportedTranscript._transcriptHash([
+            displayTitle,
+            for (final row in rows)
+              [row.user, row.text, row.author, row.timestampMs],
+          ])
+        : '',
     previewNote: 'OpenCode 正文中内嵌的文件文字会原样保留。独立附件、思考过程和工具记录均略过。',
     unavailable: unavailable,
   );

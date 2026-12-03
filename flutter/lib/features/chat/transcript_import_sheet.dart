@@ -39,7 +39,8 @@ Future<OxChatSessionMeta?> showTranscriptImport(
   }
 
   final theme = OxThemeScope.of(context);
-  OxChatSessionMeta? confirmedExisting;
+  OxTranscriptImportMatch? confirmedMatch;
+  var saveNewVersion = false;
   Widget guardSource(Widget child) => sourceAvailable == null
       ? child
       : ValueListenableBuilder<bool>(
@@ -57,7 +58,24 @@ Future<OxChatSessionMeta?> showTranscriptImport(
         final firstMessage =
             doc.rows.where((row) => row.user).firstOrNull ??
             doc.rows.firstOrNull;
-        final existing = runtime.importedTranscriptSession(agentId, doc.digest);
+        final match = runtime.transcriptImportMatch(agentId, doc);
+        final existing = match?.session;
+        final canSaveVersion = match?.canSaveVersion ?? false;
+        final previousCount = match?.previousSourceCount;
+        final existingNote = switch ((existing, canSaveVersion, previousCount)) {
+          (null, _, _) => null,
+          (final session?, true, final count?) =>
+            '来源内容已更新。「${session.title}」导入时有 $count 条。',
+          (final session?, true, null) => '已有同源会话「${session.title}」。',
+          (final session?, false, _) => copy
+              ? '此版本已保存到「${session.title}」。'
+              : '此文件已导入到「${session.title}」。',
+        };
+        void confirm({bool save = false}) {
+          confirmedMatch = match;
+          saveNewVersion = save;
+          Navigator.pop(context, true);
+        }
         final title =
             titles[doc.digest] ??
             (doc.title.trim().isEmpty ? '导入的对话' : doc.title);
@@ -118,7 +136,7 @@ Future<OxChatSessionMeta?> showTranscriptImport(
                     : '文件中有 ${doc.rows.length} 条消息',
                 style: theme.typography.bodyMuted,
               ),
-              if (firstMessage != null && existing == null) ...[
+              if (firstMessage != null && (existing == null || canSaveVersion)) ...[
                 SizedBox(height: theme.spacing.xs),
                 Text(
                   firstMessage.text.characters.take(120).toString(),
@@ -140,29 +158,32 @@ Future<OxChatSessionMeta?> showTranscriptImport(
                   style: theme.typography.bodyMuted,
                 ),
               SizedBox(height: theme.spacing.md),
-              if (existing == null)
+              if (existing == null || canSaveVersion)
                 OxTextField(
                   key: ValueKey(doc.digest),
                   label: '会话标题',
                   initialValue: title,
                   onChanged: (value) =>
                       update(() => titles[doc.digest] = value),
-                )
-              else
-                Text(
-                  copy
-                      ? '此版本已保存到「${existing.title}」。'
-                      : '此文件已导入到「${existing.title}」。',
-                  style: theme.typography.body,
                 ),
+              if (canSaveVersion) SizedBox(height: theme.spacing.xs),
+              if (existingNote != null)
+                Text(existingNote, style: theme.typography.body),
               SizedBox(height: theme.spacing.md),
+              if (canSaveVersion)
+                OxButton(
+                  label: '另存为新会话',
+                  onPressed: title.trim().isNotEmpty
+                      ? () => confirm(save: true)
+                      : null,
+                ),
               OxButton(
                 label: existing == null ? '导入并打开' : '打开已有会话',
+                tone: canSaveVersion
+                    ? OxButtonTone.secondary
+                    : OxButtonTone.primary,
                 onPressed: existing != null || title.trim().isNotEmpty
-                    ? () {
-                        confirmedExisting = existing;
-                        Navigator.pop(context, true);
-                      }
+                    ? () => confirm()
                     : null,
               ),
             ],
@@ -196,14 +217,14 @@ Future<OxChatSessionMeta?> showTranscriptImport(
     requireTarget();
   }
   final doc = documents[selected];
-  if (confirmedExisting !=
-      runtime.importedTranscriptSession(agentId, doc.digest)) {
+  if (confirmedMatch != runtime.transcriptImportMatch(agentId, doc)) {
     throw const FormatException('已有会话发生变化，请重新确认。');
   }
   return runtime.importTranscript(
     doc,
     agentId: agentId,
     title: titles[doc.digest] ?? doc.title,
+    saveNewVersion: saveNewVersion,
   );
 }
 

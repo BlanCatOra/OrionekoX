@@ -36,6 +36,8 @@ class OxImportedTranscript {
     this.title,
     this.rows,
     this.digest, {
+    this.revision = '',
+    this.legacyDigests = const [],
     this.operit = false,
     this.previewNote = '',
     this.unavailable = '',
@@ -78,6 +80,8 @@ class OxImportedTranscript {
   final String title;
   final List<OxImportedTranscriptRow> rows;
   final String digest;
+  final String revision;
+  final List<String> legacyDigests;
   final bool operit;
   final String previewNote;
   final String unavailable;
@@ -216,7 +220,11 @@ class OxImportedTranscript {
         OxImportedTranscript._(
           title,
           UnmodifiableListView(rows),
-          sha256.convert(bytes).toString(),
+          _transcriptHash(['ox-json', _orderedJson(data)]),
+          legacyDigests: List.unmodifiable({
+            sha256.convert(bytes).toString(),
+            _legacyOxExportDigest(title, messages),
+          }),
         ),
       ];
     }
@@ -232,6 +240,39 @@ class OxImportedTranscript {
     throw const FormatException(
       '无法识别此对话格式。请选择来源应用导出的聊天或会话文件。',
     );
+  }
+
+  static String _transcriptHash(Object? data) =>
+      sha256.convert(utf8.encode(jsonEncode(data))).toString();
+
+  static Object? _orderedJson(Object? value) => switch (value) {
+    Map<String, dynamic> map => {
+      for (final key in map.keys.toList()..sort()) key: _orderedJson(map[key]),
+    },
+    List<dynamic> list => list.map(_orderedJson).toList(),
+    _ => value,
+  };
+
+  // 旧版保存了导出文件的字节摘要。恢复原导出键序后仍可找到已有副本。
+  static String _legacyOxExportDigest(String title, List<dynamic> messages) {
+    const fields = [
+      'id', 'role', 'cardGreeting', 'timestampMs', 'sourceAuthor', 'tokens', 'text',
+    ];
+    return _transcriptHash({
+      'session': title,
+      'messages': [
+        for (final message in messages.cast<Map<String, dynamic>>())
+          {
+            for (final field in fields)
+              if (message.containsKey(field))
+                field: switch ((field, message[field])) {
+                  ('cardGreeting', {'agentId': final id, 'name': final name}) =>
+                    {'agentId': id, 'name': name},
+                  (_, final value) => value,
+                },
+          },
+      ],
+    });
   }
 
   // 旧 Ox 文件没有时间戳，0 也是原有的未知时间标记。

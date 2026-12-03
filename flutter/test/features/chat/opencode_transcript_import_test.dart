@@ -363,6 +363,11 @@ void main() {
       ], title: '另存文件时的标题'),
     );
     expect(changed.digest, first.digest);
+    expect(changed.revision, isNot(first.revision));
+    final match = chat.transcriptImportMatch('catalog', changed)!;
+    expect(match.session.id, original.id);
+    expect(match.canSaveVersion, isTrue);
+    expect(match.previousSourceCount, 1);
     expect(
       chat
           .importTranscript(changed, agentId: 'catalog', title: changed.title)
@@ -372,6 +377,19 @@ void main() {
     expect(chat.activeSession.title, '编目批注');
     expect(chat.messages.single.text, '本地校改');
     expect(chat.currentDraft, '待补图版');
+    final revised = chat.importTranscript(
+      changed, agentId: 'catalog', title: changed.title, saveNewVersion: true,
+    );
+    expect(revised.id, isNot(original.id));
+    expect(chat.messagesOf(revised.id).map((m) => m.text), ['原稿', '外部新增']);
+    chat.dispose();
+    chat = newChat();
+    expect(chat.transcriptImportMatch('catalog', first)?.session.id, original.id);
+    expect(chat.transcriptImportMatch('catalog', changed)?.session.id, revised.id);
+    expect(chat.transcriptImportMatch('catalog', changed)?.canSaveVersion, isFalse);
+    expect(chat.activeSessionId, original.id);
+    expect(chat.currentDraft, '待补图版');
+    expect(chat.messages.single.text, '本地校改');
     final other = chat.importTranscript(
       changed,
       agentId: originalAgent,
@@ -438,6 +456,29 @@ void main() {
     await waitFor(() => chat.activeSessionId != currentId);
     expect(chat.activeSession.title, '木版图录');
     expect(chat.messages.single.text, '整理版画');
+    final imported = chat.activeSessionId;
+    chat.saveDraft('补充注释');
+    chat.flushDraftNow();
+    await tester.runAsync(
+      () => file.writeAsString(jsonEncode(session([
+        user('msg_01', '整理版画'),
+        assistant('msg_02', [{'type': 'text', 'text': '新增版画'}]),
+      ]))),
+    );
+    await tester.runAsync(() => tester.tap(find.byTooltip('导入对话')));
+    final saveCopy = find.text('另存为新会话');
+    await waitFor(() => saveCopy.evaluate().isNotEmpty);
+    expect(find.textContaining('导入时有 1 条'), findsOneWidget);
+    expect(find.text('文件中有 2 条消息'), findsOneWidget);
+    expect(find.text('打开已有会话'), findsOneWidget);
+    expect(chat.activeSessionId, imported);
+    await tester.ensureVisible(saveCopy);
+    await tester.tap(saveCopy);
+    await waitFor(() => chat.activeSessionId != imported);
+    expect(chat.messages.map((row) => row.text), ['整理版画', '新增版画']);
+    chat.switchSession(imported);
+    expect(chat.messages.single.text, '整理版画');
+    expect(chat.currentDraft, '补充注释');
     chat.switchSession(currentId);
     expect(chat.currentDraft, '尚未校对');
     chat.flushDraftNow();
