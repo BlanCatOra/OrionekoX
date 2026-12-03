@@ -442,7 +442,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _desktopGuiSharing.dispose();
     TerminalBackgroundPage.detach();
     _terminalController.detach();
-    _chatRuntime.flushDraftNow();
+    _chatRuntime.flushDraftNow(bestEffort: true);
     _groupChats.dispose();
     _chatRuntime.dispose();
     _lifecycle.detach();

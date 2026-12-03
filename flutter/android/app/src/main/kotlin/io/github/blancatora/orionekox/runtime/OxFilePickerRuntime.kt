@@ -65,6 +65,11 @@ class OxFilePickerRuntime(private val activity: Activity, textures: TextureRegis
             "pickFiles" -> pickFiles(call, result)
             "pickImages", "pickWallpaper" -> pickImages(call, result)
             "capturePhoto" -> capturePhoto(result)
+            "releaseAttachmentCopies" -> {
+                val paths = call.argument<List<*>>("paths").orEmpty().filterIsInstance<String>()
+                for (path in paths) OxPickedAttachment.discard(activity, File(path))
+                result.success(null)
+            }
             "releaseAvatarSource" -> {
                 val path = call.argument<String>("path")
                 if (path != null) {

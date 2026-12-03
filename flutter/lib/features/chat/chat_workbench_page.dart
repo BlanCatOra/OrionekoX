@@ -278,6 +278,11 @@ class _LatestReplyScrollPhysics extends ScrollPhysics {
   }
 }
 
+typedef _PickedAttachmentBatch = ({
+  OxFilePickerService picker,
+  List<OxChatAttachment> attachments,
+});
+
 class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     with WidgetsBindingObserver {
   static const _latestTolerance = 0.5;
@@ -310,6 +315,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   final Set<String> _initialMessageIds = <String>{};
   bool _composerFocused = false;
   OxChatSessionMeta? _attachmentPickOwner;
+  final _failedAttachmentBatches = <OxChatSessionMeta, _PickedAttachmentBatch>{};
   String? _attachmentError;
   int _pasteEpoch = 0;
   bool _standaloneTrayOpen = false;
@@ -561,6 +567,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   void _onRuntimeTick() {
+    for (final owner in _failedAttachmentBatches.keys.toList()) {
+      if (!_runtime.sessions.contains(owner)) _discardAttachmentBatch(owner);
+    }
     final sessionId = _runtime.activeSessionId;
     if (sessionId != _boundSessionId) {
       _pasteEpoch++;
@@ -978,7 +987,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _runtime.removeListener(_onRuntimeTick);
     widget.attachmentTrayOpen?.removeListener(_handleTrayChange);
     _inputFocusNode.removeListener(_handleFocusChange);
-    _runtime.flushDraftNow();
+    for (final owner in _failedAttachmentBatches.keys.toList()) {
+      _discardAttachmentBatch(owner);
+    }
+    _runtime.flushDraftNow(bestEffort: true);
     if (_ownsRuntime) {
       _runtime.dispose();
     }
@@ -1428,11 +1440,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   }
 
   Future<void> _pickAttachment({bool imagesOnly = false, bool camera = false}) async {
-    if (_attachmentPickOwner != null) return;
     final owner = _runtime.activeSession;
+    if (_attachmentPickOwner != null || _failedAttachmentBatches.containsKey(owner)) {
+      return;
+    }
     final selection = _runtime.sessionSelectionRevision;
     final tray = _trayRevision;
     final resumeKeyboard = _resumeKeyboardAfterTray;
+    final picker = widget.filePicker ?? OxFilePickerService();
     bool canUpdateTray() =>
         mounted &&
         widget.chatVisible &&
@@ -1446,11 +1461,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       _attachmentPickOwner = owner;
       _attachmentError = null;
     });
+    var copies = const <OxPickedFile>[];
+    var keepCopies = false;
     try {
-      final picker = widget.filePicker ?? OxFilePickerService();
       final result = camera ? await picker.capturePhoto() : imagesOnly
           ? await picker.pickImages(allowMultiple: true)
           : await picker.pickFiles();
+      copies = result.files;
       if (!mounted) return;
 
       final files = result.files;
@@ -1472,7 +1489,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             sha256: digest,
           ));
         }
-        final saved = _runtime.addPendingAttachments(attachments, session: owner);
+        final batch = (picker: picker, attachments: attachments);
+        final saved = _saveAttachmentBatch(owner, batch);
+        keepCopies = saved || _failedAttachmentBatches[owner] == batch;
         if (!saved) return;
       }
       if (!canUpdateTray()) return;
@@ -1498,8 +1517,87 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         });
       }
     } finally {
+      if (!keepCopies) {
+        _releasePickedCopies(picker, copies.map((file) => file.path));
+      }
       if (mounted) setState(() => _attachmentPickOwner = null);
     }
+  }
+
+  bool _saveAttachmentBatch(
+    OxChatSessionMeta owner,
+    _PickedAttachmentBatch batch,
+  ) {
+    final bool saved;
+    try {
+      saved = _runtime.addPendingAttachments(
+        batch.attachments,
+        session: owner,
+      );
+    } catch (_) {
+      if (mounted && _runtime.sessions.contains(owner)) {
+        setState(() => _failedAttachmentBatches[owner] = batch);
+      }
+      return false;
+    }
+    if (saved && mounted && _failedAttachmentBatches[owner] == batch) {
+      setState(() => _failedAttachmentBatches.remove(owner));
+    }
+    return saved;
+  }
+
+  Future<void> _retryAttachmentBatch(
+    OxChatSessionMeta owner,
+    _PickedAttachmentBatch batch,
+  ) async {
+    if (_attachmentPickOwner != null ||
+        _failedAttachmentBatches[owner] != batch ||
+        !identical(owner, _runtime.activeSession)) {
+      return;
+    }
+    setState(() => _attachmentPickOwner = owner);
+    try {
+      for (final attachment in batch.attachments) {
+        final digest = await OxPickedFile(
+          path: attachment.path,
+          name: attachment.name,
+          sizeBytes: attachment.bytes,
+        ).fingerprint();
+        if (!mounted || _failedAttachmentBatches[owner] != batch) return;
+        if (digest != attachment.sha256) {
+          throw const FormatException('所选文件已更改，请重新选择。');
+        }
+      }
+      if (_saveAttachmentBatch(owner, batch) && mounted &&
+          identical(owner, _runtime.activeSession)) {
+        dismissAttachmentTray();
+      }
+    } on Exception catch (error) {
+      if (!mounted || _failedAttachmentBatches[owner] != batch) return;
+      setState(() => _discardAttachmentBatch(owner));
+      if (widget.chatVisible && identical(owner, _runtime.activeSession)) {
+        OxToast.show(
+          context,
+          error is FormatException ? error.message : '无法读取所选附件，请重新选择。',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _attachmentPickOwner = null);
+    }
+  }
+
+  void _discardAttachmentBatch(OxChatSessionMeta owner) {
+    final batch = _failedAttachmentBatches.remove(owner);
+    if (batch != null) {
+      _releasePickedCopies(batch.picker, batch.attachments.map((file) => file.path));
+    }
+  }
+
+  void _releasePickedCopies(OxFilePickerService picker, Iterable<String> paths) {
+    if (paths.isEmpty || defaultTargetPlatform != TargetPlatform.android) return;
+    unawaited(
+      picker.releaseAttachmentCopies(_runtime.unreferencedPickedAttachments(paths)),
+    );
   }
 
   @override
@@ -4433,6 +4531,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final labelSize = t.typography.label.fontSize ?? 14;
     final labelScale = MediaQuery.textScalerOf(context).scale(labelSize) / labelSize;
     final chipWidth = math.min(readingWidth, 210 * labelScale);
+    final owner = _runtime.activeSession;
 
     final composer = Column(
       mainAxisSize: MainAxisSize.min,
@@ -4452,6 +4551,37 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               style: t.typography.bodyMuted.copyWith(color: c.statusError),
             ),
           ),
+        if (_failedAttachmentBatches[owner] case final batch?) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              '所选附件未保存，请检查存储空间后重试。',
+              style: t.typography.bodyMuted.copyWith(color: c.statusError),
+            ),
+          ),
+          Wrap(
+            spacing: sp.xs,
+            runSpacing: sp.xs,
+            children: [
+              OxButton(
+                label: '重试保存',
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: _attachmentPickOwner == null
+                    ? () => _retryAttachmentBatch(owner, batch)
+                    : null,
+              ),
+              OxButton(
+                label: '放弃所选附件',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: _attachmentPickOwner == null
+                    ? () => setState(() => _discardAttachmentBatch(owner))
+                    : null,
+              ),
+            ],
+          ),
+        ],
         if (assistantBlock != null)
           Semantics(
             liveRegion: true,
@@ -4687,7 +4817,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Widget _buildAttachmentTrayPanel(OxThemeTokens t) {
     final c = t.colors;
-    final pickerAvailable = _attachmentPickOwner == null;
+    final pickerAvailable = _attachmentPickOwner == null &&
+        !_failedAttachmentBatches.containsKey(_runtime.activeSession);
     final items = <({
       String label,
       IconData icon,

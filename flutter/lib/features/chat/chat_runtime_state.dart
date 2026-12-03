@@ -12,7 +12,8 @@ import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart'
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals, setEquals;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, listEquals, mapEquals, setEquals;
 import 'package:flutter/services.dart' show MethodCall, MissingPluginException, PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -1802,11 +1803,81 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (_disposed || attachments.isEmpty || !sessions.contains(session)) {
       return false;
     }
-    _pendingAttachments[session.id] =
-        _mergeDraftAttachments(_pendingAttachments[session.id], attachments);
-    _persistNow();
+    final previous = _pendingAttachments[session.id];
+    final merged = _mergeDraftAttachments(previous, attachments);
+    _pendingAttachments[session.id] = merged;
+    try {
+      _persistNow();
+      // 凭据迁移期间的普通保存可能延迟，附件以实际落盘为准。
+      if (_persistence case final store? when _groupDispatch == null) {
+        final pending = store.loadSync()['chatPendingAttachments'];
+        final rows = pending is Map ? pending[session.id] : null;
+        if (rows is! List ||
+            rows.length != merged.length ||
+            merged.indexed.any((entry) {
+              final (index, attachment) = entry;
+              final row = rows[index];
+              return row is! Map || !mapEquals(row, attachment.toJson());
+            })) {
+          throw const FileSystemException('草稿等待写入');
+        }
+      }
+    } catch (_) {
+      if (previous == null) {
+        _pendingAttachments.remove(session.id);
+      } else {
+        _pendingAttachments[session.id] = previous;
+      }
+      _persistSafely();
+      rethrow;
+    }
     notifyListeners();
     return true;
+  }
+
+  /// 仅释放内存和已保存聊天都未引用的选择器副本。
+  List<String> unreferencedPickedAttachments(Iterable<String> paths) {
+    final unused = paths.toSet()..remove('');
+    for (final files in _pendingAttachments.values) {
+      for (final file in files) {
+        unused.remove(file.path);
+      }
+    }
+    for (final messages in _sessionMessages.values) {
+      for (final message in messages) {
+        for (final file in message.attachments) {
+          unused.remove(file.path);
+        }
+      }
+    }
+    final store = _persistence;
+    if (store == null || unused.isEmpty) return unused.toList();
+
+    void keepStoredPaths(Object? rows) {
+      if (rows is List) {
+        for (final file in rows.whereType<Map>()) {
+          unused.remove(file['path']);
+        }
+      }
+    }
+
+    try {
+      final state = store.loadSync();
+      if (store.stateUnavailable || state.isEmpty) return const [];
+      if (state['chatPendingAttachments'] case final Map pending) {
+        pending.values.forEach(keepStoredPaths);
+      }
+      if (state['chatMessages'] case final Map history) {
+        for (final rows in history.values.whereType<List>()) {
+          for (final message in rows.whereType<Map>()) {
+            keepStoredPaths(message['attachments']);
+          }
+        }
+      }
+      return unused.toList();
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// 移除一个待发送附件。
@@ -3305,11 +3376,15 @@ class OxChatRuntimeController extends ChangeNotifier {
           : text;
     }
     _draftPersistTimer?.cancel();
-    _draftPersistTimer = Timer(const Duration(milliseconds: 300), _persistNow);
+    _draftPersistTimer = Timer(const Duration(milliseconds: 300), _persistSafely);
   }
 
-  void flushDraftNow() {
+  void flushDraftNow({bool bestEffort = false}) {
     _draftPersistTimer?.cancel();
+    if (bestEffort) {
+      _persistSafely();
+      return;
+    }
     _persistNow();
   }
 

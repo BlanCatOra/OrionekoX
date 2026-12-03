@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'attachments/ox_attachment_bytes.dart';
@@ -222,6 +224,20 @@ class OxFilePickerService {
   Future<void> releaseAvatarSource(String path) async {
     if (_useDesktopPicker || !Platform.isAndroid) return;
     await _releasePhotoCopy(path);
+  }
+
+  /// 释放未接管的 Android 选件副本，桌面选择器返回的路径由用户保管。
+  Future<void> releaseAttachmentCopies(List<String> paths) async {
+    if (_useDesktopPicker ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        paths.isEmpty) return;
+    try {
+      await _channel.invokeMethod<void>('releaseAttachmentCopies', {'paths': paths});
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
   }
 
   Future<void> _releasePhotoCopy(String path) async {
