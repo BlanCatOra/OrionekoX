@@ -34,6 +34,15 @@ void main() {
   final openNavigation = find.semantics.byLabel('打开 OrionekoX 导航面板');
   final navigationRegion = find.semantics.byLabel('主导航');
   final search = find.descendant(of: drawer, matching: find.byType(TextField));
+  Finder destination(OxV4NavDestination item) => find.descendant(
+    of: drawer,
+    matching: find.widgetWithText(InkWell, item.label),
+  );
+  const primaryDestinations = [
+    OxV4NavDestination.chat,
+    OxV4NavDestination.terminal,
+    OxV4NavDestination.apps,
+  ];
 
   testWidgets('桌面标题支持键盘进入主导航，关闭后归还焦点', (tester) async {
     final router = await _mountShell(tester, const Size(1120, 720));
@@ -221,6 +230,125 @@ void main() {
       tester.view.resetViewInsets();
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('桌面导航跨 840 dp 断点保留入口、会话与搜索焦点', (tester) async {
+    final router = await _mountShell(tester, const Size(840, 540));
+    final chat = tester.widget<ChatWorkbenchPage>(
+      find.byType(ChatWorkbenchPage),
+    ).runtime!;
+    final selected = chat.createSession('海岸观测');
+    chat.createSession('林间巡查', select: false);
+    chat.saveDraft('记录傍晚的潮位');
+    await tester.pumpAndSettle();
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    await tester.enterText(search, '海岸');
+    await tester.pumpAndSettle();
+
+    final input = find.descendant(
+      of: search,
+      matching: find.byType(EditableText),
+    );
+    final initialInput = tester.widget<EditableText>(input);
+    const selection = TextSelection(baseOffset: 0, extentOffset: 1);
+    initialInput.controller.selection = selection;
+    await tester.pumpAndSettle();
+    expect(initialInput.focusNode.hasPrimaryFocus, isTrue);
+
+    final initialPanel = tester.element(drawer);
+    final sessionRow = find.descendant(
+      of: drawer,
+      matching: find.text(selected.title),
+    );
+    final selectedRow = find.ancestor(
+      of: sessionRow,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.selected == true,
+      ),
+    );
+    expect(selectedRow, findsOneWidget);
+    List<Rect> entryBounds() => [
+      for (final item in primaryDestinations) tester.getRect(destination(item)),
+    ];
+    final initialBounds = entryBounds();
+    expect(initialBounds.first.top, closeTo(16, 0.5));
+    expect(tester.getSize(drawer).width, 400);
+
+    for (final (width, panelWidth) in [
+      (839.0, 400.0),
+      (420.0, 392.0),
+      (841.0, 400.0),
+    ]) {
+      tester.view.physicalSize = Size(width, 540);
+      await tester.pump();
+      expect(entryBounds(), initialBounds);
+      expect(tester.getSize(drawer).width, panelWidth);
+      await tester.pumpAndSettle();
+      expect(entryBounds(), initialBounds);
+      expect(tester.element(drawer), same(initialPanel));
+      expect(selectedRow, findsOneWidget);
+      final currentInput = tester.widget<EditableText>(input);
+      expect(currentInput.focusNode, same(initialInput.focusNode));
+      expect(currentInput.focusNode.hasPrimaryFocus, isTrue);
+      expect(currentInput.controller.text, '海岸');
+      expect(currentInput.controller.selection, selection);
+      expect(chat.activeSessionId, selected.id);
+      expect(chat.currentDraft, '记录傍晚的潮位');
+    }
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    final titleInk = find.ancestor(of: title, matching: find.byType(InkWell));
+    expect(tester.widget<InkWell>(titleInk).focusNode!.hasPrimaryFocus, isTrue);
+    expect(router.tab, OxMainTab.chat);
+    expect(drawer, findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('手机键盘占用高度时主导航入口可点击并可滚动到设置', (tester) async {
+    const viewport = Size(390, 640);
+    const keyboardBottom = 462.0;
+    final router = await _mountShell(tester, viewport);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    final terminal = destination(OxV4NavDestination.terminal);
+    expect(tester.getCenter(terminal).dy, greaterThan(viewport.height / 2));
+
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    final input = find.descendant(
+      of: search,
+      matching: find.byType(EditableText),
+    );
+    final focus = tester.widget<EditableText>(input).focusNode;
+    tester.view.viewInsets = const FakeViewPadding(bottom: keyboardBottom);
+    await tester.pumpAndSettle();
+    expect(focus.hasPrimaryFocus, isTrue);
+    expect(tester.widget<EditableText>(input).focusNode, same(focus));
+    for (final item in primaryDestinations) {
+      final button = destination(item);
+      expect(button.hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(button).bottom,
+        lessThanOrEqualTo(viewport.height - keyboardBottom),
+      );
+    }
+
+    final apps = destination(OxV4NavDestination.apps);
+    final settings = destination(OxV4NavDestination.settings);
+    expect(settings.hitTestable(), findsNothing);
+    await tester.dragFrom(tester.getCenter(apps), const Offset(0, -155));
+    await tester.pumpAndSettle();
+    expect(settings.hitTestable(), findsOneWidget);
+    await tester.tap(settings);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(router.tab, OxMainTab.settings);
+    expect(drawer, findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('边缘滑动可打开导航，拖出边界后反向移动仍跟手', (tester) async {
     const viewport = Size(390, 780);

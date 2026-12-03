@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -58,10 +60,18 @@ class OxV4DrawerPanel extends StatefulWidget {
 
   static const wideBreakpoint = 840.0;
 
-  static double widthFor(double viewportWidth) =>
-      viewportWidth >= wideBreakpoint
-      ? 400.0
-      : (viewportWidth - 28.0).clamp(0.0, 365.0);
+  static bool usesTopAnchoredRail(double viewportWidth) =>
+      viewportWidth >= wideBreakpoint ||
+      const {
+        TargetPlatform.linux,
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }.contains(defaultTargetPlatform);
+
+  static double widthFor(double viewportWidth) => (viewportWidth - 28.0).clamp(
+    0.0,
+    usesTopAnchoredRail(viewportWidth) ? 400.0 : 365.0,
+  );
 
   final OxV4NavDestination activeDestination;
   final OxChatRuntimeController chatRuntime;
@@ -155,10 +165,9 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   }) {
     final c = t.colors;
     final media = MediaQuery.of(context);
-    final wide = media.size.width >= OxV4DrawerPanel.wideBreakpoint;
-    final topPad = media.padding.top + 16.0;
-    final bottomPad =
-        math.max(media.padding.bottom, media.viewInsets.bottom) + 12.0;
+    final topAnchored = OxV4DrawerPanel.usesTopAnchoredRail(media.size.width);
+    final safeTop = media.padding.top;
+    final safeBottom = math.max(media.padding.bottom, media.viewInsets.bottom);
 
     final railBg = glass
         ? c.railSurface.withValues(alpha: c.railSurface.a * 0.52)
@@ -171,19 +180,38 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         color: railBg,
         border: Border(right: BorderSide(color: dividerColor)),
       ),
-      padding: EdgeInsets.fromLTRB(6, topPad, 6, bottomPad),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          return SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: Align(
-                alignment: wide ? Alignment.topCenter : Alignment.bottomCenter,
-                child: _RailItemsStack(
-                  availableHeight: wide ? constraints.maxHeight : 0,
-                  activeDestination: widget.activeDestination,
-                  dividerColor: dividerColor,
-                  onTap: widget.onSelectDestination,
+          final safeHeight = math.max(
+            0.0,
+            constraints.maxHeight - safeTop - safeBottom,
+          );
+          // 键盘或矮窗先为三个主入口留空间，剩余高度用于边距。
+          const nominalTop = 16.0;
+          const nominalBottom = 12.0;
+          const nominalSpacing = nominalTop + nominalBottom;
+          final spacing = (safeHeight - _RailItemsStack.topGroupHeight)
+              .clamp(0.0, nominalSpacing);
+          final availableHeight = safeHeight - spacing;
+          return Padding(
+            padding: EdgeInsets.only(
+              top: safeTop + spacing * nominalTop / nominalSpacing,
+              bottom: safeBottom + spacing * nominalBottom / nominalSpacing,
+            ),
+            child: SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: availableHeight),
+                child: Align(
+                  alignment: topAnchored
+                      ? Alignment.topCenter
+                      : Alignment.bottomCenter,
+                  child: _RailItemsStack(
+                    availableHeight: topAnchored ? availableHeight : 0,
+                    activeDestination: widget.activeDestination,
+                    dividerColor: dividerColor,
+                    onTap: widget.onSelectDestination,
+                  ),
                 ),
               ),
             ),
@@ -846,9 +874,9 @@ class _RailItemsStack extends StatelessWidget {
   static const double _gap = 4.0;
   static const double _minDividerH = 24.0;
 
-  double get _topGroupH => (_itemH + _gap) * 2 + _itemH;
+  static const double topGroupHeight = (_itemH + _gap) * 2 + _itemH;
   double get _bottomGroupH => _itemH + _gap + _itemH;
-  double get _minTotalH => _topGroupH + _minDividerH + _bottomGroupH;
+  double get _minTotalH => topGroupHeight + _minDividerH + _bottomGroupH;
   double get _stackH => math.max(_minTotalH, availableHeight);
 
   double _topFor(OxV4NavDestination dest) {

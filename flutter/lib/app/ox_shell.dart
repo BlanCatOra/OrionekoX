@@ -1867,6 +1867,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                   top: media.padding.top + ChatWorkbenchPage.navigationHeight,
                 );
                 final drawerMaxW = OxV4DrawerPanel.widthFor(media.size.width);
+                final topAnchoredDrawer = OxV4DrawerPanel.usesTopAnchoredRail(
+                  media.size.width,
+                );
                 final screenW = media.size.width <= 0 ? 400.0 : media.size.width;
                 final shellCanPop = widget.router.hasSubRoute ||
                     _isDevicesPairSubView ||
@@ -2049,7 +2052,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                   final showOverlay =
                                       overlaySecondary || p > 0.001;
                                   final double drawerShiftX =
-                                      (motion.physicsEnabled && !isWide)
+                                      (motion.physicsEnabled && !topAnchoredDrawer)
                                           ? drawerMaxW * 0.055 * drawerP
                                           : 0.0;
                                   final sourcePage = ClipRect(
