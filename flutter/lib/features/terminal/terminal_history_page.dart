@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -202,27 +203,51 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     final t = OxThemeScope.of(context);
     final truncated = entry.outputTruncated == true;
     final hasExitCode = entry.isSession && entry.exitCode >= 0;
-    String? excerpt;
-    Widget outputReader(BuildContext sheet, StateSetter update) => Container(
-      padding: EdgeInsets.all(t.spacing.sm),
-      decoration: BoxDecoration(
-        color: t.colors.surfaceMuted.withValues(alpha: 0.72),
-        borderRadius: t.radius.controlBorderRadius,
+    final ink = OxThemes.terminalMono.colors;
+    final night = t.copyWith(
+      brightness: Brightness.dark,
+      colors: ink,
+      typography: t.typography.withAppearance(
+        inkPrimary: ink.inkPrimary,
+        inkSecondary: ink.inkSecondary,
+        inkMuted: ink.inkMuted,
+        monoColor: ink.inkPrimary,
       ),
-      child: entry.output.isEmpty
-          ? Text('（无输出）', style: t.typography.mono)
-          : OxExcerptReader(
-              text: entry.output,
-              style: t.typography.mono,
-              searchLabel: '查找终端输出',
-              initialQuery: hit?.excerpt != null ? query : '',
-              onSelection: (text) {
-                final selected = text != null && text.isNotEmpty ? text : null;
-                if (sheet.mounted && excerpt != selected) {
-                  update(() => excerpt = selected);
-                }
-              },
-            ),
+    );
+    final nightMaterial = OxThemes.toMaterialTheme(night);
+    final corner = Radius.circular(t.radius.sm);
+    String? excerpt;
+    Widget outputReader(BuildContext sheet, StateSetter update) => Theme(
+      data: nightMaterial,
+      child: OxThemeScope(
+        tokens: night,
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: t.spacing.md,
+            vertical: t.spacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: ink.readingSurface,
+            borderRadius: BorderRadius.vertical(bottom: corner),
+          ),
+          child: entry.output.isEmpty
+              ? Text('（无输出）', style: night.typography.mono)
+              : OxExcerptReader(
+                  text: entry.output,
+                  style: night.typography.mono,
+                  searchLabel: '查找终端输出',
+                  initialQuery: hit?.excerpt != null ? query : '',
+                  onSelection: (text) {
+                    final selected = text != null && text.isNotEmpty
+                        ? text
+                        : null;
+                    if (sheet.mounted && excerpt != selected) {
+                      update(() => excerpt = selected);
+                    }
+                  },
+                ),
+        ),
+      ),
     );
     Widget replayBody(
       BuildContext sheet,
@@ -232,52 +257,57 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        OverflowBar(
-          alignment: MainAxisAlignment.spaceBetween,
-          spacing: t.spacing.sm,
-          overflowSpacing: t.spacing.xs,
-          children: [
-            OxSearchHighlight(
-              entry.isScreen ? title : '\$ $title',
-              query: query,
-              maxLines: 3,
-              baseStyle: t.typography.cardTitle,
-            ),
-            if (hasExitCode || titleDetail)
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: t.spacing.sm,
-                runSpacing: t.spacing.xs,
-                children: [
-                  if (hasExitCode)
-                    OxBadge(
-                      label: '退出码 ${entry.exitCode}',
-                      tone: entry.ok ? OxBadgeTone.success : OxBadgeTone.danger,
-                    ),
-                  if (titleDetail)
-                    IconButton(
-                      tooltip: '查看完整$titleLabel',
-                      icon: const Icon(Icons.open_in_full_rounded),
-                      onPressed: () => OxSheet.show<void>(
-                        sheet,
-                        title: titleLabel,
-                        bodyHandlesScroll: true,
-                        child: OxExcerptReader(
-                          text: fullTitle,
-                          initialQuery:
-                              query.isNotEmpty &&
-                                  OxSearchText.literal(query)
-                                      .hasMatch(fullTitle)
-                              ? query
-                              : '',
-                          searchLabel: '查找$titleLabel',
-                          style: t.typography.mono,
-                        ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final heading = entry.isScreen ? title : '\$ $title';
+            final style = entry.isScreen
+                ? t.typography.cardTitle
+                : t.typography.mono.copyWith(fontWeight: FontWeight.w600);
+            var canExpand = titleDetail;
+            if (!canExpand) {
+              final paragraph = TextPainter(
+                text: TextSpan(text: heading, style: style),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+                maxLines: 3,
+              )..layout(maxWidth: constraints.maxWidth);
+              canExpand = paragraph.didExceedMaxLines;
+              paragraph.dispose();
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: OxSearchHighlight(
+                    heading,
+                    query: query,
+                    maxLines: 3,
+                    baseStyle: style,
+                  ),
+                ),
+                if (canExpand)
+                  IconButton(
+                    tooltip: '查看完整$titleLabel',
+                    icon: const Icon(Icons.open_in_full_rounded),
+                    onPressed: () => OxSheet.show<void>(
+                      sheet,
+                      title: titleLabel,
+                      bodyHandlesScroll: true,
+                      child: OxExcerptReader(
+                        text: fullTitle,
+                        initialQuery:
+                            query.isNotEmpty &&
+                                OxSearchText.literal(query).hasMatch(fullTitle)
+                            ? query
+                            : '',
+                        searchLabel: '查找$titleLabel',
+                        style: t.typography.mono,
                       ),
                     ),
-                ],
-              ),
-          ],
+                  ),
+              ],
+            );
+          },
         ),
         if (truncated) ...[
           SizedBox(height: t.spacing.xs),
@@ -287,6 +317,54 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           ),
         ],
         SizedBox(height: t.spacing.sm),
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: t.spacing.md,
+            vertical: t.spacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: ink.surfaceMuted,
+            borderRadius: BorderRadius.vertical(top: corner),
+            border: Border(bottom: BorderSide(color: ink.railDivider)),
+          ),
+          child: OverflowBar(
+            alignment: MainAxisAlignment.spaceBetween,
+            overflowAlignment: OverflowBarAlignment.start,
+            spacing: t.spacing.sm,
+            overflowSpacing: t.spacing.xs,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CustomPaint(
+                    size: const Size(36, 24),
+                    painter: _TerminalCat(ink.contentSecondary),
+                  ),
+                  SizedBox(width: t.spacing.sm),
+                  Flexible(
+                    child: Text(
+                      'Ox',
+                      style: night.typography.mono.copyWith(
+                        fontSize: t.typography.topBarSubtitle.fontSize,
+                        fontWeight: FontWeight.w500,
+                        color: ink.contentSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (hasExitCode)
+                Text(
+                  '退出码 ${entry.exitCode}',
+                  style: night.typography.mono.copyWith(
+                    fontSize: t.typography.label.fontSize,
+                    height: 1.24,
+                    color: entry.ok ? ink.statusSuccess : ink.statusError,
+                  ),
+                ),
+            ],
+          ),
+        ),
         if (truncated)
           SizedBox(
             height: (MediaQuery.sizeOf(sheet).height * 0.42).clamp(
@@ -305,47 +383,54 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               child: outputReader(sheet, update),
             ),
           ),
-        SizedBox(height: t.spacing.md),
-        if ((entry.isScreen || excerpt != null) &&
-            widget.onShareScreen != null) ...[
-          OxButton(
-            label: excerpt == null ? '加入聊天草稿' : '将选区加入草稿',
-            icon: Icons.chat_bubble_outline_rounded,
-            expanded: true,
-            onPressed: () => Navigator.of(sheet).pop(excerpt ?? entry.output),
-          ),
-          SizedBox(height: t.spacing.xs),
-        ],
-        OxButton(
-          label: excerpt != null
-              ? '复制选区'
-              : entry.isSession
-              ? (truncated ? '复制保留的输出' : '复制输出')
-              : entry.isScreen
-              ? '复制画面'
-              : '复制命令',
-          icon: Icons.copy_rounded,
-          tone: OxButtonTone.secondary,
-          expanded: true,
-          onPressed: () async {
-            try {
-              await Clipboard.setData(
-                ClipboardData(
-                  text:
-                      excerpt ??
-                      (entry.isScreen ? entry.output : entry.command),
-                ),
-              );
-            } on PlatformException {
-              if (sheet.mounted) {
-                OxToast.show(sheet, '复制失败，请重试', tone: OxToastTone.error);
-              }
-              return;
-            }
-            if (sheet.mounted && ModalRoute.of(sheet)?.isCurrent == true) {
-              Navigator.of(sheet).pop();
-            }
-          },
+        SizedBox(height: t.spacing.sm),
+        OverflowBar(
+          alignment: MainAxisAlignment.end,
+          overflowAlignment: OverflowBarAlignment.start,
+          spacing: t.spacing.sm,
+          children: [
+            OxButton(
+              label: excerpt != null
+                  ? '复制选区'
+                  : entry.isSession
+                  ? (truncated ? '复制保留的输出' : '复制输出')
+                  : entry.isScreen
+                  ? '复制画面'
+                  : '复制命令',
+              icon: Icons.content_copy_rounded,
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: () async {
+                try {
+                  await Clipboard.setData(
+                    ClipboardData(
+                      text:
+                          excerpt ??
+                          (entry.isScreen ? entry.output : entry.command),
+                    ),
+                  );
+                } on PlatformException {
+                  if (sheet.mounted) {
+                    OxToast.show(sheet, '复制失败，请重试', tone: OxToastTone.error);
+                  }
+                  return;
+                }
+                if (sheet.mounted && ModalRoute.of(sheet)?.isCurrent == true) {
+                  Navigator.of(sheet).pop();
+                }
+              },
+            ),
+            if ((entry.isScreen || excerpt != null) &&
+                widget.onShareScreen != null)
+              OxButton(
+                label: excerpt == null ? '加入聊天草稿' : '将选区加入草稿',
+                icon: Icons.add_comment_outlined,
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () =>
+                    Navigator.of(sheet).pop(excerpt ?? entry.output),
+              ),
+          ],
         ),
       ],
     );
@@ -501,4 +586,54 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
       ],
     );
   }
+}
+
+class _TerminalCat extends CustomPainter {
+  const _TerminalCat(this.color);
+  final Color color;
+
+  // 扣尾的静止帧，按 Braille 字格逐点绘制，避免依赖系统盲文字体。
+  static const _rows = [
+    ' ⢰⢶⡄ ⢀⣰⣦⣤⠤⠤⠤⡀   ',
+    ' ⢸⠇⣿⣾⣿⣿⣿⣿⣤⣀⡀⠈⠱⣠ ',
+    ' ⣾⣏⣹⣿⣉⣿⣿⣿⣿⣿⣿⣤⣤⣿⣧',
+    ' ⠘⣻⣿⣾⣿⣿⣿⣿⣿⣿⣿⠿⢫⣿⣿',
+    '  ⠙⠛⠛⠻⢿⣿⣿⣏⣽⣃⠽⠿⠻⠃',
+  ];
+  static const _dots = [1, 8, 2, 16, 4, 32, 64, 128];
+
+  static final _shape = _buildShape();
+
+  static Path _buildShape() {
+    final shape = Path();
+    for (final (y, row) in _rows.indexed) {
+      for (var x = 0; x < row.length; x++) {
+        final bits = row.codeUnitAt(x) - 0x2800;
+        if (bits <= 0) continue;
+        for (var i = 0; i < _dots.length; i++) {
+          if (bits & _dots[i] == 0) continue;
+          shape.addOval(
+            Rect.fromCircle(
+              center: Offset(2 * x + i % 2 + 0.5, 4 * y + i ~/ 2 + 0.5),
+              radius: 0.44,
+            ),
+          );
+        }
+      }
+    }
+    return shape;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final step = size.width / 32;
+    canvas.save();
+    canvas.translate(0, (size.height - step * 20) / 2);
+    canvas.scale(step);
+    canvas.drawPath(_shape, Paint()..color = color);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_TerminalCat oldDelegate) => oldDelegate.color != color;
 }

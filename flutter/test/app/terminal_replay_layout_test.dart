@@ -10,6 +10,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_search_highlight.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
 
@@ -60,6 +61,7 @@ void main() {
       ),
     );
 
+    final shared = <String>[];
     final clipboard = <String>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -83,7 +85,7 @@ void main() {
           controller: providers.themeController,
           child: TerminalHistoryPage(
             providers: providers,
-            onShareScreen: (_, _) {},
+            onShareScreen: (_, text) => shared.add(text),
           ),
         ),
       ),
@@ -106,9 +108,43 @@ void main() {
       tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
       isFalse,
     );
+    final source = find.text('Ox');
+    final copyButton = find.widgetWithText(OxButton, '复制输出');
+    final shareButton = find.widgetWithText(OxButton, '加入聊天草稿');
+    final output = find.byWidgetPredicate(
+      (widget) => widget is SelectableText && widget.data == _output,
+    );
+    expect(
+      tester.getRect(exitCode).top,
+      greaterThan(tester.getRect(title).bottom),
+    );
     expect(
       tester.getRect(exitCode).center.dy,
-      closeTo(tester.getRect(title).center.dy, 1),
+      closeTo(tester.getRect(source).center.dy, 1),
+    );
+    expect(
+      tester.getRect(output).top,
+      greaterThan(tester.getRect(exitCode).bottom),
+    );
+    expect(
+      tester.getRect(copyButton).right,
+      lessThan(tester.getRect(shareButton).left),
+    );
+    expect(
+      tester.getRect(copyButton).width,
+      lessThan(tester.getRect(output).width / 2),
+    );
+    expect(tester.getRect(copyButton).height, greaterThanOrEqualTo(48));
+    expect(tester.getRect(shareButton).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.getRect(copyButton).center.dy,
+      closeTo(tester.getRect(shareButton).center.dy, 1),
+    );
+    final ink = tester.widget<SelectableText>(output).style!.color!;
+    final paper = OxThemeScope.of(tester.element(output)).colors.readingSurface;
+    expect(
+      (ink.computeLuminance() + 0.05) / (paper.computeLuminance() + 0.05),
+      greaterThanOrEqualTo(4.5),
     );
 
     tester.view.physicalSize = const Size(320, 480);
@@ -134,9 +170,6 @@ void main() {
       tester.renderObject<RenderParagraph>(exitCode).didExceedMaxLines,
       isFalse,
     );
-    final output = find.byWidgetPredicate(
-      (widget) => widget is SelectableText && widget.data == _output,
-    );
     expect(output.hitTestable(at: const Alignment(0, 0.8)), findsOneWidget);
     await tester.drag(title, const Offset(0, -180));
     await tester.pumpAndSettle();
@@ -146,5 +179,139 @@ void main() {
     await tester.pumpAndSettle();
     expect(clipboard, [_output]);
     expect(find.text('输出回放'), findsNothing);
+    await tester.tap(find.text(_title));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(shareButton);
+    await tester.pumpAndSettle();
+    expect(shareButton.hitTestable(), findsOneWidget);
+    await tester.tap(shareButton);
+    await tester.pumpAndSettle();
+    expect(shared, [_output]);
+
+    tester.view.physicalSize = const Size(640, 320);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_title));
+    await tester.pumpAndSettle();
+    expect(
+      tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+      isFalse,
+    );
+    await tester.ensureVisible(copyButton);
+    await tester.pumpAndSettle();
+    expect(copyButton.hitTestable(), findsOneWidget);
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(clipboard, [_output, _output]);
+    tester.view.physicalSize = const Size(320, 650);
+    final longTitle = '${'每月归档和索引重新校验' * 6}，包括补档记录';
+    providers.terminalHistory.add(
+      OxTerminalHistoryEntry(
+        id: 'session_index-review',
+        sessionId: 'index-review',
+        command: '',
+        screenTitle: longTitle,
+        output: 'completed',
+        exitCode: 0,
+        at: '',
+      ),
+    );
+    // 重新进入历史页后，列表读取新保存的会话。
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: TerminalHistoryPage(providers: providers),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(longTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('查看完整会话标题'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SelectableText, longTitle), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('复制输出'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制输出'));
+    await tester.pumpAndSettle();
+    expect(clipboard.last, 'completed');
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  testWidgets('夜间回放可查找长输出，查看下一处并复制原文', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('ox-replay-night-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final providers = OxAppProviders(
+      persistence: OxPersistenceService(
+        filePath: '${directory.path}/state.json',
+      ),
+    );
+    addTearDown(providers.dispose);
+    const name = '站点索引检查';
+    final output = [
+      'scan index --verify',
+      '开始核对站点索引',
+      ...List.generate(
+        100,
+        (i) => '  item ${i.toString().padLeft(3, '0')}   verified',
+      ),
+      '索引已完成',
+    ].join('\n');
+    providers.terminalHistory.add(
+      OxTerminalHistoryEntry(
+        id: 'session_index',
+        sessionId: 'index',
+        command: '',
+        screenTitle: name,
+        output: output,
+        exitCode: 0,
+        at: '2026-02-20T11:00:00Z',
+      ),
+    );
+    final copied = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(820, 640);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: TerminalHistoryPage(providers: providers),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(name));
+    await tester.pumpAndSettle();
+    final search = find.byType(TextFormField).last;
+    expect(Theme.of(tester.element(search)).brightness, Brightness.dark);
+    await tester.enterText(search, '索引');
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('下一处匹配'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(
+      find.textContaining('索引已完成', findRichText: true).hitTestable(),
+      findsWidgets,
+    );
+    await tester.tap(find.text('复制输出'));
+    await tester.pumpAndSettle();
+    expect(copied, [output]);
+    expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }
