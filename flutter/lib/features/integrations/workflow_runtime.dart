@@ -294,6 +294,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       grantContact: grantContact, maxContacts: maxContacts, mode: mode,
       existingPublications: _publications.existing,
     );
+    if (original != null && original.revision == rule.revision) return rule;
     final current = _current;
     if (current?.trigger == OxWorkflowTrigger.idle.name &&
         current!.rule == rule.id) {

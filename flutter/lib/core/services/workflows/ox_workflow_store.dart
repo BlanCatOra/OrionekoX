@@ -449,6 +449,15 @@ class OxWorkflowStore {
             (original.session == session && original.agent == agent &&
                 contactMode(id) == mode &&
                 (!grantContact || contactEnabled(id))));
+    if (trigger == OxWorkflowTrigger.idle && sameSchedule &&
+        original.name == title && original.prompt == prompt.trim() &&
+        contactLimit(id) == maxContacts &&
+        grantContact == (_contactNumber('contact-grant:$id') == original.revision)) {
+      final latest = rule(id);
+      if (latest != null && latest.revision == original.revision) {
+        return latest;
+      }
+    }
     final next = sameSchedule
         ? rule(id)?.nextMs
         : (enabled ? nextTime(trigger, minutes, DateTime.now()) : null);

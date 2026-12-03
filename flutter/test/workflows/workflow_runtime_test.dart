@@ -386,6 +386,27 @@ void main() {
     expect(store.nextDue(),isNull);
   });
 
+  test('仅保存相同设置时正在准备的消息仍会送达', () async {
+    final rule = willingness(OxContactMode.both);
+    answer = (req, _) {
+      final saved = runtime.save(
+        original: rule, name: rule.name, agent: rule.agent, session: owner,
+        prompt: rule.prompt, trigger: rule.trigger, minutes: rule.minutes,
+        grantContact: true, mode: OxContactMode.both,
+      );
+      expect(saved.revision, rule.revision);
+      return response(req, {
+        'content': '{"send":true,"feeling":"好奇","topic":"书","message":"小说读完了吗？"}',
+      });
+    };
+    store.humanTurn('desk', time: DateTime.now().subtract(const Duration(minutes: 2)));
+    await runtime.automation.attach(foreground: true);
+    await waitFor(() => store.history(rule.id).firstOrNull?.status.active == false);
+    expect(store.history(rule.id).single.status, OxWorkflowStatus.succeeded);
+    expect(chat.messages.last.text, '小说读完了吗？');
+    expect(store.contactCount(rule.id), 1);
+  });
+
   for(final (body,status) in [
     ('{"send":false,"feeling":"想让故事沉淀一下"}',OxWorkflowStatus.skipped),
     ('{"send":true,"topic":"缺少感受和正文"}',OxWorkflowStatus.failed),
