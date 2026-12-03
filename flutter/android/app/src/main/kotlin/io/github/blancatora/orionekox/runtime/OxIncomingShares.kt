@@ -40,17 +40,18 @@ internal object OxIncomingShares {
 
     @Synchronized
     fun add(context: Context, share: JSONObject): Admission {
+        val id = share.getString("id")
         val state = read(context)
         val items = state.optJSONArray("queue") ?: JSONArray()
         for (i in 0 until items.length()) {
             val other = items.getJSONObject(i)
-            if (other.getString("id") == share.getString("id") || samePayload(other, share)) {
+            if (other.getString("id") == id) {
                 val retained = fileEntries(other).map { it.getString("path") }.toSet()
                 discardFiles(context, share, retained)
                 return Admission.Duplicate
             }
         }
-        if (state.optString("finished") == share.getString("id")) {
+        if (state.optString("finished") == id) {
             discardFiles(context, share)
             return Admission.Duplicate
         }
@@ -117,15 +118,6 @@ internal object OxIncomingShares {
         if (!item.has("files")) return if (item.has("path")) listOf(item) else emptyList()
         val files = item.getJSONArray("files")
         return List(files.length(), files::getJSONObject)
-    }
-
-    fun samePayload(first: JSONObject, second: JSONObject): Boolean {
-        fun signature(item: JSONObject) = fileEntries(item).map { entry ->
-            listOf("name", "mime", "sha256", "bytes").map { entry.optString(it) }
-        }
-        return first.optString("source") == second.optString("source") &&
-            first.optString("text") == second.optString("text") &&
-            first.optString("error") == second.optString("error") && signature(first) == signature(second)
     }
 
     fun channelRecord(item: JSONObject): Map<String, Any> {

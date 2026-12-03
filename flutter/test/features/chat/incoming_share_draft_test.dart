@@ -573,6 +573,80 @@ void main() {
     router.dispose();
   });
 
+  testWidgets('两次相同系统分享分别选择会话并冷读，同一交付重放只确认一次', (tester) async {
+    final inbox = _ScreenshotInbox()..attach();
+    const body = '同样的分享文字';
+    final source = File('${directory.path}/材料.txt')..writeAsStringSync('附件正文');
+    File copyFor(String id) {
+      final destination = Directory('${directory.path}/$id')..createSync();
+      return source.copySync('${destination.path}/材料.txt');
+    }
+
+    final first = copyFor('first'), second = copyFor('second');
+    Map<String, Object?> share(String id, File file) => {
+      'id': id,
+      'text': body,
+      'name': file.uri.pathSegments.last,
+      'path': file.path,
+      'mime': 'text/plain',
+      'bytes': file.lengthSync(),
+      'sha256': sha256.convert(file.readAsBytesSync()).toString(),
+    };
+
+    final runtime = await _launchShareApp(tester, storage, providers);
+    await tester.enterText(find.byType(EditableText).last, '山野当前未发草稿');
+    await inbox.enqueue(tester, share('delivery-first', first));
+    expect(_shareControl(body), findsOneWidget);
+    expect(_shareControl('山野笔记'), findsOneWidget);
+    await inbox.enqueue(tester, share('delivery-second', second));
+    expect(find.byType(OxIncomingShareSheet), findsOneWidget);
+    expect(inbox.finished, isEmpty);
+    await _tapShareControl(tester, '追加到草稿');
+    expect(runtime.currentDraft, '山野当前未发草稿\n\n$body');
+    expect(runtime.pendingAttachments.single.path, first.path);
+    expect(_shareControl(body), findsOneWidget);
+    await _tapShareControl(tester, '山野笔记');
+    await tester.tap(find.widgetWithText(OxListTile, '书桌笔记').last);
+    await tester.pumpAndSettle();
+    expect(_shareControl('书桌旧稿'), findsOneWidget);
+    await _tapShareControl(tester, '追加到草稿');
+    expect(runtime.activeSessionId, 'desk');
+    expect(runtime.currentDraft, '书桌旧稿\n\n$body');
+    expect(runtime.pendingAttachments.single.path, second.path);
+    expect(inbox.finished, [
+      ('delivery-first', true),
+      ('delivery-second', true),
+    ]);
+
+    await inbox.enqueue(tester, share('delivery-second', second));
+    expect(find.byType(OxIncomingShareSheet), findsNothing);
+    expect(inbox.finished.last, ('delivery-second', true));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    final restoredProviders = OxAppProviders(persistence: storage)
+      ..restoreFromDisk();
+    final restored = OxChatRuntimeController(
+      appProviders: restoredProviders,
+      seedInitialDemo: false,
+    );
+    addTearDown(() {
+      restored.dispose();
+      restoredProviders.dispose();
+    });
+    for (final (id, draft, attachment) in [
+      ('field', '山野当前未发草稿', first),
+      ('desk', '书桌旧稿', second),
+    ]) {
+      restored.switchSession(id);
+      expect(restored.currentDraft, '$draft\n\n$body');
+      expect(restored.pendingAttachments.single.path, attachment.path);
+      expect(attachment.readAsStringSync(), '附件正文');
+    }
+    expect(source.readAsStringSync(), '附件正文');
+    expect(restored.messagesOf('field').single.id, 'old');
+    expect(restored.messagesOf('desk'), isEmpty);
+  });
+
   testWidgets('系统批量图片和文档按顺序加入指定会话，整批确认和失效处理保留草稿', (tester) async {
     const channel = MethodChannel('orionekox/incoming_share');
     final messenger =
@@ -1044,7 +1118,8 @@ class _ScreenshotInbox {
         final share = _queue.removeAt(0);
         expect(args['id'], share['id']);
         final keep = args['keepFile'] as bool;
-        if (!keep) File(share['path'] as String).deleteSync();
+        final path = share['path'];
+        if (!keep && path is String) File(path).deleteSync();
         finished.add((share['id'] as String, keep));
         return true;
       }
@@ -1053,8 +1128,7 @@ class _ScreenshotInbox {
     addTearDown(() => _messenger.setMockMethodCallHandler(_channel, null));
   }
 
-  Future<void> deliver(WidgetTester tester, File file, String id) async {
-    _queue.add({
+  Future<void> deliver(WidgetTester tester, File file, String id) => enqueue(tester, {
       'id': id,
       'source': 'assistantScreen',
       'name': file.uri.pathSegments.last,
@@ -1063,6 +1137,9 @@ class _ScreenshotInbox {
       'bytes': file.lengthSync(),
       'sha256': sha256.convert(file.readAsBytesSync()).toString(),
     });
+
+  Future<void> enqueue(WidgetTester tester, Map<String, Object?> share) async {
+    _queue.add(share);
     await _messenger.handlePlatformMessage(
       _channel.name,
       const StandardMethodCodec().encodeMethodCall(

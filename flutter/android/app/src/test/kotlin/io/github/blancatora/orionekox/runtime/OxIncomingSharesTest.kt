@@ -74,8 +74,7 @@ class OxIncomingSharesTest {
 
         val old = JSONObject(staged.first().toString()).put("id", "legacy")
         assertEquals(old.getString("path"), OxIncomingShares.channelRecord(old)["path"])
-        assertTrue(OxIncomingShares.samePayload(old, batch(staged.take(1))))
-        assertFalse(OxIncomingShares.samePayload(payload, batch(staged.reversed())))
+        assertEquals(staged.first().getString("sha256"), OxIncomingShares.channelRecord(old)["sha256"])
         OxIncomingShares.discardFiles(provider.context, payload, setOf(paths.first().path))
         assertTrue(paths.first().exists())
         assertFalse(paths.last().exists())
