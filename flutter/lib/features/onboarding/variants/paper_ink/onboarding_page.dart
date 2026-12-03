@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart'
     show oxContainerHarnessEndpoint, oxDesktopHarnessEndpoint;
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
 import 'package:orionekox/features/data_security/android_permission_panel.dart';
 import 'package:orionekox/features/data_security/permissions_page.dart';
@@ -45,6 +47,8 @@ class PaperInkOnboardingPage extends StatefulWidget {
 }
 
 class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
+  static const _termsConsentLabel = '我已阅读开源协议与法律声明';
+
   late final OnboardingController _controller;
   bool _submitting = false;
   bool _opening = false;
@@ -155,6 +159,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                           ? _back
                           : null,
                       child: ListView(
+                        primary: _hasTermsConsent(draft) ? true : null,
                         padding: EdgeInsets.all(sp.pageHorizontal),
                         children: [
                           _buildStepBody(t, draft),
@@ -255,7 +260,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
   Widget _buildStepBody(OxThemeTokens t, OnboardingDraft draft) {
     switch (draft.currentStep) {
       case OnboardingStep.openSourceNotice:
-        return _guided ? _buildTerms(t, draft) : _buildOpenSourceStep(t, draft);
+        return _guided ? _buildTerms(t) : _buildOpenSourceStep(t, draft);
       case OnboardingStep.legalDisclaimer:
         return _buildLegalStep(t, draft);
       case OnboardingStep.permissions:
@@ -328,27 +333,72 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     }
   }
 
-  Widget _buildTerms(OxThemeTokens t, OnboardingDraft draft) {
-    final reviewed = draft.acceptedOpenSource && draft.acceptedLegal;
+  Widget _buildTerms(OxThemeTokens t) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text('开源与法律声明', style: t.typography.display),
         SizedBox(height: t.spacing.md),
         const OxLegalNotice(),
-        SizedBox(height: t.spacing.md),
-        _buildCheckCard(
-          t,
-          title: '我已阅读开源协议与法律声明',
-          checked: reviewed,
-          onToggle: () => _controller.update(
-            (d) => d.copyWith(
-              acceptedOpenSource: !reviewed,
-              acceptedLegal: !reviewed,
-            ),
-          ),
-        ),
       ],
+    );
+  }
+
+  bool _hasTermsConsent(OnboardingDraft draft) =>
+      _guided && draft.currentStep == OnboardingStep.openSourceNotice;
+
+  Widget _buildTermsActions(
+    OxThemeTokens t,
+    OnboardingDraft draft,
+    Widget next,
+  ) {
+    final sp = t.spacing;
+    final reviewed = draft.acceptedOpenSource && draft.acceptedLegal;
+    final consent = _buildCheckCard(
+      t,
+      title: _termsConsentLabel,
+      checked: reviewed,
+      onToggle: () => _controller.update(
+        (d) =>
+            d.copyWith(acceptedOpenSource: !reviewed, acceptedLegal: !reviewed),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        double textWidth(String text) {
+          final painter = TextPainter(
+            text: TextSpan(text: text, style: t.typography.body),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: 1,
+          )..layout();
+          final width = painter.width;
+          painter.dispose();
+          return width;
+        }
+
+        final consentWidth =
+            textWidth(_termsConsentLabel) + 20 + sp.sm + 2 * sp.cardPadding;
+        final nextWidth = math.max(120.0, textWidth('继续') + 2 * sp.lg);
+        if (bounds.maxWidth >= consentWidth + sp.sm + nextWidth) {
+          return Row(
+            children: [
+              Expanded(child: consent),
+              SizedBox(width: sp.sm),
+              SizedBox(width: nextWidth, child: next),
+            ],
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            consent,
+            SizedBox(height: sp.sm),
+            next,
+          ],
+        );
+      },
     );
   }
 
@@ -923,35 +973,43 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
   }) {
     final c = t.colors;
     final sp = t.spacing;
+    final fill = checked ? c.accentSoft : c.surfaceElevated;
 
-    return Semantics(
-      container: true,
-      excludeSemantics: true,
-      label: title,
-      checked: checked,
-      onTap: onToggle,
-      child: OxPressScale(
-        pressedScale: 0.988,
+    return OxKeyboardAction(
+      onActivate: onToggle,
+      surfaceColor: fill,
+      borderRadius: t.radius.cardBorderRadius,
+      child: Semantics(
+        container: true,
+        excludeSemantics: true,
+        label: title,
+        checked: checked,
         onTap: onToggle,
-        child: AnimatedContainer(
-          duration: OxMotionScope.of(context).microDuration,
-          curve: OxMotionSpec.microCurve,
-          padding: EdgeInsets.all(sp.cardPadding),
-          decoration: BoxDecoration(
-            color: checked ? c.accentSoft : c.surfaceElevated,
-            borderRadius: t.radius.cardBorderRadius,
-            border: Border.all(color: checked ? c.accent : c.border),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                size: 20,
-                color: checked ? c.accent : c.inkMuted,
-              ),
-              SizedBox(width: sp.sm),
-              Expanded(child: Text(title, style: t.typography.body)),
-            ],
+        child: OxPressScale(
+          pressedScale: 0.988,
+          onTap: onToggle,
+          child: AnimatedContainer(
+            duration: OxMotionScope.of(context).microDuration,
+            curve: OxMotionSpec.microCurve,
+            padding: EdgeInsets.all(sp.cardPadding),
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: t.radius.cardBorderRadius,
+              border: Border.all(color: checked ? c.accent : c.border),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  checked
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  size: 20,
+                  color: checked ? c.accent : c.inkMuted,
+                ),
+                SizedBox(width: sp.sm),
+                Expanded(child: Text(title, style: t.typography.body)),
+              ],
+            ),
           ),
         ),
       ),
@@ -1105,6 +1163,27 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     final enabled = sharedConnection
         ? _connectionReady(providers, draft)
         : _controller.canProceed;
+    final next = OxButton(
+      label: isLast ? '完成并进入首页' : '继续',
+      expanded: true,
+      busy: _submitting,
+      onPressed: !enabled || _submitting
+          ? null
+          : () async {
+              if (isLast) {
+                setState(() => _submitting = true);
+                try {
+                  await widget.onComplete?.call(draft);
+                } finally {
+                  if (mounted) setState(() => _submitting = false);
+                }
+              } else if (sharedConnection) {
+                _controller.jumpTo(OnboardingStep.firstAgent);
+              } else {
+                _controller.next();
+              }
+            },
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(
         sp.pageHorizontal,
@@ -1112,27 +1191,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
         sp.pageHorizontal,
         sp.md,
       ),
-      child: OxButton(
-        label: isLast ? '完成并进入首页' : '继续',
-        expanded: true,
-        busy: _submitting,
-        onPressed: !enabled || _submitting
-            ? null
-            : () async {
-                if (isLast) {
-                  setState(() => _submitting = true);
-                  try {
-                    await widget.onComplete?.call(draft);
-                  } finally {
-                    if (mounted) setState(() => _submitting = false);
-                  }
-                } else if (sharedConnection) {
-                  _controller.jumpTo(OnboardingStep.firstAgent);
-                } else {
-                  _controller.next();
-                }
-              },
-      ),
+      child: _hasTermsConsent(draft) ? _buildTermsActions(t, draft, next) : next,
     );
   }
 }
