@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:orionekox/core/services/tools/ox_agent_contact_tool.dart';
 import 'dart:io';
 import 'dart:math';
 
@@ -14,6 +16,7 @@ import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 part 'workflow_automation.dart';
+part 'workflow_intention.dart';
 part 'workflow_follow_up.dart';
 part 'workflow_publication.dart';
 
@@ -67,6 +70,11 @@ class OxWorkflowRuntime extends ChangeNotifier {
   final OxChatRuntimeController chat;
   final Duration timeout;
   late final automation = OxWorkflowAutomation(this);
+  late final OxAgentContactBinding _contactBinding = (
+    available: (agent, session) => store.ownedContact(agent, session) != null,
+    execute: _executeContact, feedback: _contactFeedback,
+  );
+  void Function()? _cancelIntention;
   late final _reminderWriter = scheduleOnce;
   late final _followUpWriter = scheduleFollowUp;
   late final _followUpReader = OxFollowUpReader(readWorkspace: (agent, path) async {
@@ -162,6 +170,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     _headless = headless;
     _started = true;
     chat.appProviders?.onWorkflowBackupRestored = _backupRestored;
+    chat.appProviders?.agentContact = _contactBinding;
     chat.appProviders?.onScheduleReminder = _reminderWriter;
     chat.appProviders?.onScheduleFollowUp = _followUpWriter;
     chat.appProviders?.addListener(_onAgentsChanged);
@@ -264,6 +273,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     bool enabled = true,
     bool grantContact = false,
     int maxContacts = 1,
+    OxContactMode mode = OxContactMode.interval,
   }) {
     _applyTargetChanges();
     if (!chat.sessions.any((s) => s.id == session && s.agentId == agent) ||
@@ -279,13 +289,12 @@ class OxWorkflowRuntime extends ChangeNotifier {
       trigger: trigger,
       minutes: minutes,
       enabled: enabled,
-      grantContact: grantContact, maxContacts: maxContacts,
+      grantContact: grantContact, maxContacts: maxContacts, mode: mode,
       existingPublications: _publications.existing,
     );
     final current = _current;
     if (current?.trigger == OxWorkflowTrigger.idle.name &&
-        current!.rule == rule.id &&
-        (!store.contactEnabled(rule.id) || current.session != rule.session)) {
+        current!.rule == rule.id) {
       _stop(current.id, OxWorkflowStatus.cancelled, '主动联系设置已修改。');
     }
     unawaited(automation.rearm());
@@ -650,7 +659,11 @@ class OxWorkflowRuntime extends ChangeNotifier {
     final task = _task(run);
     Object? error;
     try {
-      await chat.sendWorkflowMessage(run.message!, task);
+      if (run.trigger == 'idle' && store.contactMode(run.rule) != OxContactMode.interval) {
+        await _checkIntention(run);
+      } else {
+        await chat.sendWorkflowMessage(run.message!, task);
+      }
     } catch (failure) {
       error = failure;
     }
@@ -735,6 +748,8 @@ class OxWorkflowRuntime extends ChangeNotifier {
   }
 
   void _release() {
+    _cancelIntention?.call();
+    _cancelIntention = null;
     _deadline?.cancel();
     _deadline = null;
     _current = null;
@@ -743,6 +758,9 @@ class OxWorkflowRuntime extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    if (chat.appProviders?.agentContact == _contactBinding) {
+      chat.appProviders?.agentContact = null;
+    }
     if (identical(chat.appProviders?.onScheduleReminder, _reminderWriter)) {
       chat.appProviders?.onScheduleReminder = null;
     }

@@ -50,6 +50,7 @@ import 'package:orionekox/core/services/tools/ox_agent_identity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/tools/ox_agent_contact_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
@@ -1275,6 +1276,7 @@ class OxAppProviders extends ChangeNotifier {
   String? _pendingWorkflowImport;
   String? workflowRestoreError;
   void Function(Map<String, dynamic>?)? onWorkflowBackupRestored;
+  OxAgentContactBinding? agentContact;
   OxScheduleReminderWriter? onScheduleReminder;
   OxScheduleFollowUpWriter? onScheduleFollowUp;
 
@@ -1643,6 +1645,26 @@ class OxAppProviders extends ChangeNotifier {
           return (text: result, memorySources: null, image: null);
         } on FormatException catch (error) {
           throw OxToolExecutionError(error.message);
+        }
+      },
+    );
+    toolExecutor.registerCancellableLocalHandler(
+      OxAgentContactTool.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        final binding = agentContact;
+        if (owner == null || invocation == null || invocation.workflow || binding == null) {
+          throw const OxToolExecutionError('请在已授权主动联系的会话中安排。');
+        }
+        checkCurrent();
+        try {
+          return (
+            text: binding.execute(owner.agentId, owner.sessionId, invocation.turnId, arguments),
+            memorySources: null, image: null,
+          );
+        } on FormatException catch (e) {
+          throw OxToolExecutionError(e.message);
+        } on StateError catch (e) {
+          throw OxToolExecutionError(e.message);
         }
       },
     );
@@ -2141,6 +2163,8 @@ class OxAppProviders extends ChangeNotifier {
         mcpChatTools.available(t, agent.id) &&
         (t.name != oxDeviceUsageToolName || t.source != OxToolSource.builtin ||
             deviceUsage.hasSelection(agent.id)) &&
+        (t.name != OxAgentContactTool.name || t.source != OxToolSource.builtin ||
+            sessionId != null && agentContact?.available(agent.id, sessionId) == true) &&
         (t.name != OxScheduleReminderTool.name ||
             t.source != OxToolSource.builtin || onScheduleReminder != null) &&
         (t.name != OxScheduleFollowUpTool.name ||

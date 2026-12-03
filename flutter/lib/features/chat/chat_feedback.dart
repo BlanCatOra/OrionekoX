@@ -179,6 +179,7 @@ extension OxChatFeedback on OxChatRuntimeController {
     if (destination == null) return;
     final (:provider, :model) = destination;
     _cancelChatFeedbackProbe();
+    if (providers.agentContact?.feedback(agent.id, session.id) == true) return;
     final revision = sessionSelectionRevision;
     _chatFeedbackTimer = Timer(const Duration(milliseconds: 750), () {
       _chatFeedbackTimer = null;
@@ -349,5 +350,189 @@ extension OxChatFeedback on OxChatRuntimeController {
     } finally {
       if (identical(_chatFeedbackProbe, stream)) _chatFeedbackProbe = null;
     }
+  }
+}
+
+extension OxChatContactDecision on OxChatRuntimeController {
+  /// One tools-free request produces both the intention and the optional reply.
+  Future<bool> considerContact(
+    OxChatTaskRef task,
+    String prompt,
+    Map<String, dynamic> plan, {
+    required bool Function() permitted,
+    required void Function(void Function()) bindCancel,
+    required void Function(String, String, bool) record,
+  }) async {
+    final session = sessions.firstWhere(
+      (s) => s.id == task.session && s.agentId == task.agent,
+    );
+    final providers = _appProviders!;
+    final agent = providers.activeAgentById(task.agent)!;
+    final destination = _resolveConfiguredApiChatModel(
+      providers,
+      agent,
+      session,
+    );
+    if (destination == null ||
+        session.usesDesktopSettings ||
+        harnessConfigForSession(session) != null)
+      throw StateError('会话需要可用的 API 模型。');
+    final (:provider, :model) = destination;
+    final captured = _captureChatFeedback(session);
+    if (plan['action'] == 'feedback' &&
+        !captured.events.any((e) => e.value.isNotEmpty)) {
+      record('', '', false);
+      _finishChatFeedback(session, captured.events);
+      return false;
+    }
+    void check() {
+      if (_disposed ||
+          !permitted() ||
+          !sessions.contains(session) ||
+          session.agentId != task.agent ||
+          !identical(providers.activeAgentById(task.agent), agent) ||
+          _resolveConfiguredApiChatModel(providers, agent, session) !=
+              destination ||
+          inputBusyReason(session.id) != null ||
+          _captureChatFeedback(session).json != captured.json) {
+        throw StateError('会话或授权已变更，停止主动联系。');
+      }
+    }
+
+    check();
+    final protocol = OxProviderRegistry.resolve(provider.protocol);
+    final stream = OxChatStreamService();
+    bindCancel(stream.stop);
+    final replyText = StringBuffer();
+    bool completed = false, invalid = false;
+    final instructions = providers.composeModularSystemPrompt(
+      agent,
+      sourceAvailable: memorySourceAvailable,
+    );
+    final seed = plan['action'] == 'plan'
+        ? '你之前的感受和话题：${jsonEncode(plan)}。'
+        : '';
+    final request = protocol.buildRequestBody(
+      model: model,
+      maxTokens: 1024,
+      messages: [
+        if (instructions.isNotEmpty)
+          {'role': 'system', 'content': instructions},
+        ..._recentFeedbackContext(session),
+        {
+          'role': 'user',
+          'content': _withChatFeedback(
+            '现在是 ${DateTime.now()}。这次由你决定是否主动联系。$seed'
+            '请结合近期聊天和互动，判断自己当下的感受，有具体想说的话再开口。不假设用户的情绪或处境。'
+            '联系偏好：$prompt\n'
+            '只输出 JSON 对象。想联系时输出 {"send":true,"feeling":"自己的感受","topic":"话题","message":"想说的话"}。'
+            '暂不联系时输出 {"send":false,"feeling":"自己的感受"}。感受用一句话概括。',
+            captured.json,
+          ),
+        },
+      ],
+    );
+    try {
+      await stream
+          .streamWithProtocol(
+            protocol: protocol,
+            timeoutSec: 60,
+            endpoint: protocol.resolveChatUri(
+              baseUrl: provider.endpoint,
+              model: model,
+              apiKey: provider.apiKey,
+              authTypeOverride: provider.authType,
+            ),
+            headers: protocol.buildAuthHeaders(
+              apiKey: provider.apiKey,
+              headerName: provider.authHeaderName,
+              authTypeOverride: provider.authType,
+              customHeaders: provider.customHeaders,
+            ),
+            sessionId: session.id,
+            body: request,
+            beforeRequestWrite: check,
+            onProtocolEnd: (end) =>
+                completed = end == OxStreamCompletion.completed,
+            onDelta: (_, text) {
+              if (replyText.length + text.length > 8192) {
+                invalid = true;
+                stream.stop();
+              } else {
+                replyText.write(text);
+              }
+            },
+            onDone: (_) {},
+            onToolCall: (_, _) => invalid = true,
+            onError: (_, _) => invalid = true,
+          )
+          .timeout(const Duration(seconds: 60), onTimeout: stream.stop);
+    } catch (_) {
+      throw StateError('模型未完成主动联系判断。');
+    } finally {
+      stream.stop();
+    }
+    check();
+    if (!completed || invalid) throw StateError('模型未完成主动联系判断。');
+    const bad = FormatException('模型未返回有效的联系意愿。');
+    Object? parsed;
+    try {
+      parsed = jsonDecode(replyText.toString().trim());
+    } on FormatException {
+      throw bad;
+    }
+    if (parsed is! Map || parsed['send'] is! bool) throw bad;
+    String field(String key, int max) {
+      final raw = (parsed as Map)[key];
+      if (raw is! String || raw.trim().isEmpty || raw.length > max) throw bad;
+      return raw.trim();
+    }
+
+    final feeling = field('feeling', 80);
+    if (parsed['send'] == false) {
+      record(feeling, '', false);
+      _finishChatFeedback(session, captured.events);
+      return false;
+    }
+    final topic = field('topic', 320);
+    final answer = field('message', 2048);
+    final rules = providers.waifuStore.resolve(agent.id, providers.replyMode);
+    final input = OxChatMessage(
+      id: task.turn,
+      isUser: true,
+      text: prompt,
+      rawMarkdown: prompt,
+      model: model,
+      inputSource: OxChatInputSource.workflow,
+    );
+    final reply = OxChatMessage(
+      id: task.message,
+      turnId: task.turn,
+      isUser: false,
+      text: answer,
+      rawMarkdown: answer,
+      model: model,
+      replyRules: rules.mode == 'off' ? null : rules,
+    );
+    final rows = _sessionMessages.putIfAbsent(session.id, () => []);
+    if (rows.any((r) => r.id == task.turn || r.id == task.message))
+      throw StateError('这次联系已有会话记录。');
+    record(feeling, topic, true);
+    _completeReplyBody(reply);
+    final before = session.updatedAt;
+    final feedback = session._pendingChatFeedback.toList();
+    session.updatedAt = DateTime.now().toUtc().toIso8601String();
+    session._pendingChatFeedback.removeWhere(captured.events.contains);
+    rows.addAll([input, reply]);
+    if (!_persistSafely()) {
+      rows.remove(reply);
+      rows.remove(input);
+      _uncommittedReplies.remove(reply);
+      session.updatedAt = before;
+      session._pendingChatFeedback = feedback;
+      throw StateError('主动联系未保存。');
+    }
+    _notifySafely();
+    return true;
   }
 }

@@ -81,11 +81,12 @@ extension OxContactScheduling on OxWorkflowStore {
     final id = current.id;
     final count = contactCount(id) + 1;
     _setContactNumber('contact-count:$id', count);
-    if (count >= min(contactLimit(id), policy.unansweredLimit)) return;
+
     final gap = policy.contactGap(current.minutes, count);
-    _db.execute('UPDATE workflow_rule SET next_ms=? WHERE id=?', [
-      max(now, run.startedMs ?? now) + gap * 60000,
-      id,
-    ]);
+    final earliest = max(now, run.startedMs ?? now) + gap * 60000;
+    _setContactNumber('contact-min:$id', earliest);
+    if (_mayContact(current) && contactMode(id) != OxContactMode.mood) {
+      _setContactTime(id, earliest);
+    }
   }
 }

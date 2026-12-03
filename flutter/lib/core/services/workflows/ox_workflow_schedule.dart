@@ -71,6 +71,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     final updated = value.toJson();
     if (!value.allowChat || previous.enabled && !value.enabled) {
       _db.execute("DELETE FROM workflow_schedule_meta WHERE key LIKE 'contact-grant:%'");
+      _db.execute("UPDATE workflow_rule SET enabled=0, next_ms=NULL, revision=revision+1 WHERE enabled=1 AND trigger='idle' AND EXISTS (SELECT 1 FROM workflow_schedule_meta WHERE key='contact-mode:'||workflow_rule.id AND value<>'0')");
     }
     _db.execute(
       "INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES('policy',?)",
@@ -79,7 +80,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     if (value.enabled && value.allowChat) {
       if (!previous.enabled || !previous.allowChat) {
         _db.execute(
-          "UPDATE workflow_rule SET next_ms=?+minutes*60000 WHERE $_enabledBound AND trigger='idle' AND next_ms IS NOT NULL",
+          "UPDATE workflow_rule SET next_ms=?+minutes*60000 WHERE $_enabledBound AND trigger='idle' AND next_ms IS NOT NULL AND NOT (${OxContactScheduling._grant})",
           [_now],
         );
       }
@@ -146,10 +147,12 @@ extension OxWorkflowScheduling on OxWorkflowStore {
       "DELETE FROM workflow_schedule_meta WHERE key IN (SELECT 'contact-count:'||id FROM workflow_rule WHERE trigger='idle' AND agent=?)",
       [agent],
     );
-    _db.execute(
-      "UPDATE workflow_rule SET next_ms=?+minutes*60000 WHERE $_enabledBound AND agent=? AND trigger='idle'",
-      [ms, agent],
-    );
+    for (final row in _db.select(
+      "SELECT * FROM workflow_rule WHERE $_enabledBound AND agent=? AND trigger='idle'",
+      [agent],
+    )) {
+      _resetIntent(OxWorkflowRule._(row), ms);
+    }
     _db.execute(
       "UPDATE workflow_run SET status='skipped', ended_ms=?,detail='已继续聊天，重新计时。' WHERE trigger='idle' AND agent=? AND status='queued'",
       [ms, agent],
@@ -266,6 +269,10 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     if (!p.allowChat || !p.enabled &&
         !(run.trigger == 'idle' && contactEnabled(run.rule))) {
       return '自动写入会话的授权已关闭。';
+    }
+    if (run.trigger == 'idle' && contactMode(run.rule) != OxContactMode.interval &&
+        ownedContact(run.agent, run.session ?? '')?.id != run.rule) {
+      return '自主联系的授权已关闭。';
     }
     if (run.trigger == 'idle' && contactCount(run.rule) >= contactLimit(run.rule)) {
       return '已达到该轮主动联系上限。';

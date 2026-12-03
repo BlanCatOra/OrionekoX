@@ -62,6 +62,7 @@ import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_agent_task_stage.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
+import 'package:orionekox/core/services/tools/ox_agent_contact_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
 import 'package:orionekox/core/services/tools/ox_skill_read_tool.dart';
@@ -9266,6 +9267,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 readsDiary || usesReading || readsSkill || readsWorkspace || usesAccount || readsDeviceUsage ||
                 schedulesReminder || schedulesFollowUp || usesAgentActivity ||
                 usesMcpConnection || needsCredential || usesChatEffect || usesDesktopControl ||
+                spec.source == OxToolSource.builtin && spec.name == OxAgentContactTool.name ||
                 assistantRequestId != null
             ? OxChatToolInvocation(
                 turnId: reply.turnId,

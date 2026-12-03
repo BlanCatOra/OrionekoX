@@ -15,6 +15,7 @@ import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
 import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
+import 'package:orionekox/core/services/tools/ox_agent_contact_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_document_tools.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
@@ -243,6 +244,12 @@ class OxToolPresentation {
           title: '添加桌面待办',
           icon: Icons.check_box_outlined,
           category: '桌面',
+        );
+      case OxAgentContactTool.name:
+        return const OxToolPresentation(
+          title: '主动联系',
+          icon: Icons.chat_bubble_outline_rounded,
+          category: '自动化',
         );
       case OxScheduleReminderTool.name:
         return const OxToolPresentation(

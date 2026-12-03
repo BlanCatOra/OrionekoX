@@ -11,6 +11,7 @@ import 'ox_follow_up_source.dart';
 part 'ox_workflow_publication.dart';
 part 'ox_workflow_schedule.dart';
 part 'ox_workflow_contact.dart';
+part 'ox_workflow_intention.dart';
 part 'ox_workflow_backup.dart';
 part 'ox_workflow_once.dart';
 part 'ox_workflow_follow_up.dart';
@@ -324,6 +325,10 @@ class OxWorkflowStore {
 
       for (final target in detached) {
         final args = [target.agent, target.session];
+        _db.execute(
+          "DELETE FROM workflow_schedule_meta WHERE key IN (SELECT 'contact-plan:'||id FROM workflow_rule WHERE agent=? AND session=?)",
+          args,
+        );
         _withdrawOnce(
           'agent=? AND session=?',
           args,
@@ -390,6 +395,7 @@ class OxWorkflowStore {
     bool enabled = true,
     bool grantContact = false,
     int maxContacts = 1,
+    OxContactMode mode = OxContactMode.interval,
     Iterable<OxWorkflowPublicationEvent> existingPublications = const [],
   }) => _write(() {
     if (trigger == OxWorkflowTrigger.once ||
@@ -437,6 +443,7 @@ class OxWorkflowStore {
         original.session != null &&
         (trigger != OxWorkflowTrigger.idle ||
             (original.session == session && original.agent == agent &&
+                contactMode(id) == mode &&
                 (!grantContact || contactEnabled(id))));
     final next = sameSchedule
         ? rule(id)?.nextMs
@@ -493,7 +500,13 @@ class OxWorkflowStore {
       }
     }
     if (trigger == OxWorkflowTrigger.idle) {
-      _saveContactOptions(rule(id)!, grantContact, maxContacts);
+      final updated = rule(id)!;
+      _setContactNumber('contact-mode:$id', mode.index);
+      if (mode != OxContactMode.interval && enabled) {
+        _setContactNumber('contact-agent:$id', updated.revision);
+      }
+      if (!sameSchedule) _resetIntent(updated, _now);
+      _saveContactOptions(updated, grantContact, maxContacts);
     }
     return rule(id)!;
   });
@@ -520,6 +533,12 @@ class OxWorkflowStore {
       [rule.id, rule.revision],
     );
     _checkEdited();
+    if (rule.trigger == OxWorkflowTrigger.idle) {
+      _db.execute(
+        "DELETE FROM workflow_schedule_meta WHERE key LIKE 'contact-%' AND substr(key,instr(key,':')+1)=?",
+        [rule.id],
+      );
+    }
   });
 
   OxWorkflowRun enqueue(String id, {String trigger = 'manual'}) => _write(() {

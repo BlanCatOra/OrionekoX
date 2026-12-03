@@ -35,6 +35,10 @@ class OxWorkflowAutomation {
     _attached = true;
     runtime.chat.onHumanTurnAccepted = (agent) {
       try {
+        final current = runtime._current;
+        if (current?.trigger == 'idle' && current!.agent == agent) {
+          runtime.cancel(current.id);
+        }
         store.humanTurn(agent);
         runtime._scheduleChanged();
         runtime._wake();

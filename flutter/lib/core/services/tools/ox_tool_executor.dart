@@ -19,6 +19,7 @@ import 'ox_chat_effect_tool.dart';
 import 'ox_mcp_connect_tool.dart';
 import 'ox_credential_request_tool.dart';
 import 'ox_device_usage_tool.dart';
+import 'ox_agent_contact_tool.dart';
 import 'ox_schedule_reminder_tool.dart';
 import 'ox_schedule_follow_up_tool.dart';
 import 'ox_skill_read_tool.dart';
@@ -574,6 +575,8 @@ class OxToolExecutor {
               : activityRead ? OxAgentActivityTool.traceSummary
               : diaryRead == 'read' || diaryRead == 'listed' ? OxAgentDiaryTool.readSummary
               : diaryRead == 'empty' ? '暂无可以读取的共享日记'
+              : spec.source == OxToolSource.builtin && toolName == OxAgentContactTool.name
+              ? OxAgentContactTool.summary(arguments['action'], out.text)
               : reminderStatus == 'scheduled' ? '已预约提醒'
               : reminderStatus == 'recorded' ? '提醒已有记录'
               : followUpStatus == 'scheduled' ? '已安排跟进'

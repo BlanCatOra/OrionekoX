@@ -97,6 +97,22 @@ void main() {
     await tap('仅开启此联系');
     expect(store.contactEnabled(rule.id), isTrue);
     expect(store.policy.enabled, isFalse);
+    await tap('主动联系');
+    await tap('联系时机');
+    await tap('按情绪与互动');
+    expect(find.text('空闲时也判断'), findsOneWidget);
+    await tap('保存设置');
+    expect(store.contactMode(rule.id),OxContactMode.mood);
+    expect(store.nextDue(),isNull);
+    final granted=store.ownedContact('friend',session)!;
+    store.changeContact('friend',session,store.contactVersion(granted),'plan',
+      at:DateTime.now().add(const Duration(days:1)).millisecondsSinceEpoch,
+      feeling:'期待',topic:'出游');
+    await tap('主动联系');
+    expect(find.textContaining('期待 · 出游'), findsOneWidget);
+    await tap('跳过本轮联系');
+    expect(store.nextDue(),isNull);
+
   });
 
   testWidgets('窄屏大字号可启用调度、选择提醒时间并确认取消', (tester) async {
