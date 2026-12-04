@@ -291,7 +291,8 @@ void main() {
     await pumpPage(tester);
     Future<void> probe() async {
       final button = find.text('测试连接');
-      await tester.ensureVisible(button);
+      await Scrollable.ensureVisible(tester.element(button), alignment: 0.5);
+      await tester.pumpAndSettle();
       await tester.tap(button);
       await tester.pump();
     }

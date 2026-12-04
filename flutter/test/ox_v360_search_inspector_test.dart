@@ -147,7 +147,10 @@ void main() {
 
       final providers = OxAppProviders();
       addTearDown(providers.dispose);
-      final runtime = OxChatRuntimeController();
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        seedInitialDemo: false,
+      );
       addTearDown(runtime.dispose);
 
       runtime.messages.add(
@@ -167,7 +170,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('会话设置'), findsOneWidget);
-      expect(find.text('工具权限'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('此会话的工具权限'),
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('此会话的工具权限'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('导出会话'),
         240,

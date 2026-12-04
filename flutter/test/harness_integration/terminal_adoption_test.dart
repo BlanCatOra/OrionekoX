@@ -242,7 +242,15 @@ void main() {
     if (!chatOwnedByShell) chat.dispose();
     providers.dispose();
     await server.close(force: true);
-    await dir.delete(recursive: true);
+    for (var i = 0; i < 5; i++) {
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
+        break;
+      } on FileSystemException {
+        if (i == 4) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
   });
 
   test('预览与接入保留当前聊天、Agent 和草稿，冷启接回同一条电脑会话', () async {

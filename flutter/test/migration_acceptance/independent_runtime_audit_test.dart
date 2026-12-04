@@ -99,40 +99,55 @@ void main() {
     test('API streaming projects $kind separately from reply text', () async {
       final root = await Directory.systemTemp.createTemp('stream_projection_');
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      var requests = 0;
       server.listen((request) async {
         await request.drain<void>();
+        requests++;
         request.response.headers.contentType = ContentType(
           'text',
           'event-stream',
         );
-        final delta = kind == 'thinking'
-            ? {'reasoning_content': 'reasoned step'}
-            : {
-                'tool_calls': [
+        if (kind == 'thinking' || requests > 1) {
+          if (kind == 'thinking') {
+            request.response.write(
+              'data: ${jsonEncode({
+                'choices': [
                   {
-                    'index': 0,
-                    'id': 'call-1',
-                    'type': 'function',
-                    'function': {'name': 'lookup', 'arguments': '{}'},
+                    'delta': {'reasoning_content': 'reasoned step'},
                   },
                 ],
-              };
-        request.response.write(
-          'data: ${jsonEncode({
-            'choices': [
-              {'delta': delta},
-            ],
-          })}\n\n',
-        );
-        request.response.write(
-          'data: ${jsonEncode({
-            'choices': [
-              {
-                'delta': {'content': 'answer'},
-              },
-            ],
-          })}\n\ndata: [DONE]\n\n',
-        );
+              })}\n\n',
+            );
+          }
+          request.response.write(
+            'data: ${jsonEncode({
+              'choices': [
+                {
+                  'delta': {'content': 'answer'},
+                },
+              ],
+            })}\n\ndata: [DONE]\n\n',
+          );
+        } else {
+          request.response.write(
+            'data: ${jsonEncode({
+              'choices': [
+                {
+                  'delta': {
+                    'tool_calls': [
+                      {
+                        'index': 0,
+                        'id': 'call-1',
+                        'type': 'function',
+                        'function': {'name': 'lookup', 'arguments': '{}'},
+                      },
+                    ],
+                  },
+                },
+              ],
+            })}\n\ndata: [DONE]\n\n',
+          );
+        }
         await request.response.close();
       });
       final providers = OxAppProviders(

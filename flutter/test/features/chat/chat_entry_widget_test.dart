@@ -37,7 +37,9 @@ void main() {
     testWidgets('窄屏大字号下会话标题随滚动进入顶栏，仍能重命名和打开导航', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(340, 760);
-      tester.view.padding = const FakeViewPadding(top: 24);
+      const statusBar = FakeViewPadding(top: 24);
+      tester.view.viewPadding = statusBar;
+      tester.view.padding = statusBar;
       final dispatcher = tester.binding.platformDispatcher;
       dispatcher.textScaleFactorTestValue = 1.7;
       addTearDown(dispatcher.clearTextScaleFactorTestValue);
@@ -337,7 +339,9 @@ void main() {
     testWidgets('从聊天查找消息后恢复原阅读位置或最新回复', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(360, 800);
-      tester.view.padding = const FakeViewPadding(top: 24);
+      const statusBar = FakeViewPadding(top: 24);
+      tester.view.viewPadding = statusBar;
+      tester.view.padding = statusBar;
       addTearDown(tester.view.reset);
       final persistence = OxPersistenceService(filePath: stateFilePath);
       final providers = OxAppProviders(persistence: persistence);

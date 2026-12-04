@@ -545,7 +545,7 @@ void main() {
     oversized.truncateSync(OxFilePickerService.maxAttachmentBytes + 1);
     oversized.closeSync();
     await _tap(tester, '选择文件');
-    expect(find.textContaining('16 MB 上限'), findsOneWidget);
+    expect(find.textContaining('16 MiB'), findsOneWidget);
     final bundle = _catalog()
         .setFallback('catalog')
         .change(enabled: true, includeRecall: true);

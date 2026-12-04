@@ -48,16 +48,29 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
-  testWidgets('内顶高光为 1px 高处的一条', (tester) async {
+  testWidgets('内顶高光由 CustomPaint 绘制且透明时跳过', (tester) async {
     await tester.pumpWidget(_host(
       const OxGlassSurface(
         tier: OxGlassBlurTier.none,
         child: SizedBox(width: 200, height: 120),
       ),
     ));
-    final highlights = find.byWidgetPredicate((Widget w) =>
-        w is Positioned && w.top == 0 && w.height == 1);
-    expect(highlights, findsOneWidget, reason: '深色抬升靠这条线，不是投影');
+    final painted = find.descendant(
+      of: find.byType(OxGlassSurface),
+      matching: find.byWidgetPredicate(
+        (Widget w) => w is CustomPaint && w.painter != null,
+      ),
+    );
+    expect(painted, findsOneWidget, reason: '深色抬升靠内缘高光，不是投影');
+
+    await tester.pumpWidget(_host(
+      const OxGlassSurface(
+        tier: OxGlassBlurTier.none,
+        innerHighlightColor: Color(0x00000000),
+        child: SizedBox(width: 200, height: 120),
+      ),
+    ));
+    expect(painted, findsNothing);
   });
 
   testWidgets('三层同时存在不抛异常', (tester) async {

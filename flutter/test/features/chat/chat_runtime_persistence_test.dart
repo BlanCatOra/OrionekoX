@@ -60,7 +60,7 @@ void main() {
       providers.dispose();
     });
 
-    test('草稿按会话隔离、8000 字符截断且跨重启完整恢复', () async {
+    test('草稿按会话隔离、长草稿保留且跨重启完整恢复', () async {
       final persistence1 = OxPersistenceService(filePath: stateFilePath);
       final providers1 = OxAppProviders(persistence: persistence1);
       providers1.upsertProvider(const OxProviderConfig(
@@ -103,7 +103,8 @@ void main() {
       expect(chat2.activeEffectiveModel, equals('draft-model'));
 
       chat2.switchSession(sessionAId);
-      expect(chat2.currentDraft.length, equals(8000));
+      expect(chat2.currentDraft.length, equals(8500));
+      expect(chat2.currentDraft, equals(overLongDraft));
       expect(providers2.currentAgentId, equals('ox'));
 
       chat2.dispose();

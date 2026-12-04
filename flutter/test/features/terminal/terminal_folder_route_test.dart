@@ -104,7 +104,10 @@ void main() {
       'east/馆 A/手册',
     ]);
     expect(controller.activeSession?.cwd, east);
-    expect(find.byTooltip(west), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is Tooltip && w.message == west),
+      findsOneWidget,
+    );
     controller.switchSession(0);
     await tester.pumpAndSettle();
     final original = controller.activeSession;
