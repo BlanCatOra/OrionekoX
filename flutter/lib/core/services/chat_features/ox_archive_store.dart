@@ -37,8 +37,13 @@ class OxArchiveStore {
 
   static const sessionTable = 'ox_archived_session';
   static const messageTable = 'ox_archived_message';
+  static const searchTable = 'ox_archived_message_fts';
 
   final Database _db;
+
+  /// 全文索引是否可用。不可用时检索退回 `LIKE`，不因索引缺失而丢功能。
+  bool get searchIndexed => _searchIndexed;
+  bool _searchIndexed = false;
 
   void _migrate() {
     _db.execute('''
@@ -62,6 +67,57 @@ CREATE TABLE IF NOT EXISTS $messageTable (
       'CREATE INDEX IF NOT EXISTS ox_archived_message_page '
       'ON $messageTable (sessionId, seq DESC);',
     );
+    try {
+      _db.execute(
+        'CREATE VIRTUAL TABLE IF NOT EXISTS $searchTable USING fts5('
+        'sessionId UNINDEXED, seq UNINDEXED, body, tokenize = "trigram")',
+      );
+      _searchIndexed = true;
+    } catch (_) {
+      // 编译期没有 FTS5 或没有 trigram 分词时，检索走 LIKE。
+      _searchIndexed = false;
+    }
+  }
+
+  /// 冷库侧正文检索，返回 `seq` 与原文，按 `seq` 升序。
+  List<({int seq, String body})> search(
+    String sessionId,
+    String query, {
+    int limit = 50,
+    bool snippets = true,
+  }) {
+    final needle = query.trim();
+    if (needle.isEmpty || limit <= 0) return const [];
+    if (_searchIndexed) {
+      try {
+        final rows = _db.select(
+          'SELECT seq, ${snippets ? 'snippet($searchTable, 2, "", "", "…", 24)' : 'body'} AS body '
+          'FROM $searchTable WHERE sessionId = ? AND $searchTable MATCH ? '
+          'ORDER BY seq ASC LIMIT ?',
+          [sessionId, '"${needle.replaceAll('"', '""')}"', limit],
+        );
+        return [
+          for (final row in rows)
+            (seq: (row['seq'] as int?) ?? 0, body: row['body'] as String? ?? ''),
+        ];
+      } catch (_) {
+        // 查询语法问题退回 LIKE，结果仍然正确只是慢一点。
+      }
+    }
+    final rows = _db.select(
+      'SELECT seq, payloadJson FROM $messageTable '
+      'WHERE sessionId = ? AND payloadJson LIKE ? ORDER BY seq ASC LIMIT ?',
+      [sessionId, '%${needle.replaceAll('%', '\\%').replaceAll('_', '\\_')}%', limit],
+    );
+    return [
+      for (final row in rows)
+        (
+          seq: (row['seq'] as int?) ?? 0,
+          body: (row['payloadJson'] as String? ?? '').length > 240
+              ? '${(row['payloadJson'] as String).substring(0, 240)}…'
+              : (row['payloadJson'] as String? ?? ''),
+        ),
+    ];
   }
 
   void _transaction(void Function() body) {
@@ -90,6 +146,9 @@ CREATE TABLE IF NOT EXISTS $messageTable (
     final cursor = archivedThroughSeq ?? (rows.isEmpty ? 0 : rows.length - 1);
     _transaction(() {
       _db.execute('DELETE FROM $messageTable WHERE sessionId = ?', [sessionId]);
+      if (_searchIndexed) {
+        _db.execute('DELETE FROM $searchTable WHERE sessionId = ?', [sessionId]);
+      }
       final insert = _db.prepare(
         'INSERT INTO $messageTable (sessionId, seq, payloadJson) VALUES (?, ?, ?)',
       );
@@ -99,6 +158,18 @@ CREATE TABLE IF NOT EXISTS $messageTable (
         }
       } finally {
         insert.close();
+      }
+      if (_searchIndexed) {
+        final index = _db.prepare(
+          'INSERT INTO $searchTable (sessionId, seq, body) VALUES (?, ?, ?)',
+        );
+        try {
+          for (var i = 0; i < rows.length; i++) {
+            index.execute([sessionId, i, _searchBody(rows[i])]);
+          }
+        } finally {
+          index.close();
+        }
       }
       _db.execute(
         'INSERT INTO $sessionTable '
@@ -225,8 +296,18 @@ CREATE TABLE IF NOT EXISTS $messageTable (
   void drop(String sessionId) {
     _transaction(() {
       _db.execute('DELETE FROM $messageTable WHERE sessionId = ?', [sessionId]);
+      if (_searchIndexed) {
+        _db.execute('DELETE FROM $searchTable WHERE sessionId = ?', [sessionId]);
+      }
       _db.execute('DELETE FROM $sessionTable WHERE sessionId = ?', [sessionId]);
     });
+  }
+
+  /// 索引里只放可读正文，避免把 JSON 键名也搜出来。
+  String _searchBody(Map<String, dynamic> row) {
+    final text = row['text'];
+    if (text is String && text.trim().isNotEmpty) return text;
+    return jsonEncode(row);
   }
 
   /// 库文件占用，用于验证“主 JSON 体积下降”。

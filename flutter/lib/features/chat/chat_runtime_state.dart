@@ -2952,6 +2952,47 @@ class OxChatRuntimeController extends ChangeNotifier {
     return loaded;
   }
 
+  /// 检索用：归档会话把冷库里热窗之外的原文也一起解码，按原顺序返回。
+  ///
+  /// 只在用户发起正文检索时调用；查完即弃，不写回 `_sessionMessages`，
+  /// 免得一次搜索把整段冷数据留在内存里。
+  List<OxChatMessage> searchMessagesOf(String sessionId) {
+    final live = _sessionMessages[sessionId];
+    final archive = _sessionArchive;
+    if (archive == null || !archive.store.contains(sessionId)) {
+      return live ?? messagesOf(sessionId);
+    }
+    final liveRows = live ?? const <OxChatMessage>[];
+    final liveIds = <String>{for (final row in liveRows) row.id};
+    if (archive.store.countOf(sessionId) <= liveIds.length) return liveRows;
+    final owner = _ownerOf(sessionId);
+    final older = <OxChatMessage>[];
+    for (final row in archive.store.readAll(sessionId)) {
+      final message = _readLocalMessage(row, sessionId, owner);
+      if (!liveIds.contains(message.id)) older.add(message);
+    }
+    return <OxChatMessage>[...older, ...liveRows];
+  }
+
+  /// 打开检索命中前把那条原文取进内存，命中更早的页时也能直接定位。
+  bool ensureMessageLoaded(String sessionId, String messageId) {
+    if (messageId.isEmpty) return false;
+    final live = _sessionMessages[sessionId];
+    if (live != null && live.any((row) => row.id == messageId)) return true;
+    final archive = _sessionArchive;
+    if (archive == null || !archive.store.contains(sessionId)) return false;
+    if (live == null) messagesOf(sessionId);
+    var guard = 0;
+    while (hasOlderHistory(sessionId) && guard < 200) {
+      guard++;
+      loadOlderHistory(sessionId);
+      final rows = _sessionMessages[sessionId];
+      if (rows != null && rows.any((row) => row.id == messageId)) return true;
+    }
+    final rows = _sessionMessages[sessionId];
+    return rows != null && rows.any((row) => row.id == messageId);
+  }
+
   String? _ownerOf(String sessionId) => sessions
       .where((session) => session.id == sessionId)
       .map((session) => session.agentId)

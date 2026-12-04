@@ -85,8 +85,32 @@ void main() {
     expect(store.readAll('s1'), isEmpty);
   });
 
-  test('落盘库重开后仍可读，且占用大于零', () {
-    final dir = Directory.systemTemp.createTempSync('ox-archive-store-');
+  test('冷库侧检索命中正文，按 seq 升序返回', () {
+    final store = OxArchiveStore();
+    addTearDown(store.close);
+    store.archiveAll(sessionId: 's1', rows: rows(12));
+    // ignore: avoid_print
+    print('fts5 trigram index: ${store.searchIndexed}');
+    store.archiveAll(
+      sessionId: 's2',
+      rows: <Map<String, dynamic>>[
+        <String, dynamic>{'id': 'x1', 'text': '这里提到合同条款'},
+      ],
+    );
+
+    final hits = store.search('s1', '第 7 条');
+    expect(hits.length, 1);
+    expect(hits.single.seq, 7);
+    expect(store.search('s2', '合同').single.seq, 0);
+    expect(store.search('s1', '合同'), isEmpty, reason: '检索不应跨会话串味');
+    expect(store.search('s1', '   '), isEmpty);
+    expect(store.search('s1', '第 7 条', limit: 0), isEmpty);
+
+    store.drop('s1');
+    expect(store.search('s1', '第 7 条'), isEmpty, reason: '删库后索引也要一起清');
+  });
+
+  test('落盘库重开后仍可读，且占用大于零', () {    final dir = Directory.systemTemp.createTempSync('ox-archive-store-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final path = '${dir.path}/archive.db';
 

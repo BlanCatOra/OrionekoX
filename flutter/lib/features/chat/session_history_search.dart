@@ -20,7 +20,7 @@ extension OxSessionHistoryLocation on OxSessionHistoryTarget {
           pattern.hasMatch(sessionHistoryAgentName(runtime, providers, agentId));
     }
     final row = runtime
-        .messagesOf(sessionId)
+        .searchMessagesOf(sessionId)
         .where((m) => m.id == messageId)
         .firstOrNull;
     return row != null &&

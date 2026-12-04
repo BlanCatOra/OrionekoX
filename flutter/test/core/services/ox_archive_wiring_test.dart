@@ -198,4 +198,76 @@ void main() {
     expect(restored.messagesOf('s_main').length, 300);
     expect(restored.messagesOf('s_main').last.id, 'm299');
   });
+
+  test('冷库写完但主 JSON 未重写就重启：按主 JSON 读，下一次落盘自愈', () {
+    final dir = Directory.systemTemp.createTempSync('ox-archive-crash-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final rows = <Map<String, dynamic>>[
+      <String, dynamic>{'id': 'm0', 'isUser': true, 'text': '崩溃前第一条'},
+      <String, dynamic>{'id': 'm1', 'isUser': false, 'text': '崩溃前第二条'},
+    ];
+    final store = OxArchiveStore(dbPath: '${dir.path}/chat_archive.db');
+    addTearDown(store.close);
+    store.archiveAll(sessionId: 's_main', rows: rows, agentId: 'ox');
+
+    // 模拟崩溃现场：冷库已写，主 JSON 里归档标记和原文都还在。
+    final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+    disk.saveSync(<String, dynamic>{
+      'chatSessions': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 's_main',
+          'agentId': 'ox',
+          'title': '崩溃现场',
+          'updatedAt': '2026-12-05T00:00:00.000Z',
+          'archiveMark': <dynamic>['m1', 2],
+          'archivedAt': '2026-12-05T00:00:00.000Z',
+          'archivedThroughSeq': 1,
+        },
+      ],
+      'chatMessages': <String, dynamic>{'s_main': rows},
+    });
+
+    final chat = OxChatRuntimeController(persistence: disk, seedInitialDemo: false);
+    addTearDown(chat.dispose);
+    expect(chat.messagesOf('s_main').length, 2, reason: '重启后先按主 JSON 读，不丢原文');
+
+    chat.renameSession('s_main', '崩溃后修复');
+    final saved = disk.loadSync();
+    expect(
+      (saved['chatMessages'] as Map).containsKey('s_main'),
+      isFalse,
+      reason: '下一次落盘应把归档会话从主 JSON 摘掉',
+    );
+    expect(store.readAll('s_main').length, 2, reason: '冷库原文不能被误删');
+    expect(chat.messagesOf('s_main').length, 2);
+  });
+
+  test('正文检索覆盖冷库更早的页，命中后能把那条原文取回内存', () {
+    final dir = Directory.systemTemp.createTempSync('ox-archive-search-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final rows = <Map<String, dynamic>>[
+      for (var i = 0; i < 300; i++)
+        <String, dynamic>{'id': 'm$i', 'isUser': i.isEven, 'text': '第 $i 条正文'},
+    ];
+    final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+    disk.saveSync(<String, dynamic>{
+      'chatSessions': <Map<String, dynamic>>[
+        <String, dynamic>{'id': 's_main', 'agentId': 'ox', 'title': '检索试验'},
+      ],
+      'chatMessages': <String, dynamic>{'s_main': rows},
+    });
+    final chat = OxChatRuntimeController(persistence: disk, seedInitialDemo: false);
+    addTearDown(chat.dispose);
+    chat.organizeSessions([chat.activeSession], OxSessionAction.archive);
+
+    expect(chat.messagesOf('s_main').length, OxChatRuntimeController.archiveHotWindow);
+    final searchable = chat.searchMessagesOf('s_main');
+    expect(searchable.length, 300, reason: '检索必须看到热窗之外的原文');
+    expect(searchable.first.id, 'm0');
+    expect(searchable.last.id, 'm299');
+
+    expect(chat.messagesOf('s_main').any((r) => r.id == 'm5'), isFalse);
+    expect(chat.ensureMessageLoaded('s_main', 'm5'), isTrue);
+    expect(chat.messagesOf('s_main').any((r) => r.id == 'm5'), isTrue);
+  });
 }

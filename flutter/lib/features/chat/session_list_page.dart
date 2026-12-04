@@ -141,7 +141,7 @@ class _SessionListPageState extends State<SessionListPage> {
         var size = 0;
         int? nextRelease;
         for (final session in runtime.sessions) {
-          final messages = runtime.messagesOf(session.id);
+          final messages = runtime.searchMessagesOf(session.id);
           for (var i = messages.length - 1; i >= 0; i--) {
             final row = messages[i];
             final text = row.visibleTextAt(now);
@@ -285,6 +285,8 @@ class _SessionListPageState extends State<SessionListPage> {
       (widget.onOpenSession ?? runtime.switchSession)(row.id);
       return;
     }
+    // 命中可能落在冷库更早的页：先把那条原文取进内存再定位。
+    if (hit != null) runtime.ensureMessageLoaded(row.id, hit.id);
     final target = (
       agentId: row.agentId,
       sessionId: row.id,
