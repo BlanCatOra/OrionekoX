@@ -2254,15 +2254,24 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
         return
     if state["native"] and state["native"] != sess.native:
         sess.native = state["native"]
-    if state["is_error"] and state["error_text"]:
-        yield {"type": "error", "message": state["error_text"]}
+    if state["is_error"]:
+        tail = strip_ansi(stderr_tail.decode("utf-8", "replace"))[-1500:].strip()
+        msg = state["error_text"] or tail or f"{harness} 返回错误状态（未提供错误说明）"
+        yield {"type": "error", "message": clip(msg, 2000)}
         return
     if not state["result_seen"] and not state["final"]:
         state["final"] = state["text"]
     if p.returncode:
         tail = strip_ansi(stderr_tail.decode("utf-8", "replace"))[-1500:].strip()
+        code_label = (f"{harness} 信号 {-p.returncode}" if p.returncode < 0
+                      else f"{harness} 退出码 {p.returncode}")
+        msg = f"{tail}（{code_label}）" if tail else code_label
         yield {"type": "error",
-               "message": clip(tail or f"{harness} exit {p.returncode}", 2000)}
+               "message": clip(msg, 2000),
+               "exit_code": p.returncode}
+        return
+    if harness == "claude" and not state["result_seen"]:
+        yield {"type": "error", "message": "Claude Code 未返回本轮完成回执"}
         return
     if harness == "pi" and not state["result_seen"]:
         yield {"type": "error", "message": "Pi 未返回本轮的 agent_settled 完成事件"}
@@ -5945,7 +5954,7 @@ class Continuations:
                 "activity": json.loads(row["activity"]) if row["activity"] else [],
                 "source": "cli" if row["request_hash"].startswith("terminal:") else "phone",
             }
-            if row["status"] == "stopped" and row["partial_text"]:
+            if row["status"] in ("stopped", "failed", "interrupted") and row["partial_text"]:
                 record["partial_text"] = row["partial_text"]
                 record["incomplete"] = True
             return record
@@ -5990,7 +5999,7 @@ class Continuations:
                     else:
                         if share is None and row["status"] in ("completed", "failed") and activity is not None:
                             record["activity"] = json.loads(activity)
-                        if row["status"] == "stopped" and partial_text:
+                        if row["status"] in ("stopped", "failed", "interrupted") and partial_text:
                             record["partial_text"] = partial_text
                             record["incomplete"] = True
                     attachment = self.attachment_receipt(sess, record, local_attachments and share is None)
@@ -7119,7 +7128,7 @@ class Bridge:
                     answer = ""
                     partial_text = (
                         ""
-                        if not stopped or owner_text_overflow or text_overflow
+                        if owner_text_overflow or text_overflow
                         else text_buffer.decode("utf-8", errors="replace")
                     )
                 try:

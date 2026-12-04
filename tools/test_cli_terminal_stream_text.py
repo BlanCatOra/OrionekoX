@@ -62,6 +62,32 @@ sys.stdout.write(body.getvalue())
         self.assertEqual(run.stdout, "保留文字\n")
         self.assertEqual(run.stderr, "")
 
+    def test_split_sgr_and_osc_title_are_stripped_across_locales(self):
+        import os
+        child = r'''
+import io
+import runpy
+import sys
+module = runpy.run_path(sys.argv[1])
+body, status = io.StringIO(), io.StringIO()
+reply = module["TerminalReply"](body, status)
+reply.write({"type": "text", "text": "\x1b[31"})
+reply.write({"type": "text", "text": "m你好世界\x1b[0m\x1b]0;fixture-title\x07"})
+reply.write({"type": "done", "text": "\x1b[31m你好世界\x1b[0m\x1b]0;fixture-title\x07"})
+sys.stdout.buffer.write(body.getvalue().encode("utf-8"))
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            host = Path(folder) / "ox-harness-bridge.py"
+            shutil.copyfile(ROOT / host.name, host)
+            for locale in ("C.UTF-8", "C"):
+                env = {**os.environ, "LC_ALL": locale, "LANG": locale}
+                run = subprocess.run(
+                    [sys.executable, "-I", "-B", "-c", child, str(host)],
+                    capture_output=True, env=env, check=True, timeout=8,
+                )
+                self.assertEqual(run.stdout.decode("utf-8"), "你好世界\n")
+                self.assertEqual(run.stderr, b"")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8841,6 +8841,51 @@ class SessionResumeTest(unittest.TestCase):
                 msg_missing = bridge.missing_cli_message("claude")
                 self.assertEqual(msg_missing, "claude CLI not found on bridge host")
 
+    def test_run_json_lines_enforces_claude_completion_and_error_exit_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            sess = bridge.Session(sid="oxs_1122334455667788", harness="claude", cwd=str(cwd))
+
+            script_no_result = cwd / "no_result.py"
+            script_no_result.write_text(
+                "import json, sys\n"
+                "print(json.dumps({'type':'assistant','message':{'id':'m1','content':[{'type':'text','text':'半截回复'}]}}), flush=True)\n",
+                encoding="utf-8",
+            )
+            events = list(bridge.run_json_lines(
+                sess, [sys.executable, str(script_no_result)], 10, "claude", bridge.parse_claude_event,
+            ))
+            self.assertEqual(events[-1]["type"], "error")
+            self.assertIn("完成回执", events[-1]["message"])
+            self.assertTrue(any(e.get("type") == "text" and "半截回复" in e.get("text", "") for e in events))
+
+            script_empty_err = cwd / "empty_err.py"
+            script_empty_err.write_text(
+                "import json\n"
+                "print(json.dumps({'type':'assistant','message':{'id':'m2','content':[{'type':'text','text':'片段'}]}}), flush=True)\n"
+                "print(json.dumps({'type':'result','subtype':'error','is_error':True}), flush=True)\n",
+                encoding="utf-8",
+            )
+            events_err = list(bridge.run_json_lines(
+                sess, [sys.executable, str(script_empty_err)], 10, "claude", bridge.parse_claude_event,
+            ))
+            self.assertEqual(events_err[-1]["type"], "error")
+            self.assertIn("claude", events_err[-1]["message"].lower())
+
+            for code in (17, 23):
+                script_exit = cwd / f"exit_{code}.py"
+                script_exit.write_text(
+                    f"import sys\nsys.stderr.write('\\x1b[31msame stderr\\x1b[0m\\n')\nsys.exit({code})\n",
+                    encoding="utf-8",
+                )
+                ev = list(bridge.run_json_lines(
+                    sess, [sys.executable, str(script_exit)], 10, "claude", bridge.parse_claude_event,
+                ))
+                self.assertEqual(ev[-1]["type"], "error")
+                self.assertEqual(ev[-1]["exit_code"], code)
+                self.assertIn(str(code), ev[-1]["message"])
+                self.assertIn("same stderr", ev[-1]["message"])
+
 
 if __name__ == "__main__":
     unittest.main()
