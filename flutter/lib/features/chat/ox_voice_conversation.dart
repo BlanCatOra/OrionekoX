@@ -622,6 +622,14 @@ class OxVoiceConversation extends OxVoiceChainService {
   @override
   void dispose() {
     _disposed = true;
+    // 助手浮窗的语音会话关闭即封存：原文进冷库，归档页可回看与转普通会话。
+    if (_assistant) {
+      try {
+        chat.archiveVoiceTranscript(session);
+      } catch (_) {
+        // 归档失败不能挡住退出；下次启动仍按活跃会话加载原文。
+      }
+    }
     chat.removeListener(_chatChanged);
     providers.removeListener(_chatChanged);
     unawaited(cancel().whenComplete(audio.dispose));

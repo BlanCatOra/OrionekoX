@@ -366,6 +366,53 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   final Set<String> _expandedThinking = <String>{};
   final Set<String> _expandedToolCards = <String>{};
   final Set<String> _initialMessageIds = <String>{};
+
+  /// 归档会话触顶分页：一次只取一页，滚回顶部再取。
+  bool _loadingOlderHistory = false;
+
+  void _onScrollForOlderHistory() {
+    if (!mounted || _loadingOlderHistory) return;
+    final position = _scrollCtrl.positions.singleOrNull;
+    if (position == null || !position.hasContentDimensions) return;
+    if (position.pixels > 160) return;
+    _loadOlderHistory();
+  }
+
+  /// 把更早一页接到热窗前，并保持当前阅读位置不跳动。
+  void _loadOlderHistory() {
+    if (_loadingOlderHistory || !mounted) return;
+    final session = _runtime.activeSessionId;
+    if (!_runtime.hasOlderHistory(session)) return;
+    final position = _scrollCtrl.positions.singleOrNull;
+    final beforeExtent = position?.hasContentDimensions == true
+        ? position!.maxScrollExtent
+        : null;
+    final beforePixels = position?.pixels ?? 0;
+    _loadingOlderHistory = true;
+    final loaded = _runtime.loadOlderHistory(session);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _loadingOlderHistory = false;
+      final current = _scrollCtrl.positions.singleOrNull;
+      if (loaded == 0 || current == null || !current.hasContentDimensions) {
+        return;
+      }
+      if (beforeExtent != null && _runtime.activeSessionId == session) {
+        final grown = current.maxScrollExtent - beforeExtent;
+        if (grown > 0.5) {
+          current.jumpTo(
+            (beforePixels + grown).clamp(
+              current.minScrollExtent,
+              current.maxScrollExtent,
+            ),
+          );
+        }
+      }
+      if (_runtime.hasOlderHistory(session) && current.pixels <= 0.5) {
+        _onScrollForOlderHistory();
+      }
+    });
+  }
   bool _composerFocused = false;
   final _composerControls = ValueNotifier<int>(0);
   late final _editorChanges = Listenable.merge([_composerControls, _inputCtrl]);
@@ -495,6 +542,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _inputCtrl = TextEditingController()..addListener(_onComposerEditingChanged);
     refreshSharedDraft(_boundSessionId);
     _runtime.addListener(_onRuntimeTick);
+    _scrollCtrl.addListener(_onScrollForOlderHistory);
     _runtime.layoutChanges.addListener(_rememberVisibleReplyBody);
     _detachChatEffects = _runtime.attachChatEffectViewport(_captureChatEffect);
     _chatEffectLifecycle = AppLifecycleListener(onStateChange: (state) {
@@ -1151,6 +1199,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     if (_ownsRuntime) {
       _runtime.dispose();
     }
+    _scrollCtrl.removeListener(_onScrollForOlderHistory);
     _scrollCtrl.dispose();
     _laidOutScrollOffset.dispose();
     _composerControls.dispose();
@@ -2783,10 +2832,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
     Widget messageAt(BuildContext context, int index) {
       if (index == 0) {
+        final older = !_runtime.multiSelect && _runtime.hasOlderHistory(owner.sessionId);
         return RepaintBoundary(
-          child: _onReadingAxis(
-            readingWidth,
-            _buildThreadHeader(tokens, hasMessages: true, heading: heading),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _onReadingAxis(
+                readingWidth,
+                _buildThreadHeader(tokens, hasMessages: true, heading: heading),
+              ),
+              if (older) _buildOlderHistoryRow(context, owner.sessionId),
+            ],
           ),
         );
       }
@@ -2917,6 +2973,30 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 归档会话顶部的“更早消息”入口。滚到顶部也会自动加载一页。
+  Widget _buildOlderHistoryRow(BuildContext context, String sessionId) {
+    final remaining = _runtime.olderHistoryCount(sessionId);
+    final label = _loadingOlderHistory
+        ? '正在载入更早的消息…'
+        : remaining > 0
+        ? '载入更早的消息（还有 $remaining 条）'
+        : '载入更早的消息';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Center(
+        child: TextButton(
+          onPressed: _loadingOlderHistory ? null : _loadOlderHistory,
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+            textStyle: Theme.of(context).textTheme.labelMedium,
+          ),
+          child: Text(label),
+        ),
       ),
     );
   }

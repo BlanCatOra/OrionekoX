@@ -1,14 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/chat_features/ox_session_archive.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 import '../chat_runtime_state.dart';
 
-String sessionOrganizationLabel(OxChatSessionMeta session) => session.isArchived
-    ? '已归档'
-    : session.isPinned
-    ? '已置顶'
-    : '';
+String sessionOrganizationLabel(OxChatSessionMeta session) {
+  final voice = session.sessionKind == OxSessionKind.assistantEphemeral;
+  if (session.isArchived) return voice ? '语音对话 · 已封存' : '已归档';
+  if (voice) return '语音对话';
+  return session.isPinned ? '已置顶' : '';
+}
 
 bool organizeChatSessions(
   BuildContext context,

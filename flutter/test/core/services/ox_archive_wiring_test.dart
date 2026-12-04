@@ -128,10 +128,74 @@ void main() {
     chat.organizeSessions([chat.activeSession], OxSessionAction.archive);
     watch.stop();
     final after = File(statePath).lengthSync();
+    // ignore: avoid_print
+    print('archive 2000 rows: ${watch.elapsedMilliseconds}ms, '
+        'state ${before ~/ 1024}KB -> ${after ~/ 1024}KB');
 
     expect(after, lessThan(before ~/ 2), reason: '归档后主状态应显著变小');
     expect(watch.elapsedMilliseconds, lessThan(1500));
-    // 归档后仍能整段读回，说明变小不是丢数据换来的。
-    expect(chat.messagesOf('s_main').length, 2000);
+
+    // 归档后只驻留尾部热窗，更早的按下标一页页取，取完仍是完整 2000 条。
+    final hot = chat.messagesOf('s_main');
+    expect(hot.length, OxChatRuntimeController.archiveHotWindow);
+    expect(hot.last.id, 'm1999');
+    expect(chat.olderHistoryCount('s_main'), 2000 - hot.length);
+    var pages = 0;
+    while (chat.loadOlderHistory('s_main') > 0) {
+      pages++;
+      expect(pages, lessThan(30), reason: '分页不应无限循环');
+    }
+    final all = chat.messagesOf('s_main');
+    expect(all.length, 2000);
+    expect(all.first.id, 'm0');
+    expect(all.last.id, 'm1999');
+    expect(chat.hasOlderHistory('s_main'), isFalse);
+  });
+
+  test('.oxbak 导出快照带上归档原文，换机导入后历史仍完整', () {
+    final dir = Directory.systemTemp.createTempSync('ox-archive-roundtrip-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final rows = <Map<String, dynamic>>[
+      for (var i = 0; i < 300; i++)
+        <String, dynamic>{
+          'id': 'm$i',
+          'isUser': i.isEven,
+          'text': '第 $i 条，归档后经备份往返。',
+        },
+    ];
+    final source = OxPersistenceService(filePath: '${dir.path}/source/state.json');
+    source.saveSync(<String, dynamic>{
+      'chatSessions': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 's_main',
+          'agentId': 'ox',
+          'title': '往返试验',
+          'updatedAt': '2026-12-05T00:00:00.000Z',
+        },
+      ],
+      'chatMessages': <String, dynamic>{'s_main': rows},
+    });
+    final chat = OxChatRuntimeController(persistence: source, seedInitialDemo: false);
+    addTearDown(chat.dispose);
+    chat.organizeSessions([chat.activeSession], OxSessionAction.archive);
+    expect(chat.messagesOf('s_main').length, OxChatRuntimeController.archiveHotWindow);
+    while (chat.loadOlderHistory('s_main') > 0) {}
+    expect(chat.messagesOf('s_main').length, 300);
+
+    final exported = source.loadForBackupExportSync();
+    expect(
+      ((exported['chatMessages'] as Map)['s_main'] as List).length,
+      300,
+      reason: '导出快照必须带回冷库原文，否则换机后历史缺段',
+    );
+
+    // 模拟导入落盘：快照写进新目录，冷库为空，热窗重新分页补齐。
+    final target = OxPersistenceService(filePath: '${dir.path}/target/state.json');
+    target.saveSync(exported);
+    final restored = OxChatRuntimeController(persistence: target, seedInitialDemo: false);
+    addTearDown(restored.dispose);
+    // 导入后的快照本身就带全量原文，历史不应缺段。
+    expect(restored.messagesOf('s_main').length, 300);
+    expect(restored.messagesOf('s_main').last.id, 'm299');
   });
 }

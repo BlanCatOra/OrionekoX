@@ -35,8 +35,9 @@ extension OxSessionLibrary on OxChatRuntimeController {
   /// 宁可体积不降，也不让原文在落库前离开内存。
   void _archiveToStore(
     OxChatSessionMeta session,
-    List<OxChatMessage> rows,
-  ) {
+    List<OxChatMessage> rows, {
+    OxSessionKind kind = OxSessionKind.standard,
+  }) {
     final archive = _sessionArchive;
     if (archive == null) return;
     if (rows.isEmpty && archive.store.contains(session.id)) return;
@@ -46,19 +47,36 @@ extension OxSessionLibrary on OxChatRuntimeController {
         sessionId: session.id,
         rows: [for (final row in rows) _localMessageJson(row)],
         agentId: session.agentId,
-        kind: OxSessionKind.standard.wire,
+        kind: kind.wire,
         archivedThroughSeq: rows.isEmpty ? 0 : rows.length - 1,
         archivedAt: stamp,
       );
       session._archivedAt = stamp.toIso8601String();
       session._archivedThroughSeq = rows.isEmpty ? 0 : rows.length - 1;
-      session._sessionKind = OxSessionKind.standard.wire;
+      session._sessionKind = kind.wire;
       _sessionMessages.remove(session.id);
+      _archiveWindowLoaded.remove(session.id);
     } catch (_) {
       session._archive = null;
       session._archivedAt = '';
       session._archivedThroughSeq = 0;
     }
+  }
+
+  /// 助手语音浮窗关闭：整段原文进冷库，会话标成语音临时会话。
+  ///
+  /// 语音对话不进普通会话列表，归档页里单独折叠；转成普通会话只需恢复。
+  bool archiveVoiceTranscript(String sessionId) {
+    if (_disposed) return false;
+    final session = sessions.where((s) => s.id == sessionId).firstOrNull;
+    if (session == null) return false;
+    final rows = messagesOf(sessionId);
+    if (rows.isEmpty) return false;
+    session._archive ??= (tail: rows.lastOrNull?.id ?? '', count: rows.length);
+    _archiveToStore(session, rows, kind: OxSessionKind.assistantEphemeral);
+    if (!session.isArchived) return false;
+    _persistSafely();
+    return true;
   }
 
   OxChatSessionMeta _libraryLanding(String agentId) {
@@ -112,8 +130,8 @@ extension OxSessionLibrary on OxChatRuntimeController {
           s._archive ??= (tail: rows.lastOrNull?.id ?? '', count: rows.length);
           _archiveToStore(s, rows);
         case OxSessionAction.restore:
-          // 先把冷库原文读回内存，恢复后主 JSON 才接得回这段历史。
-          messagesOf(s.id);
+          // 先把冷库原文整段读回内存，恢复后主 JSON 才接得回这段历史。
+          if (!restoreArchivedHistory(s.id)) messagesOf(s.id);
           s._archive = null;
       }
     }

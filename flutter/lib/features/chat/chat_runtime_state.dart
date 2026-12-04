@@ -900,6 +900,7 @@ class OxChatSessionMeta {
   int _archivedThroughSeq = 0;
   String _sessionKind = OxSessionKind.standard.wire;
   bool get isArchived => _archive != null;
+  OxSessionKind get sessionKind => OxSessionKind.parse(_sessionKind);
   bool get isPinned => !isArchived && _pinTime > 0;
   String _conversationSearchQuery = '';
   _ReplyFork? _fork;
@@ -2412,6 +2413,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxArchiveStore? _archiveStore;
   OxSessionArchive? _archiveHandle;
 
+  /// 归档会话在内存里保留的尾部窗口条数。
+  static const int archiveHotWindow = 120;
+  final Map<String, int> _archiveWindowLoaded = <String, int>{};
+
   /// 冷库与主状态文件同目录。打不开时返回 null，归档退回“只写标记”，
   /// 绝不因为拆库失败而丢原文。
   OxSessionArchive? get _sessionArchive {
@@ -2933,18 +2938,73 @@ class OxChatRuntimeController extends ChangeNotifier {
     return hydrated;
   }
 
+  /// 归档会话只把尾部热窗读进内存，更早的原文留在冷库里按页取。
   List<OxChatMessage>? _hydrateArchivedSession(String sessionId) {
     final archive = _sessionArchive;
     if (archive == null || !archive.store.contains(sessionId)) return null;
-    final owner = sessions
-        .where((session) => session.id == sessionId)
-        .map((session) => session.agentId)
-        .firstOrNull;
-    final rows = archive.store.readAll(sessionId);
+    final rows = archive.store.page(sessionId: sessionId, limit: archiveHotWindow);
     if (rows.isEmpty) return null;
-    return [
+    final owner = _ownerOf(sessionId);
+    final loaded = [
       for (final row in rows) _readLocalMessage(row, sessionId, owner),
     ];
+    _archiveWindowLoaded[sessionId] = loaded.length;
+    return loaded;
+  }
+
+  String? _ownerOf(String sessionId) => sessions
+      .where((session) => session.id == sessionId)
+      .map((session) => session.agentId)
+      .firstOrNull;
+
+  /// 热窗外还有多少条更早的原文。
+  int olderHistoryCount(String sessionId) {
+    final archive = _sessionArchive;
+    if (archive == null || !archive.store.contains(sessionId)) return 0;
+    final loaded = _sessionMessages[sessionId]?.length ?? 0;
+    final total = archive.store.countOf(sessionId);
+    return total > loaded ? total - loaded : 0;
+  }
+
+  bool hasOlderHistory(String sessionId) => olderHistoryCount(sessionId) > 0;
+
+  /// 触顶分页：把更早一页接到热窗前面，返回本次载入条数。
+  int loadOlderHistory(String sessionId, {int limit = archiveHotWindow}) {
+    if (_disposed || limit <= 0) return 0;
+    final archive = _sessionArchive;
+    final live = _sessionMessages[sessionId];
+    if (archive == null || live == null) return 0;
+    final loaded = _archiveWindowLoaded[sessionId] ?? live.length;
+    final before = archive.store.countOf(sessionId) - loaded;
+    if (before <= 0) return 0;
+    final rows = archive.store.page(
+      sessionId: sessionId,
+      beforeSeq: before,
+      limit: limit,
+    );
+    if (rows.isEmpty) return 0;
+    final owner = _ownerOf(sessionId);
+    _sessionMessages[sessionId] = [
+      for (final row in rows) _readLocalMessage(row, sessionId, owner),
+      ...live,
+    ];
+    _archiveWindowLoaded[sessionId] = loaded + rows.length;
+    notifyListeners();
+    return rows.length;
+  }
+
+  /// 恢复时整段读回，热窗游标清空，之后按普通会话处理。
+  bool restoreArchivedHistory(String sessionId) {
+    final archive = _sessionArchive;
+    if (archive == null || !archive.store.contains(sessionId)) return false;
+    final rows = archive.store.readAll(sessionId);
+    if (rows.isEmpty) return false;
+    final owner = _ownerOf(sessionId);
+    _sessionMessages[sessionId] = [
+      for (final row in rows) _readLocalMessage(row, sessionId, owner),
+    ];
+    _archiveWindowLoaded.remove(sessionId);
+    return true;
   }
 
   String conversationSearchQuery(String session) =>
