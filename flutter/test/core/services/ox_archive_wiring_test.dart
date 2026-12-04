@@ -90,4 +90,48 @@ void main() {
     expect(rows.length, 2);
     expect((rows.last as Map)['text'], '归档二');
   });
+
+  test('大会话归档后主状态体积显著下降', () {
+    final dir = Directory.systemTemp.createTempSync('ox-archive-volume-');
+    final statePath = '${dir.path}/state.json';
+    final disk = OxPersistenceService(filePath: statePath);
+    final rows = <Map<String, dynamic>>[
+      for (var i = 0; i < 2000; i++)
+        <String, dynamic>{
+          'id': 'm$i',
+          'isUser': i.isEven,
+          'text': '第 $i 条消息，用来把主状态撑大。$i$i$i$i$i$i$i$i',
+        },
+    ];
+    disk.saveSync(<String, dynamic>{
+      'chatSessions': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 's_main',
+          'agentId': 'ox',
+          'title': '两千条',
+          'updatedAt': '2026-12-05T00:00:00.000Z',
+        },
+      ],
+      'chatMessages': <String, dynamic>{'s_main': rows},
+    });
+    final chat = OxChatRuntimeController(
+      persistence: disk,
+      seedInitialDemo: false,
+    );
+    addTearDown(() {
+      chat.dispose();
+      dir.deleteSync(recursive: true);
+    });
+
+    final before = File(statePath).lengthSync();
+    final watch = Stopwatch()..start();
+    chat.organizeSessions([chat.activeSession], OxSessionAction.archive);
+    watch.stop();
+    final after = File(statePath).lengthSync();
+
+    expect(after, lessThan(before ~/ 2), reason: '归档后主状态应显著变小');
+    expect(watch.elapsedMilliseconds, lessThan(1500));
+    // 归档后仍能整段读回，说明变小不是丢数据换来的。
+    expect(chat.messagesOf('s_main').length, 2000);
+  });
 }
