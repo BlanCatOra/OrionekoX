@@ -44,6 +44,7 @@ class OxArchiveStore {
   static const sessionTable = 'ox_archived_session';
   static const messageTable = 'ox_archived_message';
   static const searchTable = 'ox_archived_message_fts';
+  static const candidateTable = 'ox_memory_candidate';
 
   final Database _db;
 
@@ -73,6 +74,14 @@ CREATE TABLE IF NOT EXISTS $messageTable (
       'CREATE INDEX IF NOT EXISTS ox_archived_message_page '
       'ON $messageTable (sessionId, seq DESC);',
     );
+    _db.execute('''
+CREATE TABLE IF NOT EXISTS $candidateTable (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sessionId TEXT NOT NULL,
+  text TEXT NOT NULL,
+  createdAt TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+)''');
     try {
       _db.execute(
         'CREATE VIRTUAL TABLE IF NOT EXISTS $searchTable USING fts5('
@@ -333,6 +342,51 @@ CREATE TABLE IF NOT EXISTS $messageTable (
     ]);
   }
 
+  /// 记忆候选：同一个会话的同一条提要只留一条，避免每次归纳都刷出新候选。
+  int addCandidate(
+    String sessionId,
+    String text, {
+    String status = 'pending',
+    DateTime? at,
+  }) {
+    final body = text.trim();
+    if (body.isEmpty) return 0;
+    final existing = _db.select(
+      'SELECT id FROM $candidateTable WHERE sessionId = ? AND text = ? LIMIT 1',
+      [sessionId, body],
+    );
+    if (existing.isNotEmpty) return (existing.first['id'] as int?) ?? 0;
+    _db.execute(
+      'INSERT INTO $candidateTable (sessionId, text, createdAt, status) VALUES (?, ?, ?, ?)',
+      [sessionId, body, (at ?? DateTime.now()).toUtc().toIso8601String(), status],
+    );
+    return _db.lastInsertRowId;
+  }
+
+  List<({int id, String sessionId, String text, String status})> candidates({
+    int limit = 50,
+    String? status,
+  }) {
+    final rows = _db.select(
+      'SELECT id, sessionId, text, status FROM $candidateTable '
+      '${status == null ? '' : 'WHERE status = ? '}ORDER BY id DESC LIMIT ?',
+      [if (status != null) status, limit],
+    );
+    return [
+      for (final row in rows)
+        (
+          id: (row['id'] as int?) ?? 0,
+          sessionId: row['sessionId'] as String? ?? '',
+          text: row['text'] as String? ?? '',
+          status: row['status'] as String? ?? '',
+        ),
+    ];
+  }
+
+  void resolveCandidate(int id, String status) {
+    _db.execute('UPDATE $candidateTable SET status = ? WHERE id = ?', [status, id]);
+  }
+
   /// 会话彻底删除时才丢弃冷库；恢复只是读回，不删库。
   void drop(String sessionId) {
     _transaction(() {
@@ -341,6 +395,7 @@ CREATE TABLE IF NOT EXISTS $messageTable (
         _db.execute('DELETE FROM $searchTable WHERE sessionId = ?', [sessionId]);
       }
       _db.execute('DELETE FROM $sessionTable WHERE sessionId = ?', [sessionId]);
+      _db.execute('DELETE FROM $candidateTable WHERE sessionId = ?', [sessionId]);
     });
   }
 

@@ -370,6 +370,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
   /// 归档会话触顶分页：一次只取一页，滚回顶部再取。
   bool _loadingOlderHistory = false;
 
+  /// 超长回复折叠阈值（字符）与已展开的回复。
+  static const int _longReplyThreshold = 1800;
+  final Set<String> _expandedLongReplies = <String>{};
+
   void _onScrollForOlderHistory() {
     if (!mounted || _loadingOlderHistory) return;
     final position = _scrollCtrl.positions.singleOrNull;
@@ -3461,13 +3465,60 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
         ? c.contentPrimary
         : bubbleInk ?? c.contentPrimary;
     Widget replySurface(Widget body, {int? segment}) {
+      // 超长回复默认折起，正文超过阈值才出现展开入口；流式与多选时不折。
+      Widget foldBody(Widget child, int? seg) {
+        if (isStreaming || _runtime.multiSelect) return child;
+        final text = m.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
+        // 代码块有自己的折叠与分页，长正文才折。
+        if (text.length < _longReplyThreshold || text.contains('```')) {
+          return child;
+        }
+        final key = seg == null ? m.id : '${m.id}#$seg';
+        final expanded = _expandedLongReplies.contains(key);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (expanded)
+              child
+            else
+              SizedBox(
+                height: 320,
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    maxHeight: double.infinity,
+                    child: child,
+                  ),
+                ),
+              ),
+            TextButton(
+              onPressed: () => setState(() {
+                if (expanded) {
+                  _expandedLongReplies.remove(key);
+                } else {
+                  _expandedLongReplies.add(key);
+                }
+              }),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 32),
+                foregroundColor: c.contentSecondary,
+                textStyle: t.typography.label,
+              ),
+              child: Text(expanded ? '收起' : '展开全文'),
+            ),
+          ],
+        );
+      }
       final sticker = isStreaming ? null : m.reactionAt(segment);
       final surface = paintBubble(
-        sticker == null ? body : ConstrainedBox(
+        sticker == null ? foldBody(body, segment) : ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 42),
           child: Padding(
             padding: EdgeInsets.only(bottom: (20.0 - sp.sm - 2).clamp(0.0, 20.0)),
-            child: body,
+            child: foldBody(body, segment),
           ),
         ),
       );

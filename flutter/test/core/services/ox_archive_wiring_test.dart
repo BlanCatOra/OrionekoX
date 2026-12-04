@@ -303,6 +303,13 @@ void main() {
     expect(archived.summary, contains('最后说到'));
     final archivedMeta = chat.sessions.where((s) => s.id == 's_main').first;
     expect(archivedMeta.archiveSummaryStatus, 'ready');
+    // 摘要同时成为记忆候选，确认后才算入库。
+    final candidates = chat.memoryCandidates();
+    expect(candidates.length, 1);
+    expect(candidates.single.text, archived.summary);
+    expect(candidates.single.status, 'pending');
+    chat.resolveMemoryCandidate(candidates.single.id, 'accepted');
+    expect(chat.memoryCandidates().single.status, 'accepted');
     final sessions = (disk.loadSync()['chatSessions'] as List).cast<Map>();
     expect(
       sessions.where((s) => s['id'] == 's_main').first['archiveSummaryStatus'],

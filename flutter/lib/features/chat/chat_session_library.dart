@@ -64,6 +64,21 @@ extension OxSessionLibrary on OxChatRuntimeController {
     }
   }
 
+  /// 记忆候选：归档摘要把提要排进来，等用户确认或丢弃。
+  List<({int id, String sessionId, String text, String status})>
+  memoryCandidates({int limit = 50}) {
+    final archive = _sessionArchive;
+    if (archive == null) return const [];
+    return archive.store.candidates(limit: limit);
+  }
+
+  void resolveMemoryCandidate(int id, String status) {
+    final archive = _sessionArchive;
+    if (archive == null) return;
+    archive.store.resolveCandidate(id, status);
+    if (!_disposed) _notifySafely();
+  }
+
   /// 测试与退出前等待归档摘要落定。
   Future<void> settleArchiveSummaries() async {
     for (var i = 0; i < 400; i++) {
@@ -99,6 +114,8 @@ extension OxSessionLibrary on OxChatRuntimeController {
       await Future<void>.delayed(Duration.zero);
       text = summarizeArchivedRows(archive.store.readAll(sessionId));
       archive.store.setSummary(sessionId, text);
+      // 摘要同时排进记忆候选，等用户确认后才算入库。
+      archive.store.addCandidate(sessionId, text);
     } catch (_) {
       status = 'failed';
       try {
