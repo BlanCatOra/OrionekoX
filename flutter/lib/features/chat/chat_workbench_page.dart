@@ -5080,6 +5080,49 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       !widget.providers.highContrast &&
       !MediaQuery.highContrastOf(context);
 
+  /// 上下文横条：按热窗正文字符估 token，并标出冷库还有多少条更早原文。
+  ///
+  /// 只做数量级提示，不代替真实计费口径；字符数小于 500 时不显示。
+  ({int tokens, int hot, int cold}) _contextEstimate() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var chars = 0;
+    final rows = _runtime.messages;
+    for (final row in rows) {
+      chars += row.visibleTextAt(now).length;
+    }
+    return (
+      tokens: (chars / 1.6).round(),
+      hot: rows.length,
+      cold: _runtime.olderHistoryCount(_runtime.activeSessionId),
+    );
+  }
+
+  String _formatTokenCount(int value) => value >= 1000
+      ? '${(value / 1000).toStringAsFixed(1)}k'
+      : '$value';
+
+  Widget? _buildContextMeter(OxThemeTokens t) {
+    final estimate = _contextEstimate();
+    if (estimate.tokens < 500) return null;
+    final c = t.colors;
+    final tail = estimate.cold > 0
+        ? ' · 更早 ${estimate.cold} 条在冷库'
+        : '';
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: 2),
+        child: Semantics(
+          label: '上下文约 ${_formatTokenCount(estimate.tokens)} tokens',
+          child: Text(
+            '上下文 ≈ ${_formatTokenCount(estimate.tokens)} tokens · ${estimate.hot} 条$tail',
+            style: t.typography.label.copyWith(color: c.contentSecondary),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFloatingComposerWrap(
     OxThemeTokens t,
     double readingWidth, {
@@ -5510,6 +5553,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             motionVisible: widget.chatVisible,
           ),
         ?_buildComposerStatus(reply),
+        ?_buildContextMeter(t),
         _withReturnToLatest(t, glassCapsule),
       ],
     );
