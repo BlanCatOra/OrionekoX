@@ -129,12 +129,17 @@ class _OxThinkingCardState extends State<OxThinkingCard> {
                   ),
                   child: Row(
                     children: <Widget>[
-                      OxStatusMorph(
-                        phase: widget.isStreamingThinking
-                            ? OxStatusPhase.thinking
-                            : OxStatusPhase.idle,
-                        color: statusColor,
-                        size: t.components.iconMd,
+                      SizedBox(
+                        width: 24,
+                        child: Center(
+                          child: OxStatusMorph(
+                            phase: widget.isStreamingThinking
+                                ? OxStatusPhase.thinking
+                                : OxStatusPhase.idle,
+                            color: statusColor,
+                            size: t.components.iconMd,
+                          ),
+                        ),
                       ),
                       SizedBox(width: sp.sm),
                       Expanded(

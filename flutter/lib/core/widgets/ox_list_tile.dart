@@ -118,66 +118,87 @@ class _OxListTileState extends State<OxListTile> {
               padding: EdgeInsets.symmetric(
                 horizontal: widget.horizontalPadding,
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  if (widget.leading != null) ...<Widget>[
-                    SizedBox(
-                      width: leadingWidth,
-                      height: leadingWidth,
-                      child: Center(child: widget.leading!),
-                    ),
-                    SizedBox(width: sp.md),
-                  ],
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        top: 10,
-                        bottom: subtitleBelow ? 2 : 10,
-                      ),
-                      child: ExcludeSemantics(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            OxSearchHighlight(
-                              widget.title,
-                              query: widget.matchQuery,
-                              baseStyle: t.typography.body.copyWith(
-                                color: titleColor,
-                              ),
-                              maxLines: widget.wrapTitle
-                                  ? null
-                                  : (widget.matchQuery.isEmpty && !largeText
-                                        ? 1
-                                        : 2),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final chevronRoom = widget.showChevron
+                      ? (widget.trailing != null ? 6.0 : sp.sm) + 18.0
+                      : 0.0;
+                  final trailingMaxWidth = constraints.hasBoundedWidth
+                      ? (constraints.maxWidth -
+                              leadingSpacing -
+                              sp.sm -
+                              chevronRoom -
+                              48.0)
+                          .clamp(0.0, constraints.maxWidth)
+                      : double.infinity;
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      if (widget.leading != null) ...<Widget>[
+                        SizedBox(
+                          width: leadingWidth,
+                          height: leadingWidth,
+                          child: Center(child: widget.leading!),
+                        ),
+                        SizedBox(width: sp.md),
+                      ],
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            top: 10,
+                            bottom: subtitleBelow ? 2 : 10,
+                          ),
+                          child: ExcludeSemantics(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                OxSearchHighlight(
+                                  widget.title,
+                                  query: widget.matchQuery,
+                                  baseStyle: t.typography.body.copyWith(
+                                    color: titleColor,
+                                  ),
+                                  maxLines: widget.wrapTitle
+                                      ? null
+                                      : (widget.matchQuery.isEmpty && !largeText
+                                            ? 1
+                                            : 2),
+                                ),
+                                if (!subtitleBelow &&
+                                    subtitleText != null) ...<Widget>[
+                                  const SizedBox(height: 2.0),
+                                  subtitleText,
+                                ],
+                              ],
                             ),
-                            if (!subtitleBelow &&
-                                subtitleText != null) ...<Widget>[
-                              const SizedBox(height: 2.0),
-                              subtitleText,
-                            ],
-                          ],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  if (trailing != null) ...<Widget>[
-                    SizedBox(width: sp.sm),
-                    if (toggled == null)
-                      trailing
-                    else
-                      ExcludeFocus(child: ExcludeSemantics(child: trailing)),
-                  ],
-                  if (widget.showChevron) ...<Widget>[
-                    SizedBox(width: widget.trailing != null ? 6.0 : sp.sm),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 18,
-                      color: c.contentSecondary,
-                    ),
-                  ],
-                ],
+                      if (trailing != null) ...<Widget>[
+                        SizedBox(width: sp.sm),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: trailingMaxWidth,
+                          ),
+                          child: toggled == null
+                              ? trailing
+                              : ExcludeFocus(
+                                  child: ExcludeSemantics(child: trailing),
+                                ),
+                        ),
+                      ],
+                      if (widget.showChevron) ...<Widget>[
+                        SizedBox(width: widget.trailing != null ? 6.0 : sp.sm),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: c.contentSecondary,
+                        ),
+                      ],
+                    ],
+                  );
+                },
               ),
             ),
             if (subtitleBelow)

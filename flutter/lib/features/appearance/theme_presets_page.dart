@@ -111,12 +111,12 @@ class _ThemePresetsPageState extends State<ThemePresetsPage> {
           minScale: 0.94,
           minOpacity: 0.80,
           height:
-              188 +
+              196 +
               ((MediaQuery.textScalerOf(context).scale(1.0) *
                               t.typography.scaleFactor) -
                           1.0)
                       .clamp(0.0, 0.8) *
-                  78.0,
+                  88.0,
           listenableItemBuilder: (_, index, focus) {
             final v = variants[index];
             final preview = OxThemes.of(

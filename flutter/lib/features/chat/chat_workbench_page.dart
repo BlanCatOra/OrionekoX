@@ -3229,26 +3229,23 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           spacing: sp.sm,
           children: [
             if (showAvatars)
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 2,
                 children: [
-                  if (timestamp.isNotEmpty) ...[
-                    messageTime(),
-                    const SizedBox(width: 6),
-                  ],
-                  Flexible(
-                    child: Text(
-                      userNick,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.label.copyWith(
-                        fontSize: metaSize,
-                        fontWeight: FontWeight.w600,
-                        color: c.contentSecondary,
-                      ),
+                  if (timestamp.isNotEmpty) messageTime(),
+                  Text(
+                    userNick,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.label.copyWith(
+                      fontSize: metaSize,
+                      fontWeight: FontWeight.w600,
+                      color: c.contentSecondary,
                     ),
                   ),
-                  const SizedBox(width: 7),
                   _ChatMessageAvatar(
                     name: userNick,
                     avatar: userAvatar,

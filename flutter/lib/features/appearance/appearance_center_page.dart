@@ -575,7 +575,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       baseVariant: _draftVariant,
       draftDocument: _draftDocument,
       fonts: _pendingFonts,
-      dark: dark,
+      dark: customCanvasBrightness != null
+          ? customCanvasBrightness == Brightness.dark
+          : dark,
     );
     final previewMotion = _motionFor(_draftConfig);
     Widget? themeComparison;

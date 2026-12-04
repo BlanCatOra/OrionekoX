@@ -329,6 +329,8 @@ class TypographyMotionPanel extends StatelessWidget {
                 horizontalPadding: 0,
                 trailing: Text(
                   config.uiFontFamily,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: t.typography.bodyMuted,
                 ),
                 showChevron: true,
@@ -339,6 +341,8 @@ class TypographyMotionPanel extends StatelessWidget {
                 horizontalPadding: 0,
                 trailing: Text(
                   config.monoFontFamily,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: t.typography.mono.copyWith(
                     color: t.colors.contentSecondary,
                   ),
