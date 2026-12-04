@@ -8746,6 +8746,85 @@ class SessionResumeTest(unittest.TestCase):
         self.assertTrue(row["incomplete"])
         self.assertEqual(row["user_text"], "原问题")
 
+    def test_paired_attachment_raw_download_and_persisted_turn_receipt_after_restart(self):
+        import hashlib
+        import http.client
+        import io
+        import urllib.parse
+
+        b1 = bridge.Bridge(self._args())
+        sess = b1.registry.create("fake", str(self.work), "", "", "", "ask")
+        payload = b"hello-paired-attachment-bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+        source = hashlib.sha256(b"cli-source").hexdigest()
+        key = b1.upload_id(digest, "text/plain", "file", "notes.txt", source)
+        b1.upload(sess, key, io.BytesIO(payload), len(payload), digest,
+                  "notes.txt", "text/plain", "file", source)
+
+        turn_id = "fedcba9876543210fedcba9876543210"
+        b1.continuations.reserve(sess.id, 0, turn_id, "terminal:abc", "同步问题")
+        b1.continuations.finish(
+            sess.id, turn_id, "completed", "持久回复正文",
+            activity=[{"kind": "tool", "name": "read_file", "status": "completed"}],
+        )
+
+        # Simulate Host restart with a fresh Bridge instance on same state_dir
+        b1.continuations.close()
+        b2 = bridge.Bridge(self._args())
+        self.addCleanup(b2.continuations.close)
+        srv = bridge.BridgeHTTPServer(("127.0.0.1", 0), b2)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+
+        port = srv.server_address[1]
+        headers = {"Authorization": f"Bearer {b2.token}"}
+
+        # 1) Raw attachment bytes + metadata headers
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", f"/v1/sessions/{sess.id}/attachments/{key}?raw=1", headers=headers)
+        resp = conn.getresponse()
+        body = resp.read()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(body, payload)
+        self.assertEqual(urllib.parse.unquote(resp.getheader("X-Ox-Attachment-Name")), "notes.txt")
+        self.assertEqual(resp.getheader("X-Ox-Attachment-Sha256"), digest)
+        self.assertEqual(resp.getheader("X-Ox-Session-Id"), sess.id)
+        conn.close()
+
+        # 2) Post-restart persisted turn result vs unknown turn
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", f"/v1/sessions/{sess.id}/turns/{turn_id}?after=0", headers=headers)
+        resp = conn.getresponse()
+        info = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(resp.status, 410)
+        self.assertEqual(info["code"], "turn_persisted_only")
+        self.assertTrue(info["persisted_only"])
+        self.assertFalse(info["replay_available"])
+        self.assertEqual(info["replay_scope"], "persisted_result_only")
+        self.assertEqual(info["turn"]["assistant_text"], "持久回复正文")
+        self.assertEqual(info["turn"]["activity"][0]["name"], "read_file")
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", f"/v1/sessions/{sess.id}/turns/{turn_id}?result=1", headers=headers)
+        resp = conn.getresponse()
+        info2 = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(info2["persisted_only"])
+        self.assertEqual(info2["turn"]["assistant_text"], "持久回复正文")
+        conn.close()
+
+        unknown_id = "00000000000000000000000000000000"
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", f"/v1/sessions/{sess.id}/turns/{unknown_id}?after=0", headers=headers)
+        resp = conn.getresponse()
+        miss = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(resp.status, 404)
+        self.assertEqual(miss["code"], "turn_not_found")
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5917,6 +5917,31 @@ class Continuations:
                                  "user_digest": digest, "attachment": receipt})
         return list(reversed(receipts))
 
+    def persisted_turn(self, sid, turn_id):
+        with self.connection() as db:
+            if db is None:
+                return None
+            row = db.execute("""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text,
+                                request_hash, activity, partial_text
+                                FROM turns WHERE sid=? AND turn_id=?""", (sid, turn_id)).fetchone()
+            if row is None:
+                return None
+            record = {
+                "seq": row["seq"],
+                "turn_id": row["turn_id"],
+                "status": row["status"],
+                "created_at": row["created_at"],
+                "finished_at": row["finished_at"],
+                "user_text": row["user_text"],
+                "assistant_text": row["assistant_text"],
+                "activity": json.loads(row["activity"]) if row["activity"] else [],
+                "source": "cli" if row["request_hash"].startswith("terminal:") else "phone",
+            }
+            if row["status"] == "stopped" and row["partial_text"]:
+                record["partial_text"] = row["partial_text"]
+                record["incomplete"] = True
+            return record
+
     def page(self, sess, after, *, share=None, local_attachments=False, terminal_origin=None):
         with self.connection() as db:
             head = self.head(db, sess.id)
@@ -9373,6 +9398,24 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 self.send_json(401, {"ok": False, "error": "unauthorized"})
                 return
+            if url.query == "result=1":
+                try:
+                    replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests",
+                                                read_store=True, include_events=False)
+                    saved = self.bridge.continuations.persisted_turn(turn[1], turn[3]) if turn[2] == "turns" else None
+                    if replay is None and saved is None:
+                        self.send_json(404, {"ok": False, "code": "turn_not_found", "error": "turn not found"})
+                    else:
+                        self.send_json(200, {
+                            "ok": True,
+                            "persisted_only": replay is None,
+                            "replay_available": replay is not None,
+                            "replay_scope": "live_events" if replay is not None else "persisted_result_only",
+                            "turn": saved or {"turn_id": replay.id, "status": "completed" if replay.finished_at is not None else "running"},
+                        })
+                except SessionOperationError as exc:
+                    self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
+                return
             cursor = re.fullmatch(r"after=([0-9]{1,12})", url.query)
             if cursor is None:
                 self.send_json(400, {"ok": False, "error": "invalid event cursor"})
@@ -9381,13 +9424,25 @@ class Handler(BaseHTTPRequestHandler):
                 replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests",
                                             read_store=True)
                 if replay is None:
-                    self.send_json(404, {"ok": False, "error": "turn not found"})
+                    saved = self.bridge.continuations.persisted_turn(turn[1], turn[3]) if turn[2] == "turns" else None
+                    if saved is not None:
+                        self.send_json(410, {
+                            "ok": False,
+                            "code": "turn_persisted_only",
+                            "error": "event replay unavailable; persisted turn result is available",
+                            "persisted_only": True,
+                            "replay_available": False,
+                            "replay_scope": "persisted_result_only",
+                            "turn": saved,
+                        })
+                    else:
+                        self.send_json(404, {"ok": False, "code": "turn_not_found", "error": "turn not found"})
                 else:
                     self.stream_replay(replay, int(cursor[1]))
             except SessionOperationError as exc:
                 self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
             return
-        upload = re.fullmatch(r"/v1/sessions/([^/]+)/attachments/([0-9a-f]{64})", self.path)
+        upload = re.fullmatch(r"/v1/sessions/([^/]+)/attachments/([0-9a-f]{64})", url.path)
         if upload:
             if not self.authorized():
                 self.send_json(401, {"ok": False, "error": "unauthorized"})
@@ -9401,7 +9456,25 @@ class Handler(BaseHTTPRequestHandler):
                 if attachment is None:
                     self.send_json(404, {"ok": False, "error": "attachment not found"})
                     return
-                attachment.pop("path", None)
+                query = urllib.parse.parse_qs(url.query)
+                wants_raw = (
+                    query.get("raw") == ["1"]
+                    or query.get("download") == ["1"]
+                    or "application/octet-stream" in self.headers.get("Accept", "")
+                )
+                path = attachment.pop("path", None)
+                if wants_raw and path:
+                    data = Path(path).read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", attachment["mime"])
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("X-Ox-Attachment-Name", urllib.parse.quote(attachment["name"], safe=""))
+                    self.send_header("X-Ox-Attachment-Bytes", str(attachment["bytes"]))
+                    self.send_header("X-Ox-Attachment-Sha256", attachment["sha256"])
+                    self.send_header("X-Ox-Session-Id", sess.id)
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 self.send_json(200, {"ok": True, "attachment": attachment})
             except ValueError as exc:
                 self.send_json(409, {"ok": False, "error": str(exc)})
