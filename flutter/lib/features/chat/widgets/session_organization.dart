@@ -7,7 +7,13 @@ import '../chat_runtime_state.dart';
 
 String sessionOrganizationLabel(OxChatSessionMeta session) {
   final voice = session.sessionKind == OxSessionKind.assistantEphemeral;
-  if (session.isArchived) return voice ? '语音对话 · 已封存' : '已归档';
+  if (session.isArchived) {
+    final summary = session.archiveSummaryStatus;
+    if (summary == 'pending') return '正在整理摘要…';
+    if (summary == 'ready') return voice ? '语音对话 · 已入记忆库' : '已入记忆库';
+    if (summary == 'failed') return voice ? '语音对话 · 摘要待重试' : '摘要待重试';
+    return voice ? '语音对话 · 已封存' : '已归档';
+  }
   if (voice) return '语音对话';
   return session.isPinned ? '已置顶' : '';
 }

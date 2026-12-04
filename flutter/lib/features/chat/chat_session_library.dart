@@ -56,11 +56,60 @@ extension OxSessionLibrary on OxChatRuntimeController {
       session._sessionKind = kind.wire;
       _sessionMessages.remove(session.id);
       _archiveWindowLoaded.remove(session.id);
+      _queueArchiveSummary(session);
     } catch (_) {
       session._archive = null;
       session._archivedAt = '';
       session._archivedThroughSeq = 0;
     }
+  }
+
+  /// 测试与退出前等待归档摘要落定。
+  Future<void> settleArchiveSummaries() async {
+    for (var i = 0; i < 400; i++) {
+      final archive = _sessionArchive;
+      if (archive == null) return;
+      final pending = archive.store
+          .sessions()
+          .where((s) => s.summaryStatus == 'pending');
+      if (pending.isEmpty) return;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
+  /// 归档后异步归纳：摘要写回冷库与元数据，界面据此显示“正在整理 / 已入记忆库”。
+  void _queueArchiveSummary(OxChatSessionMeta session) {
+    final archive = _sessionArchive;
+    if (archive == null || session._summaryStatus == 'ready') return;
+    session._summaryStatus = 'pending';
+    try {
+      archive.store.setSummary(session.id, '', status: 'pending');
+    } catch (_) {
+      return;
+    }
+    unawaited(_summarizeArchived(session.id));
+  }
+
+  Future<void> _summarizeArchived(String sessionId) async {
+    final archive = _sessionArchive;
+    if (archive == null) return;
+    var status = 'ready';
+    var text = '';
+    try {
+      await Future<void>.delayed(Duration.zero);
+      text = summarizeArchivedRows(archive.store.readAll(sessionId));
+      archive.store.setSummary(sessionId, text);
+    } catch (_) {
+      status = 'failed';
+      try {
+        archive.store.setSummary(sessionId, '', status: status);
+      } catch (_) {}
+    }
+    final session = sessions.where((s) => s.id == sessionId).firstOrNull;
+    if (session != null) session._summaryStatus = status;
+    if (_disposed) return;
+    _persistSafely();
+    _notifySafely();
   }
 
   /// 助手语音浮窗关闭：整段原文进冷库，会话标成语音临时会话。

@@ -270,4 +270,43 @@ void main() {
     expect(chat.ensureMessageLoaded('s_main', 'm5'), isTrue);
     expect(chat.messagesOf('s_main').any((r) => r.id == 'm5'), isTrue);
   });
+
+  test('归档后异步归纳：摘要写回冷库，状态从整理中变为已入记忆库', () async {
+    final dir = Directory.systemTemp.createTempSync('ox-archive-summary-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+    disk.saveSync(<String, dynamic>{
+      'chatSessions': <Map<String, dynamic>>[
+        <String, dynamic>{'id': 's_main', 'agentId': 'ox', 'title': '归纳试验'},
+      ],
+      'chatMessages': <String, dynamic>{
+        's_main': <Map<String, dynamic>>[
+          <String, dynamic>{'id': 'm0', 'isUser': true, 'text': '帮我把归档拆库的方案定下来'},
+          <String, dynamic>{'id': 'm1', 'isUser': false, 'text': '先落库再释放内存，失败就回滚。'},
+          <String, dynamic>{'id': 'm2', 'isUser': true, 'text': '那检索怎么办'},
+          <String, dynamic>{'id': 'm3', 'isUser': false, 'text': '检索走冷库，热窗只负责首屏。'},
+        ],
+      },
+    });
+    final chat = OxChatRuntimeController(persistence: disk, seedInitialDemo: false);
+    addTearDown(chat.dispose);
+
+    chat.organizeSessions([chat.activeSession], OxSessionAction.archive);
+    await chat.settleArchiveSummaries();
+
+    final store = OxArchiveStore(dbPath: '${dir.path}/chat_archive.db');
+    addTearDown(store.close);
+    final archived = store.sessionOf('s_main')!;
+    expect(archived.summaryStatus, 'ready');
+    expect(archived.summary, contains('共 4 条'));
+    expect(archived.summary, contains('开头问的是'));
+    expect(archived.summary, contains('最后说到'));
+    final archivedMeta = chat.sessions.where((s) => s.id == 's_main').first;
+    expect(archivedMeta.archiveSummaryStatus, 'ready');
+    final sessions = (disk.loadSync()['chatSessions'] as List).cast<Map>();
+    expect(
+      sessions.where((s) => s['id'] == 's_main').first['archiveSummaryStatus'],
+      'ready',
+    );
+  });
 }

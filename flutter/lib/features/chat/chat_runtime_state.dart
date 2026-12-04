@@ -899,8 +899,10 @@ class OxChatSessionMeta {
   String _archivedAt = '';
   int _archivedThroughSeq = 0;
   String _sessionKind = OxSessionKind.standard.wire;
+  String _summaryStatus = '';
   bool get isArchived => _archive != null;
   OxSessionKind get sessionKind => OxSessionKind.parse(_sessionKind);
+  String get archiveSummaryStatus => _summaryStatus;
   bool get isPinned => !isArchived && _pinTime > 0;
   String _conversationSearchQuery = '';
   _ReplyFork? _fork;
@@ -945,6 +947,7 @@ class OxChatSessionMeta {
     if (_archivedAt.isNotEmpty) 'archivedAt': _archivedAt,
     if (_archivedThroughSeq > 0) 'archivedThroughSeq': _archivedThroughSeq,
     if (_sessionKind != OxSessionKind.standard.wire) 'sessionKind': _sessionKind,
+    if (_summaryStatus.isNotEmpty) 'archiveSummaryStatus': _summaryStatus,
     if (_pendingChatFeedback.isNotEmpty)
       'pendingChatFeedback': _pendingChatFeedback.map((event) => event.toJson()).toList(),
     if (_fork != null) 'replyFork': _fork!.toJson(),
@@ -993,6 +996,9 @@ class OxChatSessionMeta {
       meta._archivedThroughSeq = seq;
     }
     meta._sessionKind = OxSessionKind.parse(json['sessionKind']).wire;
+    if (json['archiveSummaryStatus'] case final String status) {
+      meta._summaryStatus = status;
+    }
     if (json['pendingChatFeedback'] case final List<dynamic> events) {
       meta._pendingChatFeedback = events.take(12).map(_ChatFeedback.fromJson)
           .whereType<_ChatFeedback>().toList();

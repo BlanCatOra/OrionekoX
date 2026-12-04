@@ -39,6 +39,35 @@ class OxArchiveReceipt {
   final Duration elapsed;
 }
 
+/// 归档摘要：抽第一条用户诉求与最后一条助手回复，压成一句可回看的提要。
+///
+/// 本地抽取，不调模型，所以归档后立刻可用；后续接归纳模型时替换这个函数即可。
+String summarizeArchivedRows(
+  List<Map<String, dynamic>> rows, {
+  int limit = 120,
+}) {
+  String textOf(Map<String, dynamic> row) =>
+      (row['text'] as String? ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  String cut(String text) =>
+      text.length <= limit ? text : '${text.substring(0, limit)}…';
+  final asks = <String>[];
+  String lastReply = '';
+  for (final row in rows) {
+    final text = textOf(row);
+    if (text.isEmpty) continue;
+    if (row['isUser'] == true) {
+      asks.add(text);
+    } else {
+      lastReply = text;
+    }
+  }
+  if (asks.isEmpty && lastReply.isEmpty) return '';
+  final head = asks.isEmpty ? '' : '开头问的是「${cut(asks.first)}」';
+  final tail = lastReply.isEmpty ? '' : '最后说到「${cut(lastReply)}」';
+  final parts = [if (head.isNotEmpty) head, if (tail.isNotEmpty) tail];
+  return '共 ${rows.length} 条。${parts.join('；')}';
+}
+
 /// 归档状态机：把会话原文从主 JSON 摘到冷库，并能原样恢复。
 ///
 /// 顺序刻意做成“先写元数据与排队落库，落库确认后才释放内存”，

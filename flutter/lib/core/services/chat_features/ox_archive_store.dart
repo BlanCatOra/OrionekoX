@@ -12,6 +12,9 @@ class OxArchivedSession {
     required this.archivedThroughSeq,
     required this.messageCount,
     required this.meta,
+    this.summary = '',
+    this.summaryStatus = '',
+    this.summaryAt = '',
   });
 
   final String sessionId;
@@ -21,6 +24,9 @@ class OxArchivedSession {
   final int archivedThroughSeq;
   final int messageCount;
   final Map<String, dynamic> meta;
+  final String summary;
+  final String summaryStatus;
+  final String summaryAt;
 }
 
 /// 长会话 L0 原文的冷库。
@@ -77,6 +83,37 @@ CREATE TABLE IF NOT EXISTS $messageTable (
       // 编译期没有 FTS5 或没有 trigram 分词时，检索走 LIKE。
       _searchIndexed = false;
     }
+    // 归档摘要落在会话元数据上，老库按列补齐。
+    for (final column in const [
+      'summaryText TEXT NOT NULL DEFAULT \'\'',
+      'summaryStatus TEXT NOT NULL DEFAULT \'\'',
+      'summaryAt TEXT NOT NULL DEFAULT \'\'',
+    ]) {
+      try {
+        _db.execute('ALTER TABLE $sessionTable ADD COLUMN $column');
+      } catch (_) {
+        // 列已存在。
+      }
+    }
+  }
+
+  /// 归档后写入的摘要与状态（`pending` / `ready` / `failed`）。
+  void setSummary(
+    String sessionId,
+    String text, {
+    String status = 'ready',
+    DateTime? at,
+  }) {
+    _db.execute(
+      'UPDATE $sessionTable SET summaryText = ?, summaryStatus = ?, summaryAt = ? '
+      'WHERE sessionId = ?',
+      [
+        text,
+        status,
+        (at ?? DateTime.now()).toUtc().toIso8601String(),
+        sessionId,
+      ],
+    );
   }
 
   /// 冷库侧正文检索，返回 `seq` 与原文，按 `seq` 升序。
@@ -196,7 +233,8 @@ CREATE TABLE IF NOT EXISTS $messageTable (
   OxArchivedSession? sessionOf(String sessionId) {
     final rows = _db.select(
       'SELECT sessionId, agentId, kind, archivedAt, archivedThroughSeq, '
-      'messageCount, metaJson FROM $sessionTable WHERE sessionId = ?',
+      'messageCount, metaJson, summaryText, summaryStatus, summaryAt '
+      'FROM $sessionTable WHERE sessionId = ?',
       [sessionId],
     );
     if (rows.isEmpty) return null;
@@ -209,6 +247,9 @@ CREATE TABLE IF NOT EXISTS $messageTable (
       archivedThroughSeq: (row['archivedThroughSeq'] as int?) ?? 0,
       messageCount: (row['messageCount'] as int?) ?? 0,
       meta: _decodeMeta(row['metaJson'] as String?),
+      summary: row['summaryText'] as String? ?? '',
+      summaryStatus: row['summaryStatus'] as String? ?? '',
+      summaryAt: row['summaryAt'] as String? ?? '',
     );
   }
 
