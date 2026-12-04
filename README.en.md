@@ -8,15 +8,15 @@
 
 ## Download
 
-[Android 5.1.2](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.2) · [Desktop 1.3.0](https://github.com/BlanCatOra/OrionekoX/releases/tag/desktop-v1.3.0) · [Changelog](CHANGELOG.md)
+[Android 5.1.3 / Desktop 1.3.3](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.3) · [Changelog](CHANGELOG.md)
 
 | Platform | Installer or archive |
 | --- | --- |
-| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.2/OrionekoX-5.1.2-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.2/OrionekoX-5.1.2-arm64-v8a_x86_64.apk) |
-| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-windows-arm64.zip) |
-| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/desktop-v1.3.0/OrionekoX-Desktop-1.3.0-linux-arm64.tar.gz) |
+| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-5.1.3-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-5.1.3-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-Desktop-1.3.3-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-Desktop-1.3.3-windows-arm64.zip) |
+| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-Desktop-1.3.3-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-Desktop-1.3.3-linux-arm64.tar.gz) |
 
-**We recommend against installing any Android release older than 5.1.0.**
+**We recommend against installing any previous version older than the latest release.**
 
 On Windows, extract the entire archive and open `orionekox.exe`. Install PowerShell 7 to use the terminal. On Linux, extract the archive and run `./orionekox`, or run `./install-desktop.sh` to add it to the application menu. [Desktop setup](docs/desktop.md)
 

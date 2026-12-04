@@ -38,6 +38,33 @@ class OxReleaseCheck {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     final prefix = desktop ? 'desktop-v' : 'v';
     final tagPattern = RegExp('^$prefix(\\d{1,8}\\.\\d{1,8}\\.\\d{1,8})\$');
+    final desktopAssetPattern = RegExp(
+      r'^OrionekoX-Desktop-(\d{1,8}\.\d{1,8}\.\d{1,8})-',
+    );
+    final desktopTitlePattern = RegExp(
+      r'(?:Desktop|桌面)\s+(\d{1,8}\.\d{1,8}\.\d{1,8})\b',
+    );
+
+    String? extractVersion(Map row, String tag) {
+      final direct = tagPattern.firstMatch(tag)?.group(1);
+      if (direct != null) return direct;
+      if (!desktop) return null;
+      final assets = row['assets'];
+      if (assets is List) {
+        for (final asset in assets.whereType<Map>()) {
+          final name = asset['name'];
+          if (name is String) {
+            final match = desktopAssetPattern.firstMatch(name)?.group(1);
+            if (match != null) return match;
+          }
+        }
+      }
+      final title = row['name'];
+      if (title is String) {
+        return desktopTitlePattern.firstMatch(title)?.group(1);
+      }
+      return null;
+    }
 
     Future<OxPublishedVersion?> fetch() async {
       OxPublishedVersion? latest;
@@ -65,7 +92,7 @@ class OxReleaseCheck {
           if (row['draft'] != false || row['prerelease'] != false) continue;
           final tag = row['tag_name'];
           if (tag is! String) continue;
-          final version = tagPattern.firstMatch(tag)?.group(1);
+          final version = extractVersion(row, tag);
           if (version == null) continue;
           final candidate = OxPublishedVersion(tag, version);
           if (latest == null || candidate.compareWith(latest.version) > 0) {

@@ -9,11 +9,19 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 from zipfile import ZipFile
 
 from sanitize_scan import scan, scan_artifact
+
+DESKTOP_TARGETS = {
+    "linux-x64": ("linux-x86_64", ".tar.gz"),
+    "linux-arm64": ("linux-arm64", ".tar.gz"),
+    "windows-x64": ("windows-x64", ".zip"),
+    "windows-arm64": ("windows-arm64", ".zip"),
+}
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "BlanCatOra/OrionekoX"
@@ -63,10 +71,10 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def parse_checksums(checksums_path: Path) -> dict[str, str]:
+def parse_checksums(checksums_path: Path, expected_count: int = 4) -> dict[str, str]:
     require(checksums_path.is_file(), f"Missing checksums manifest: {checksums_path}")
     lines = [ln.strip() for ln in checksums_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    require(len(lines) == 4, f"SHA256SUMS must contain exactly 4 APK entries, got {len(lines)}")
+    require(len(lines) == expected_count, f"SHA256SUMS must contain exactly {expected_count} entries, got {len(lines)}")
     parsed: dict[str, str] = {}
     for line in lines:
         m = re.fullmatch(r"([a-fA-F0-9]{64})\s+\*?([^\s/]+)", line)
@@ -169,6 +177,60 @@ def inspect_release_assets(release: dict, expected: dict[str, str], *, complete:
     return seen
 
 
+def resolve_desktop_version(repo_root: Path, explicit: str | None) -> str:
+    if explicit:
+        require(re.fullmatch(r"\d+\.\d+\.\d+", explicit) is not None, "Expected desktop version format major.minor.patch")
+        return explicit
+    source = repo_root / "flutter/lib/core/services/settings/ox_app_version.dart"
+    match = re.search(r"const String oxDesktopVersion = '(\d+\.\d+\.\d+)';", source.read_text(encoding="utf-8"))
+    require(match is not None, "Desktop version is missing in ox_app_version.dart")
+    return match.group(1)
+
+
+def inspect_desktop_package(
+    desktop_dir: Path,
+    target: str,
+    expected_version: str,
+    expected_commit: str,
+) -> dict:
+    target_name, suffix = DESKTOP_TARGETS[target]
+    receipt_path = desktop_dir / f"{target}.json"
+    require(receipt_path.is_file(), f"Missing desktop receipt: {receipt_path}")
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    expected_asset = f"OrionekoX-Desktop-{expected_version}-{target_name}{suffix}"
+    require(receipt.get("version") == expected_version, f"Desktop version mismatch in {receipt_path.name}")
+    require(receipt.get("target") == target, f"Desktop target mismatch in {receipt_path.name}")
+    require(receipt.get("commit") == expected_commit, f"Desktop commit mismatch in {receipt_path.name}: {receipt.get('commit')} != {expected_commit}")
+    require(receipt.get("asset") == expected_asset, f"Desktop asset mismatch in {receipt_path.name}: {receipt.get('asset')}")
+    archive_path = (desktop_dir / expected_asset).resolve()
+    require(archive_path.is_file(), f"Missing desktop archive: {archive_path}")
+    digest = sha256_file(archive_path)
+    require(digest == receipt.get("sha256"), f"Desktop SHA256 mismatch for {expected_asset}")
+    if suffix == ".zip":
+        with ZipFile(archive_path) as archive:
+            for entry in archive.infolist():
+                if entry.is_dir():
+                    continue
+                findings = scan_artifact(entry.filename, archive.read(entry))
+                require(not findings, f"Release content check failed: {expected_asset}/{entry.filename} ({', '.join(findings)})")
+    else:
+        with tarfile.open(archive_path, "r:gz") as archive:
+            for member in archive.getmembers():
+                if not member.isfile():
+                    continue
+                extracted = archive.extractfile(member)
+                data = extracted.read() if extracted is not None else b""
+                findings = scan_artifact(member.name, data)
+                require(not findings, f"Release content check failed: {expected_asset}/{member.name} ({', '.join(findings)})")
+    return {
+        "path": archive_path,
+        "name": expected_asset,
+        "target": target,
+        "version": expected_version,
+        "sha256": digest,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="Semantic version major.minor.patch (without leading v)")
@@ -178,8 +240,10 @@ def main() -> None:
                         help="Release arm64-v8a APK")
     parser.add_argument("dual_debug_apk", type=Path, help="Debug dual-ABI (arm64-v8a + x86_64) APK")
     parser.add_argument("arm64_debug_apk", type=Path, help="Debug arm64-v8a APK")
-    parser.add_argument("checksums", type=Path, help="SHA256SUMS.txt covering all 4 APKs")
+    parser.add_argument("checksums", type=Path, help="SHA256SUMS.txt covering all release archives")
     parser.add_argument("notes", type=Path, help="Sanitized release notes with a title line and bullet items")
+    parser.add_argument("--desktop-dir", type=Path, default=None, help="Directory with 4 desktop archives and JSON receipts for combined release")
+    parser.add_argument("--desktop-version", default=None, help="Expected desktop version (defaults to oxDesktopVersion)")
     parser.add_argument("--publish", action="store_true", help="Create tag and GitHub Release after all gates pass")
     parser.add_argument("--repo-root", type=Path, default=DEFAULT_ROOT, help="Git repository root")
     parser.add_argument(
@@ -251,14 +315,28 @@ def main() -> None:
     base_codes = {item["baseVersionCode"] for item in inspected}
     require(len(base_codes) == 1, f"All 4 APKs must share the exact same base versionCode, got: {sorted(base_codes)}")
 
-    # 4. SHA256SUMS.txt 1-to-1 verification over all 4 APKs
-    manifest_map = parse_checksums(args.checksums)
+    # 4. Optional 4-package Desktop verification + SHA256SUMS.txt 1-to-1 verification
+    desktop_items = []
+    if args.desktop_dir is not None:
+        desktop_ver = resolve_desktop_version(repo_root, args.desktop_version)
+        desktop_dir = args.desktop_dir.resolve()
+        require(desktop_dir.is_dir(), f"Missing desktop directory: {args.desktop_dir}")
+        desktop_items = [
+            inspect_desktop_package(desktop_dir, target, desktop_ver, head)
+            for target in DESKTOP_TARGETS
+        ]
+
+    all_items = [*inspected, *desktop_items]
+    all_names = [item["name"] for item in all_items]
+    require(len(set(all_names)) == len(all_items), f"All release filenames must be distinct, got: {all_names}")
+
+    manifest_map = parse_checksums(args.checksums, expected_count=len(all_items))
     require(args.checksums.name == "SHA256SUMS.txt", "Expected the manifest filename SHA256SUMS.txt")
-    require(args.checksums.name not in names, "The manifest and APK filenames must be distinct")
+    require(args.checksums.name not in all_names, "The manifest and archive filenames must be distinct")
     checksum_digest = sha256_file(args.checksums)
-    for item in inspected:
+    for item in all_items:
         fname = item["name"]
-        require(fname in manifest_map, f"APK missing from SHA256SUMS.txt: {fname}")
+        require(fname in manifest_map, f"Archive missing from SHA256SUMS.txt: {fname}")
         require(
             manifest_map[fname] == item["sha256"],
             f"SHA256 mismatch for {fname}: manifest={manifest_map[fname]}, actual={item['sha256']}",
@@ -296,6 +374,15 @@ def main() -> None:
             }
             for item in inspected
         ],
+        "desktopFiles": [
+            {
+                "name": item["name"],
+                "target": item["target"],
+                "version": item["version"],
+                "sha256": item["sha256"],
+            }
+            for item in desktop_items
+        ],
         "checksumsFile": args.checksums.name,
         "checksumsSha256": checksum_digest,
         "validated": True,
@@ -306,7 +393,7 @@ def main() -> None:
     if not args.publish:
         return
 
-    assets = [(item["path"], item["name"], item["sha256"]) for item in inspected]
+    assets = [(item["path"], item["name"], item["sha256"]) for item in all_items]
     assets.append((args.checksums.resolve(), args.checksums.name, checksum_digest))
     expected = {name: digest for _, name, digest in assets}
 
