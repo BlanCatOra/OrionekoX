@@ -32,6 +32,7 @@ class _AndroidNotifications {
   bool listening;
   bool detected;
   bool task;
+  bool available = true;
   String state = 'stopped';
   String? reason;
   final wakeSettings = <String>[];
@@ -42,7 +43,7 @@ class _AndroidNotifications {
     switch (call.method) {
       case 'getWakeStatus':
         return {
-          'available': true,
+          'available': available,
           'state': state,
           'wakePhrase': '合成称呼',
           'reason': reason,
@@ -163,5 +164,17 @@ void main() {
     expect(find.text('打开应用通知设置'), findsNothing);
     await _tap(tester, '开启监听');
     expect(native.wakeStarts, 1);
+  }, variant: _android);
+
+  testWidgets('Android 缺少本机唤醒组件时展示可用状态与实验组件要求', (tester) async {
+    final native = _AndroidNotifications()..available = false;
+    expect(native.available, isFalse);
+    await _mount(tester, const OxAssistantWakeControls());
+    expect(find.text('呼名唤醒'), findsOneWidget);
+    expect(find.text('当前不可用'), findsOneWidget);
+    expect(
+      find.text('当前构建未包含本机唤醒实验组件，需安装包含唤醒模型与原生引擎的构建。'),
+      findsOneWidget,
+    );
   }, variant: _android);
 }

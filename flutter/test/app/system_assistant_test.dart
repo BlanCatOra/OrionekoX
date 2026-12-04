@@ -495,7 +495,12 @@ void main() {
     await launch(tester);
     router.pushSubRoute(OxSubRouteId.systemAssistant);
     await tester.pumpAndSettle();
-    expect(label('呼名唤醒'), findsNothing);
+    expect(label('呼名唤醒'), findsOneWidget);
+    expect(label('当前不可用'), findsOneWidget);
+    expect(
+      label('当前构建未包含本机唤醒实验组件，需安装包含唤醒模型与原生引擎的构建。'),
+      findsOneWidget,
+    );
     expect(label('编辑称呼'), findsNothing);
 
     native.wakeState = 'stopped';

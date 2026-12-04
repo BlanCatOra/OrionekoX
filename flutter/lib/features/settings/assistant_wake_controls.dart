@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
@@ -122,7 +123,9 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
   @override
   Widget build(BuildContext context) {
     final status = _status;
-    if (status == null && widget.searchAnchor == null) {
+    final showUnavailable =
+        defaultTargetPlatform == TargetPlatform.android && _loaded;
+    if (status == null && widget.searchAnchor == null && !showUnavailable) {
       return const SizedBox.shrink();
     }
     final theme = OxThemeScope.of(context);
@@ -150,6 +153,13 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
           _loaded ? '当前不可用' : '正在读取',
           style: theme.typography.bodyMuted,
         ),
+        if (_loaded && defaultTargetPlatform == TargetPlatform.android) ...[
+          SizedBox(height: theme.spacing.xs),
+          Text(
+            '当前构建未包含本机唤醒实验组件，需安装包含唤醒模型与原生引擎的构建。',
+            style: theme.typography.bodyMuted,
+          ),
+        ],
       ]);
     }
     final label = switch (status.state) {

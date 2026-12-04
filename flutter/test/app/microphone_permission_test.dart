@@ -48,4 +48,34 @@ void main() {
     final row = find.byWidgetPredicate((w) => w is OxListTile && w.title == '麦克风');
     expect(tester.widget<OxListTile>(row).subtitle, '已授权');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('Android 权限面板在未授权时展示各项功能说明与回复审批用途', (tester) async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    const channel = MethodChannel('orionekox/lifecycle');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'permissionState':
+          return <String, Object?>{
+            'microphone': false,
+            'photos': false,
+            'sharedStorage': false,
+          };
+        default:
+          return null;
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(MaterialApp(
+      home: OxThemeHost(controller: app.themeController, child: const Scaffold(
+        body: SingleChildScrollView(child: OxAndroidPermissionPanel()),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('回复与审批'), findsOneWidget);
+    expect(find.text('语音对话 · 未授权'), findsOneWidget);
+    expect(find.text('浏览相册 · 未授权'), findsOneWidget);
+    expect(find.text('查找本机文件 · 未授权'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

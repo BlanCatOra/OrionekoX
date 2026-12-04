@@ -143,7 +143,7 @@ class _OxAndroidPermissionPanelState extends State<OxAndroidPermissionPanel>
             subtitle: switch (_notifications) {
               'allowed' => '已授权',
               'ask' || 'settings' => '回复与审批 · 未授权',
-              _ => null,
+              _ => '回复与审批',
             },
             showChevron: true,
             onTap: _busy == null ? () => _change('notifications') : null,
