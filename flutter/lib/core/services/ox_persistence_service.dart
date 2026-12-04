@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_state.dart';
+import 'package:orionekox/core/services/chat_features/ox_session_archive.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 
@@ -78,8 +79,10 @@ class OxPersistenceService {
   /// 临时文件后缀：写入先落到独立临时文件，再原子改名到目标路径。
   static const String _tempSuffix = '.tmp';
 
-  final String _filePath;
-  final OxVaultClient _vault;
+  final String _filePath;  final OxVaultClient _vault;
+
+  /// 归档冷库。仅用于导出时把归档会话原文并回快照，不影响加密与备份格式。
+  OxSessionArchive? archiveForBackup;
 
   String get filePath => _filePath;
 
@@ -476,10 +479,14 @@ class OxPersistenceService {
   }
 
   /// 读取供备份导出的磁盘状态副本：保留设备绑定密文，剥离任何未加密明文，不解封密文。
+  ///
+  /// 归档会话的原文在冷库里，导出前并回 `chatMessages`，避免备份缺段。
   Map<String, dynamic> loadForBackupExportSync() {
     final raw = _readRawDiskMapSync();
     if (raw.isEmpty) return <String, dynamic>{};
-    return OxStateSecretCodec.sanitizeForBackupExport(raw);
+    final state = OxStateSecretCodec.sanitizeForBackupExport(raw);
+    final archive = archiveForBackup;
+    return archive == null ? state : archive.rehydrateForExport(state);
   }
 
   /// 异步保存状态：若有明文凭据，必须先完成原生加密，再原子落盘，失败直接抛错且不覆盖旧数据。

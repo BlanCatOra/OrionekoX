@@ -36,6 +36,8 @@ import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_stat
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
 import 'package:orionekox/core/services/chat_features/ox_attachment_prompt.dart';
+import 'package:orionekox/core/services/chat_features/ox_archive_store.dart';
+import 'package:orionekox/core/services/chat_features/ox_session_archive.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_mcp_elicitation.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -894,6 +896,9 @@ class OxChatSessionMeta {
   final ({String digest, int rowCount})? transcriptRevision;
   int _pinTime = 0;
   ({String tail, int count})? _archive;
+  String _archivedAt = '';
+  int _archivedThroughSeq = 0;
+  String _sessionKind = OxSessionKind.standard.wire;
   bool get isArchived => _archive != null;
   bool get isPinned => !isArchived && _pinTime > 0;
   String _conversationSearchQuery = '';
@@ -936,6 +941,9 @@ class OxChatSessionMeta {
       'transcriptRevision': [revision.digest, revision.rowCount],
     if (_pinTime > 0) 'pinTime': _pinTime,
     if (_archive case final mark?) 'archiveMark': [mark.tail, mark.count],
+    if (_archivedAt.isNotEmpty) 'archivedAt': _archivedAt,
+    if (_archivedThroughSeq > 0) 'archivedThroughSeq': _archivedThroughSeq,
+    if (_sessionKind != OxSessionKind.standard.wire) 'sessionKind': _sessionKind,
     if (_pendingChatFeedback.isNotEmpty)
       'pendingChatFeedback': _pendingChatFeedback.map((event) => event.toJson()).toList(),
     if (_fork != null) 'replyFork': _fork!.toJson(),
@@ -979,6 +987,11 @@ class OxChatSessionMeta {
     if (json['archiveMark'] case [String tail, int count] when count >= 0) {
       meta._archive = (tail: tail, count: count);
     }
+    if (json['archivedAt'] case final String stamp) meta._archivedAt = stamp;
+    if (json['archivedThroughSeq'] case final int seq when seq >= 0) {
+      meta._archivedThroughSeq = seq;
+    }
+    meta._sessionKind = OxSessionKind.parse(json['sessionKind']).wire;
     if (json['pendingChatFeedback'] case final List<dynamic> events) {
       meta._pendingChatFeedback = events.take(12).map(_ChatFeedback.fromJson)
           .whereType<_ChatFeedback>().toList();
@@ -2396,6 +2409,28 @@ class OxChatRuntimeController extends ChangeNotifier {
   final Map<String, String> _drafts = <String, String>{};
   final Map<String, List<OxChatMessage>> _sessionMessages =
       <String, List<OxChatMessage>>{};
+  OxArchiveStore? _archiveStore;
+  OxSessionArchive? _archiveHandle;
+
+  /// 冷库与主状态文件同目录。打不开时返回 null，归档退回“只写标记”，
+  /// 绝不因为拆库失败而丢原文。
+  OxSessionArchive? get _sessionArchive {
+    final opened = _archiveHandle;
+    if (opened != null) return opened;
+    final service = _persistence;
+    if (service == null) return null;
+    try {
+      final store = OxArchiveStore(
+        dbPath: '${File(service.filePath).parent.path}/chat_archive.db',
+      );
+      final archive = OxSessionArchive(store);
+      service.archiveForBackup = archive;
+      _archiveStore = store;
+      return _archiveHandle = archive;
+    } catch (_) {
+      return null;
+    }
+  }
   final List<OxChatSessionMeta> sessions = <OxChatSessionMeta>[];
 
   int _sessionTime(OxChatSessionMeta session) {
@@ -2647,8 +2682,22 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 会话被删除或整体替换后，冷库里的孤儿原文也要一起丢掉。
+  ///
+  /// 只在会话列表非空时执行：冷启动或导入过程中 `sessions` 可能还是空的，
+  /// 此时清库会把还没恢复的归档原文全部误删。
+  void _reconcileArchivedStore() {
+    final store = _archiveStore;
+    if (store == null || sessions.isEmpty) return;
+    final alive = <String>{for (final session in sessions) session.id};
+    for (final archived in store.sessions()) {
+      if (!alive.contains(archived.sessionId)) store.drop(archived.sessionId);
+    }
+  }
+
   void _persistNow() {
     _refreshArchivedSessions();
+    _reconcileArchivedStore();
     if (_groupDispatch case final dispatch?) {
       final task = dispatch.task;
       final reply = messagesOf(task.session).where(
@@ -2684,9 +2733,18 @@ class OxChatRuntimeController extends ChangeNotifier {
         nonEmptyDrafts[k] = v;
       }
     });
-    final messages = _sessionMessages.map(
-      (k, v) => MapEntry(k, (k == activeSessionId ? activeRows ?? v : v).map(_localMessageJson).toList()),
-    );
+    // 归档会话的原文在冷库里，不写进主 JSON；活跃会话照旧整段落盘。
+    final archivedIds = <String>{
+      for (final session in sessions)
+        if (session.isArchived) session.id,
+    };
+    final messages = <String, dynamic>{};
+    _sessionMessages.forEach((key, value) {
+      if (archivedIds.contains(key)) return;
+      messages[key] = (key == activeSessionId ? activeRows ?? value : value)
+          .map(_localMessageJson)
+          .toList();
+    });
     final projectRoutes = _projectRouteSnapshots(messages);
     return <String, dynamic>{
       'activeChatSessionId': activeSessionId,
@@ -2860,12 +2918,34 @@ class OxChatRuntimeController extends ChangeNotifier {
     _persistNow();
   }
 
-  List<OxChatMessage> get messages =>
-      _sessionMessages[activeSessionId] ?? <OxChatMessage>[];
+  List<OxChatMessage> get messages => messagesOf(activeSessionId);
 
   /// 读取指定会话的消息，用于晚回结果与跨会话核对。
-  List<OxChatMessage> messagesOf(String sessionId) =>
-      _sessionMessages[sessionId] ?? <OxChatMessage>[];
+  ///
+  /// 归档会话的原文不在主 JSON 里，首次读取时从冷库整段解码并驻留内存，
+  /// 之后与普通会话走同一条路径；落盘时归档会话仍被排除在外。
+  List<OxChatMessage> messagesOf(String sessionId) {
+    final live = _sessionMessages[sessionId];
+    if (live != null) return live;
+    final hydrated = _hydrateArchivedSession(sessionId);
+    if (hydrated == null) return <OxChatMessage>[];
+    _sessionMessages[sessionId] = hydrated;
+    return hydrated;
+  }
+
+  List<OxChatMessage>? _hydrateArchivedSession(String sessionId) {
+    final archive = _sessionArchive;
+    if (archive == null || !archive.store.contains(sessionId)) return null;
+    final owner = sessions
+        .where((session) => session.id == sessionId)
+        .map((session) => session.agentId)
+        .firstOrNull;
+    final rows = archive.store.readAll(sessionId);
+    if (rows.isEmpty) return null;
+    return [
+      for (final row in rows) _readLocalMessage(row, sessionId, owner),
+    ];
+  }
 
   String conversationSearchQuery(String session) =>
       activeSessionId == session ? activeSession._conversationSearchQuery : '';

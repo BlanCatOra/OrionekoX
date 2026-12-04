@@ -29,6 +29,38 @@ extension OxSessionLibrary on OxChatRuntimeController {
     }
   }
 
+  /// 归档落库：先写冷库，成功后才释放内存热窗。
+  ///
+  /// 落库同步完成（不含 JSON 编码以外的等待），失败时回滚归档标记，
+  /// 宁可体积不降，也不让原文在落库前离开内存。
+  void _archiveToStore(
+    OxChatSessionMeta session,
+    List<OxChatMessage> rows,
+  ) {
+    final archive = _sessionArchive;
+    if (archive == null) return;
+    if (rows.isEmpty && archive.store.contains(session.id)) return;
+    final stamp = DateTime.now().toUtc();
+    try {
+      archive.store.archiveAll(
+        sessionId: session.id,
+        rows: [for (final row in rows) _localMessageJson(row)],
+        agentId: session.agentId,
+        kind: OxSessionKind.standard.wire,
+        archivedThroughSeq: rows.isEmpty ? 0 : rows.length - 1,
+        archivedAt: stamp,
+      );
+      session._archivedAt = stamp.toIso8601String();
+      session._archivedThroughSeq = rows.isEmpty ? 0 : rows.length - 1;
+      session._sessionKind = OxSessionKind.standard.wire;
+      _sessionMessages.remove(session.id);
+    } catch (_) {
+      session._archive = null;
+      session._archivedAt = '';
+      session._archivedThroughSeq = 0;
+    }
+  }
+
   OxChatSessionMeta _libraryLanding(String agentId) {
     final recent = recentSessions
         .where((s) => s.agentId == agentId)
@@ -78,7 +110,10 @@ extension OxSessionLibrary on OxChatRuntimeController {
         case OxSessionAction.archive:
           final rows = messagesOf(s.id);
           s._archive ??= (tail: rows.lastOrNull?.id ?? '', count: rows.length);
+          _archiveToStore(s, rows);
         case OxSessionAction.restore:
+          // 先把冷库原文读回内存，恢复后主 JSON 才接得回这段历史。
+          messagesOf(s.id);
           s._archive = null;
       }
     }
