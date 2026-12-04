@@ -274,8 +274,8 @@ def main() -> None:
         require_remote_main(repo_root, head)
         repo_info = json.loads(run_cmd(repo_root, "gh", "api", f"repos/{REPOSITORY}"))
         require(
-            repo_info.get("private") and not repo_info.get("fork") and repo_info.get("default_branch") == "main",
-            "Expected a private standalone repository with main as its default branch",
+            not repo_info.get("fork") and repo_info.get("default_branch") == "main",
+            "Expected a standalone repository with main as its default branch",
         )
         releases = json.loads(run_cmd(repo_root, "gh", "api", "--paginate", "--slurp", f"repos/{REPOSITORY}/releases"))
         matching = [r for page in releases for r in page if r.get("tag_name") == tag]
