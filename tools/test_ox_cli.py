@@ -2250,6 +2250,157 @@ else:
                     self.assertEqual(rc, code, err_buf.getvalue())
                     self.assertIn(marker, err_buf.getvalue())
 
+    def test_doctor_shows_unconfirmed_exit_code_and_caches_kiro_version_probe(self):
+        import importlib.util
+        import io
+        from contextlib import redirect_stdout
+        spec = importlib.util.spec_from_file_location("ox_cli_mod", ROOT / "ox-cli.py")
+        ox_cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ox_cli)
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "proj"
+            cwd.mkdir()
+            calls = []
+
+            def fake_probe(harness, command, *, on_idle=None):
+                calls.append((harness, tuple(command)))
+                if harness == "codex":
+                    return "", {"state": "unconfirmed", "exitCode": 17}
+                if harness == "kiro":
+                    return "3.8.0", {"state": "ready"}
+                return "", {"state": "missing"}
+
+            with (unittest.mock.patch.object(Path, "cwd", return_value=cwd),
+                  unittest.mock.patch.object(ox_cli, "desktop_home", return_value=Path(tmp) / "home"),
+                  unittest.mock.patch.object(bridge, "local_project_connection", return_value=None),
+                  unittest.mock.patch.object(bridge, "find_backend_commands", return_value={"kiro": ["/usr/bin/kiro-cli"]}),
+                  unittest.mock.patch.object(bridge, "probe_cli_startup", side_effect=fake_probe),
+                  unittest.mock.patch.object(bridge, "probe_cli_login", return_value="signed_in"),
+                  unittest.mock.patch.object(bridge, "harness_status", side_effect=lambda *a, **kw: {
+                      kw.get("harness", a[1]): {
+                          "label": a[1].title(),
+                          "found": a[1] in ("codex", "kiro"),
+                          "version": "3.8.0" if a[1] == "kiro" else "",
+                          "startup": fake_probe(a[1], [f"/usr/bin/{a[1]}"])[1],
+                          "authentication": "signed_in",
+                      }
+                  })):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    ox_cli.doctor(bridge)
+                out = buf.getvalue()
+                self.assertIn("启动状态未知", out)
+                self.assertIn("17", out)
+
+        kiro_calls = []
+
+        def fake_uncached(harness, command, *, on_idle=None):
+            kiro_calls.append((harness, tuple(command)))
+            return "3.8.0", {"state": "ready"}
+
+        with (bridge.cached_startup_probes(),
+              unittest.mock.patch.object(bridge, "_probe_cli_startup_uncached", side_effect=fake_uncached)):
+            self.assertEqual(bridge.probe_cli_startup("kiro", ["/bin/kiro-cli"]), ("3.8.0", {"state": "ready"}))
+            self.assertEqual(bridge.probe_cli_startup("kiro", ["/bin/kiro-cli"]), ("3.8.0", {"state": "ready"}))
+        self.assertEqual(len(kiro_calls), 1)
+
+    def test_terminal_sync_head_distinguishes_missing_session_from_old_host(self):
+        class _Resp:
+            def __init__(self, status, headers=None):
+                self.status = status
+                self._headers = headers or {}
+
+            def getheader(self, name, default=None):
+                return self._headers.get(name, default)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        uri = bridge.urllib.parse.urlsplit("http://127.0.0.1:8765")
+        with unittest.mock.patch.object(bridge, "terminal_request", side_effect=[_Resp(404), _Resp(404)]):
+            with self.assertRaises(ValueError) as ctx1:
+                bridge.terminal_sync_head(uri, "tok", "oxs_0000000000000000", "hi")
+            self.assertIn("未找到会话", str(ctx1.exception))
+
+        with unittest.mock.patch.object(bridge, "terminal_request", side_effect=[_Resp(404), _Resp(200)]):
+            with self.assertRaises(ValueError) as ctx2:
+                bridge.terminal_sync_head(uri, "tok", "oxs_0000000000000000", "hi")
+            self.assertIn("不支持终端接续", str(ctx2.exception))
+
+    def test_route_clear_default_preserves_model_and_profile(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(bridge, "read_provider_profile", return_value={}):
+            routes = bridge.ProjectRoutes(Path(tmp) / "routes.json")
+            routes.command({
+                "name": "review",
+                "backend": "claude",
+                "model": "fixture/review",
+                "profile": "work",
+                "make_default": True,
+            }, "route.set")
+            res = routes.command({
+                "name": "review",
+                "backend": "claude",
+                "make_default": False,
+            }, "route.set")
+            self.assertEqual(res["default"], "")
+            saved = res["routes"][0]
+            self.assertEqual(saved["model"], "fixture/review")
+            self.assertEqual(saved["profile"], "work")
+
+    def test_resume_strips_whitespace_and_rejects_empty_before_opening_project(self):
+        import importlib.util
+        import io
+        from contextlib import redirect_stderr
+        spec = importlib.util.spec_from_file_location("ox_cli_mod", ROOT / "ox-cli.py")
+        ox_cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ox_cli)
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "proj"
+            cwd.mkdir()
+            state_root = Path(tmp) / "home"
+            opened = []
+            with (unittest.mock.patch.object(sys, "argv", ["ox", "chat", "--resume", "   \r\n"]),
+                  unittest.mock.patch.object(Path, "cwd", return_value=cwd),
+                  unittest.mock.patch.object(ox_cli, "desktop_home", return_value=state_root),
+                  unittest.mock.patch.object(ox_cli, "load_bridge", return_value=bridge),
+                  unittest.mock.patch.object(bridge, "open_local_project", side_effect=lambda *a, **k: opened.append(a))):
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                    ox_cli.main()
+                self.assertEqual(cm.exception.code, 2)
+                self.assertEqual(opened, [])
+                self.assertFalse((state_root / "projects").exists())
+
+            seen_resume = []
+
+            class _Ctx:
+                def __init__(self, val):
+                    self.val = val
+
+                def __enter__(self):
+                    return self.val
+
+                def __exit__(self, *args):
+                    return False
+
+            def fake_chat(args, *a, **k):
+                seen_resume.append(args.resume)
+
+            ox_cli.project_state(state_root, cwd).mkdir(parents=True, exist_ok=True)
+            with (unittest.mock.patch.object(sys, "argv", ["ox", "chat", "--resume", " oxs_0123456789abcdef\r\n"]),
+                  unittest.mock.patch.object(Path, "cwd", return_value=cwd),
+                  unittest.mock.patch.object(ox_cli, "desktop_home", return_value=state_root),
+                  unittest.mock.patch.object(ox_cli, "load_bridge", return_value=bridge),
+                  unittest.mock.patch.object(bridge, "open_local_project", return_value=_Ctx((urllib.parse.urlsplit("http://127.0.0.1:1"), "tok", None))),
+                  unittest.mock.patch.object(bridge, "chat_from_terminal", side_effect=fake_chat)):
+                rc = ox_cli.main()
+                self.assertEqual(rc, 0)
+                self.assertEqual(seen_resume, ["oxs_0123456789abcdef"])
+
 
 if __name__ == "__main__":
     unittest.main()

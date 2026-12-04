@@ -740,33 +740,35 @@ def doctor(bridge):
         if not info["found"]:
             return "未安装或命令不在 PATH"
         if startup["state"] != "ready":
-            return "启动状态未知"
+            detail = inventory._diagnostic(name, startup, "unknown") if inventory else ""
+            return " · ".join(filter(None, ("启动状态未知", detail)))
         auth = info.get("authentication", "unknown")
         status = f'{info["version"]} · {login.get(auth, "登录状态未知")}'
         if auth == "signed_out":
             status += f" · ox backend login {name}"
         return status
 
-    others = bridge.installed_backends()
-    if host:
-        with suppress(OSError, ValueError, http.client.HTTPException):
-            others += bridge.terminal_backends(*host)
-    known = (name for name in ("codex", "claude", "opencode", "kiro") if name in bridge.CAPABILITIES)
-    for name in dict.fromkeys((*known, *others)):
-        info = bridge.harness_status(False, name, probe_login=True)[name]
-        local = summary(name, info)
-        print(f'{info["label"]}  {bridge.terminal_text(local)}' if not host else info["label"])
+    with bridge.cached_startup_probes():
+        others = bridge.installed_backends()
         if host:
-            try:
-                headers = {"X-Ox-Health-Harness": name, "X-Ox-Health-Auth": "status"}
-                with bridge.terminal_request(*host, "GET", "/v1/health", upload_headers=headers) as response:
-                    bridge.check_chat_response(response, 200)
-                    status = summary(name, bridge.terminal_receipt(response)["harnesses"][name])
-            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
-                status = "探测失败"
-            print(f"  项目 Host  {bridge.terminal_text(status)}")
-            if status != local:
-                print(f"  当前终端  {bridge.terminal_text(local)}")
+            with suppress(OSError, ValueError, http.client.HTTPException):
+                others += bridge.terminal_backends(*host)
+        known = (name for name in ("codex", "claude", "opencode", "kiro") if name in bridge.CAPABILITIES)
+        for name in dict.fromkeys((*known, *others)):
+            info = bridge.harness_status(False, name, probe_login=True)[name]
+            local = summary(name, info)
+            print(f'{info["label"]}  {bridge.terminal_text(local)}' if not host else info["label"])
+            if host:
+                try:
+                    headers = {"X-Ox-Health-Harness": name, "X-Ox-Health-Auth": "status"}
+                    with bridge.terminal_request(*host, "GET", "/v1/health", upload_headers=headers) as response:
+                        bridge.check_chat_response(response, 200)
+                        status = summary(name, bridge.terminal_receipt(response)["harnesses"][name])
+                except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                    status = "探测失败"
+                print(f"  项目 Host  {bridge.terminal_text(status)}")
+                if status != local:
+                    print(f"  当前终端  {bridge.terminal_text(local)}")
     routes = state / "project-routes.json"
     try:
         bridge.ProjectRoutes(routes).command({"action": "route.list"}, "route.list")
@@ -1273,8 +1275,10 @@ def main(argv=None):
         if args.command == "chat":
             if args.harness and args.harness not in bridge.ProjectRoutes.backends:
                 parser.error("请选择 ox backend list 中的 CLI。")
-            if args.resume and not bridge.SESSION_ID_RE.fullmatch(args.resume):
-                parser.error("请输入终端显示的 oxs_ 会话 ID。")
+            if args.resume is not None:
+                args.resume = args.resume.strip()
+                if not args.resume or not bridge.SESSION_ID_RE.fullmatch(args.resume):
+                    parser.error("请输入终端显示的 oxs_ 会话 ID。")
             if args.profile is not None and not bridge.valid_provider_profile(args.profile):
                 parser.error("Provider 配置名称无效。")
         cwd = Path.cwd().resolve(strict=True)

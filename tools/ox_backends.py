@@ -91,8 +91,9 @@ def list_backends(bridge, *, managed_lookup=None):
     entries = []
     for backend in (*known, *other_backends):
         command = resolve_backend_command(bridge, backend)
+        present = None if command else resolve_backend_command(bridge, backend, mode=os.F_OK)
         native = backend in NATIVE_BACKENDS
-        if command is None and backend not in known:
+        if command is None and present is None and backend not in known:
             continue
         managed = managed_lookup(backend) if managed_lookup and native else None
         version, authentication = "", "unknown"
@@ -102,7 +103,6 @@ def list_backends(bridge, *, managed_lookup=None):
             if startup["state"] == "ready" and backend in LOGIN_COMMANDS:
                 authentication = bridge.probe_cli_login(backend, command)
         else:
-            present = resolve_backend_command(bridge, backend, mode=os.F_OK)
             path = present[-1] if present else bridge.windows_shell_launcher(bridge.backend_binary_name(backend))
             startup = {"state": "missing"}
             if path:

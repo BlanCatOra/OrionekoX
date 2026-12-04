@@ -371,6 +371,15 @@ raise SystemExit(7)
                 self.assertEqual(status, 7)
                 self.assertEqual(json.loads((self.root / "fixture-argv.json").read_text(encoding="utf-8")), args)
 
+    def test_non_executable_hermes_is_reported_as_not_executable(self):
+        hermes = self.bin / "hermes"
+        hermes.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        hermes.chmod(0o600)
+        rows = {row["id"]: row for row in ox_backends.list_backends(bridge)}
+        self.assertIn("hermes", rows)
+        self.assertFalse(rows["hermes"]["found"])
+        self.assertEqual(rows["hermes"]["startup"], {"state": "failed", "reason": "not_executable"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3778,7 +3778,36 @@ def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
 CLI_STARTUP_TIMEOUT = 6
 
 
+_startup_probe_cache: ContextVar[dict | None] = ContextVar("ox_startup_probe_cache", default=None)
+
+
+@contextmanager
+def cached_startup_probes():
+    existing = _startup_probe_cache.get()
+    if existing is not None:
+        yield existing
+        return
+    cache = {}
+    token = _startup_probe_cache.set(cache)
+    try:
+        yield cache
+    finally:
+        _startup_probe_cache.reset(token)
+
+
 def probe_cli_startup(harness, command, *, on_idle=None):
+    cache = _startup_probe_cache.get()
+    key = (harness, tuple(command)) if cache is not None and on_idle is None else None
+    if key is not None and key in cache:
+        version, startup = cache[key]
+        return version, dict(startup)
+    version, startup = _probe_cli_startup_uncached(harness, command, on_idle=on_idle)
+    if key is not None:
+        cache[key] = (version, dict(startup))
+    return version, startup
+
+
+def _probe_cli_startup_uncached(harness, command, *, on_idle=None):
     flags = {"grok": ["--no-auto-update", "--version"],
              "hermes": ["acp", "--version"]}.get(harness, ["--version"])
     try:
@@ -8851,8 +8880,13 @@ def validate_terminal_prompt_size(prompt, *, sync=False):
 def terminal_sync_head(uri, token, sid, prompt):
     validate_terminal_prompt_size(prompt, sync=True)
     with terminal_request(uri, token, "HEAD", f"/v1/sessions/{sid}/continuations") as response:
-        if response.status in (404, 405, 501):
-            raise ValueError("Host 未提供本次会话的终端接续，请核对会话 ID 和 Host 版本")
+        if response.status == 404:
+            with terminal_request(uri, token, "GET", f"/v1/sessions/{sid}") as session_resp:
+                if session_resp.status == 404:
+                    raise ValueError(f"当前项目未找到会话 {sid}，请确认会话 ID 或切换到原项目目录后重试。")
+            raise ValueError("当前 Host 版本不支持终端接续，请更新桌面应用或重启项目 Host 后重试。")
+        if response.status in (405, 501):
+            raise ValueError("当前 Host 版本不支持终端接续，请更新桌面应用或重启项目 Host 后重试。")
         check_chat_response(response, 200)
         head = response.getheader("X-Ox-Continuation-Seq", "")
         if not re.fullmatch(r"[0-9]{1,12}", head):
@@ -9041,7 +9075,7 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
                        on_session_created=None, on_prompt_ready=None, on_attachment_error=None,
                        on_turn_started=None, reconnect_host=None):
     uri = validated_endpoint(args.chat, token)
-    sid = args.resume
+    sid = args.resume.strip() if isinstance(args.resume, str) else args.resume
     if sid is not None and not SESSION_ID_RE.fullmatch(sid):
         raise ValueError("请输入 Host 返回的会话 ID")
     interactive = input_stream.isatty()
@@ -10851,8 +10885,16 @@ class ProjectRoutes:
                 if action == "route.set":
                     if name not in routes and len(routes) >= self.limit:
                         raise SessionOperationError(400, "invalid_route", "项目路由数量已达上限。")
-                    routes[name] = {"name": name, "backend": backend, "model": model or "",
-                                    "profile": profile or "official"}
+                    existing = routes.get(name)
+                    if (existing is not None and make_default is False
+                            and existing.get("backend") == backend):
+                        kept_model = existing.get("model", "") if "model" not in body else (model or "")
+                        kept_profile = existing.get("profile", "official") if "profile" not in body else (profile or "official")
+                    else:
+                        kept_model = model or ""
+                        kept_profile = profile or "official"
+                    routes[name] = {"name": name, "backend": backend, "model": kept_model,
+                                    "profile": kept_profile}
                     if make_default:
                         default = name
                     elif make_default is False and default == name:
