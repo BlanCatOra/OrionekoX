@@ -350,6 +350,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     bool automatic = false,
     OxHarnessCall? call,
     void Function(int count)? onAttachmentsRestored,
+    void Function(int cliTurns, int phoneTurns)? onSourceCounts,
   }) async {
     call?.throwIfCancelled();
     final target = handoff.target;
@@ -383,6 +384,9 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       );
       if (result.attachments > 0) {
         onAttachmentsRestored?.call(result.attachments);
+      }
+      if (result.cliTurns > 0 || result.phoneTurns > 0) {
+        onSourceCounts?.call(result.cliTurns, result.phoneTurns);
       }
       return result.turns;
     } finally {
@@ -518,7 +522,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     }
   }
 
-  Future<({int turns, int attachments})> _writeDesktopPage(
+  Future<({int turns, int attachments, int cliTurns, int phoneTurns})> _writeDesktopPage(
     OxDesktopTarget target,
     OxHarnessConnectionConfig config,
     OxHarnessContinuationPage page,
@@ -532,7 +536,9 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     final previousKey = session._desktopReceipt;
     final previousSeq = session._desktopThrough;
     final seenThrough = previousKey == key ? previousSeq : 0;
-    if (seenThrough > page.nextAfter) return (turns: 0, attachments: 0);
+    if (seenThrough > page.nextAfter) {
+      return (turns: 0, attachments: 0, cliTurns: 0, phoneTurns: 0);
+    }
     final advance = page.nextAfter > page.after;
     final selectionRevision = _sessionSelectionRevision;
     final ids = {for (final row in list) row.id};
@@ -577,9 +583,12 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
         ? ''
         : OxAppProviders.harnessEndpointOrigin(target.endpoint)!;
     int count = 0;
+    int cliTurns = 0;
+    int phoneTurns = 0;
     for (final turn in page.turns) {
       if (turn.status != 'completed' || turn.seq > page.nextAfter) continue;
       final prefix = _desktopTurnPrefix(key, turn.turnId);
+      final turnFromCli = turn.isCli;
       var addedTurn = false;
       for (final user in [true, false]) {
         final text = user ? turn.userText : turn.assistantText;
@@ -621,7 +630,9 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
                   if (attachment != null)
                     await _desktopContinuationAttachment(attachment, project),
                 ],
-                transcriptAuthor: fromPhone ? '手机续聊' : (user ? '电脑终端' : null),
+                transcriptAuthor: turnFromCli
+                    ? (user ? '电脑终端' : null)
+                    : (fromPhone ? '手机续聊' : (user ? '电脑终端' : null)),
               )
               .._desktopSource = (
                 owner: target.owner,
@@ -633,7 +644,14 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
         ids.add(id);
         addedTurn = true;
       }
-      if (addedTurn) count++;
+      if (addedTurn) {
+        count++;
+        if (turnFromCli) {
+          cliTurns++;
+        } else {
+          phoneTurns++;
+        }
+      }
     }
     if (repairs.isNotEmpty) {
       final bound = await _harnessService.sessions.read(target.owner, config);
@@ -646,7 +664,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     if (fromPhone) {
       checkSelection();
       if (automatic && session._desktopSync != key) {
-        return (turns: 0, attachments: 0);
+        return (turns: 0, attachments: 0, cliTurns: 0, phoneTurns: 0);
       }
     }
     repairs.removeWhere(
@@ -659,7 +677,9 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
             page.bridge,
           ),
     );
-    if (!advance && repairs.isEmpty) return (turns: 0, attachments: 0);
+    if (!advance && repairs.isEmpty) {
+      return (turns: 0, attachments: 0, cliTurns: 0, phoneTurns: 0);
+    }
     for (final (:match, :file) in repairs) {
       match.row.attachments.add(file);
     }
@@ -693,6 +713,11 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
         rows: digests,
       );
     }
-    return (turns: count, attachments: repairs.length);
+    return (
+      turns: count,
+      attachments: repairs.length,
+      cliTurns: cliTurns,
+      phoneTurns: phoneTurns,
+    );
   }
 }

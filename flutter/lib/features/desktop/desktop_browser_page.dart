@@ -216,6 +216,23 @@ class _DesktopBrowserPageState extends State<DesktopBrowserPage> {
     if (!_webFocus.hasFocus || !_inputReady || _browser.agentControls) {
       return KeyEventResult.ignored;
     }
+    if (keyboard.isAltPressed &&
+        !keyboard.isControlPressed &&
+        !keyboard.isShiftPressed &&
+        !keyboard.isMetaPressed &&
+        (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.arrowRight)) {
+      if (event is KeyDownEvent) {
+        unawaited(
+          _perform(
+            () => _browser.userHistory(
+              key == LogicalKeyboardKey.arrowLeft ? -1 : 1,
+            ),
+          ),
+        );
+      }
+      return KeyEventResult.handled;
+    }
     final special = <LogicalKeyboardKey, (String, int)>{
       LogicalKeyboardKey.enter: ('Enter', 13),
       LogicalKeyboardKey.tab: ('Tab', 9),

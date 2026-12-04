@@ -161,16 +161,18 @@ class OxHarnessContinuation {
     this.assistantText,
     this.liveView,
     this.attachment,
-    this.activity,
-  );
+    this.activity, [
+    this.source = 'phone',
+  ]);
 
   final int seq, createdAtMs;
   final int? finishedAtMs;
-  final String turnId, status, userText, assistantText;
+  final String turnId, status, userText, assistantText, source;
   final String? liveView;
   final OxHarnessContinuationAttachment? attachment;
   final List<OxHarnessContinuationActivity> activity;
   bool get isTerminal => status != 'running';
+  bool get isCli => source == 'cli';
 }
 
 /// 本机原会话中已经接收过正文的一轮的附件回执。
@@ -387,6 +389,7 @@ class OxHarnessContinuationPage {
                 item['activity'], confirmedToolsOnly: status == 'failed',
               )
             : const [],
+        item['source'] == 'cli' ? 'cli' : 'phone',
       );
       turns.add(turn);
       if (turn.isTerminal) {

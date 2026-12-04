@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
@@ -104,6 +105,7 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
   bool _known = false;
   String? _notice;
   bool _includeRecent = false;
+  String? _bridgeSessionId;
 
   @override
   void initState() {
@@ -156,6 +158,19 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
         call: call,
       );
       if (mounted && !call.isCancelled) _updateStatus(status);
+      if (_bridgeSessionId == null && mounted && !call.isCancelled) {
+        try {
+          final handoff = await widget.chat.readDesktopContinuation(
+            widget.target,
+            call: call,
+          );
+          if (mounted && !call.isCancelled) {
+            setState(() => _bridgeSessionId = handoff.page.bridge);
+          }
+        } catch (_) {
+          // 仅用于展示终端续聊命令，失败时不阻塞共享状态刷新。
+        }
+      }
     } catch (_) {
       if (mounted && !call.isCancelled) _updateStatus(null, known: false);
     } finally {
@@ -226,6 +241,8 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
       _notice = null;
     });
     var count = 0;
+    var cliCount = 0;
+    var phoneCount = 0;
     var attachments = 0;
     try {
       while (true) {
@@ -235,6 +252,9 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
         );
         if (!mounted || call.isCancelled) return;
         final page = handoff.page;
+        if (_bridgeSessionId != page.bridge && mounted) {
+          setState(() => _bridgeSessionId = page.bridge);
+        }
         if (!page.supportsSync) {
           throw const OxHarnessException('当前主机尚未提供手机接续记录。');
         }
@@ -252,11 +272,20 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
           acceptGap: page.hasGap,
           call: call,
           onAttachmentsRestored: (value) => attachments += value,
+          onSourceCounts: (cli, phone) {
+            cliCount += cli;
+            phoneCount += phone;
+          },
         );
         if (!mounted || call.isCancelled) return;
         if (!page.hasMore || page.nextAfter <= page.after) {
           final received = [
-            if (count > 0) '已接收 $count 轮手机问答',
+            if (phoneCount > 0 && cliCount > 0)
+              '已接收 $phoneCount 轮手机问答、$cliCount 轮电脑终端问答'
+            else if (cliCount > 0)
+              '已接收 $cliCount 轮电脑终端问答'
+            else if (count > 0)
+              '已接收 $count 轮手机问答',
             if (attachments > 0) '已补齐 $attachments 个历史附件',
           ];
           setState(
@@ -355,6 +384,64 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
                 semanticLabel: '自动接收手机问答',
               ),
             ),
+            if ((widget.chat.harnessConfigForSession(widget.chat.activeSession)?.cwd.trim() ?? '').isNotEmpty ||
+                _bridgeSessionId != null) ...[
+              SizedBox(height: t.spacing.sm),
+              Builder(
+                builder: (context) {
+                  final cwd = widget.chat
+                          .harnessConfigForSession(widget.chat.activeSession)
+                          ?.cwd
+                          .trim() ??
+                      '';
+                  final bridgeId = _bridgeSessionId;
+                  final cmd = bridgeId == null ? '' : 'ox chat --resume $bridgeId';
+                  return OxCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('在电脑终端继续', style: t.typography.cardTitle),
+                        if (cwd.isNotEmpty) ...[
+                          SizedBox(height: t.spacing.xs),
+                          Text(cwd, style: t.typography.mono),
+                        ],
+                        if (cmd.isNotEmpty) ...[
+                          SizedBox(height: t.spacing.xs),
+                          SelectableText(cmd, style: t.typography.mono),
+                        ],
+                        SizedBox(height: t.spacing.sm),
+                        Wrap(
+                          spacing: t.spacing.sm,
+                          runSpacing: t.spacing.xs,
+                          children: [
+                            if (cwd.isNotEmpty)
+                              OxButton(
+                                label: '复制项目目录',
+                                size: OxButtonSize.compact,
+                                tone: OxButtonTone.secondary,
+                                onPressed: () {
+                                  unawaited(Clipboard.setData(ClipboardData(text: cwd)));
+                                  OxToast.show(context, '已复制项目目录');
+                                },
+                              ),
+                            if (cmd.isNotEmpty)
+                              OxButton(
+                                label: '复制续聊命令',
+                                size: OxButtonSize.compact,
+                                tone: OxButtonTone.secondary,
+                                onPressed: () {
+                                  unawaited(Clipboard.setData(ClipboardData(text: cmd)));
+                                  OxToast.show(context, '已复制续聊命令');
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
             SizedBox(height: t.spacing.md),
             Wrap(
               spacing: t.spacing.sm,

@@ -5945,6 +5945,9 @@ class Continuations:
                                       FROM turns WHERE {selection} AND seq>? ORDER BY seq LIMIT 9""", (*args, cursor))
                 for row in rows:
                     record = dict(row)
+                    record["source"] = (
+                        "cli" if row["request_hash"].startswith("terminal:") else "phone"
+                    )
                     activity = record.pop("activity")
                     if share is None and (row["request_hash"].endswith(":owner") or
                                           row["request_hash"] == terminal_origin):
