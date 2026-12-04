@@ -86,6 +86,8 @@ import 'package:orionekox/core/services/desktop/ox_desktop_window_control.dart';
 import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
 import 'package:orionekox/core/services/tools/ox_phone_system_tool.dart';
 import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
+import 'package:orionekox/core/services/tools/ox_deepseek_ocr_tool.dart';
+import 'package:orionekox/core/services/providers/ox_deepseek_app_api.dart';
 import 'package:orionekox/core/services/providers/ox_web_settings.dart';
 import 'package:orionekox/core/services/tools/ox_music_lyrics_tool.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
@@ -2009,6 +2011,15 @@ class OxAppProviders extends ChangeNotifier {
       if (toolRegistry.byName(spec.name) == null) toolRegistry.upsert(spec);
     }
     OxProviderWebTool.bind(toolExecutor, _providerWebServices);
+    if (toolRegistry.byName(OxDeepSeekOcrTool.name) == null) {
+      toolRegistry.upsert(OxDeepSeekOcrTool.spec);
+    }
+    OxDeepSeekOcrTool.bind(
+      toolExecutor,
+      findProvider: _sharedOcrProvider,
+      workspaceStore: workspaceStore,
+      originalFiles: workspaceOriginalFiles,
+    );
     if (desktopBrowser case final browser?) {
       if (toolRegistry.byName(OxBrowserTool.name) == null) {
         toolRegistry.upsert(OxBrowserTool.spec);
@@ -2022,15 +2033,73 @@ class OxAppProviders extends ChangeNotifier {
     _builtinToolsEnabled = true;
   }
 
-  OxProviderConfig? _providerWebServices(String agentId, String? providerId) {
+  OxProviderConfig? _sharedOcrProvider(String agentId) {
     if (!permNetAccess) return null;
     final agent = activeAgentById(agentId);
-    if (agent == null || agentUsesHarness(agent) ||
+    if (agent == null ||
+        agentUsesHarness(agent) ||
+        agent.disabledTools.contains(OxDeepSeekOcrTool.name) ||
+        toolRegistry.denyReason(OxDeepSeekOcrTool.name) != null) {
+      return null;
+    }
+    return sharedToolProviderFor('ocr');
+  }
+
+  OxProviderConfig? _providerWebServices(
+    String tool,
+    String agentId,
+    String? providerId,
+  ) {
+    if (!permNetAccess) return null;
+    final agent = activeAgentById(agentId);
+    if (agent == null ||
+        agentUsesHarness(agent) ||
         agent.disabledTools.contains(OxProviderWebTool.name) ||
-        toolRegistry.denyReason(OxProviderWebTool.name) != null) return null;
-    final provider = providerId == null ? resolveProviderForAgent(agent)
+        agent.disabledTools.contains(tool) ||
+        toolRegistry.denyReason(OxProviderWebTool.name) != null ||
+        toolRegistry.denyReason(tool) != null) {
+      return null;
+    }
+    final own = providerId == null
+        ? resolveProviderForAgent(agent)
         : _providers.where((p) => p.id == providerId).firstOrNull;
-    if (provider == null || !provider.hasConfiguredEndpoint || provider.web == oxNoWeb) {
+    if (tool == OxProviderWebTool.search || tool == OxProviderWebTool.fetch) {
+      final shared = sharedToolProviderFor(tool);
+      final isSearch = tool == OxProviderWebTool.search;
+      final ownEngine = own == null || !own.hasConfiguredEndpoint
+          ? OxWebEngine.off
+          : (isSearch ? own.web.search : own.web.fetch);
+      final ownExplicitCustom =
+          own != null &&
+          own.hasConfiguredEndpoint &&
+          own.webSettings != null &&
+          (isSearch ? own.webSettings!.search : own.webSettings!.fetch) !=
+              OxWebEngine.auto &&
+          (isSearch ? own.webSettings!.search : own.webSettings!.fetch) !=
+              OxWebEngine.off;
+      final ownOfficialActive =
+          own != null &&
+          OxDeepSeekAppApi.isOfficial(own) &&
+          own.web != oxNoWeb &&
+          ownEngine != OxWebEngine.off;
+      if (shared != null && !ownExplicitCustom && !ownOfficialActive) {
+        return shared.copyWith(
+          webSettings: (
+            search: sharedToolProviderFor('web_search') != null
+                ? OxWebEngine.provider
+                : OxWebEngine.off,
+            fetch: sharedToolProviderFor('web_fetch') != null
+                ? OxWebEngine.provider
+                : OxWebEngine.off,
+            instance: '',
+          ),
+        );
+      }
+    }
+    final provider = own;
+    if (provider == null ||
+        !provider.hasConfiguredEndpoint ||
+        provider.web == oxNoWeb) {
       return null;
     }
     if (provider.web.search == OxWebEngine.brave &&
@@ -2061,7 +2130,8 @@ class OxAppProviders extends ChangeNotifier {
       }
       if (agent.archived) return 'Agent 已归档，无法调用工具';
       if (!agent.allowsAppToolCalls) return '此 Agent 的工具策略为「从不调用」';
-      if (OxProviderWebTool.names.contains(name) &&
+      if ((OxProviderWebTool.names.contains(name) ||
+              name == OxDeepSeekOcrTool.name) &&
           toolRegistry.byName(name)?.source == OxToolSource.builtin &&
           !permNetAccess) {
         return '网络访问已关闭。';
@@ -2187,7 +2257,10 @@ class OxAppProviders extends ChangeNotifier {
             t.source != OxToolSource.builtin || onScheduleFollowUp != null) &&
         (!OxProviderWebTool.names.contains(t.name) ||
             t.source != OxToolSource.builtin ||
-            OxProviderWebTool.available(t.name, _providerWebServices(agent.id, webProviderId))) &&
+            OxProviderWebTool.available(t.name, _providerWebServices(t.name, agent.id, webProviderId))) &&
+        (t.name != OxDeepSeekOcrTool.name ||
+            t.source != OxToolSource.builtin ||
+            (sessionId != null && _sharedOcrProvider(agent.id) != null)) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid) &&
         (t.name != OxDesktopWindowTool.name || t.source != OxToolSource.builtin ||
             _desktopWindowControl?.availableTo(agent.id, sessionId) == true) &&
@@ -2869,6 +2942,66 @@ class OxAppProviders extends ChangeNotifier {
   OxSystemAssistantBinding? _systemAssistantBinding;
   static const _phoneSystemApprovalsKey = 'phoneSystemApprovals';
   Map<String, Map<OxPhoneSystemApproval, OxToolPolicy>> _phoneSystemApprovals = {};
+  static const sharedDeepSeekCapabilities = {
+    'web_search',
+    'web_fetch',
+    'ocr',
+    'stt',
+    'tts',
+  };
+
+  String _sharedToolProviderId = '';
+  Set<String> _sharedToolCapabilities = <String>{};
+
+  String get sharedToolProviderId => _sharedToolProviderId;
+  Set<String> get sharedToolCapabilities =>
+      Set.unmodifiable(_sharedToolCapabilities);
+
+  List<OxProviderConfig> get officialDeepSeekProviders => _providers
+      .where((p) => OxDeepSeekAppApi.isOfficial(p) && p.apiKey.trim().isNotEmpty)
+      .toList(growable: false);
+
+  OxProviderConfig? get sharedToolProvider {
+    if (_sharedToolProviderId.isEmpty) return null;
+    return _providers
+        .where(
+          (p) =>
+              p.id == _sharedToolProviderId &&
+              OxDeepSeekAppApi.isOfficial(p) &&
+              p.apiKey.trim().isNotEmpty,
+        )
+        .firstOrNull;
+  }
+
+  OxProviderConfig? sharedToolProviderFor(String capability) =>
+      _sharedToolCapabilities.contains(capability) ? sharedToolProvider : null;
+
+  void setSharedToolProvider({
+    required String providerId,
+    required Set<String> capabilities,
+  }) {
+    final normalizedId = providerId.trim();
+    final valid = normalizedId.isNotEmpty &&
+        _providers.any(
+          (p) =>
+              p.id == normalizedId &&
+              OxDeepSeekAppApi.isOfficial(p) &&
+              p.apiKey.trim().isNotEmpty,
+        );
+    final nextId = valid ? normalizedId : '';
+    final nextCaps = valid
+        ? capabilities.where(sharedDeepSeekCapabilities.contains).toSet()
+        : <String>{};
+    if (_sharedToolProviderId == nextId &&
+        setEquals(_sharedToolCapabilities, nextCaps)) {
+      return;
+    }
+    _sharedToolProviderId = nextId;
+    _sharedToolCapabilities = nextCaps;
+    persistNow();
+    notifyListeners();
+  }
+
   String _defaultStartupRoot = 'chat';
   String _activeProviderId = 'openai_compatible';
   OxConnectionSummary _connections = const OxConnectionSummary();
@@ -3050,6 +3183,7 @@ class OxAppProviders extends ChangeNotifier {
     final access = _sessionToolAccess[sessionId];
     final mode = access?.mode ?? _toolPermissionMode;
     if (!permNetAccess && (OxProviderWebTool.names.contains(tool.name) ||
+        tool.name == OxDeepSeekOcrTool.name ||
         tool.name == OxMusicLyricsTool.name || tool.name == OxMusicPlaybackTool.name ||
         tool.name == OxMcpConnectTool.name ||
         (tool.source == OxToolSource.mcp && _mcpServer(tool.server)?.usesHttp == true) ||
@@ -4974,6 +5108,19 @@ class OxAppProviders extends ChangeNotifier {
     if (data['activeProviderId'] is String) {
       _activeProviderId = data['activeProviderId'] as String;
     }
+    if (data['sharedToolProviderId'] is String) {
+      _sharedToolProviderId = (data['sharedToolProviderId'] as String).trim();
+    } else {
+      _sharedToolProviderId = '';
+    }
+    if (data['sharedToolCapabilities'] is List<dynamic>) {
+      _sharedToolCapabilities = (data['sharedToolCapabilities'] as List<dynamic>)
+          .whereType<String>()
+          .where(sharedDeepSeekCapabilities.contains)
+          .toSet();
+    } else {
+      _sharedToolCapabilities = <String>{};
+    }
     if (data['providers'] is List<dynamic>) {
       final loaded = (data['providers'] as List<dynamic>)
           .whereType<Map<String, dynamic>>()
@@ -5284,6 +5431,8 @@ class OxAppProviders extends ChangeNotifier {
   Map<String, dynamic> _composeStateMap({
     List<OxProviderConfig>? providersOverride,
     String? activeProviderOverride,
+    String? sharedToolProviderIdOverride,
+    Set<String>? sharedToolCapabilitiesOverride,
     List<OxAgentSummary>? agentsOverride,
     String? currentAgentOverride,
     List<OxMcpServerConfig>? mcpServersOverride,
@@ -5312,6 +5461,11 @@ class OxAppProviders extends ChangeNotifier {
       'theme': themeController.value.name,
       'defaultStartupRoot': _defaultStartupRoot,
       'activeProviderId': activeProviderOverride ?? _activeProviderId,
+      'sharedToolProviderId':
+          sharedToolProviderIdOverride ?? _sharedToolProviderId,
+      'sharedToolCapabilities':
+          (sharedToolCapabilitiesOverride ?? _sharedToolCapabilities).toList()
+            ..sort(),
       'providers': [
         for (final provider in effectiveProviders)
           {
@@ -5796,6 +5950,12 @@ class OxAppProviders extends ChangeNotifier {
       _providers.add(marked);
     }
     _activeProviderId = marked.id;
+    if (_sharedToolProviderId == marked.id &&
+        (!OxDeepSeekAppApi.isOfficial(marked) ||
+            marked.apiKey.trim().isEmpty)) {
+      _sharedToolProviderId = '';
+      _sharedToolCapabilities = <String>{};
+    }
     persistNow(deletedSlots: deleted);
     notifyListeners();
   }
@@ -5854,6 +6014,9 @@ class OxAppProviders extends ChangeNotifier {
       nextProviders.add(config);
     }
 
+    final clearsShared =
+        _sharedToolProviderId == config.id &&
+        (!OxDeepSeekAppApi.isOfficial(config) || config.apiKey.trim().isEmpty);
     final svc = persistence;
     if (svc != null) {
       try {
@@ -5861,6 +6024,8 @@ class OxAppProviders extends ChangeNotifier {
           _composeStateMap(
             providersOverride: nextProviders,
             activeProviderOverride: activate ? config.id : _activeProviderId,
+            sharedToolProviderIdOverride: clearsShared ? '' : null,
+            sharedToolCapabilitiesOverride: clearsShared ? const {} : null,
           ),
           deletedSlots: deleted,
         );
@@ -5878,6 +6043,11 @@ class OxAppProviders extends ChangeNotifier {
       _providers.add(config);
     }
     if (activate) _activeProviderId = config.id;
+    if (_sharedToolProviderId == config.id &&
+        (!OxDeepSeekAppApi.isOfficial(config) || config.apiKey.trim().isEmpty)) {
+      _sharedToolProviderId = '';
+      _sharedToolCapabilities = <String>{};
+    }
     _lastCredentialError = persistence?.lastVaultError;
     if (!_disposed) notifyListeners();
     return true;
@@ -5901,6 +6071,10 @@ class OxAppProviders extends ChangeNotifier {
       _activeProviderId = vis.isNotEmpty
           ? vis.first.id
           : (_providers.isNotEmpty ? _providers.first.id : '');
+    }
+    if (_sharedToolProviderId == providerId) {
+      _sharedToolProviderId = '';
+      _sharedToolCapabilities = <String>{};
     }
     persistNow(deletedSlots: OxStateSecretCodec.slotsForProvider(providerId));
     notifyListeners();

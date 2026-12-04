@@ -52,6 +52,7 @@ import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/services/tools/ox_agent_identity_tool.dart';
+import 'package:orionekox/core/services/tools/ox_deepseek_ocr_tool.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_chat_effect_tool.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
@@ -9303,7 +9304,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final canCancel = usesDesktopControl || spec.source == OxToolSource.mcp ||
         (spec.source == OxToolSource.builtin &&
             (spec.name == OxPhoneDisplayTools.spec.name ||
-                spec.name == 'shell_exec' || OxProviderWebTool.names.contains(spec.name)));
+                spec.name == 'shell_exec' ||
+                OxProviderWebTool.names.contains(spec.name) ||
+                spec.name == OxDeepSeekOcrTool.name));
     final toolCancellation = canCancel ? OxToolCancellation() : null;
     if (toolCancellation != null) {
       _activeCancellableToolCall = (reply: reply, cancellation: toolCancellation);
@@ -9355,7 +9358,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
-        chatInvocation: OxProviderWebTool.names.contains(spec.name) || usesIdentity || memoryWrite || publishesArtifact || writesDiary ||
+        chatInvocation: OxProviderWebTool.names.contains(spec.name) || spec.name == OxDeepSeekOcrTool.name || usesIdentity || memoryWrite || publishesArtifact || writesDiary ||
                 readsDiary || usesReading || readsSkill || readsWorkspace || usesAccount || readsDeviceUsage ||
                 schedulesReminder || schedulesFollowUp || usesAgentActivity ||
                 usesMcpConnection || needsCredential || usesChatEffect || usesDesktopControl ||

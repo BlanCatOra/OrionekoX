@@ -14,6 +14,7 @@ import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_phone_files_tool.dart';
+import 'package:orionekox/core/services/tools/ox_deepseek_ocr_tool.dart';
 import 'package:orionekox/core/services/tools/ox_provider_web_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_follow_up_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_contact_tool.dart';
@@ -382,6 +383,12 @@ class OxToolPresentation {
           title: '搜索或读取网页',
           icon: Icons.public_rounded,
           category: '网络',
+        );
+      case OxDeepSeekOcrTool.name:
+        return const OxToolPresentation(
+          title: '识别图片文字',
+          icon: Icons.document_scanner_outlined,
+          category: '识别',
         );
       case 'workspace_list':
       case 'list_files':

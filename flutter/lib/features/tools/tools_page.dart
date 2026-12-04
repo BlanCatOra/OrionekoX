@@ -237,6 +237,10 @@ class _ToolsPageState extends State<ToolsPage> {
                   else
                     ..._liveTools.map((tool) => _buildTool(t, tool)),
                   SizedBox(height: sp.sectionGap),
+                  if (widget.providers case final app?) ...[
+                    _buildSharedToolsSection(t, app),
+                    SizedBox(height: sp.sectionGap),
+                  ],
                   Text('MCP 服务器', style: t.typography.sectionTitle),
                   SizedBox(height: sp.sm),
                   if (liveMcpServers == null)
@@ -335,6 +339,107 @@ class _ToolsPageState extends State<ToolsPage> {
           ],
         ),
       ),
+    );
+  }
+
+  static const _sharedCapabilityLabels = <(String, String)>[
+    ('web_search', '网页搜索'),
+    ('web_fetch', '网页读取'),
+    ('ocr', '图片 OCR'),
+    ('stt', '语音识别（STT）'),
+    ('tts', '语音合成（TTS）'),
+  ];
+
+  Widget _buildSharedToolsSection(OxThemeTokens t, OxAppProviders app) {
+    final c = t.colors;
+    final sp = t.spacing;
+    final candidates = app.officialDeepSeekProviders;
+    final active = app.sharedToolProvider;
+    final caps = app.sharedToolCapabilities;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('共享工具服务', style: t.typography.sectionTitle),
+        SizedBox(height: sp.xs),
+        Text(
+          '启用后，其他模型调用对应工具时会消耗该 DeepSeek 账户余额，并向 DeepSeek 发送搜索词、网页地址、图片或音频；默认关闭。',
+          style: t.typography.bodyMuted,
+        ),
+        SizedBox(height: sp.sm),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (candidates.isEmpty)
+                Text(
+                  '尚未配置已填密钥的 DeepSeek 官方 Provider（api.deepseek.com）。',
+                  style: t.typography.bodyMuted,
+                )
+              else ...[
+                Wrap(
+                  spacing: sp.xs,
+                  runSpacing: sp.xs,
+                  children: [
+                    OxButton(
+                      label: '关闭',
+                      tone: active == null
+                          ? OxButtonTone.primary
+                          : OxButtonTone.secondary,
+                      onPressed: () => app.setSharedToolProvider(
+                        providerId: '',
+                        capabilities: const {},
+                      ),
+                    ),
+                    for (final p in candidates)
+                      OxButton(
+                        label: p.name,
+                        tone: active?.id == p.id
+                            ? OxButtonTone.primary
+                            : OxButtonTone.secondary,
+                        onPressed: () => app.setSharedToolProvider(
+                          providerId: p.id,
+                          capabilities: active?.id == p.id
+                              ? caps
+                              : OxAppProviders.sharedDeepSeekCapabilities,
+                        ),
+                      ),
+                  ],
+                ),
+                if (active != null) ...[
+                  SizedBox(height: sp.sm),
+                  for (final entry in _sharedCapabilityLabels)
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: sp.xs / 2),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(entry.$2, style: t.typography.body),
+                          ),
+                          Switch(
+                            activeThumbColor: c.brandPrimary,
+                            value: caps.contains(entry.$1),
+                            onChanged: (enabled) {
+                              final next = Set<String>.of(caps);
+                              if (enabled) {
+                                next.add(entry.$1);
+                              } else {
+                                next.remove(entry.$1);
+                              }
+                              app.setSharedToolProvider(
+                                providerId: active.id,
+                                capabilities: next,
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 

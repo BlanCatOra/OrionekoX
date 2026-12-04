@@ -1,10 +1,20 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:orionekox/app/ox_providers.dart';
 
 import 'ox_provider_protocol.dart';
 import 'ox_provider_registry.dart';
 
 abstract final class OxDeepSeekAppApi {
+  @visibleForTesting
+  static bool Function(OxProviderConfig provider)? officialOverrideForTest;
+
+  @visibleForTesting
+  static Uri Function(OxProviderConfig provider, String action)?
+  endpointOverrideForTest;
+
   static bool isOfficial(OxProviderConfig provider) {
+    final override = officialOverrideForTest;
+    if (override != null) return override(provider);
     final uri = Uri.tryParse(provider.endpoint.trim());
     return uri?.scheme == 'https' &&
         uri?.host == 'api.deepseek.com' &&
@@ -13,6 +23,8 @@ abstract final class OxDeepSeekAppApi {
   }
 
   static Uri endpoint(OxProviderConfig provider, String action) {
+    final override = endpointOverrideForTest;
+    if (override != null) return override(provider, action);
     final base = OxProviderProtocol.parseHttpUri(
       provider.endpoint.trim(),
       provider.endpoint,

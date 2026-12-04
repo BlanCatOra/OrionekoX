@@ -103,6 +103,17 @@ class OxSpeechSettings {
     OxAgentSummary agent,
   ) {
     if (agent.voiceProfile case final profile?) return profile;
+    final sharedStt = providers.sharedToolProviderFor('stt');
+    final sharedTts = providers.sharedToolProviderFor('tts');
+    if (sharedStt != null || sharedTts != null) {
+      return OxAgentVoiceProfile(
+        providerId: (sharedStt ?? sharedTts)!.id,
+        sttModel: sharedStt != null ? deepSeekAsr : '',
+        ttsModel: sharedTts != null ? deepSeekTts : '',
+        voice: sharedTts != null ? deepSeekVoices.keys.first : '',
+        speechProtocol: OxSpeechProtocol.deepSeek,
+      );
+    }
     final chatProvider = providers.resolveProviderForAgent(agent);
     final provider =
         chatProvider != null && defaultProtocol(chatProvider) != null

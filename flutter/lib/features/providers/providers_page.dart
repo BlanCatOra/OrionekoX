@@ -1417,9 +1417,128 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 });
               },
             ),
+            if (_draftApiKey.trim().isNotEmpty &&
+                oxOfficialWebBase(_draftEndpoint) &&
+                _draftProviderId != null &&
+                _store.providers.any((p) => p.id == _draftProviderId))
+              OxListTile(
+                title: '作为共享工具来源',
+                subtitle: _store.sharedToolProviderId == _draftProviderId &&
+                        _store.sharedToolCapabilities.isNotEmpty
+                    ? '已开启 ${_store.sharedToolCapabilities.length} 项共享工具能力'
+                    : '关闭（启用后其他模型可调用此 DeepSeek 账号的工具接口）',
+                subtitleMaxLines: 2,
+                horizontalPadding: 0,
+                showDivider: false,
+                showChevron: true,
+                onTap: _saving
+                    ? null
+                    : () => _pickSharedToolCapabilities(
+                        context,
+                        _draftProviderId!,
+                      ),
+              ),
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _pickSharedToolCapabilities(
+    BuildContext context,
+    String providerId,
+  ) async {
+    const items = <(String, String)>[
+      ('web_search', '网页搜索'),
+      ('web_fetch', '网页读取'),
+      ('ocr', '图片 OCR'),
+      ('stt', '语音识别（STT）'),
+      ('tts', '语音合成（TTS）'),
+    ];
+    final providers = _store;
+    var active = providers.sharedToolProviderId == providerId;
+    var selected = active
+        ? Set<String>.of(providers.sharedToolCapabilities)
+        : Set<String>.of(OxAppProviders.sharedDeepSeekCapabilities);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final t = OxThemeScope.of(sheetContext);
+        final sp = t.spacing;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) => SafeArea(
+            child: Padding(
+              padding: EdgeInsets.all(sp.lg),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('作为共享工具来源', style: t.typography.sectionTitle),
+                  SizedBox(height: sp.xs),
+                  Text(
+                    '启用后，其他模型调用对应工具时会消耗此 DeepSeek 账号余额，并向 DeepSeek 发送搜索词、网页地址、图片或音频；默认关闭。',
+                    style: t.typography.bodyMuted,
+                  ),
+                  SizedBox(height: sp.sm),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('启用共享工具服务', style: t.typography.cardTitle),
+                    value: active,
+                    onChanged: (value) => setSheetState(() {
+                      active = value;
+                      if (value && selected.isEmpty) {
+                        selected = Set<String>.of(
+                          OxAppProviders.sharedDeepSeekCapabilities,
+                        );
+                      }
+                    }),
+                  ),
+                  if (active)
+                    for (final item in items)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: Text(item.$2, style: t.typography.body),
+                        value: selected.contains(item.$1),
+                        onChanged: (enabled) => setSheetState(() {
+                          if (enabled) {
+                            selected.add(item.$1);
+                          } else {
+                            selected.remove(item.$1);
+                          }
+                        }),
+                      ),
+                  SizedBox(height: sp.md),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      OxButton(
+                        label: '取消',
+                        tone: OxButtonTone.ghost,
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                      SizedBox(width: sp.sm),
+                      OxButton(
+                        label: '保存',
+                        tone: OxButtonTone.primary,
+                        onPressed: () {
+                          providers.setSharedToolProvider(
+                            providerId: active ? providerId : '',
+                            capabilities: active ? selected : const {},
+                          );
+                          Navigator.of(ctx).pop();
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

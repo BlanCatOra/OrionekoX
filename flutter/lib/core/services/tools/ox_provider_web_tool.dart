@@ -99,7 +99,8 @@ abstract final class OxProviderWebTool {
 
   static void bind(
     OxToolExecutor executor,
-    OxProviderConfig? Function(String agentId, String? providerId) findProvider,
+    OxProviderConfig? Function(String tool, String agentId, String? providerId)
+    findProvider,
   ) {
     for (final tool in names) {
       executor.registerCancellableLocalHandler(tool, (
@@ -114,13 +115,18 @@ abstract final class OxProviderWebTool {
             invocation?.workflow == true) {
           throw const OxToolExecutionError('此会话没有启用联网服务。');
         }
-        final provider = findProvider(owner.agentId, invocation?.webProviderId);
+        final provider = findProvider(
+          tool,
+          owner.agentId,
+          invocation?.webProviderId,
+        );
         if (provider == null || !available(tool, provider)) {
           throw const OxToolExecutionError('此会话没有启用对应的联网服务。');
         }
         void checkDestination() {
           checkCurrent();
           final current = findProvider(
+            tool,
             owner.agentId,
             invocation?.webProviderId,
           );
@@ -225,7 +231,9 @@ abstract final class OxProviderWebTool {
     final any = engine == OxWebEngine.anySearch;
     final brave = engine == OxWebEngine.brave;
     final target = switch (engine) {
-      OxWebEngine.provider when oxOfficialWebBase(provider.endpoint) =>
+      OxWebEngine.provider
+          when (oxOfficialWebBase(provider.endpoint) ||
+              OxDeepSeekAppApi.isOfficial(provider)) =>
         OxDeepSeekAppApi.endpoint(provider, search ? 'search' : 'fetch'),
       OxWebEngine.anySearch => Uri.https(
         'api.anysearch.com',
