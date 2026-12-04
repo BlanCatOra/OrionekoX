@@ -25,6 +25,7 @@ typedef _SessionRow = ({
   String title,
   String agentId,
   String agentName,
+  bool agentArchived,
   String avatarSpec,
   String time,
   int count,
@@ -199,7 +200,7 @@ class _SessionListPageState extends State<SessionListPage> {
     for (final (order, session) in runtime.librarySessions.indexed) {
       if (_archived ? !session.isArchived : pattern == null && session.isArchived) continue;
       final messages = runtime.messagesOf(session.id);
-      final agent = widget.providers?.activeAgentById(session.agentId);
+      final agent = widget.providers?.agentById(session.agentId);
       final name = sessionHistoryAgentName(
         runtime,
         widget.providers,
@@ -220,6 +221,7 @@ class _SessionListPageState extends State<SessionListPage> {
           title: session.title,
           agentId: session.agentId,
           agentName: name,
+          agentArchived: agent?.archived == true,
           avatarSpec: agent?.avatar ?? '',
           time: runtime.sessionTimeLabel(session),
           count: messages.length,
@@ -547,14 +549,30 @@ class _SessionListPageState extends State<SessionListPage> {
     );
   }
 
+  Future<void> _restoreArchivedAgent(String agentId, String agentName) async {
+    final pv = widget.providers;
+    if (pv == null) return;
+    final saved = await pv.setAgentArchived(agentId, false);
+    if (!mounted) return;
+    if (saved) {
+      OxToast.show(context, '已恢复 $agentName');
+      setState(() {});
+    } else {
+      OxToast.show(context, '未能恢复 $agentName，请重试。');
+    }
+  }
+
   Widget _resultTile(_SessionRow row, bool divider) {
     final query = _query;
     final t = OxThemeScope.of(context);
     final hit = row.hit;
+    final agentLabel = row.agentArchived
+        ? '${row.agentName}（已归档，恢复后可继续对话）'
+        : row.agentName;
     final details = hit == null || _batchMode
-        ? [row.agentName, '${row.count} 条消息', if (row.time.isNotEmpty) row.time]
+        ? [agentLabel, '${row.count} 条消息', if (row.time.isNotEmpty) row.time]
         : [
-            row.agentName,
+            agentLabel,
             '第 ${hit.ordinal} 条',
             hit.author,
             if (hit.time.isNotEmpty) hit.time,
@@ -584,6 +602,13 @@ class _SessionListPageState extends State<SessionListPage> {
               color: _selected.contains(row.id)
                   ? t.colors.brandPrimary
                   : t.colors.inkMuted,
+            )
+          : row.agentArchived && widget.providers != null
+          ? OxButton(
+              label: '恢复助手',
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: () => _restoreArchivedAgent(row.agentId, row.agentName),
             )
           : row.isActive
           ? const OxBadge(label: '当前', tone: OxBadgeTone.accent)

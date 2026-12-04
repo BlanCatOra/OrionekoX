@@ -36,7 +36,7 @@ String sessionHistoryAgentName(
   String id,
 ) => providers == null
     ? runtime.agentLabelOf(id)
-    : providers.activeAgentById(id)?.name ?? id;
+    : providers.agentById(id)?.name ?? id;
 
 typedef _HistoryLine = ({
   String agentId,

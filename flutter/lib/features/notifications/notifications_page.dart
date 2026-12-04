@@ -136,11 +136,14 @@ class _NotificationsPageState extends State<NotificationsPage>
 
   String _taskTitle(OxTaskNotificationPayload record) {
     final task = record.chatTask;
+    final session = record.sessionTitle.trim();
     if (task == null) {
-      return record.summary.isEmpty ? '任务 ${record.taskId}' : record.summary;
+      final base = record.summary.isEmpty ? '任务 ${record.taskId}' : record.summary;
+      return session.isEmpty ? base : '$base · $session';
     }
-    final agent = widget.providers?.activeAgentById(task.agent);
-    return agent == null ? '对话回复' : '${agent.name}的回复';
+    final agent = widget.providers?.agentById(task.agent);
+    final base = agent == null ? '对话回复' : '${agent.name}的回复';
+    return session.isEmpty ? base : '$base · $session';
   }
 
   Widget _preferenceRow(
@@ -181,26 +184,45 @@ class _NotificationsPageState extends State<NotificationsPage>
             child: Column(
               children: [
                 for (var i = 0; i < tasks.length; i++)
-                  OxListTile(
-                    title: _taskTitle(tasks[i]),
-                    wrapTitle: true,
-                    subtitle: tasks[i].displayStatus != tasks[i].lastKnownStatus
-                        ? tasks[i].displayStatus
-                        : null,
-                    onTap:
-                        tasks[i].chatTask == null ||
-                            widget.onOpenTask == null ||
-                            widget.canOpenTask?.call(tasks[i].chatTask!) ==
-                                false
-                        ? null
-                        : () => widget.onOpenTask!(tasks[i].chatTask!),
-                    showDivider: i < tasks.length - 1,
-                    trailing: OxBadge(
-                      label: tasks[i].lastKnownStatus.isEmpty
+                  Builder(
+                    builder: (context) {
+                      final task = tasks[i];
+                      final title = _taskTitle(task);
+                      final badgeText = task.lastKnownStatus.isEmpty
                           ? '进行中'
-                          : tasks[i].lastKnownStatus,
-                      tone: OxBadgeTone.accent,
-                    ),
+                          : task.lastKnownStatus;
+                      final missingTarget = task.chatTask != null &&
+                          widget.canOpenTask?.call(task.chatTask!) == false;
+                      final subtitle = missingTarget
+                          ? '原回复已不存在或已清理'
+                          : task.displayStatus != task.lastKnownStatus
+                          ? task.displayStatus
+                          : null;
+                      return Semantics(
+                        label: subtitle == null
+                            ? '$title，$badgeText'
+                            : '$title，$badgeText，$subtitle',
+                        child: OxListTile(
+                          title: title,
+                          wrapTitle: true,
+                          subtitle: subtitle,
+                          onTap: task.chatTask == null ||
+                                  widget.onOpenTask == null
+                              ? null
+                              : missingTarget
+                              ? () => OxToast.show(
+                                  context,
+                                  '无法定位原回复，原消息可能已被删除或清理。',
+                                )
+                              : () => widget.onOpenTask!(task.chatTask!),
+                          showDivider: i < tasks.length - 1,
+                          trailing: OxBadge(
+                            label: badgeText,
+                            tone: OxBadgeTone.accent,
+                          ),
+                        ),
+                      );
+                    },
                   ),
               ],
             ),

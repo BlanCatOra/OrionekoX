@@ -1174,7 +1174,13 @@ class OxAppProviders extends ChangeNotifier {
     persistence?.onVaultErrorChanged = _handleVaultErrorChanged;
     _lastCredentialError = persistence?.lastVaultError;
     _seedDefaultsIfEmpty();
+    notificationSync.onPersistedChange = _persistNotificationSync;
     addListener(guiActivity.configurationChanged);
+  }
+
+  void _persistNotificationSync() {
+    if (_disposed) return;
+    persistence?.saveSync(_composeStateMap());
   }
 
   final OxThemeController themeController;
@@ -5077,6 +5083,9 @@ class OxAppProviders extends ChangeNotifier {
         }
       }
     }
+    notificationSync.restoreInAppTasks(
+      data['recentInAppTasks'] is List ? data['recentInAppTasks'] as List : null,
+    );
     final rawPairing = data['wirelessPairing'];
     if (rawPairing is Map<String, dynamic>) {
       _wirelessPairing = OxWirelessPairingRecord.fromJson(rawPairing);
@@ -5345,6 +5354,7 @@ class OxAppProviders extends ChangeNotifier {
       'terminalScrollback': _terminalScrollback,
       'wirelessPairing': _wirelessPairing.toJson(),
       'guiActivitySubscriptions': guiActivity.toJson(),
+      'recentInAppTasks': notificationSync.exportInAppTasks(),
       'backgroundIntensity': _backgroundIntensity,
       'mcpServers': effectiveMcp.map((s) => s.toJson()).toList(),
       'toolRegistry': toolRegistry.toJson(),
@@ -6952,6 +6962,7 @@ class OxAppProviders extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    notificationSync.onPersistedChange = null;
     _desktopWindowControl?.dispose();
     _desktopBrowser?.dispose();
     removeListener(guiActivity.configurationChanged);

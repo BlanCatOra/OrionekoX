@@ -333,10 +333,16 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
           'interrupted' => '回复已停止',
           _ => '回复未完成',
         };
+        final sessionTitle = runtime.sessions
+                .where((s) => s.id == notice.task.session)
+                .firstOrNull
+                ?.title ??
+            '';
         providers.notificationSync.buildAndDispatch(
           taskId: notice.task.taskId,
           chatTask: notice.task,
           sessionId: notice.task.session,
+          sessionTitle: sessionTitle,
           messageId: notice.task.message,
           deviceId: 'local',
           fullText: label,

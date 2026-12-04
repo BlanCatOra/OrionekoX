@@ -45,6 +45,7 @@ class OxTaskNotificationPayload {
     required this.taskId,
     this.chatTask,
     required this.sessionId,
+    this.sessionTitle = '',
     required this.messageId,
     required this.deviceId,
     required this.summary,
@@ -58,6 +59,7 @@ class OxTaskNotificationPayload {
   final String taskId;
   final OxChatTaskRef? chatTask;
   final String sessionId;
+  final String sessionTitle;
   final String messageId;
   final String deviceId;
   final String summary;
@@ -66,6 +68,65 @@ class OxTaskNotificationPayload {
   final String lastKnownStatus;
   final bool permissionGranted;
   final DateTime createdAt;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'taskId': taskId,
+    if (chatTask case final task?) 'chatTask': task.toFields(),
+    'sessionId': sessionId,
+    if (sessionTitle.isNotEmpty) 'sessionTitle': sessionTitle,
+    'messageId': messageId,
+    'deviceId': deviceId,
+    'summary': summary,
+    'fullTextRef': fullTextRef,
+    'connectionState': connectionState.name,
+    'lastKnownStatus': lastKnownStatus,
+    'permissionGranted': permissionGranted,
+    'createdAtMs': createdAt.millisecondsSinceEpoch,
+  };
+
+  static OxTaskNotificationPayload? fromJson(Map<dynamic, dynamic> json) {
+    final taskId = json['taskId'];
+    final sessionId = json['sessionId'];
+    final messageId = json['messageId'];
+    if (taskId is! String ||
+        taskId.isEmpty ||
+        sessionId is! String ||
+        sessionId.isEmpty ||
+        messageId is! String ||
+        messageId.isEmpty) {
+      return null;
+    }
+    final rawChatTask = json['chatTask'];
+    final chatTask = rawChatTask is Map ? oxChatTaskRefFrom(rawChatTask) : null;
+    final stateName = json['connectionState'];
+    final connectionState = OxTaskConnectionState.values
+            .where((v) => v.name == stateName)
+            .firstOrNull ??
+        OxTaskConnectionState.connected;
+    final createdAtMs = json['createdAtMs'];
+    return OxTaskNotificationPayload(
+      taskId: taskId,
+      chatTask: chatTask,
+      sessionId: sessionId,
+      sessionTitle: json['sessionTitle'] is String
+          ? json['sessionTitle'] as String
+          : '',
+      messageId: messageId,
+      deviceId: json['deviceId'] is String ? json['deviceId'] as String : '',
+      summary: json['summary'] is String ? json['summary'] as String : '',
+      fullTextRef: json['fullTextRef'] is String
+          ? json['fullTextRef'] as String
+          : 'ref:$sessionId:$messageId',
+      connectionState: connectionState,
+      lastKnownStatus: json['lastKnownStatus'] is String
+          ? json['lastKnownStatus'] as String
+          : '',
+      permissionGranted: json['permissionGranted'] == true,
+      createdAt: createdAtMs is int
+          ? DateTime.fromMillisecondsSinceEpoch(createdAtMs)
+          : DateTime.now(),
+    );
+  }
 
   String get displayStatus {
     if (connectionState == OxTaskConnectionState.disconnected) {
@@ -120,6 +181,9 @@ class OxNotificationStopRequest {
 /// 通知仅携带摘要与稳定 ID，原文保留在应用内，支持断线状态与权限拒绝降级。
 class OxNotificationSyncService extends ChangeNotifier {
   static const int maxSummaryRunes = 64;
+  static const int maxPersistedTasks = 30;
+
+  VoidCallback? onPersistedChange;
 
   final Map<String, String> _inAppFullText = <String, String>{};
   final Map<String, OxTaskNotificationPayload> _records =
@@ -154,6 +218,7 @@ class OxNotificationSyncService extends ChangeNotifier {
     required String taskId,
     OxChatTaskRef? chatTask,
     required String sessionId,
+    String sessionTitle = '',
     required String messageId,
     required String deviceId,
     required String fullText,
@@ -168,6 +233,7 @@ class OxNotificationSyncService extends ChangeNotifier {
       taskId: taskId,
       chatTask: chatTask,
       sessionId: sessionId,
+      sessionTitle: sessionTitle,
       messageId: messageId,
       deviceId: deviceId,
       summary: summarizeText(fullText),
@@ -184,7 +250,30 @@ class OxNotificationSyncService extends ChangeNotifier {
       _dispatchedNotifications.add(payload);
     }
     notifyListeners();
+    onPersistedChange?.call();
     return payload;
+  }
+
+  List<Map<String, dynamic>> exportInAppTasks({int limit = maxPersistedTasks}) {
+    final tasks = inAppTasks.take(limit).toList();
+    return [for (final task in tasks) task.toJson()];
+  }
+
+  void restoreInAppTasks(List<dynamic>? raw) {
+    if (raw == null) return;
+    _records.clear();
+    _inAppFullText.clear();
+    _stoppedTaskIds.clear();
+    for (final entry in raw.take(maxPersistedTasks)) {
+      if (entry is! Map) continue;
+      final payload = OxTaskNotificationPayload.fromJson(entry);
+      if (payload == null) continue;
+      _records[payload.taskId] = payload;
+      if (payload.summary.isNotEmpty) {
+        _inAppFullText[payload.fullTextRef] = payload.summary;
+      }
+    }
+    notifyListeners();
   }
 
   void forgetChatTask(OxChatTaskRef task) {
@@ -193,6 +282,7 @@ class OxNotificationSyncService extends ChangeNotifier {
     _records.remove(task.taskId);
     _inAppFullText.remove(prior.fullTextRef);
     _stoppedTaskIds.remove(task.taskId);
+    onPersistedChange?.call();
     _dispatchedNotifications.removeWhere(
       (record) => record.taskId == task.taskId,
     );
