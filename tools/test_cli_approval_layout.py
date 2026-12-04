@@ -23,10 +23,10 @@ class ApprovalLayoutTest(unittest.TestCase):
                 rows = status.getvalue().splitlines()
                 self.assertTrue(all(tui.columns(line) < width for line in rows), rows)
                 if width == 28:
-                    self.assertEqual(rows[-3:], ["  [y] 允许本次", "  [n] [Enter] 默认拒绝", "  [Ctrl+C] 停止本轮"])
+                    self.assertEqual(rows[-4:], ["  [y] 允许本次", "  [n] [Enter] 默认拒绝", "  [Ctrl+C] 停止本轮", "  [q] 退出客户端"])
                     read.assert_called_once_with(None, status, "  选择 ❯ ", bracketed=True)
                 else:
-                    self.assertEqual(rows[-1], "  [y] 允许本次    [n] [Enter] 默认拒绝    [Ctrl+C] 停止本轮")
+                    self.assertEqual(rows[-1], "  [y] 允许本次    [n] [Enter] 默认拒绝    [Ctrl+C] 停止本轮    [q] 退出客户端")
                     read.assert_called_once_with(None, status, "  ❯ ", bracketed=True)
 
 
@@ -63,6 +63,20 @@ class ApprovalLayoutTest(unittest.TestCase):
                         if not result.done():
                             os.write(master, b"\x04\n")
                 self.assertEqual(termios.tcgetattr(slave), before)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(bridge.read_terminal_approval, source, status, "choice> ",
+                                 bracketed=True)
+            seen = bytearray()
+            end = time.monotonic() + 2
+            while b"choice> " not in seen:
+                wait = end - time.monotonic()
+                self.assertGreater(wait, 0)
+                self.assertTrue(select.select([master], [], [], wait)[0])
+                seen.extend(os.read(master, 4096))
+            os.write(master, b"q\r")
+            with self.assertRaises(bridge.ApprovalClientQuit):
+                result.result(timeout=2)
+        self.assertEqual(termios.tcgetattr(slave), before)
 
     def test_permission_request_does_not_consume_piped_text(self):
         input_text, status = StringIO("document contents\n"), StringIO()

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -28,6 +29,10 @@ def load_bridge():
     sys.modules[spec.name] = bridge
     spec.loader.exec_module(bridge)
     return bridge
+
+
+class _ClientTerminated(BaseException):
+    pass
 
 
 def desktop_home():
@@ -336,16 +341,17 @@ def show_input_history(history, args, view, bridge, *, active_sid=None):
         say(f"页码范围 1–{pages}。")
         return
     if scope_only and active_sid:
-        scope_label = f"当前会话 {active_sid}"
+        scope_label = "当前会话"
     elif active_sid:
-        scope_label = f"当前会话 {active_sid} · 项目范围"
+        scope_label = "当前会话 · 项目范围"
     else:
         scope_label = "项目范围"
-    title = f"输入历史（{scope_label}） · {page}/{pages}"
+    title = f"输入历史 · {page}/{pages}"
     if view is None:
         say(title)
     else:
         view.heading(title)
+    say(f"范围：{scope_label}")
     if not matches:
         say("没有匹配的输入。" if needle else "当前范围暂无输入记录。")
         return
@@ -634,7 +640,7 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
         nonlocal held_draft, attachment_issue, show_attachments
         held_draft = draft
         attachment_issue = issue
-        show_attachments = True
+        show_attachments = issue is not None
 
     def read():
         nonlocal held_draft, attachment_issue, show_attachments
@@ -678,8 +684,10 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                     show_attachments = True
                     continue
                 if held_draft is not None and line.strip():
-                    notice("请用 :attach 发送或放弃保留的草稿。")
-                    continue
+                    if attachment_issue is not None:
+                        notice("请用 :attach 发送或放弃保留的草稿。")
+                        continue
+                    held_draft = None
                 if command == ":multi":
                     line = read_multiline(view, ask, notice, multiline_rows, bridge.MAX_TEXT, validate)
                 elif command == ":edit":
@@ -1354,29 +1362,79 @@ def main(argv=None):
             args.workdir = None  # use the work directory owned by this project Host
             args.share = args.sync = args.live_sync = True
             active_sid = args.resume
+            active_turn = None
             context = partial(show_chat_context, bridge, view, uri, token, args, cwd, route_name)
 
             def remember_session(sid):
                 nonlocal active_sid
                 active_sid = sid
 
+            def remember_turn(sid, turn_id):
+                nonlocal active_sid, active_turn
+                active_sid = sid
+                active_turn = turn_id
+
+            def reconnect_project_host(sid):
+                try:
+                    info = bridge.local_project_connection(state, state / "token")
+                    if info is None:
+                        return None
+                    next_uri, next_token = info
+                    with bridge.terminal_request(next_uri, next_token, "GET", f"/v1/sessions/{sid}") as resp:
+                        bridge.check_chat_response(resp, 200)
+                    args.chat = next_uri.geturl()
+                    return next_uri, next_token
+                except (OSError, ValueError, http.client.HTTPException):
+                    return None
+
             def report_context():
                 context(active_sid, requested=True)
 
             if view is not None:
                 context(active_sid)
-            with ExitStack() as cleanup:
-                read = remember_prompt = hold_draft = None
-                if interactive:
-                    history = History(state)
-                    cleanup.callback(history.discard_draft)
-                    editor_terminal = partial(module.editor_terminal, sys.stdin, sys.stderr) if module else nullcontext
-                    read, remember_prompt, hold_draft = prompt_reader(
-                        history, bridge, view, editor, input_adapter, editor_terminal, report_context, args.attach,
-                        active_session=lambda: active_sid)
-                bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
-                                          read_prompt=read, presentation=view, on_session_created=remember_session,
-                                          on_prompt_ready=remember_prompt, on_attachment_error=hold_draft)
+            prev_sigterm = None
+            if hasattr(signal, "SIGTERM"):
+                def _on_sigterm(_signum, _frame):
+                    raise _ClientTerminated()
+                prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+            try:
+                with ExitStack() as cleanup:
+                    read = remember_prompt = hold_draft = None
+                    if interactive:
+                        history = History(state)
+                        cleanup.callback(history.discard_draft)
+                        editor_terminal = partial(module.editor_terminal, sys.stdin, sys.stderr) if module else nullcontext
+                        read, remember_prompt, hold_draft = prompt_reader(
+                            history, bridge, view, editor, input_adapter, editor_terminal, report_context, args.attach,
+                            active_session=lambda: active_sid)
+                    bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
+                                              read_prompt=read, presentation=view, on_session_created=remember_session,
+                                              on_prompt_ready=remember_prompt, on_attachment_error=hold_draft,
+                                              on_turn_started=remember_turn, reconnect_host=reconnect_project_host)
+            except _ClientTerminated:
+                if view is not None:
+                    view.end()
+                print(
+                    f"客户端已终止（SIGTERM），已提交的主机轮次未被停止：session={active_sid or '-'} turn={active_turn or '-'}；"
+                    f"如需取消请执行 DELETE /v1/sessions/{active_sid or '<sid>'}/turns/{active_turn or '<turn>'} 或用 ox chat --resume {active_sid or '<sid>'} 接续。",
+                    file=sys.stderr,
+                )
+                return 143
+            except BrokenPipeError:
+                if view is not None:
+                    view.end()
+                with suppress(BrokenPipeError, OSError):
+                    print(
+                        f"下游读取端已关闭（BrokenPipe），已提交的主机轮次不会被取消：session={active_sid or '-'} turn={active_turn or '-'}；"
+                        f"完成后可按原轮次 ID 查询或用 ox chat --resume {active_sid or '<sid>'} 接续。",
+                        file=sys.stderr,
+                    )
+                with suppress(OSError):
+                    sys.stdout = open(os.devnull, "w")
+                return 120
+            finally:
+                if prev_sigterm is not None:
+                    signal.signal(signal.SIGTERM, prev_sigterm)
     except KeyboardInterrupt:
         if view is not None:
             view.end()

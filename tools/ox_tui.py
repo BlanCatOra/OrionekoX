@@ -873,7 +873,7 @@ class TerminalView:
         for block in (title, detail):
             if block:
                 self.write("".join("  " + line + "\n" for line in wrapped(display_text(block), self.width - 2)))
-        options = (("[y]", "允许本次"), ("[n] [Enter]", "默认拒绝"), ("[Ctrl+C]", "停止本轮"))
+        options = (("[y]", "允许本次"), ("[n] [Enter]", "默认拒绝"), ("[Ctrl+C]", "停止本轮"), ("[q]", "退出客户端"))
         inline = "  " + "    ".join(styled(key, "1") + " " + action for key, action in options)
         prompt = "  ❯ "
         if columns(display_text(inline + prompt)) <= self.width:

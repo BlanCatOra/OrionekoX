@@ -8825,6 +8825,22 @@ class SessionResumeTest(unittest.TestCase):
         self.assertEqual(miss["code"], "turn_not_found")
         conn.close()
 
+    def test_missing_cli_message_distinguishes_non_executable_from_not_found(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp)
+            exe = bin_dir / "claude"
+            exe.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            exe.chmod(0o644)
+            with patch.dict(os.environ, {"PATH": str(bin_dir)}):
+                msg_perm = bridge.missing_cli_message("claude")
+                self.assertIn("exists at", msg_perm)
+                self.assertIn("not executable", msg_perm)
+            exe.unlink()
+            with patch.dict(os.environ, {"PATH": str(bin_dir)}):
+                msg_missing = bridge.missing_cli_message("claude")
+                self.assertEqual(msg_missing, "claude CLI not found on bridge host")
+
 
 if __name__ == "__main__":
     unittest.main()

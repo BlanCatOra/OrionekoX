@@ -616,7 +616,7 @@ def system_file_args(system, flag):
 def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
     claude = find_cli("claude")
     if not claude:
-        yield {"type": "error", "message": "claude CLI not found on bridge host"}
+        yield {"type": "error", "message": missing_cli_message("claude")}
         return
     first = not sess.native or not sess.native_ready
     cmd = [claude, "-p", "--output-format", "stream-json", "--verbose",
@@ -998,7 +998,7 @@ def claude_compact(sess: Session, timeout: int) -> dict:
 def commandcode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
     binary = find_cli("commandcode")
     if not binary:
-        yield {"type": "error", "message": "commandcode CLI not found on bridge host"}
+        yield {"type": "error", "message": missing_cli_message("commandcode")}
         return
     cmd = [binary, "-p", prompt, "--output-format", "json",
            "--skip-onboarding", "--no-auto-update"]
@@ -1190,7 +1190,7 @@ def commandcode_compact(sess: Session, timeout: int) -> dict:
 def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
     binary = find_cli("opencode")
     if not binary:
-        yield {"type": "error", "message": "opencode CLI not found on bridge host"}
+        yield {"type": "error", "message": missing_cli_message("opencode")}
         return
     profile = session_provider_file(sess)
     cmd = [binary, "run", "--format", "json", "--auto", "--thinking"]
@@ -1478,7 +1478,7 @@ def opencode_compact(sess: Session, timeout: int) -> dict:
 def openclaw_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int):
     binary = find_cli("openclaw")
     if not binary:
-        yield {"type": "error", "message": "openclaw CLI not found on bridge host"}
+        yield {"type": "error", "message": missing_cli_message("openclaw")}
         return
     if not sess.native:
         sess.native = "ox-" + uuid.uuid4().hex[:12]
@@ -1684,6 +1684,14 @@ def find_managed_cli(command, mode):
         if selected:
             return find_cli_on_path(selected["path"], mode=mode)
     return None
+
+
+def missing_cli_message(name, command=None, *, detail=None):
+    target = command or name.lower()
+    existing = find_cli_on_path(target, mode=os.F_OK) or find_managed_cli(target, os.F_OK)
+    if existing and not os.access(existing, os.X_OK):
+        return f"{name} CLI exists at {existing} but is not executable (check file permissions); turn failed"
+    return detail or f"{name} CLI not found on bridge host"
 
 
 WINDOWS_NPM_BINS = {
@@ -2377,7 +2385,7 @@ class PiTurnEvents:
 def pi_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
     command = find_cli_command(sess.binary_override or "pi")
     if not command:
-        yield {"type": "error", "message": "Pi CLI not found on bridge host"}
+        yield {"type": "error", "message": missing_cli_message("Pi", sess.binary_override or "pi")}
         return
     if sess.native_adopted:
         yield from pi_adopted_turn(sess, command, prompt, timeout, on_idle)
@@ -2414,7 +2422,7 @@ def generic_cli_turn(sess: Session, prompt: str, attachments: list[dict],
     resolved = find_cli(binary)
     if not resolved:
         yield {"type": "error",
-               "message": f"{harness} CLI not found on bridge host: {binary}"}
+               "message": missing_cli_message(harness, binary, detail=f"{harness} CLI not found on bridge host: {binary}")}
         return
 
     def expand(parts: list[str]) -> list[str]:
@@ -6060,7 +6068,7 @@ class Continuations:
                         if item["kind"] == "tool" and item["status"] in ("completed", "failed")]
         saved_activity = (json.dumps(activity, separators=(",", ":"))
                           if status in ("completed", "failed") and activity else None)
-        size = self.wire_size(answer) + self.wire_size(partial_text) + len(saved_activity or "")
+        size = self.wire_size(answer) + (self.wire_size(partial_text) if partial_text else 0) + len(saved_activity or "")
         with self.lock:
             ended_ms = max(last_activity_ms, time.time_ns() // 1_000_000)
             self.pending_finishes[(sid, turn_id)] = (status, answer, ended_ms, size, saved_activity, partial_text)
@@ -8734,6 +8742,10 @@ def approval_keyboard(stream, status):
             raise OSError("无法读取审批键盘") from exc
 
 
+class ApprovalClientQuit(Exception):
+    pass
+
+
 def read_terminal_approval(stream, status, prompt, *, bracketed):
     """在选项显示后读取独立的确认行，不使用聊天历史和补全。"""
     start, end = "\x1b[200~", "\x1b[201~"
@@ -8758,6 +8770,8 @@ def read_terminal_approval(stream, status, prompt, *, bracketed):
                     if char == "\x04":
                         return False
                     if char in ("\r", "\n"):
+                        if not invalid and value == "q":
+                            raise ApprovalClientQuit()
                         return not invalid and value == "y"
                     if char == "\x1b":
                         invalid = True
@@ -8771,7 +8785,7 @@ def read_terminal_approval(stream, status, prompt, *, bracketed):
                     elif not invalid and char in ("\x08", "\x7f") and value:
                         value = ""
                         print("\b \b", end="", file=status, flush=True)
-                    elif not invalid and not value and char.lower() in ("y", "n"):
+                    elif not invalid and not value and char.lower() in ("y", "n", "q"):
                         value = char.lower()
                         print(value, end="", file=status, flush=True)
                     else:
@@ -8869,7 +8883,8 @@ def terminal_wait_for_stop(uri, token, path, sid, cursor):
 
 
 def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status,
-                       attachments=(), sync_after=None, live_view=False, *, presentation=None):
+                       attachments=(), sync_after=None, live_view=False, *, presentation=None,
+                       on_turn_started=None):
     sync_id = uuid.uuid4().hex if sync_after is not None else None
     route = f"/v1/sessions/{sid}/turns"
     request_id = uuid.uuid4().hex if sync_id is None else None
@@ -8916,6 +8931,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                         raise ValueError("主机未确认轮次，请检查原会话")
                     if turn is None:
                         turn = received
+                        if on_turn_started is not None:
+                            on_turn_started(sid, turn)
                         if share or live_view:
                             try:
                                 grant = terminal_json(uri, token, "POST", f"{route}/{turn}/watch", {})
@@ -8995,17 +9012,16 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             try:
                 terminal_json(uri, token, "DELETE", stop_route)
                 requested = True
-                if input_stream.isatty():
-                    if presentation is not None:
-                        presentation.stage("正在停止本轮", prefer_tools=False)
-                    stopped = terminal_wait_for_stop(uri, token, stop_route, sid, cursor)
+                if input_stream.isatty() and presentation is not None:
+                    presentation.stage("正在停止本轮", prefer_tools=False)
+                stopped = terminal_wait_for_stop(uri, token, stop_route, sid, cursor)
             except (ValueError, OSError, http.client.HTTPException):
                 pass
             if stopped:
                 terminal_notice(status, presentation, "已停止本轮。")
-            elif input_stream.isatty():
-                terminal_notice(status, presentation, "主机尚未确认停止，请稍后发送。", mark="!")
-            elif not requested:
+            elif requested:
+                terminal_notice(status, presentation, "取消请求已受理，主机尚未确认停止，请稍后重试。", mark="!")
+            else:
                 terminal_notice(status, presentation, "主机未确认停止，请检查原会话", mark="!")
         raise
     finally:
@@ -9013,7 +9029,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
 
 
 def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt=None, presentation=None,
-                       on_session_created=None, on_prompt_ready=None, on_attachment_error=None):
+                       on_session_created=None, on_prompt_ready=None, on_attachment_error=None,
+                       on_turn_started=None, reconnect_host=None):
     uri = validated_endpoint(args.chat, token)
     sid = args.resume
     if sid is not None and not SESSION_ID_RE.fullmatch(sid):
@@ -9081,10 +9098,30 @@ def chat_from_terminal(args, token, input_stream, output, status, *, read_prompt
                 terminal_notice(status, presentation, f"主机已确认 {len(files)} 个附件")
             try:
                 terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status,
-                                   files, after, args.live_sync, presentation=presentation)
+                                   files, after, args.live_sync, presentation=presentation,
+                                   on_turn_started=on_turn_started)
+            except ApprovalClientQuit:
+                terminal_notice(status, presentation, "已退出客户端（本轮及待审批操作仍在主机保留）。")
+                return
             except KeyboardInterrupt:
                 if not interactive or read_prompt is None:
                     raise
+            except (ConnectionRefusedError, ConnectionResetError, OSError) as exc:
+                if reconnect_host is not None and sid is not None:
+                    if on_attachment_error is not None:
+                        on_attachment_error(None, prompt)
+                    reconnected = reconnect_host(sid)
+                    if reconnected is not None:
+                        uri, token = reconnected
+                        terminal_notice(
+                            status, presentation,
+                            "项目 Host 已重启，已重新连接并恢复原会话，草稿已保留，请重试发送。",
+                            mark="!",
+                        )
+                        if not interactive or read_prompt is None:
+                            raise
+                        continue
+                raise
             except ValueError as exc:
                 if not interactive or read_prompt is None:
                     raise
@@ -9908,7 +9945,10 @@ class Handler(BaseHTTPRequestHandler):
                 if replay is None:
                     self.send_json(404, {"ok": False, "error": "turn not found"})
                 elif replay.request_stop():
-                    self.send_json(200, {"ok": True})
+                    if self.headers.get("X-Ox-Cancel-Detail") == "1":
+                        self.send_json(200, {"ok": True, "state": "cancel_accepted", "stopped": False})
+                    else:
+                        self.send_json(200, {"ok": True})
                 else:
                     self.send_json(409, {"ok": False, "code": "turn_already_finished"})
             except SessionOperationError as exc:

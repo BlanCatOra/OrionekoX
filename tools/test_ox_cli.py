@@ -2170,8 +2170,85 @@ else:
                     active_sid="oxs_aaaaaaaaaaaaaaaa",
                 )
             text = buf.getvalue()
-            self.assertIn("当前会话 oxs_aaaaaaaaaaaaaaaa · 项目范围", text)
+            self.assertIn("范围：当前会话 · 项目范围", text)
             self.assertIn("[会话 oxs_bbbbbbbbbbbbbbbb]", text)
+
+    def test_interrupt_sigterm_broken_pipe_and_reconnect(self):
+        import importlib.util
+        import io
+        from contextlib import redirect_stderr
+        from types import SimpleNamespace
+        spec = importlib.util.spec_from_file_location("ox_cli_mod", ROOT / "ox-cli.py")
+        ox_cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ox_cli)
+
+        # Verify reconnect_host updates (uri, token) and preserves draft via on_attachment_error
+        held = []
+        prompts = iter(["draft prompt", "draft prompt", ""])
+        new_uri = urllib.parse.urlsplit("http://127.0.0.1:9999")
+        calls = []
+
+        def fake_turn(uri, *_args, **_kwargs):
+            calls.append(uri.geturl())
+            if len(calls) == 1:
+                raise ConnectionRefusedError("old host gone")
+            return
+
+        args = SimpleNamespace(
+            chat="http://127.0.0.1:1111", resume="oxs_0123456789abcdef",
+            harness="claude", workdir=None, model=None, profile=None,
+            attach=[], share=True, sync=True, live_sync=True, approve_tools=False,
+        )
+        with (unittest.mock.patch.object(bridge, "terminal_chat_turn", side_effect=fake_turn),
+              unittest.mock.patch.object(bridge, "terminal_sync_head", return_value=0)):
+            err = io.StringIO()
+            tty_in = SimpleNamespace(isatty=lambda: True)
+            bridge.chat_from_terminal(
+                args, "tok-old", tty_in, io.StringIO(), err,
+                read_prompt=lambda: next(prompts),
+                on_attachment_error=lambda issue, d: held.append((issue, d)),
+                reconnect_host=lambda sid: (new_uri, "tok-new"),
+            )
+        self.assertEqual(held, [(None, "draft prompt")])
+        self.assertIn("已重新连接并恢复原会话", err.getvalue())
+        self.assertEqual(calls, ["http://127.0.0.1:1111", "http://127.0.0.1:9999"])
+
+        # Verify SIGTERM returns 143 and BrokenPipeError returns 120 without traceback
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "proj"
+            cwd.mkdir()
+            ox_cli.project_state(Path(tmp) / "home", cwd).mkdir(parents=True, exist_ok=True)
+
+            class _Ctx:
+                def __init__(self, val):
+                    self.val = val
+                def __enter__(self):
+                    return self.val
+                def __exit__(self, *a):
+                    return False
+
+            def raise_sigterm(*_a, **_kw):
+                raise ox_cli._ClientTerminated()
+
+            def raise_pipe(*_a, **_kw):
+                raise BrokenPipeError()
+
+            for fn, code, marker in (
+                (raise_sigterm, 143, "SIGTERM"),
+                (raise_pipe, 120, "BrokenPipe"),
+            ):
+                with (unittest.mock.patch.object(sys, "argv", ["ox", "chat", "--resume", "oxs_0123456789abcdef"]),
+                      unittest.mock.patch.object(Path, "cwd", return_value=cwd),
+                      unittest.mock.patch.object(ox_cli, "desktop_home", return_value=Path(tmp) / "home"),
+                      unittest.mock.patch.object(ox_cli, "load_bridge", return_value=bridge),
+                      unittest.mock.patch.object(bridge, "open_local_project", return_value=_Ctx((new_uri, "tok", None))),
+                      unittest.mock.patch.object(bridge, "terminal_backends", return_value=["claude"]),
+                      unittest.mock.patch.object(bridge, "chat_from_terminal", side_effect=fn)):
+                    err_buf = io.StringIO()
+                    with redirect_stderr(err_buf):
+                        rc = ox_cli.main()
+                    self.assertEqual(rc, code, err_buf.getvalue())
+                    self.assertIn(marker, err_buf.getvalue())
 
 
 if __name__ == "__main__":
