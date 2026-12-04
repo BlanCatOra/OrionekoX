@@ -33,6 +33,7 @@ import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/network/ox_app_proxy_runtime.dart';
 import 'package:orionekox/core/services/network/ox_network_proxy.dart';
+import 'package:orionekox/core/services/network/ox_tailscale_service.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/device_usage/ox_device_usage_sharing.dart';
 import 'package:orionekox/core/services/harness/harness_digest.dart';
@@ -4472,6 +4473,9 @@ class OxAppProviders extends ChangeNotifier {
           nativeLibDir = await channel.nativeLibraryDir();
         } catch (_) {}
       }
+      OxAppProxyRuntime.instance.attachTailscaleBackend(
+        OxTailscaleService.instance,
+      );
       OxAppProxyRuntime.instance.configureEnvironment(
         workRootDir: rootDir,
         androidNativeLibDir: nativeLibDir,

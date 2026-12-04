@@ -93,6 +93,8 @@ class OxAppProxyRuntime extends ChangeNotifier {
     notifyListeners();
   }
 
+  void notifyChanged() => notifyListeners();
+
   void configureEnvironment({
     Directory? workRootDir,
     String? androidNativeLibDir,

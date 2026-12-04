@@ -197,6 +197,10 @@ android {
             assets.srcDir(rootProject.file("../operit_compiler_assets"))
             assets.srcDir(rootProject.file("../native/workspace_archive/attribution"))
             java.srcDir(rootProject.file("../../shared/android/src/main/java"))
+            val oxNetJniLibs = file("build/oxNetJniLibs")
+            if (oxNetJniLibs.isDirectory) {
+                jniLibs.srcDir(oxNetJniLibs)
+            }
         }
         if (wakeEngineAar != null) {
             getByName("debug") {

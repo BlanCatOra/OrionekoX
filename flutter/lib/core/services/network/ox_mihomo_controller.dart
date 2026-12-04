@@ -112,6 +112,8 @@ class OxMihomoController {
       if (!Platform.isAndroid) ...[
         '${File(Platform.resolvedExecutable).parent.path}/ox-mihomo',
         '${File(Platform.resolvedExecutable).parent.path}/mihomo',
+        '${Directory.current.path}/build/ox-network-cores/linux-amd64/ox-mihomo',
+        '${Directory.current.path}/flutter/build/ox-network-cores/linux-amd64/ox-mihomo',
         '${Directory.current.path}/tools/ox-mihomo/bin/ox-mihomo',
         '${Directory.current.path}/../tools/ox-mihomo/bin/ox-mihomo',
       ],

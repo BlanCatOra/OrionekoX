@@ -8,6 +8,7 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/network/ox_app_proxy_runtime.dart';
 import 'package:orionekox/core/services/network/ox_mihomo_controller.dart';
 import 'package:orionekox/core/services/network/ox_network_proxy.dart';
+import 'package:orionekox/core/services/network/ox_tailscale_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -930,6 +931,41 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
               labelText: '使用远端 Exit Node（IP 或节点名，留空则不经远端出口）',
             ),
           ),
+          if (ts is OxTailscaleService && ts.exitNodeOptions.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  label: const Text('不使用远端出口'),
+                  selected: tsCfg.exitNode.trim().isEmpty,
+                  onSelected: (_) {
+                    _tsExitNodeCtrl.text = '';
+                    _save(cfg.copyWith(tailscale: tsCfg.copyWith(exitNode: '')));
+                  },
+                ),
+                for (final peer in ts.exitNodeOptions)
+                  ChoiceChip(
+                    label: Text(
+                      '${peer.hostName.isNotEmpty ? peer.hostName : peer.displayTarget}'
+                      '${peer.online ? '' : ' (离线)'}',
+                    ),
+                    selected: tsCfg.exitNode.trim() == peer.displayTarget ||
+                        tsCfg.exitNode.trim() == peer.hostName,
+                    onSelected: (_) {
+                      _tsExitNodeCtrl.text = peer.displayTarget;
+                      _save(
+                        cfg.copyWith(
+                          tailscale:
+                              tsCfg.copyWith(exitNode: peer.displayTarget),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
