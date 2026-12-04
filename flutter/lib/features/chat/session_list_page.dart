@@ -7,6 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
+import 'package:orionekox/core/services/chat_features/ox_session_archive.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -32,6 +33,7 @@ typedef _SessionRow = ({
   String preview,
   String status,
   bool isActive,
+  bool voice,
 });
 
 enum OxSessionGrouping { time, agent }
@@ -228,6 +230,7 @@ class _SessionListPageState extends State<SessionListPage> {
           preview: preview,
           status: sessionOrganizationLabel(session),
           isActive: session.id == runtime.activeSessionId,
+          voice: session.sessionKind == OxSessionKind.assistantEphemeral,
         ));
       }
 
@@ -524,28 +527,84 @@ class _SessionListPageState extends State<SessionListPage> {
               ),
             ),
           )
-        else
+        else ...[
           // 只构建靠近可见范围的结果行，同一查询可以连续滚动查看全部命中。
-          for (var start = 0; start < filtered.length; start += 16)
-            Builder(
-              builder: (_) => OxCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    for (
-                      var i = start;
-                      i < filtered.length && i < start + 16;
-                      i++
-                    )
-                      _resultTile(
-                        filtered[i],
-                        i + 1 < filtered.length && i + 1 < start + 16,
-                      ),
-                  ],
-                ),
-              ),
-            ),
+          ..._rowCards(_archived ? _plainRows(filtered) : filtered),
+          if (_archived && _voiceRows(filtered).isNotEmpty) ...[
+            _voiceGroupHeader(_voiceRows(filtered).length),
+            if (_voiceGroupOpen) ..._rowCards(_voiceRows(filtered)),
+          ],
+        ],
       ],
+    );
+  }
+
+  bool _voiceGroupOpen = false;
+
+  List<_SessionRow> _voiceRows(List<_SessionRow> rows) => [
+    for (final row in rows)
+      if (row.voice) row,
+  ];
+
+  List<_SessionRow> _plainRows(List<_SessionRow> rows) => [
+    for (final row in rows)
+      if (!row.voice) row,
+  ];
+
+  List<Widget> _rowCards(List<_SessionRow> rows) {
+    final cards = <Widget>[];
+    for (var start = 0; start < rows.length; start += 16) {
+      cards.add(
+        Builder(
+          builder: (_) => OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (
+                  var i = start;
+                  i < rows.length && i < start + 16;
+                  i++
+                )
+                  _resultTile(
+                    rows[i],
+                    i + 1 < rows.length && i + 1 < start + 16,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return cards;
+  }
+
+  /// 语音会话在已归档里折叠成独立一段，默认收起。
+  Widget _voiceGroupHeader(int count) {
+    final t = OxThemeScope.of(context);
+    return Padding(
+      padding: EdgeInsets.only(top: t.spacing.sm, bottom: t.spacing.xs),
+      child: OxCard(
+        padding: EdgeInsets.symmetric(
+          horizontal: t.spacing.md,
+          vertical: t.spacing.sm,
+        ),
+        onTap: () => setState(() => _voiceGroupOpen = !_voiceGroupOpen),
+        child: Row(
+          children: [
+            Icon(
+              _voiceGroupOpen
+                  ? Icons.expand_more_rounded
+                  : Icons.chevron_right_rounded,
+              size: 18,
+              color: t.colors.inkMuted,
+            ),
+            SizedBox(width: t.spacing.xs),
+            Expanded(
+              child: Text('语音会话 · $count', style: t.typography.bodyMuted),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
