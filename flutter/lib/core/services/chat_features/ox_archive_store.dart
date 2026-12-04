@@ -1,0 +1,251 @@
+import 'dart:convert';
+
+import 'package:sqlite3/sqlite3.dart';
+
+/// 单个已归档会话的元数据。
+class OxArchivedSession {
+  const OxArchivedSession({
+    required this.sessionId,
+    required this.agentId,
+    required this.kind,
+    required this.archivedAt,
+    required this.archivedThroughSeq,
+    required this.messageCount,
+    required this.meta,
+  });
+
+  final String sessionId;
+  final String agentId;
+  final String kind;
+  final String archivedAt;
+  final int archivedThroughSeq;
+  final int messageCount;
+  final Map<String, dynamic> meta;
+}
+
+/// 长会话 L0 原文的冷库。
+///
+/// 主 state JSON 只保留活跃会话；归档瞬间把整段原文按 `seq` 升序写进本地库，
+/// `seq` 取归档时消息在会话列表中的下标，恢复时按同一顺序还原。
+/// 表结构刻意保持最小：会话元数据一张，原文一张，均为可重建的派生数据。
+class OxArchiveStore {
+  OxArchiveStore({String? dbPath})
+    : _db = dbPath == null ? sqlite3.openInMemory() : sqlite3.open(dbPath) {
+    if (dbPath != null) _db.execute('PRAGMA journal_mode = WAL;');
+    _migrate();
+  }
+
+  static const sessionTable = 'ox_archived_session';
+  static const messageTable = 'ox_archived_message';
+
+  final Database _db;
+
+  void _migrate() {
+    _db.execute('''
+CREATE TABLE IF NOT EXISTS $sessionTable (
+  sessionId TEXT PRIMARY KEY,
+  agentId TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'standard',
+  archivedAt TEXT NOT NULL,
+  archivedThroughSeq INTEGER NOT NULL DEFAULT 0,
+  messageCount INTEGER NOT NULL DEFAULT 0,
+  metaJson TEXT NOT NULL DEFAULT '{}'
+)''');
+    _db.execute('''
+CREATE TABLE IF NOT EXISTS $messageTable (
+  sessionId TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  payloadJson TEXT NOT NULL,
+  PRIMARY KEY (sessionId, seq)
+) WITHOUT ROWID''');
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS ox_archived_message_page '
+      'ON $messageTable (sessionId, seq DESC);',
+    );
+  }
+
+  void _transaction(void Function() body) {
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      body();
+      _db.execute('COMMIT');
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  /// 整段归档。同一会话重复归档会整体替换，不会残留旧游标之后的行。
+  void archiveAll({
+    required String sessionId,
+    required List<Map<String, dynamic>> rows,
+    String agentId = '',
+    String kind = 'standard',
+    int? archivedThroughSeq,
+    Map<String, dynamic> meta = const <String, dynamic>{},
+    DateTime? archivedAt,
+  }) {
+    final encoded = <String>[for (final row in rows) jsonEncode(row)];
+    final stamp = (archivedAt ?? DateTime.now()).toUtc().toIso8601String();
+    final cursor = archivedThroughSeq ?? (rows.isEmpty ? 0 : rows.length - 1);
+    _transaction(() {
+      _db.execute('DELETE FROM $messageTable WHERE sessionId = ?', [sessionId]);
+      final insert = _db.prepare(
+        'INSERT INTO $messageTable (sessionId, seq, payloadJson) VALUES (?, ?, ?)',
+      );
+      try {
+        for (var i = 0; i < encoded.length; i++) {
+          insert.execute([sessionId, i, encoded[i]]);
+        }
+      } finally {
+        insert.close();
+      }
+      _db.execute(
+        'INSERT INTO $sessionTable '
+        '(sessionId, agentId, kind, archivedAt, archivedThroughSeq, messageCount, metaJson) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?) '
+        'ON CONFLICT(sessionId) DO UPDATE SET '
+        'agentId = excluded.agentId, kind = excluded.kind, '
+        'archivedAt = excluded.archivedAt, '
+        'archivedThroughSeq = excluded.archivedThroughSeq, '
+        'messageCount = excluded.messageCount, metaJson = excluded.metaJson',
+        [
+          sessionId,
+          agentId,
+          kind,
+          stamp,
+          cursor,
+          encoded.length,
+          jsonEncode(meta),
+        ],
+      );
+    });
+  }
+
+  OxArchivedSession? sessionOf(String sessionId) {
+    final rows = _db.select(
+      'SELECT sessionId, agentId, kind, archivedAt, archivedThroughSeq, '
+      'messageCount, metaJson FROM $sessionTable WHERE sessionId = ?',
+      [sessionId],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    return OxArchivedSession(
+      sessionId: row['sessionId'] as String,
+      agentId: row['agentId'] as String? ?? '',
+      kind: row['kind'] as String? ?? 'standard',
+      archivedAt: row['archivedAt'] as String? ?? '',
+      archivedThroughSeq: (row['archivedThroughSeq'] as int?) ?? 0,
+      messageCount: (row['messageCount'] as int?) ?? 0,
+      meta: _decodeMeta(row['metaJson'] as String?),
+    );
+  }
+
+  List<OxArchivedSession> sessions() {
+    final rows = _db.select(
+      'SELECT sessionId FROM $sessionTable ORDER BY archivedAt DESC',
+    );
+    final result = <OxArchivedSession>[];
+    for (final row in rows) {
+      final session = sessionOf(row['sessionId'] as String);
+      if (session != null) result.add(session);
+    }
+    return result;
+  }
+
+  bool contains(String sessionId) {
+    final rows = _db.select(
+      'SELECT 1 FROM $sessionTable WHERE sessionId = ? LIMIT 1',
+      [sessionId],
+    );
+    return rows.isNotEmpty;
+  }
+
+  int countOf(String sessionId) {
+    final rows = _db.select(
+      'SELECT COUNT(*) AS c FROM $messageTable WHERE sessionId = ?',
+      [sessionId],
+    );
+    return (rows.first['c'] as int?) ?? 0;
+  }
+
+  /// 全量升序读回，用于“从 L0 恢复”。
+  List<Map<String, dynamic>> readAll(String sessionId) {
+    final rows = _db.select(
+      'SELECT payloadJson FROM $messageTable WHERE sessionId = ? ORDER BY seq ASC',
+      [sessionId],
+    );
+    return [for (final row in rows) _decodePayload(row['payloadJson'])];
+  }
+
+  /// 闭区间读取，供归纳与压缩只取未归纳的那一段。
+  List<Map<String, dynamic>> readRange({
+    required String sessionId,
+    required int fromSeq,
+    required int toSeq,
+  }) {
+    final rows = _db.select(
+      'SELECT payloadJson FROM $messageTable '
+      'WHERE sessionId = ? AND seq BETWEEN ? AND ? ORDER BY seq ASC',
+      [sessionId, fromSeq, toSeq],
+    );
+    return [for (final row in rows) _decodePayload(row['payloadJson'])];
+  }
+
+  /// 触顶分页：取 `beforeSeq` 之前最近的一页，返回段内仍按升序排列。
+  List<Map<String, dynamic>> page({
+    required String sessionId,
+    int? beforeSeq,
+    int limit = 50,
+  }) {
+    if (limit <= 0) return const <Map<String, dynamic>>[];
+    final args = <Object?>[sessionId];
+    var sql =
+        'SELECT payloadJson FROM $messageTable WHERE sessionId = ?';
+    if (beforeSeq != null) {
+      sql += ' AND seq < ?';
+      args.add(beforeSeq);
+    }
+    sql += ' ORDER BY seq DESC LIMIT ?';
+    args.add(limit);
+    final rows = _db.select(sql, args);
+    return [
+      for (final row in rows.reversed) _decodePayload(row['payloadJson']),
+    ];
+  }
+
+  void setKind(String sessionId, String kind) {
+    _db.execute('UPDATE $sessionTable SET kind = ? WHERE sessionId = ?', [
+      kind,
+      sessionId,
+    ]);
+  }
+
+  /// 会话彻底删除时才丢弃冷库；恢复只是读回，不删库。
+  void drop(String sessionId) {
+    _transaction(() {
+      _db.execute('DELETE FROM $messageTable WHERE sessionId = ?', [sessionId]);
+      _db.execute('DELETE FROM $sessionTable WHERE sessionId = ?', [sessionId]);
+    });
+  }
+
+  /// 库文件占用，用于验证“主 JSON 体积下降”。
+  int get byteSize {
+    final pageCount = _db.select('PRAGMA page_count').first['page_count'] as int;
+    final pageSize = _db.select('PRAGMA page_size').first['page_size'] as int;
+    return pageCount * pageSize;
+  }
+
+  void close() => _db.close();
+
+  Map<String, dynamic> _decodePayload(Object? raw) {
+    final decoded = jsonDecode(raw as String? ?? '{}');
+    return decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
+  }
+
+  Map<String, dynamic> _decodeMeta(String? raw) {
+    if (raw == null || raw.isEmpty) return <String, dynamic>{};
+    final decoded = jsonDecode(raw);
+    return decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
+  }
+}
