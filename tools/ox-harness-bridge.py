@@ -5820,11 +5820,11 @@ class Continuations:
                             sid TEXT NOT NULL, seq INTEGER NOT NULL, turn_id TEXT NOT NULL, request_hash TEXT NOT NULL,
                             status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER,
                             user_text TEXT NOT NULL, assistant_text TEXT NOT NULL, bytes INTEGER NOT NULL,
-                            started_ms INTEGER, finished_ms INTEGER, activity TEXT,
+                            started_ms INTEGER, finished_ms INTEGER, activity TEXT, partial_text TEXT NOT NULL DEFAULT '',
                             PRIMARY KEY(sid, seq), UNIQUE(sid, turn_id))""")
                         columns = {column["name"] for column in db.execute("PRAGMA table_info(turns)")}
                         for column, column_type in (("started_ms", "INTEGER"), ("finished_ms", "INTEGER"),
-                                                    ("activity", "TEXT")):
+                                                    ("activity", "TEXT"), ("partial_text", "TEXT NOT NULL DEFAULT ''")):
                             if column not in columns:
                                 db.execute(f"ALTER TABLE turns ADD COLUMN {column} {column_type}")
                         db.execute("""CREATE TABLE IF NOT EXISTS turn_requests (
@@ -5845,11 +5845,11 @@ class Continuations:
                         raise
                     self.db = db
                 with self.db:
-                    for (sid, turn_id), (status, answer, ended_ms, size, activity) in self.pending_finishes.items():
+                    for (sid, turn_id), (status, answer, ended_ms, size, activity, partial_text) in self.pending_finishes.items():
                         self.db.execute("""UPDATE turns SET status=?, finished_at=MAX(created_at,?), assistant_text=?,
                                            finished_ms=MAX(COALESCE(started_ms,created_at*1000),?),
-                                           bytes=bytes+?, activity=? WHERE sid=? AND turn_id=? AND status='running'""",
-                                        (status, ended_ms // 1000, answer, ended_ms, size, activity, sid, turn_id))
+                                           bytes=bytes+?, activity=?, partial_text=? WHERE sid=? AND turn_id=? AND status='running'""",
+                                        (status, ended_ms // 1000, answer, ended_ms, size, activity, partial_text, sid, turn_id))
                     yield self.db
                 self.pending_finishes.clear()
             except (OSError, sqlite3.Error):
@@ -5941,7 +5941,7 @@ class Continuations:
                     received = self.received_attachments(db, sess, after)
                     size = self.wire_size(received)
                 rows = db.execute(f"""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text,
-                                      request_hash, activity
+                                      request_hash, activity, partial_text
                                       FROM turns WHERE {selection} AND seq>? ORDER BY seq LIMIT 9""", (*args, cursor))
                 for row in rows:
                     record = dict(row)
@@ -5949,12 +5949,17 @@ class Continuations:
                         "cli" if row["request_hash"].startswith("terminal:") else "phone"
                     )
                     activity = record.pop("activity")
+                    partial_text = record.pop("partial_text", "")
                     if share is None and (row["request_hash"].endswith(":owner") or
                                           row["request_hash"] == terminal_origin):
                         # Keep the sequence while skipping the sender's existing messages.
                         record["user_text"] = record["assistant_text"] = ""
-                    elif share is None and row["status"] in ("completed", "failed") and activity is not None:
-                        record["activity"] = json.loads(activity)
+                    else:
+                        if share is None and row["status"] in ("completed", "failed") and activity is not None:
+                            record["activity"] = json.loads(activity)
+                        if row["status"] == "stopped" and partial_text:
+                            record["partial_text"] = partial_text
+                            record["incomplete"] = True
                     attachment = self.attachment_receipt(sess, record, local_attachments and share is None)
                     if attachment is not None:
                         record["attachment"] = attachment
@@ -6020,18 +6025,20 @@ class Continuations:
             return db is not None and db.execute("""SELECT COUNT(*) FROM turns
                 WHERE sid=? AND seq BETWEEN 1 AND ? AND status='failed'""", (sid, count)).fetchone()[0] == count
 
-    def finish(self, sid, turn_id, status, answer="", *, last_activity_ms=0, activity=()):
+    def finish(self, sid, turn_id, status, answer="", *, last_activity_ms=0, activity=(), partial_text=""):
         if len(answer) > self.text_limit or self.wire_size(answer) > self.text_limit:
             status, answer = "overflow", ""
+        if len(partial_text) > self.text_limit or self.wire_size(partial_text) > self.text_limit:
+            partial_text = ""
         if status == "failed":
             activity = [item for item in activity
                         if item["kind"] == "tool" and item["status"] in ("completed", "failed")]
         saved_activity = (json.dumps(activity, separators=(",", ":"))
                           if status in ("completed", "failed") and activity else None)
-        size = self.wire_size(answer) + len(saved_activity or "")
+        size = self.wire_size(answer) + self.wire_size(partial_text) + len(saved_activity or "")
         with self.lock:
             ended_ms = max(last_activity_ms, time.time_ns() // 1_000_000)
-            self.pending_finishes[(sid, turn_id)] = (status, answer, ended_ms, size, saved_activity)
+            self.pending_finishes[(sid, turn_id)] = (status, answer, ended_ms, size, saved_activity, partial_text)
             with self.connection() as db:
                 self.prune(db)
 
@@ -7073,13 +7080,20 @@ class Bridge:
                     status = "overflow" if owner_text_overflow or not answer and text_overflow else "completed"
                     if owner_text_overflow:
                         answer = ""
+                    partial_text = ""
                 else:
                     status = "stopped" if stopped else "interrupted" if interrupted else "failed"
                     answer = ""
+                    partial_text = (
+                        ""
+                        if not stopped or owner_text_overflow or text_overflow
+                        else text_buffer.decode("utf-8", errors="replace")
+                    )
                 try:
                     self.continuations.finish(sess.id, replay.id, status, answer,
                                               last_activity_ms=replay.gui_updated_at_ms,
-                                              activity=list(activity.values()))
+                                              activity=list(activity.values()),
+                                              partial_text=partial_text)
                 except SessionOperationError:
                     if replay.gui_owner:
                         log("Host could not save the published GUI turn")

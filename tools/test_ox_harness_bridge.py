@@ -8729,6 +8729,23 @@ class SessionResumeTest(unittest.TestCase):
         b2 = bridge.Bridge(self._args())
         self.assertIsNone(b2.registry.get(sid), "删掉的 session 不该恢复")
 
+    def test_stopped_turn_retains_partial_text_separately(self):
+        b = bridge.Bridge(self._args())
+        sess = b.registry.create("fake", str(self.work), "", "", "", "ask")
+        turn_id = "0123456789abcdef0123456789abcdef"
+        b.continuations.reserve(sess.id, 0, turn_id, "terminal:abc", "原问题")
+        b.continuations.finish(
+            sess.id, turn_id, "stopped", "", partial_text="已流出的未完成片段"
+        )
+        page = b.continuations.page(sess, 0)
+        self.assertEqual(len(page["continuations"]), 1)
+        row = page["continuations"][0]
+        self.assertEqual(row["status"], "stopped")
+        self.assertEqual(row["assistant_text"], "")
+        self.assertEqual(row["partial_text"], "已流出的未完成片段")
+        self.assertTrue(row["incomplete"])
+        self.assertEqual(row["user_text"], "原问题")
+
 
 if __name__ == "__main__":
     unittest.main()

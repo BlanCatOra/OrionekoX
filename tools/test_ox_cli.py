@@ -2146,6 +2146,33 @@ else:
         terminal.send("\x04")
         self.assertEqual(terminal.wait(), 0)
 
+    def test_resumed_history_scope_and_session_priority(self):
+        import importlib.util
+        import io
+        from contextlib import redirect_stderr
+        spec = importlib.util.spec_from_file_location("ox_cli_mod", ROOT / "ox-cli.py")
+        ox_cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ox_cli)
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            history = ox_cli.History(state)
+            history.save("alpha from A", sid="oxs_aaaaaaaaaaaaaaaa")
+            history.save("beta from B", sid="oxs_bbbbbbbbbbbbbbbb")
+
+            own = list(history.recent_entries(sid="oxs_aaaaaaaaaaaaaaaa"))
+            self.assertEqual(len(own), 1)
+            self.assertEqual(own[0][1], "alpha from A")
+
+            buf = io.StringIO()
+            with redirect_stderr(buf):
+                ox_cli.show_input_history(
+                    history, "", None, bridge,
+                    active_sid="oxs_aaaaaaaaaaaaaaaa",
+                )
+            text = buf.getvalue()
+            self.assertIn("当前会话 oxs_aaaaaaaaaaaaaaaa · 项目范围", text)
+            self.assertIn("[会话 oxs_bbbbbbbbbbbbbbbb]", text)
+
 
 if __name__ == "__main__":
     unittest.main()

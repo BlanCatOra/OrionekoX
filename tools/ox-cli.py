@@ -172,32 +172,47 @@ class History:
         self.path = path
         self.draft = None
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, text TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, text TEXT NOT NULL, sid TEXT NOT NULL DEFAULT '')")
+            cols = {row[1] for row in db.execute("PRAGMA table_info(history)")}
+            if "sid" not in cols:
+                db.execute("ALTER TABLE history ADD COLUMN sid TEXT NOT NULL DEFAULT ''")
+
+    def recent_entries(self, *, max_bytes=None, sid=None):
+        clauses = []
+        params = []
+        if max_bytes is not None:
+            clauses.append("length(CAST(text AS BLOB)) <= ?")
+            params.append(max_bytes)
+        if sid is not None:
+            clauses.append("sid = ?")
+            params.append(sid)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with closing(sqlite3.connect(self.path)) as db:
+            yield from db.execute(f"SELECT id, text, sid FROM history{where} ORDER BY id DESC LIMIT 100", params)
 
     def recent(self, *, max_bytes=None):
-        query = "SELECT id, text FROM history"
-        params = ()
-        if max_bytes is not None:
-            query += " WHERE length(CAST(text AS BLOB)) <= ?"
-            params = (max_bytes,)
-        with closing(sqlite3.connect(self.path)) as db:
-            yield from db.execute(query + " ORDER BY id DESC LIMIT 100", params)
+        for ident, text, _ in self.recent_entries(max_bytes=max_bytes):
+            yield ident, text
 
     def ids(self):
         with closing(sqlite3.connect(self.path)) as db:
             return [str(ident) for ident, in db.execute("SELECT id FROM history ORDER BY id DESC LIMIT 100")]
 
-    def get(self, ident):
+    def get_entry(self, ident):
         if 0 < ident <= (1 << 63) - 1:
             with closing(sqlite3.connect(self.path)) as db:
-                row = db.execute("SELECT text FROM history WHERE id = ?", (ident,)).fetchone()
+                row = db.execute("SELECT text, sid FROM history WHERE id = ?", (ident,)).fetchone()
                 if row is not None:
-                    return row[0]
+                    return row[0], row[1]
         return None
 
-    def save(self, text):
+    def get(self, ident):
+        entry = self.get_entry(ident)
+        return entry[0] if entry is not None else None
+
+    def save(self, text, *, sid=""):
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("INSERT INTO history (text) VALUES (?)", (text,))
+            db.execute("INSERT INTO history (text, sid) VALUES (?, ?)", (text, sid or ""))
             db.execute("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 100)")
 
     def discard_draft(self):
@@ -287,22 +302,27 @@ def prepare_readline(view, *, bracketed_terminal):
     return readline, gnu_readline, bracketed_paste
 
 
-def show_input_history(history, args, view, bridge):
-    first, _, rest = args.strip().partition(" ")
-    page, query = 1, args.strip()
-    if first.isascii() and first.isdecimal():
+def show_input_history(history, args, view, bridge, *, active_sid=None):
+    tokens = args.strip().split()
+    scope_only = False
+    if tokens and tokens[0] in ("session", "all"):
+        scope_only = tokens.pop(0) == "session"
+    page = 1
+    if tokens and tokens[0].isascii() and tokens[0].isdecimal():
+        first = tokens.pop(0)
         page = int(first) if len(first) <= 3 else 0
-        query = rest.strip()
+    query = " ".join(tokens)
     needle = query.casefold()
     matches = []
     found = 0
     start = (page - 1) * 10
-    for ident, message in history.recent():
+    filter_sid = active_sid if (scope_only and active_sid) else None
+    for ident, message, row_sid in history.recent_entries(sid=filter_sid):
         lines = message.splitlines() or [""]
         excerpt = next((line for line in lines if needle in line.casefold()), None)
         if excerpt is not None:
             if start <= found < start + 10:
-                matches.append((ident, excerpt, message.count("\n") + 1))
+                matches.append((ident, excerpt, message.count("\n") + 1, row_sid))
             found += 1
     pages = max(1, (found + 9) // 10)
 
@@ -315,24 +335,33 @@ def show_input_history(history, args, view, bridge):
     if page < 1 or page > pages:
         say(f"页码范围 1–{pages}。")
         return
-    title = f"输入历史 · {page}/{pages}"
+    if scope_only and active_sid:
+        scope_label = f"当前会话 {active_sid}"
+    elif active_sid:
+        scope_label = f"当前会话 {active_sid} · 项目范围"
+    else:
+        scope_label = "项目范围"
+    title = f"输入历史（{scope_label}） · {page}/{pages}"
     if view is None:
         say(title)
     else:
         view.heading(title)
     if not matches:
-        say("没有匹配的输入。" if needle else "本项目暂无输入记录。")
+        say("没有匹配的输入。" if needle else "当前范围暂无输入记录。")
         return
     module = bridge.desktop_module("ox_tui") if view is None else None
-    for ident, excerpt, count in reversed(matches):
+    for ident, excerpt, count, row_sid in reversed(matches):
+        source = f" [会话 {row_sid}]" if row_sid and row_sid != active_sid else ""
+        display = f"{excerpt}{source}"
         if view is None:
-            text = bridge.terminal_text(excerpt)
+            text = bridge.terminal_text(display)
             print(f"{ident:4}  {module.fit(text, 96) if module else text[:96]}", file=sys.stderr)
         else:
-            view.history_item(ident, excerpt, count)
+            view.history_item(ident, display, count)
     if page < pages:
         # 带入已有筛选，翻页后仍在同一结果集。
-        say(f"更早 · :history {page + 1}" + (f" {query}" if query else ""))
+        prefix = "session " if scope_only else ""
+        say(f"更早 · :history {prefix}{page + 1}" + (f" {query}" if query else ""))
     if page > 1:
         say(f"较新 · :history {page - 1}" + (f" {query}" if query else ""))
     say("使用 :edit 编号 打开历史草稿。")
@@ -515,7 +544,8 @@ def attachment_menu(bridge, paths, issue, ask, notice, view, *, drafted):
                 return None
 
 
-def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context, attachments):
+def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal, report_context, attachments,
+                  *, active_session=None):
     readline, gnu_readline, bracketed_paste = editor
     multiline_rows = []
     validate = partial(bridge.validate_terminal_prompt_size, sync=True)
@@ -533,7 +563,13 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
         readline.add_history(entry)
 
     if readline is not None:
-        for _, entry in reversed(list(history.recent(max_bytes=history.readline_bytes))):
+        current_sid = active_session() if active_session is not None else None
+        entries = list(history.recent_entries(max_bytes=history.readline_bytes))
+        other_entries = [entry for _, entry, row_sid in entries if current_sid and row_sid != current_sid]
+        own_entries = [entry for _, entry, row_sid in entries if not current_sid or row_sid == current_sid]
+        for entry in reversed(other_entries):
+            remember(entry)
+        for entry in reversed(own_entries):
             remember(entry)
     if view is not None and readline is not None:
         matches = []
@@ -583,7 +619,8 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
 
     def remember_prompt(line):
         try:
-            history.save(line)
+            current_sid = (active_session() or "") if active_session is not None else ""
+            history.save(line, sid=current_sid)
         except sqlite3.Error as exc:
             notice(f"本条输入未写入历史。{exc}")
             remember(line)
@@ -633,7 +670,8 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                     show_input_help(bridge, view, readline, input_adapter)
                     continue
                 if command == ":history":
-                    show_input_history(history, line[len(":history"):], view, bridge)
+                    current_sid = active_session() if active_session is not None else None
+                    show_input_history(history, line[len(":history"):], view, bridge, active_sid=current_sid)
                     continue
                 if command == ":attach":
                     attachment_issue = bridge.check_terminal_attachments(attachments)
@@ -652,9 +690,13 @@ def prompt_reader(history, bridge, view, editor, input_adapter, editor_terminal,
                     if index and history.draft is not None:
                         notice("请先用 :edit 重开保留的草稿，或用 :edit discard 放弃，再编辑历史。")
                         continue
-                    original = history.get(int(index)) if index.isdecimal() else None
-                    if index and original is None:
+                    entry = history.get_entry(int(index)) if index.isdecimal() else None
+                    if index and entry is None:
                         raise ValueError("找不到历史编号。")
+                    original = entry[0] if entry is not None else None
+                    current_sid = active_session() if active_session is not None else None
+                    if entry is not None and entry[1] and current_sid and entry[1] != current_sid:
+                        notice(f"已从会话 {entry[1]} 载入，发送将提交到当前会话 {current_sid}。")
                     line = history.edit(original or "", read_line, editor_terminal,
                                         max_text=bridge.MAX_TEXT, validate=validate)
                 elif line.strip():
@@ -1330,7 +1372,8 @@ def main(argv=None):
                     cleanup.callback(history.discard_draft)
                     editor_terminal = partial(module.editor_terminal, sys.stdin, sys.stderr) if module else nullcontext
                     read, remember_prompt, hold_draft = prompt_reader(
-                        history, bridge, view, editor, input_adapter, editor_terminal, report_context, args.attach)
+                        history, bridge, view, editor, input_adapter, editor_terminal, report_context, args.attach,
+                        active_session=lambda: active_sid)
                 bridge.chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr,
                                           read_prompt=read, presentation=view, on_session_created=remember_session,
                                           on_prompt_ready=remember_prompt, on_attachment_error=hold_draft)
