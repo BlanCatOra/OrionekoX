@@ -67,6 +67,7 @@ enum OxSubRouteId {
   search,
   lifeHub,
   guide,
+  networkProxy,
 }
 
 @immutable
@@ -298,6 +299,9 @@ abstract final class OxDeepLinkParser {
         return OxSubRouteId.automationRules;
       case 'connections':
         return OxSubRouteId.externalConnections;
+      case 'network_proxy':
+      case 'network-proxy':
+        return OxSubRouteId.networkProxy;
       case 'terminal':
         return OxSubRouteId.terminal;
       case 'terminal_settings':

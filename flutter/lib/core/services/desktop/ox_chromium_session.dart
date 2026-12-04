@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../network/ox_app_proxy_runtime.dart';
+
 class OxBrowserException implements Exception {
   const OxBrowserException(this.message);
   final String message;
@@ -46,6 +48,7 @@ class OxChromiumSession {
       '--disable-background-networking',
       '--mute-audio',
       '--window-size=1120,760',
+      ...OxAppProxyRuntime.instance.chromiumProxyArgs(),
       'about:blank',
     ];
     var failed = false;

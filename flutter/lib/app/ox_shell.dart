@@ -27,6 +27,7 @@ import 'package:orionekox/core/services/terminal_features/ox_terminal_history_st
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/features/settings/desktop_project_routes_page.dart';
+import 'package:orionekox/features/settings/network_proxy_page.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/services/settings/ox_display_service.dart';
@@ -4226,6 +4227,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           onTap: () => widget.router.pushSubRoute(OxSubRouteId.phoneDisplay),
                         ),
                       OxListTile(
+                        leading: _settingsIcon(t, Icons.hub_outlined),
+                        title: OxSearchSetting.networkProxy.title,
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.networkProxy),
+                      ),
+                      OxListTile(
                         leading: _settingsIcon(t, Icons.storage_outlined),
                         title: OxSearchSetting.data.title,
                         showChevron: true,
@@ -5025,6 +5033,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ]);
       case OxSubRouteId.externalConnections:
         return ExternalConnectionsPage(providers: widget.providers);
+      case OxSubRouteId.networkProxy:
+        return NetworkProxyPage(providers: widget.providers);
       case OxSubRouteId.terminal:
         return TerminalSessionPage(
           providers: widget.providers,

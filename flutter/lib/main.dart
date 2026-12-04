@@ -15,6 +15,7 @@ import 'core/design_tokens/ox_themes.dart';
 import 'core/services/migration/ox_legacy_android_migration.dart';
 import 'core/services/ox_persistence_service.dart';
 import 'core/services/memory/ox_dreaming_scheduler.dart';
+import 'core/services/network/ox_app_proxy_runtime.dart';
 import 'core/services/phone_display/ox_phone_display_service.dart';
 import 'core/services/settings/ox_frame_telemetry.dart';
 import 'core/services/settings/ox_system_assistant.dart';
@@ -88,6 +89,7 @@ Future<void> workflowWorker() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  OxAppProxyRuntime.installHttpOverrides();
   OxFrameTelemetry.instance.attach();
   final persistence = await _openAppPersistence();
   runApp(

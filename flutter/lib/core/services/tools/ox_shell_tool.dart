@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show MethodChannel;
 
+import '../network/ox_app_proxy_runtime.dart';
+import '../network/ox_network_proxy.dart';
 import 'ox_tool_executor.dart';
 
 abstract final class OxShellTool {
@@ -102,7 +104,14 @@ $script = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))
     check();
     final Process proc;
     try {
-      proc = await Process.start(program, args);
+      proc = await Process.start(
+        program,
+        args,
+        environment: OxAppProxyRuntime.instance.envFor(
+          OxProxyScope.shell,
+          baseEnv: Platform.environment,
+        ),
+      );
     } on ProcessException catch (e) {
       throw OxToolExecutionError('无法启动本机 Shell：${e.message}');
     }

@@ -351,6 +351,9 @@ class OxStateSecretCodec {
   static String mcpEnvSlot(String id) => 'mcp:$id:env';
   static String mcpOAuthSlot(String id) => 'mcp:$id:oauth';
   static String customVaultSlot(String id) => 'customVault:$id:secret';
+  static const networkProxyPasswordSlot = 'networkProxy:password';
+  static const networkProxyTailscaleAuthKeySlot =
+      'networkProxy:tailscaleAuthKey';
   static const _mcpSecretFields = ['headers', 'env', 'oauth'];
 
   static String _mcpSlot(String id, String field) => 'mcp:$id:$field';
@@ -474,6 +477,17 @@ class OxStateSecretCodec {
       for (final (index, item) in entries.indexed) {
         if (item is Map) {
           out[customVaultSlot(_entityId(item, index))] = _str(item['secret']);
+        }
+      }
+    }
+
+    if (state['networkProxy'] case final Map<dynamic, dynamic> netProxy) {
+      if (netProxy.containsKey('password')) {
+        out[networkProxyPasswordSlot] = _str(netProxy['password']);
+      }
+      if (netProxy['tailscale'] case final Map<dynamic, dynamic> ts) {
+        if (ts.containsKey('authKey')) {
+          out[networkProxyTailscaleAuthKeySlot] = _str(ts['authKey']);
         }
       }
     }
@@ -605,6 +619,36 @@ class OxStateSecretCodec {
         item['secret'] = _checkedDiskSecret(slot, resolveDiskValue(slot, _str(item['secret'])));
       }
     }
+
+    if (copy['networkProxy'] case final Map<String, dynamic> netProxy) {
+      if (netProxy.containsKey('password')) {
+        final resolved = _checkedDiskSecret(
+          networkProxyPasswordSlot,
+          resolveDiskValue(networkProxyPasswordSlot, _str(netProxy['password'])),
+        );
+        if (resolved.isEmpty) {
+          netProxy.remove('password');
+        } else {
+          netProxy['password'] = resolved;
+        }
+      }
+      if (netProxy['tailscale'] case final Map<String, dynamic> ts) {
+        if (ts.containsKey('authKey')) {
+          final resolved = _checkedDiskSecret(
+            networkProxyTailscaleAuthKeySlot,
+            resolveDiskValue(
+              networkProxyTailscaleAuthKeySlot,
+              _str(ts['authKey']),
+            ),
+          );
+          if (resolved.isEmpty) {
+            ts.remove('authKey');
+          } else {
+            ts['authKey'] = resolved;
+          }
+        }
+      }
+    }
     assertNoPlaintextSecrets(copy);
     return copy;
   }
@@ -725,6 +769,33 @@ class OxStateSecretCodec {
       for (final (index, item) in entries.indexed) {
         if (item is! Map<String, dynamic>) continue;
         item['secret'] = resolveMemoryValue(customVaultSlot(_entityId(item, index)), _str(item['secret']));
+      }
+    }
+
+    if (copy['networkProxy'] case final Map<String, dynamic> netProxy) {
+      if (netProxy.containsKey('password')) {
+        final resolved = resolveMemoryValue(
+          networkProxyPasswordSlot,
+          _str(netProxy['password']),
+        );
+        if (resolved.isEmpty) {
+          netProxy.remove('password');
+        } else {
+          netProxy['password'] = resolved;
+        }
+      }
+      if (netProxy['tailscale'] case final Map<String, dynamic> ts) {
+        if (ts.containsKey('authKey')) {
+          final resolved = resolveMemoryValue(
+            networkProxyTailscaleAuthKeySlot,
+            _str(ts['authKey']),
+          );
+          if (resolved.isEmpty) {
+            ts.remove('authKey');
+          } else {
+            ts['authKey'] = resolved;
+          }
+        }
       }
     }
     return copy;

@@ -84,6 +84,17 @@ class OxPlatformContainerChannel
   Future<void> cancelDiagnostics(int owner) =>
       _channel.invokeMethod<void>('cancelDiagnostics', {'owner': owner});
 
+  Future<void> setProxyEnv(Map<String, String> env) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    await _channel.invokeMethod<bool>('setProxyEnv', {'env': env});
+  }
+
+  Future<String?> nativeLibraryDir() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    final dir = await _channel.invokeMethod<String>('nativeLibraryDir');
+    return (dir != null && dir.isNotEmpty) ? dir : null;
+  }
+
   Future<({String endpoint, String token})> ensureHarnessBridge() async {
     final result = await _channel.invokeMapMethod<String, String>(
       'ensureHarnessBridge',

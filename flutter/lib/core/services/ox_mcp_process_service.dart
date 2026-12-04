@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'network/ox_app_proxy_runtime.dart';
+import 'network/ox_network_proxy.dart';
 import 'ox_mcp_elicitation.dart';
 import 'tools/ox_mcp_server_config.dart';
 
@@ -120,27 +122,30 @@ class OxMcpProcessService {
       command,
       args,
       includeParentEnvironment: false,
-      environment: {
-        for (final key in [
-          'PATH',
-          'HOME',
-          'USER',
-          'LOGNAME',
-          'LANG',
-          'LC_ALL',
-          'TMPDIR',
-          'TEMP',
-          'TMP',
-          'SystemRoot',
-          'SYSTEMROOT',
-          'USERPROFILE',
-          'APPDATA',
-          'LOCALAPPDATA',
-          'PATHEXT',
-        ])
-          key: ?Platform.environment[key],
-        ...env,
-      },
+      environment: OxAppProxyRuntime.instance.envFor(
+        OxProxyScope.other,
+        baseEnv: {
+          for (final key in [
+            'PATH',
+            'HOME',
+            'USER',
+            'LOGNAME',
+            'LANG',
+            'LC_ALL',
+            'TMPDIR',
+            'TEMP',
+            'TMP',
+            'SystemRoot',
+            'SYSTEMROOT',
+            'USERPROFILE',
+            'APPDATA',
+            'LOCALAPPDATA',
+            'PATHEXT',
+          ])
+            key: ?Platform.environment[key],
+          ...env,
+        },
+      ),
     );
   }
 

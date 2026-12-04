@@ -197,6 +197,22 @@ internal object OxInteractiveTerminals {
                         env["ENV"] = rcFile.absolutePath
                     }
                 }
+                val proxyKeys = listOf(
+                    "HTTP_PROXY", "http_proxy",
+                    "HTTPS_PROXY", "https_proxy",
+                    "ALL_PROXY", "all_proxy",
+                    "NO_PROXY", "no_proxy",
+                )
+                val proxyEnv = call.argument<Map<String, Any?>>("proxyEnv")
+                if (proxyEnv != null) {
+                    proxyKeys.forEach { env.remove(it) }
+                    for ((k, v) in proxyEnv) {
+                        val value = v?.toString()?.trim().orEmpty()
+                        if (k.isNotBlank() && value.isNotEmpty()) {
+                            env[k] = value
+                        }
+                    }
+                }
 
                 var holder: ManagedPty? = null
                 val listener = object : TerminalPty.Listener {

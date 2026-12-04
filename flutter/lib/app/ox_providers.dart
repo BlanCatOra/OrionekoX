@@ -31,6 +31,8 @@ import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.d
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_store.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+import 'package:orionekox/core/services/network/ox_app_proxy_runtime.dart';
+import 'package:orionekox/core/services/network/ox_network_proxy.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/device_usage/ox_device_usage_sharing.dart';
 import 'package:orionekox/core/services/harness/harness_digest.dart';
@@ -3962,6 +3964,9 @@ class OxAppProviders extends ChangeNotifier {
 
   final List<OxProviderConfig> _providers = <OxProviderConfig>[];
   final List<OxAgentSummary> _agents = <OxAgentSummary>[];
+  OxNetworkProxyConfig _networkProxy = const OxNetworkProxyConfig();
+
+  OxNetworkProxyConfig get networkProxy => _networkProxy;
 
   String get currentAgentId => _currentAgentId;
   String get currentSessionId => _currentSessionId;
@@ -4445,6 +4450,41 @@ class OxAppProviders extends ChangeNotifier {
     mcpChatTools.configurationChanged();
     persistNow();
     notifyListeners();
+  }
+
+  Future<void> updateNetworkProxy(OxNetworkProxyConfig next) async {
+    _networkProxy = next;
+    persistNow();
+    notifyListeners();
+    await _syncNetworkProxyRuntime();
+  }
+
+  Future<void> _syncNetworkProxyRuntime() async {
+    try {
+      final p = persistence;
+      final rootDir = p != null
+          ? Directory('${File(p.filePath).parent.path}/network')
+          : null;
+      String? nativeLibDir;
+      final channel = OxPlatformContainerChannel();
+      if (Platform.isAndroid) {
+        try {
+          nativeLibDir = await channel.nativeLibraryDir();
+        } catch (_) {}
+      }
+      OxAppProxyRuntime.instance.configureEnvironment(
+        workRootDir: rootDir,
+        androidNativeLibDir: nativeLibDir,
+        syncContainerEnv: Platform.isAndroid
+            ? (env) async {
+                try {
+                  await channel.setProxyEnv(env);
+                } catch (_) {}
+              }
+            : null,
+      );
+      await OxAppProxyRuntime.instance.applyConfig(_networkProxy);
+    } catch (_) {}
   }
 
   List<OxProviderConfig> get providers =>
@@ -5073,6 +5113,16 @@ class OxAppProviders extends ChangeNotifier {
       workspaceStore.restore(rawWorkspace);
     }
 
+    final rawNetProxy = data['networkProxy'];
+    if (rawNetProxy is Map) {
+      _networkProxy = OxNetworkProxyConfig.fromJson(
+        Map<String, dynamic>.from(rawNetProxy),
+      );
+    } else {
+      _networkProxy = const OxNetworkProxyConfig();
+    }
+    unawaited(_syncNetworkProxyRuntime());
+
     // 收藏随其他状态一起恢复。
     final rawCollection = data['collectionStore'];
     if (rawCollection is Map<String, dynamic>) {
@@ -5511,6 +5561,7 @@ class OxAppProviders extends ChangeNotifier {
       'recentInAppTasks': notificationSync.exportInAppTasks(),
       'backgroundIntensity': _backgroundIntensity,
       'mcpServers': effectiveMcp.map((s) => s.toJson()).toList(),
+      'networkProxy': _networkProxy.toJson(),
       'toolRegistry': toolRegistry.toJson(),
       if (_firstSetupPending)
         'firstSetupPending':

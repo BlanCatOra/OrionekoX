@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 
 import 'terminal_features/ox_terminal_history_store.dart';
+import 'network/ox_app_proxy_runtime.dart';
+import 'network/ox_network_proxy.dart';
 
 /// 对齐 Java TerminalPty.Frame 与 OxTerminalScreen 单元格布局的终端帧快照。
 class OxTerminalFrame {
@@ -311,6 +313,9 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
         'rows': rows,
         'columns': columns,
         'history': history,
+        'proxyEnv': OxAppProxyRuntime.instance.envFor(
+          owner == 'ubuntu' ? OxProxyScope.containerCli : OxProxyScope.shell,
+        ),
       },
     );
     if (res == null) {

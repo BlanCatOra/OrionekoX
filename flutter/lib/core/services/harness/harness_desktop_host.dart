@@ -5,6 +5,8 @@ import 'dart:io';
 import 'harness_connection_code.dart';
 import 'harness_digest.dart';
 import 'harness_private_address.dart';
+import '../network/ox_app_proxy_runtime.dart';
+import '../network/ox_network_proxy.dart';
 import 'harness_types.dart';
 
 part 'harness_desktop_sharing.dart';
@@ -113,7 +115,10 @@ class OxDesktopHarnessHost {
           cwd,
           '--project-client',
         ],
-        environment: {...environment, 'OX_BRIDGE_TOKEN': ''},
+        environment: OxAppProxyRuntime.instance.envFor(
+          OxProxyScope.other,
+          baseEnv: {...environment, 'OX_BRIDGE_TOKEN': ''},
+        ),
       );
     } on ProcessException {
       throw OxHarnessException('无法启动系统 Python 3，请检查安装。');

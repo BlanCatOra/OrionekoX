@@ -82,9 +82,27 @@ class OxContainerRuntime internal constructor(
     // ---------------------------------------------------------------- 通道
 
     /** 处理 Dart 侧 `orionekox/container` 通道调用。 */
+    @Volatile
+    private var proxyEnv: Map<String, String> = emptyMap()
+
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "state" -> result.success(stateName())
+            "nativeLibraryDir" -> result.success(context.applicationInfo.nativeLibraryDir ?: "")
+            "setProxyEnv" -> {
+                val raw = call.argument<Map<String, Any?>>("env")
+                val cleaned = LinkedHashMap<String, String>()
+                if (raw != null) {
+                    for ((k, v) in raw) {
+                        val value = v?.toString()?.trim().orEmpty()
+                        if (k.isNotBlank() && value.isNotEmpty()) {
+                            cleaned[k] = value
+                        }
+                    }
+                }
+                proxyEnv = cleaned
+                result.success(true)
+            }
             "errorText" -> result.success(errorText ?: errorTextForState())
             "install" -> {
                 if (released.get()) {
@@ -120,7 +138,7 @@ class OxContainerRuntime internal constructor(
                 } else {
                     val builder = harnessProcessBuilder(listOf("/usr/bin/env", "--", command) + arguments)
                     val runtimeKeys = setOf("PATH", "HOME", "TERM", "LANG", "TMPDIR", "LD_LIBRARY_PATH",
-                        "PROOT_LOADER", "PROOT_LOADER_32", "PROOT_TMP_DIR", "PROOT_NO_SECCOMP")
+                        "PROOT_LOADER", "PROOT_LOADER_32", "PROOT_TMP_DIR", "PROOT_NO_SECCOMP") + proxyEnv.keys
                     result.success(mapOf("command" to builder.command(), "environment" to
                         builder.environment().filterKeys { it in runtimeKeys }))
                 }
@@ -816,6 +834,18 @@ class OxContainerRuntime internal constructor(
         env["HOME"] = "/root"
         env["TMPDIR"] = "/tmp"
         env["TERM"] = "xterm"
+        for (key in listOf(
+            "HTTP_PROXY", "http_proxy",
+            "HTTPS_PROXY", "https_proxy",
+            "ALL_PROXY", "all_proxy",
+            "NO_PROXY", "no_proxy",
+        )) {
+            env.remove(key)
+        }
+        val currentProxy = proxyEnv
+        if (currentProxy.isNotEmpty()) {
+            env.putAll(currentProxy)
+        }
         // x86_64 上 PRoot 的默认跟踪模式可处理 Android 应用环境中的旧式 rename(2)。
         if (primaryAbi() != "x86_64") env["PROOT_NO_SECCOMP"] = "1"
         val nativeLibDir = context.applicationInfo.nativeLibraryDir?.trim().orEmpty()
