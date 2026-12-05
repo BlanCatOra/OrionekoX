@@ -15,9 +15,10 @@ import (
 )
 
 type fakeTailnetController struct {
-	lastPrefs prefsPayload
-	loggedOut bool
-	stopped   bool
+	lastPrefs      prefsPayload
+	loginTriggered bool
+	loggedOut      bool
+	stopped        bool
 }
 
 func (f *fakeTailnetController) Status(ctx context.Context) (statusResponse, error) {
@@ -41,6 +42,11 @@ func (f *fakeTailnetController) Status(ctx context.Context) (statusResponse, err
 
 func (f *fakeTailnetController) ApplyPrefs(ctx context.Context, p prefsPayload) error {
 	f.lastPrefs = p
+	return nil
+}
+
+func (f *fakeTailnetController) TriggerLogin(ctx context.Context) error {
+	f.loginTriggered = true
 	return nil
 }
 
@@ -95,6 +101,15 @@ func TestControlMuxAuthAndPrefs(t *testing.T) {
 	}
 	if !st.AdvertisingExitNode || len(st.Peers) != 1 || !st.Peers[0].ExitNodeOption {
 		t.Fatalf("unexpected status response: %+v", st)
+	}
+
+	// Authorized /login
+	req = httptest.NewRequest(http.MethodPost, "/login", nil)
+	req.Header.Set("Authorization", "Bearer secret-tok")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !fake.loginTriggered {
+		t.Fatalf("expected /login 200 and loginTriggered=true, got %d", rec.Code)
 	}
 }
 

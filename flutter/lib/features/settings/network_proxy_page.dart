@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -431,6 +432,22 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
               err,
               style: TextStyle(color: t.danger, fontSize: 12),
             ),
+            if (_runtime.mihomo.recentLogs.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              SelectableText(
+                _runtime.mihomo.recentLogs
+                    .skip(
+                      _runtime.mihomo.recentLogs.length > 5
+                          ? _runtime.mihomo.recentLogs.length - 5
+                          : 0,
+                    )
+                    .join('\n'),
+                style: OxThemeScope.of(context).typography.mono.copyWith(
+                  color: t.inkSecondary,
+                  fontSize: 11,
+                ),
+              ),
+            ],
           ],
           if (_connectivityResult != null) ...[
             const SizedBox(height: 8),
@@ -835,12 +852,40 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
                 '登录授权链接：${ts.authUrl}',
                 style: TextStyle(color: t.accent, fontSize: 12),
               ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OxButton(
+                    label: '在浏览器中打开登录',
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.primary,
+                    onPressed: () {
+                      final uri = Uri.tryParse(ts.authUrl);
+                      if (uri != null) {
+                        launchUrl(uri, mode: LaunchMode.externalApplication);
+                      }
+                    },
+                  ),
+                  OxButton(
+                    label: '复制登录链接',
+                    tone: OxButtonTone.ghost,
+                    size: OxButtonSize.compact,
+                    onPressed: () =>
+                        Clipboard.setData(ClipboardData(text: ts.authUrl)),
+                  ),
+                ],
+              ),
+            ] else if (ts.isRunning &&
+                ts.backendState == 'NeedsLogin' &&
+                ts is OxTailscaleService) ...[
+              const SizedBox(height: 6),
               OxButton(
-                label: '复制登录链接',
-                tone: OxButtonTone.ghost,
+                label: '获取登录链接',
                 size: OxButtonSize.compact,
-                onPressed: () =>
-                    Clipboard.setData(ClipboardData(text: ts.authUrl)),
+                tone: OxButtonTone.secondary,
+                onPressed: () => ts.triggerLogin(),
               ),
             ],
             if (ts.lastError.isNotEmpty)

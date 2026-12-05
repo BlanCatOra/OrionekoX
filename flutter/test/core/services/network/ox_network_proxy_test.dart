@@ -346,5 +346,59 @@ void main() {
         'tskey-auth-xyz',
       );
     });
+
+    test('OxMihomoYamlBuilder strips fake-ip and missing geo rules cleanly', () {
+      const sourceYaml = '''
+mixed-port: 7890
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fallback-filter:
+    geoip: true
+    geosite: [gfw]
+proxies:
+  - name: node-a
+    type: vless
+    server: example.com
+    port: 443
+    uuid: 123456
+    reality-opts:
+      public-key: abcdef
+      short-id: 12345678
+rules:
+  - GEOIP,PRIVATE,DIRECT,no-resolve
+  - GEOSITE,cn,DIRECT
+  - GEOIP,CN,DIRECT
+  - MATCH,PROXY
+''';
+      final cleaned = OxMihomoYamlBuilder.buildRuntimeYaml(
+        sourceYaml: sourceYaml,
+        mixedPort: 17890,
+        controllerPort: 19090,
+        controllerSecret: 'sec',
+        ruleMode: OxMihomoRuleMode.rule,
+      );
+      expect(cleaned, contains('"redir-host"'));
+      expect(cleaned, isNot(contains('fake-ip-range')));
+      expect(cleaned, isNot(contains('GEOSITE,cn,DIRECT')));
+      expect(cleaned, isNot(contains('GEOIP,CN,DIRECT')));
+      expect(cleaned, contains('IP-CIDR,127.0.0.0/8,DIRECT,no-resolve'));
+      expect(cleaned, contains('0/16,DIRECT,no-resolve'));
+      expect(cleaned, contains('"12345678"'));
+      expect(cleaned, contains('"123456"'));
+
+      final kept = OxMihomoYamlBuilder.buildRuntimeYaml(
+        sourceYaml: sourceYaml,
+        mixedPort: 17890,
+        controllerPort: 19090,
+        controllerSecret: 'sec',
+        ruleMode: OxMihomoRuleMode.rule,
+        hasGeoIp: true,
+        hasGeoSite: true,
+      );
+      expect(kept, contains('GEOSITE,cn,DIRECT'));
+      expect(kept, contains('GEOIP,CN,DIRECT'));
+    });
   });
 }

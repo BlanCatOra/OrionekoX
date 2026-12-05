@@ -64,6 +64,7 @@ type readyAnnouncement struct {
 type tailnetController interface {
 	Status(ctx context.Context) (statusResponse, error)
 	ApplyPrefs(ctx context.Context, p prefsPayload) error
+	TriggerLogin(ctx context.Context) error
 	Logout(ctx context.Context) error
 	Stop()
 }
@@ -77,7 +78,48 @@ type tsnetController struct {
 	exitNode          string
 	allowLanAccess    bool
 	acceptDns         bool
+	authURL           string
+	lastLoginTrigger  time.Time
 	cancelFn          context.CancelFunc
+}
+
+func (c *tsnetController) watchIPNBus(ctx context.Context) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		watcher, err := c.lc.WatchIPNBus(ctx, 0)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+				continue
+			}
+		}
+		for {
+			n, err := watcher.Next()
+			if err != nil {
+				_ = watcher.Close()
+				break
+			}
+			c.mu.Lock()
+			if n.BrowseToURL != nil && *n.BrowseToURL != "" {
+				c.authURL = *n.BrowseToURL
+			}
+			if n.State != nil && *n.State == ipn.Running {
+				c.authURL = ""
+			}
+			c.mu.Unlock()
+		}
+	}
+}
+
+func (c *tsnetController) TriggerLogin(ctx context.Context) error {
+	c.mu.Lock()
+	c.lastLoginTrigger = time.Now()
+	c.mu.Unlock()
+	return c.lc.StartLoginInteractive(ctx)
 }
 
 func (c *tsnetController) Status(ctx context.Context) (statusResponse, error) {
@@ -86,11 +128,30 @@ func (c *tsnetController) Status(ctx context.Context) (statusResponse, error) {
 	activeExit := c.exitNode
 	allowLan := c.allowLanAccess
 	acceptDNS := c.acceptDns
+	cachedAuthURL := c.authURL
+	lastTrigger := c.lastLoginTrigger
 	c.mu.Unlock()
 
 	st, err := c.lc.Status(ctx)
 	if err != nil {
 		return statusResponse{}, err
+	}
+
+	authURL := st.AuthURL
+	if authURL != "" {
+		c.mu.Lock()
+		c.authURL = authURL
+		c.mu.Unlock()
+	} else if cachedAuthURL != "" {
+		authURL = cachedAuthURL
+	}
+
+	if st.BackendState == "NeedsLogin" && authURL == "" && time.Since(lastTrigger) > 5*time.Second {
+		go func() {
+			loginCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = c.TriggerLogin(loginCtx)
+		}()
 	}
 
 	var ips []string
@@ -126,7 +187,7 @@ func (c *tsnetController) Status(ctx context.Context) (statusResponse, error) {
 		BackendState:        st.BackendState,
 		TailscaleIPs:        ips,
 		MagicDNSName:        magicDNS,
-		AuthURL:             st.AuthURL,
+		AuthURL:             authURL,
 		AdvertisingExitNode: advExit,
 		ActiveExitNode:      activeExit,
 		AllowLanAccess:      allowLan,
@@ -268,6 +329,19 @@ func newControlMux(ctrl tailnetController, token string) http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 	}))
 
+	mux.HandleFunc("/login", authWrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if err := ctrl.TriggerLogin(r.Context()); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	}))
+
 	mux.HandleFunc("/logout", authWrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -353,7 +427,12 @@ func main() {
 		ControlURL: loginServer,
 		AuthKey:    authKey,
 		Logf:       func(string, ...any) {},
-		UserLogf:   func(string, ...any) {},
+		UserLogf: func(format string, args ...any) {
+			msg := strings.TrimSpace(fmt.Sprintf(format, args...))
+			if msg != "" {
+				fmt.Fprintf(os.Stderr, "[tsnet] %s\n", msg)
+			}
+		},
 	}
 	if err := srv.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "tsnet start: %v\n", err)
@@ -376,6 +455,7 @@ func main() {
 		acceptDns:         acceptDns,
 		cancelFn:          cancel,
 	}
+	go ctrl.watchIPNBus(ctx)
 
 	initCtx, initCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := ctrl.ApplyPrefs(initCtx, prefsPayload{
@@ -385,6 +465,9 @@ func main() {
 		AcceptDns:         &acceptDns,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "apply initial prefs warning: %v\n", err)
+	}
+	if authKey == "" {
+		_ = ctrl.TriggerLogin(initCtx)
 	}
 	initCancel()
 

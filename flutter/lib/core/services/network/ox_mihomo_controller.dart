@@ -167,6 +167,10 @@ class OxMihomoController {
     final controllerPort = await _allocateLoopbackPort();
     final secret = _randomSecret();
 
+    final hasGeoIp = File('${workDir.path}/geoip.metadb').existsSync() ||
+        File('${workDir.path}/Country.mmdb').existsSync();
+    final hasGeoSite = File('${workDir.path}/geosite.dat').existsSync();
+
     final runtimeYaml = OxMihomoYamlBuilder.buildRuntimeYaml(
       sourceYaml: profile.rawYaml,
       mixedPort: mixedPort,
@@ -175,15 +179,30 @@ class OxMihomoController {
       ruleMode: config.ruleMode,
       tailscaleSocksPort: tailscaleSocksPort,
       chainViaTailscale: chainViaTailscale,
+      hasGeoIp: hasGeoIp,
+      hasGeoSite: hasGeoSite,
     );
 
     final configFile = File('${workDir.path}/runtime-config.yaml');
     await configFile.writeAsString(runtimeYaml);
 
+    final tmpDir = Directory('${workDir.path}/tmp');
+    if (!await tmpDir.exists()) {
+      await tmpDir.create(recursive: true);
+    }
+    final env = <String, String>{
+      ...Platform.environment,
+      'HOME': workDir.path,
+      'XDG_CACHE_HOME': '${workDir.path}/cache',
+      'XDG_CONFIG_HOME': workDir.path,
+      'TMPDIR': tmpDir.path,
+    };
+
     final proc = await Process.start(
       binaryPath,
       ['-d', workDir.path, '-f', configFile.path],
       workingDirectory: workDir.path,
+      environment: env,
     );
     _process = proc;
     _mixedPort = mixedPort;
@@ -212,11 +231,15 @@ class OxMihomoController {
     );
 
     // Wait for external-controller readiness.
-    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    final deadline = DateTime.now().add(const Duration(seconds: 15));
     while (DateTime.now().isBefore(deadline)) {
       if (_process == null) {
+        final tail = _recentLogs.length <= 5
+            ? _recentLogs.join(' | ')
+            : _recentLogs.sublist(_recentLogs.length - 5).join(' | ');
+        final detail = tail.isNotEmpty ? ' ($tail)' : '';
         throw StateError(
-          _lastError.isNotEmpty ? _lastError : 'Mihomo 启动失败，请检查配置 YAML',
+          '${_lastError.isNotEmpty ? _lastError : 'Mihomo 启动失败，请检查配置 YAML'}$detail',
         );
       }
       try {
@@ -237,7 +260,14 @@ class OxMihomoController {
     }
 
     await stop();
-    throw StateError('Mihomo 控制端口在超时时间内未就绪');
+    final tail = _recentLogs.length <= 5
+        ? _recentLogs.join(' | ')
+        : _recentLogs.sublist(_recentLogs.length - 5).join(' | ');
+    throw StateError(
+      tail.isNotEmpty
+          ? 'Mihomo 控制端口在超时时间内未就绪 ($tail)'
+          : 'Mihomo 控制端口在超时时间内未就绪',
+    );
   }
 
   Future<void> stop() async {
@@ -364,6 +394,7 @@ class OxMihomoController {
       throw const FormatException('订阅 URL 格式无效');
     }
     final client = HttpClient()
+      ..findProxy = ((_) => 'DIRECT')
       ..connectionTimeout = const Duration(seconds: 15);
     try {
       final req = await client.getUrl(uri);

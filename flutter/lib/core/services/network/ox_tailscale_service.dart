@@ -191,12 +191,21 @@ class OxTailscaleService implements OxTailscaleBackend {
       await workDir.create(recursive: true);
     }
 
+    final tmpDir = Directory('${workDir.path}/tmp');
+    if (!await tmpDir.exists()) {
+      await tmpDir.create(recursive: true);
+    }
+
     final token = _randomToken();
     const authEnvKey = 'OX_TAILNET_AUTH_KEY';
     const tokenEnvKey = 'OX_TAILNET_CONTROL_TOKEN';
 
     final env = <String, String>{
       ...Platform.environment,
+      'HOME': workDir.path,
+      'XDG_CACHE_HOME': '${workDir.path}/cache',
+      'XDG_CONFIG_HOME': workDir.path,
+      'TMPDIR': tmpDir.path,
       tokenEnvKey: token,
       if (config.authKey.isNotEmpty) authEnvKey: config.authKey,
     };
@@ -364,6 +373,23 @@ class OxTailscaleService implements OxTailscaleBackend {
   void attachControlEndpointForTest(int port, String token) {
     _controlPort = port;
     _controlToken = token;
+  }
+
+  Future<void> triggerLogin() async {
+    final port = _controlPort;
+    if (port == null) return;
+    try {
+      await _requestControlJson(
+        'POST',
+        Uri.parse('http://127.0.0.1:$port/login'),
+        token: _controlToken,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await refreshStatus();
+    } catch (e) {
+      _lastError = e.toString();
+      OxAppProxyRuntime.instance.notifyChanged();
+    }
   }
 
   @override

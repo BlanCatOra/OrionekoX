@@ -59,17 +59,60 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str]) -> None:
     subprocess.run(cmd, cwd=str(cwd), env=env, check=True)
 
 
+def find_android_ndk_clang(goarch: str) -> str:
+    clang_name = {
+        "arm64": "aarch64-linux-android24-clang",
+        "amd64": "x86_64-linux-android24-clang",
+    }.get(goarch)
+    if not clang_name:
+        raise RuntimeError(f"Unsupported Android GOARCH for NDK clang: {goarch}")
+
+    ndk_roots: list[Path] = []
+    env_ndk = os.environ.get("ANDROID_NDK_HOME", "").strip()
+    if env_ndk:
+        ndk_roots.append(Path(env_ndk))
+    for sdk_env in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        val = os.environ.get(sdk_env, "").strip()
+        if val and (Path(val) / "ndk").is_dir():
+            ndk_roots.extend(sorted((Path(val) / "ndk").iterdir(), reverse=True))
+    for fixed_ndk in (
+        Path.home() / "orioneko-toolchain" / "android-sdk" / "ndk",
+        Path.home() / "Android" / "Sdk" / "ndk",
+    ):
+        if fixed_ndk.is_dir():
+            ndk_roots.extend(sorted(fixed_ndk.iterdir(), reverse=True))
+
+    for root in ndk_roots:
+        cand = root / "toolchains" / "llvm" / "prebuilt" / "linux-x86_64" / "bin" / clang_name
+        if cand.exists():
+            return str(cand)
+    raise RuntimeError(
+        f"Android NDK clang ({clang_name}) not found; set ANDROID_NDK_HOME or ANDROID_HOME"
+    )
+
+
+def target_go_env(spec: dict, env_base: dict[str, str]) -> tuple[dict[str, str], str]:
+    env = {
+        **env_base,
+        "GOOS": spec["goos"],
+        "GOARCH": spec["goarch"],
+    }
+    if spec["goos"] == "android":
+        cc = find_android_ndk_clang(spec["goarch"])
+        env["CGO_ENABLED"] = "1"
+        env["CC"] = cc
+        env["CGO_LDFLAGS"] = "-Wl,-z,max-page-size=16384"
+        return env, "-ldflags=-s -w -extldflags=-Wl,-z,max-page-size=16384"
+    env["CGO_ENABLED"] = "0"
+    return env, "-ldflags=-s -w"
+
+
 def build_tailnet(go_bin: str, target_name: str, spec: dict, env_base: dict[str, str]) -> Path:
     out_dir: Path = spec["out_dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / spec["tailnet_name"]
-    env = {
-        **env_base,
-        "CGO_ENABLED": "0",
-        "GOOS": spec["goos"],
-        "GOARCH": spec["goarch"],
-    }
-    run([go_bin, "build", "-trimpath", "-ldflags=-s -w", "-o", str(out_path), "."], TAILNET_DIR, env)
+    env, ldflags = target_go_env(spec, env_base)
+    run([go_bin, "build", "-trimpath", ldflags, "-o", str(out_path), "."], TAILNET_DIR, env)
     out_path.chmod(0o755)
     return out_path
 
@@ -105,12 +148,7 @@ def build_mihomo(
     out_dir: Path = spec["out_dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / spec["mihomo_name"]
-    env = {
-        **env_base,
-        "CGO_ENABLED": "0",
-        "GOOS": spec["goos"],
-        "GOARCH": spec["goarch"],
-    }
+    env, ldflags = target_go_env(spec, env_base)
     run(
         [
             go_bin,
@@ -118,7 +156,7 @@ def build_mihomo(
             "-trimpath",
             "-tags",
             "with_gvisor",
-            "-ldflags=-s -w",
+            ldflags,
             "-o",
             str(out_path),
             ".",

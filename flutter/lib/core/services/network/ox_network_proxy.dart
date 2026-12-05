@@ -1011,6 +1011,8 @@ class OxMihomoYamlBuilder {
     required OxMihomoRuleMode ruleMode,
     int? tailscaleSocksPort,
     bool chainViaTailscale = false,
+    bool hasGeoIp = false,
+    bool hasGeoSite = false,
   }) {
     final parsed = loadYaml(sourceYaml.trim().isEmpty ? '{}' : sourceYaml);
     final root = parsed is YamlMap
@@ -1029,6 +1031,10 @@ class OxMihomoYamlBuilder {
     root['external-controller'] = '127.0.0.1:$controllerPort';
     root['secret'] = controllerSecret;
     root['tun'] = {'enable': false};
+
+    _normalizeProxies(root);
+    _sanitizeDns(root, hasGeoIp: hasGeoIp, hasGeoSite: hasGeoSite);
+    _sanitizeRules(root, hasGeoIp: hasGeoIp, hasGeoSite: hasGeoSite);
 
     if (chainViaTailscale &&
         tailscaleSocksPort != null &&
@@ -1059,6 +1065,103 @@ class OxMihomoYamlBuilder {
     }
 
     return encodeYaml(root);
+  }
+
+  static void _normalizeProxies(Map<String, dynamic> root) {
+    final rawProxies = root['proxies'];
+    if (rawProxies is! List) return;
+    final normalized = <dynamic>[];
+    for (final item in rawProxies) {
+      if (item is! Map) {
+        normalized.add(item);
+        continue;
+      }
+      final map = Map<String, dynamic>.from(item);
+      for (final key in const ['name', 'uuid', 'password', 'servername', 'sni']) {
+        if (map.containsKey(key) && map[key] != null) {
+          map[key] = map[key].toString();
+        }
+      }
+      if (map['reality-opts'] is Map) {
+        final ro = Map<String, dynamic>.from(map['reality-opts'] as Map);
+        for (final key in const ['public-key', 'short-id']) {
+          if (ro.containsKey(key) && ro[key] != null) {
+            ro[key] = ro[key].toString();
+          }
+        }
+        map['reality-opts'] = ro;
+      }
+      normalized.add(map);
+    }
+    root['proxies'] = normalized;
+  }
+
+  static void _sanitizeDns(
+    Map<String, dynamic> root, {
+    required bool hasGeoIp,
+    required bool hasGeoSite,
+  }) {
+    final dnsRaw = root['dns'];
+    if (dnsRaw is! Map) return;
+    final dns = Map<String, dynamic>.from(dnsRaw);
+    dns['enhanced-mode'] = 'redir-host';
+    dns.remove('fake-ip-range');
+    dns.remove('fake-ip-filter');
+    const fallbackDns = ['223.5.5.5', '119.29.29.29', '1.1.1.1'];
+    if (dns['default-nameserver'] is! List ||
+        (dns['default-nameserver'] as List).isEmpty) {
+      dns['default-nameserver'] = List<String>.from(fallbackDns);
+    }
+    if (dns['nameserver'] is! List || (dns['nameserver'] as List).isEmpty) {
+      dns['nameserver'] = List<String>.from(fallbackDns);
+    }
+    if (dns['fallback-filter'] is Map) {
+      final ff = Map<String, dynamic>.from(dns['fallback-filter'] as Map);
+      if (!hasGeoIp) ff['geoip'] = false;
+      if (!hasGeoSite) ff.remove('geosite');
+      dns['fallback-filter'] = ff;
+    }
+    root['dns'] = dns;
+  }
+
+  static void _sanitizeRules(
+    Map<String, dynamic> root, {
+    required bool hasGeoIp,
+    required bool hasGeoSite,
+  }) {
+    final rawRules = root['rules'];
+    if (rawRules is! List) return;
+    final sanitized = <String>[];
+    for (final entry in rawRules) {
+      final rule = entry.toString().trim();
+      if (rule.isEmpty) continue;
+      final upper = rule.toUpperCase();
+      if (upper.startsWith('GEOIP,')) {
+        if (hasGeoIp) {
+          sanitized.add(rule);
+        } else {
+          final parts = rule.split(',');
+          if (parts.length >= 3 && parts[1].trim().toUpperCase() == 'PRIVATE') {
+            final target = parts[2].trim();
+            sanitized.add('IP-CIDR,127.0.0.0/8,$target,no-resolve');
+            for (final (a, b, prefix) in const [
+              (10, 0, 8),
+              (172, 16, 12),
+              (192, 168, 16),
+            ]) {
+              sanitized.add('IP-CIDR,$a.$b.0.0/$prefix,$target,no-resolve');
+            }
+          }
+        }
+        continue;
+      }
+      if (upper.startsWith('GEOSITE,')) {
+        if (hasGeoSite) sanitized.add(rule);
+        continue;
+      }
+      sanitized.add(rule);
+    }
+    root['rules'] = sanitized;
   }
 
   static String encodeYaml(Object? value) {
