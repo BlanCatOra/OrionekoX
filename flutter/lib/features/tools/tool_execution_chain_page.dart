@@ -26,6 +26,7 @@ import 'package:orionekox/features/integrations/skills_manage_page.dart';
 import 'package:orionekox/features/tools/operit_arguments_sheet.dart';
 import 'package:orionekox/features/tools/operit_environment_sheet.dart';
 import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
+import 'package:orionekox/features/agent/tool_guides_section.dart';
 
 part 'tool_log_history.dart';
 
@@ -471,6 +472,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
             if (i < tools.length - 1) SizedBox(height: sp.sm),
           ],
         ],
+        OxToolGuidesSection(topPadding: sp.lg),
       ],
     );
   }

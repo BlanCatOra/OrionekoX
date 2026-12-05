@@ -1,6 +1,8 @@
 import 'dart:async' show unawaited;
 
 import 'package:orionekox/features/agent/casual_dictionary_sheet.dart';
+import 'package:orionekox/features/agent/network_resource_section.dart';
+import 'package:orionekox/features/agent/tool_guides_section.dart';
 import 'package:orionekox/features/agent/prompt_scope_sheet.dart';
 import 'package:orionekox/features/agent/operit_tag_picker.dart';
 import 'package:orionekox/features/agent/prompt_module_library_sheet.dart';
@@ -36,16 +38,6 @@ class PersonaEditorPage extends StatefulWidget {
 }
 
 class _PersonaEditorPageState extends State<PersonaEditorPage> {
-  /// 随包内置的 6 份工具指南：界面上全部列出，点开即读全文。
-  static const _guideTitles = <String, String>{
-    OxToolGuides.tools: '工具指南',
-    OxToolGuides.memory: '记忆指南',
-    OxToolGuides.app: '应用与作品指南',
-    'ox-container.md': '本机容器指南',
-    'ox-devices.md': '设备与副屏指南',
-    'netease-cloud-music.md': '网易云音乐指南',
-  };
-
   late List<OxPromptModule> _fallbackModules;
   final _pendingModuleSwitches = <(String?, String)>{};
   bool _shared = true;
@@ -1005,6 +997,10 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
           ),
           SizedBox(height: sp.lg),
         ],
+        if (owner == null && providers != null) ...[
+          OxNetworkResourceSection(providers: providers, topPadding: 0),
+          SizedBox(height: sp.lg),
+        ],
         OxSectionHeader(
           title: owner?.name ?? '共享模块',
           trailing: !haveOrder
@@ -1107,28 +1103,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
             ),
           ),
         ],
-        const OxSectionHeader(title: '内置工具指南'),
-        OxCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (final (index, entry) in _guideTitles.entries.indexed)
-                OxListTile(
-                  title: entry.value,
-                  subtitle: () {
-                    final doc = OxToolGuides.catalog[entry.key];
-                    return doc == null
-                        ? null
-                        : '${doc.description} · v${doc.version}';
-                  }(),
-                  leading: const Icon(Icons.menu_book_rounded, size: 19),
-                  showChevron: true,
-                  showDivider: index + 1 < _guideTitles.length,
-                  onTap: () => _openGuide(context, entry.key),
-                ),
-            ],
-          ),
-        ),
+        const OxToolGuidesSection(),
       ],
     );
   }

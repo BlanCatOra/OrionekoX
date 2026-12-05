@@ -107,42 +107,72 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
     }
   }
 
-  Future<void> _importSubscriptionDialog() async {
-    final nameCtrl = TextEditingController(text: '订阅配置');
-    final urlCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('导入订阅 URL'),
-        content: Column(
+  Future<bool?> _showTwoFieldSheet({
+    required String title,
+    required TextEditingController nameCtrl,
+    required TextEditingController valueCtrl,
+    required String valueLabel,
+    required String valueHint,
+    required String confirmLabel,
+    int valueMaxLines = 2,
+    bool monoValue = false,
+  }) =>
+      OxSheet.show<bool>(
+        context,
+        title: title,
+        child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
+            OxTextField(
               controller: nameCtrl,
-              decoration: const InputDecoration(labelText: '配置名称'),
+              label: '配置名称',
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: urlCtrl,
-              decoration: const InputDecoration(
-                labelText: '订阅链接 (Clash YAML / Base64 / VLESS)',
-                hintText: 'https://...',
-              ),
-              maxLines: 2,
+            OxTextField(
+              controller: valueCtrl,
+              label: valueLabel,
+              hint: valueHint,
+              minLines: valueMaxLines > 1 ? 2 : 1,
+              maxLines: valueMaxLines,
+              mono: monoValue,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OxButton(
+                    label: '取消',
+                    tone: OxButtonTone.secondary,
+                    onPressed: () => Navigator.of(context).pop(false),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OxButton(
+                    label: confirmLabel,
+                    tone: OxButtonTone.primary,
+                    onPressed: () => Navigator.of(context).pop(true),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('拉取并导入'),
-          ),
-        ],
-      ),
+      );
+
+  Future<void> _importSubscriptionDialog() async {
+    final nameCtrl = TextEditingController(text: '订阅配置');
+    final urlCtrl = TextEditingController();
+    final ok = await _showTwoFieldSheet(
+      title: '导入订阅 URL',
+      nameCtrl: nameCtrl,
+      valueCtrl: urlCtrl,
+      valueLabel: '订阅链接 (Clash YAML / Base64 / VLESS)',
+      valueHint: 'https://...',
+      confirmLabel: '拉取并导入',
+      valueMaxLines: 2,
+      monoValue: true,
     );
     if (ok != true) return;
     final url = urlCtrl.text.trim();
@@ -190,39 +220,15 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
   Future<void> _importShareLinksDialog() async {
     final nameCtrl = TextEditingController(text: '节点链接导入');
     final linksCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('导入分享链接 (VLESS / Trojan / SS / VMess / Hy2)'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: '配置名称'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: linksCtrl,
-              decoration: const InputDecoration(
-                labelText: '分享链接（每行一条或 Base64）',
-                hintText: 'vless://uuid@host:443?security=reality&...#Node',
-              ),
-              maxLines: 5,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('解析并生成配置'),
-          ),
-        ],
-      ),
+    final ok = await _showTwoFieldSheet(
+      title: '导入分享链接 (VLESS / Trojan / SS / VMess / Hy2)',
+      nameCtrl: nameCtrl,
+      valueCtrl: linksCtrl,
+      valueLabel: '分享链接（每行一条或 Base64）',
+      valueHint: 'vless://uuid@host:443?security=reality&...#Node',
+      confirmLabel: '解析并生成配置',
+      valueMaxLines: 5,
+      monoValue: true,
     );
     if (ok != true) return;
     try {
@@ -254,39 +260,15 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
   Future<void> _importRawYamlDialog() async {
     final nameCtrl = TextEditingController(text: '自定义 YAML');
     final yamlCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('粘贴 Clash / Mihomo YAML'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: '配置名称'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: yamlCtrl,
-              decoration: const InputDecoration(
-                labelText: 'YAML 内容',
-                hintText: 'proxies:\n  - name: ...',
-              ),
-              maxLines: 6,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('保存配置'),
-          ),
-        ],
-      ),
+    final ok = await _showTwoFieldSheet(
+      title: '粘贴 Clash / Mihomo YAML',
+      nameCtrl: nameCtrl,
+      valueCtrl: yamlCtrl,
+      valueLabel: 'YAML 内容',
+      valueHint: 'proxies:\n  - name: ...',
+      confirmLabel: '保存配置',
+      valueMaxLines: 6,
+      monoValue: true,
     );
     if (ok != true || yamlCtrl.text.trim().isEmpty) return;
     final id = 'yaml_${DateTime.now().millisecondsSinceEpoch}';
@@ -479,29 +461,27 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
   }
 
   Widget _buildModeCard(OxColorTokens t, OxNetworkProxyConfig cfg) {
+    final typo = OxThemeScope.of(context).typography;
     return OxCard(
       chamfered: false,
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '代理引擎模式',
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: t.inkPrimary,
-            ),
-          ),
+          Text('代理引擎模式', style: typo.sectionTitle),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               for (final mode in OxProxyMode.values)
-                ChoiceChip(
-                  label: Text(mode.label),
-                  selected: cfg.mode == mode,
-                  onSelected: (_) => _save(cfg.copyWith(mode: mode)),
+                OxButton(
+                  label: mode.label,
+                  size: OxButtonSize.compact,
+                  tone: cfg.mode == mode
+                      ? OxButtonTone.primary
+                      : OxButtonTone.secondary,
+                  onPressed: () => _save(cfg.copyWith(mode: mode)),
                 ),
             ],
           ),
@@ -559,13 +539,12 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
             ),
           ),
           const SizedBox(height: 8),
-          TextField(
+          OxTextField(
             controller: _noProxyCtrl,
-            decoration: const InputDecoration(
-              labelText: '绕过列表 (NO_PROXY，逗号分隔)',
-              hintText: 'localhost,127.0.0.1,::1,100.64.0.0/10,.local',
-            ),
+            label: '绕过列表 (NO_PROXY，逗号分隔)',
+            hint: 'localhost,127.0.0.1,::1,100.64.0.0/10,.local',
             maxLines: 2,
+            mono: true,
           ),
           const SizedBox(height: 8),
           Align(
@@ -621,22 +600,18 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
             ],
           ),
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
+          OxSegmentedControl<OxMihomoRuleMode>(
+            items: [
               for (final rule in OxMihomoRuleMode.values)
-                ChoiceChip(
-                  label: Text(rule.label),
-                  selected: mihomoCfg.ruleMode == rule,
-                  onSelected: (_) async {
-                    await _runtime.setMihomoRuleMode(rule);
-                    await _save(
-                      cfg.copyWith(mihomo: mihomoCfg.copyWith(ruleMode: rule)),
-                    );
-                  },
-                ),
+                OxSegmentItem(value: rule, label: rule.label),
             ],
+            selectedValue: mihomoCfg.ruleMode,
+            onChanged: (rule) async {
+              await _runtime.setMihomoRuleMode(rule);
+              await _save(
+                cfg.copyWith(mihomo: mihomoCfg.copyWith(ruleMode: rule)),
+              );
+            },
           ),
           const SizedBox(height: 12),
           Wrap(
@@ -668,38 +643,33 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
               ),
             ),
             const SizedBox(height: 6),
-            for (final profile in mihomoCfg.profiles)
-              Material(
-                type: MaterialType.transparency,
-                child: ListTile(
-                contentPadding: EdgeInsets.zero,
+            for (final (index, profile) in mihomoCfg.profiles.indexed)
+              OxListTile(
                 leading: Icon(
                   activeProfile?.id == profile.id
                       ? Icons.radio_button_checked
                       : Icons.radio_button_off,
+                  size: 19,
                   color: activeProfile?.id == profile.id
                       ? t.accent
                       : t.inkSecondary,
                 ),
-                title: Text(profile.name),
-                subtitle: Text(
-                  profile.subscriptionUrl.isNotEmpty
-                      ? profile.subscriptionUrl
-                      : profile.sourceType,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                title: profile.name,
+                subtitle: profile.subscriptionUrl.isNotEmpty
+                    ? profile.subscriptionUrl
+                    : profile.sourceType,
+                showDivider: index + 1 < mihomoCfg.profiles.length,
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (profile.subscriptionUrl.isNotEmpty)
                       IconButton(
-                        icon: const Icon(Icons.refresh),
+                        icon: const Icon(Icons.refresh, size: 19),
                         tooltip: '更新订阅',
                         onPressed: () => _refreshActiveSubscription(profile),
                       ),
                     IconButton(
-                      icon: const Icon(Icons.delete_outline),
+                      icon: const Icon(Icons.delete_outline, size: 19),
                       tooltip: '删除配置',
                       onPressed: () {
                         final remaining = mihomoCfg.profiles
@@ -726,7 +696,6 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
                   ),
                 ),
               ),
-            ),
           ],
           if (groups.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -741,9 +710,11 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
                   ),
                 ),
                 const Spacer(),
-                TextButton(
+                OxButton(
+                  label: '刷新节点',
+                  tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
                   onPressed: () => _runtime.refreshMihomoSnapshot(),
-                  child: const Text('刷新节点'),
                 ),
               ],
             ),
@@ -752,10 +723,13 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
               runSpacing: 8,
               children: [
                 for (final g in groups)
-                  ChoiceChip(
-                    label: Text('${g.name} (${g.now})'),
-                    selected: g.name == activeGroupName,
-                    onSelected: (_) => _save(
+                  OxButton(
+                    label: '${g.name} (${g.now})',
+                    size: OxButtonSize.compact,
+                    tone: g.name == activeGroupName
+                        ? OxButtonTone.primary
+                        : OxButtonTone.secondary,
+                    onPressed: () => _save(
                       cfg.copyWith(
                         mihomo: mihomoCfg.copyWith(selectedGroup: g.name),
                       ),
@@ -765,12 +739,8 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
             ),
             if (activeGroup != null) ...[
               const SizedBox(height: 8),
-              for (final nodeName in activeGroup.all)
-                Material(
-                  type: MaterialType.transparency,
-                  child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
+              for (final (index, nodeName) in activeGroup.all.indexed)
+                OxListTile(
                   leading: Icon(
                     activeGroup.now == nodeName
                         ? Icons.check_circle
@@ -780,18 +750,16 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
                         ? t.accent
                         : t.inkSecondary,
                   ),
-                  title: Text(nodeName),
-                  subtitle: Text(
-                    snap.nodes[nodeName]?.type ?? '',
-                    style: TextStyle(fontSize: 11, color: t.inkSecondary),
-                  ),
-                  trailing: TextButton(
+                  title: nodeName,
+                  subtitle: snap.nodes[nodeName]?.type ?? '',
+                  showDivider: index + 1 < activeGroup.all.length,
+                  trailing: OxButton(
+                    label: snap.nodes[nodeName]?.delayMs != null
+                        ? '${snap.nodes[nodeName]!.delayMs} ms'
+                        : '测速',
+                    tone: OxButtonTone.ghost,
+                    size: OxButtonSize.compact,
                     onPressed: () => _runtime.testMihomoNodeDelay(nodeName),
-                    child: Text(
-                      snap.nodes[nodeName]?.delayMs != null
-                          ? '${snap.nodes[nodeName]!.delayMs} ms'
-                          : '测速',
-                    ),
                   ),
                   onTap: () async {
                     await _runtime.selectMihomoNode(activeGroup.name, nodeName);
@@ -805,16 +773,14 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
                     );
                   },
                 ),
-                ),
             ],
           ],
           const SizedBox(height: 12),
-          TextField(
+          OxTextField(
             controller: _mihomoBinCtrl,
-            decoration: const InputDecoration(
-              labelText: 'ox-mihomo 内核路径覆盖（留空自动探测）',
-              hintText: '/path/to/ox-mihomo',
-            ),
+            label: 'ox-mihomo 内核路径覆盖（留空自动探测）',
+            hint: '/path/to/ox-mihomo',
+            mono: true,
           ),
           const SizedBox(height: 8),
           Align(
@@ -869,10 +835,12 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
                 '登录授权链接：${ts.authUrl}',
                 style: TextStyle(color: t.accent, fontSize: 12),
               ),
-              TextButton(
+              OxButton(
+                label: '复制登录链接',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
                 onPressed: () =>
                     Clipboard.setData(ClipboardData(text: ts.authUrl)),
-                child: const Text('复制登录链接'),
               ),
             ],
             if (ts.lastError.isNotEmpty)
@@ -904,32 +872,28 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
               cfg.copyWith(tailscale: tsCfg.copyWith(acceptDns: v)),
             ),
           ),
-          TextField(
+          OxTextField(
             controller: _tsHostnameCtrl,
-            decoration: const InputDecoration(labelText: '节点主机名 (Hostname)'),
+            label: '节点主机名 (Hostname)',
           ),
           const SizedBox(height: 8),
-          TextField(
+          OxTextField(
             controller: _tsLoginServerCtrl,
-            decoration: const InputDecoration(
-              labelText: '控制服务器 (Tailscale / Headscale URL)',
-            ),
+            label: '控制服务器 (Tailscale / Headscale URL)',
+            mono: true,
           ),
           const SizedBox(height: 8),
-          TextField(
+          OxTextField(
             controller: _tsAuthKeyCtrl,
             obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Auth Key（可选，已加密存入凭据库）',
-              hintText: 'tskey-auth-...',
-            ),
+            label: 'Auth Key（可选，已加密存入凭据库）',
+            hint: 'tskey-auth-...',
+            mono: true,
           ),
           const SizedBox(height: 8),
-          TextField(
+          OxTextField(
             controller: _tsExitNodeCtrl,
-            decoration: const InputDecoration(
-              labelText: '使用远端 Exit Node（IP 或节点名，留空则不经远端出口）',
-            ),
+            label: '使用远端 Exit Node（IP 或节点名，留空则不经远端出口）',
           ),
           if (ts is OxTailscaleService && ts.exitNodeOptions.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -937,23 +901,28 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
               spacing: 8,
               runSpacing: 6,
               children: [
-                ChoiceChip(
-                  label: const Text('不使用远端出口'),
-                  selected: tsCfg.exitNode.trim().isEmpty,
-                  onSelected: (_) {
+                OxButton(
+                  label: '不使用远端出口',
+                  size: OxButtonSize.compact,
+                  tone: tsCfg.exitNode.trim().isEmpty
+                      ? OxButtonTone.primary
+                      : OxButtonTone.secondary,
+                  onPressed: () {
                     _tsExitNodeCtrl.text = '';
                     _save(cfg.copyWith(tailscale: tsCfg.copyWith(exitNode: '')));
                   },
                 ),
                 for (final peer in ts.exitNodeOptions)
-                  ChoiceChip(
-                    label: Text(
-                      '${peer.hostName.isNotEmpty ? peer.hostName : peer.displayTarget}'
-                      '${peer.online ? '' : ' (离线)'}',
-                    ),
-                    selected: tsCfg.exitNode.trim() == peer.displayTarget ||
-                        tsCfg.exitNode.trim() == peer.hostName,
-                    onSelected: (_) {
+                  OxButton(
+                    label:
+                        '${peer.hostName.isNotEmpty ? peer.hostName : peer.displayTarget}'
+                        '${peer.online ? '' : ' (离线)'}',
+                    size: OxButtonSize.compact,
+                    tone: (tsCfg.exitNode.trim() == peer.displayTarget ||
+                            tsCfg.exitNode.trim() == peer.hostName)
+                        ? OxButtonTone.primary
+                        : OxButtonTone.secondary,
+                    onPressed: () {
                       _tsExitNodeCtrl.text = peer.displayTarget;
                       _save(
                         cfg.copyWith(
@@ -1021,48 +990,50 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
             ),
           ),
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            children: [
+          OxSegmentedControl<OxProxyScheme>(
+            items: [
               for (final scheme in OxProxyScheme.values)
-                ChoiceChip(
-                  label: Text(scheme.name.toUpperCase()),
-                  selected: cfg.scheme == scheme,
-                  onSelected: (_) => _save(cfg.copyWith(scheme: scheme)),
+                OxSegmentItem(
+                  value: scheme,
+                  label: scheme.name.toUpperCase(),
                 ),
             ],
+            selectedValue: cfg.scheme,
+            onChanged: (scheme) => _save(cfg.copyWith(scheme: scheme)),
           ),
           const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 flex: 3,
-                child: TextField(
+                child: OxTextField(
                   controller: _manualHostCtrl,
-                  decoration: const InputDecoration(labelText: '主机 / IP'),
+                  label: '主机 / IP',
+                  mono: true,
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 flex: 1,
-                child: TextField(
+                child: OxTextField(
                   controller: _manualPortCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '端口'),
+                  label: '端口',
+                  mono: true,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          TextField(
+          OxTextField(
             controller: _manualUserCtrl,
-            decoration: const InputDecoration(labelText: '用户名（可选）'),
+            label: '用户名（可选）',
           ),
           const SizedBox(height: 8),
-          TextField(
+          OxTextField(
             controller: _manualPassCtrl,
             obscureText: true,
-            decoration: const InputDecoration(labelText: '密码（可选，加密保存）'),
+            label: '密码（可选，加密保存）',
           ),
           const SizedBox(height: 12),
           Align(
@@ -1116,7 +1087,11 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
               ],
             ),
           ),
-          Switch(value: value, onChanged: onChanged),
+          OxSwitch(
+            value: value,
+            semanticLabel: title,
+            onChanged: onChanged,
+          ),
         ],
       ),
     );

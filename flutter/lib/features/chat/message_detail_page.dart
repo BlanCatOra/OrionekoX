@@ -9,6 +9,7 @@ import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
 import 'package:orionekox/features/chat/widgets/first_request_memory.dart';
 import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
+import 'package:orionekox/features/chat/widgets/sent_prompt_preview_sheet.dart';
 
 class MessageDetailPage extends StatefulWidget {
   const MessageDetailPage({super.key, this.runtime, this.messageId});
@@ -209,6 +210,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
               operit: msg.firstOperitPrompt,
             ),
           ),
+        if (msg?.sentPromptSnapshot case final snapshot?)
+          SentPromptSnapshotTile(snapshot),
         if (msg != null &&
             (msg.firstCoreMemory != null ||
                 msg.firstRecallMemory != null ||

@@ -54,4 +54,43 @@ void main() {
     expect(find.text('导入 vless:// 链接'), findsOneWidget);
     await tester.pump();
   });
+
+  testWidgets('NetworkProxyPage uses Ox widgets cleanly at 360dp and 1.3x scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final providers = OxAppProviders();
+    addTearDown(() {
+      providers.dispose();
+      OxAppProxyRuntime.instance.resetForTest();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 760),
+            textScaler: TextScaler.linear(1.3),
+          ),
+          child: OxThemeScope(
+            tokens: OxThemes.paperInk,
+            child: Scaffold(
+              body: NetworkProxyPage(providers: providers),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+    expect(find.byType(ListTile), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -6,6 +6,7 @@ import 'dart:typed_data' show BytesBuilder;
 
 import 'package:orionekox/core/services/agents/ox_profile_delivery.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profile_receipt.dart';
+import 'package:orionekox/core/services/chat_features/ox_sent_prompt_snapshot.dart';
 import 'package:orionekox/core/services/attachments/ox_image_mime.dart';
 import 'package:orionekox/core/services/attachments/ox_attachment_bytes.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
@@ -1322,6 +1323,8 @@ class OxChatMessage {
   OxPromptProfileReceipt? get firstPromptProfile => _firstPromptProfile;
   OxOperitPromptReceipt? _firstOperitPrompt;
   OxOperitPromptReceipt? get firstOperitPrompt => _firstOperitPrompt;
+  OxSentPromptSnapshot? _sentPromptSnapshot;
+  OxSentPromptSnapshot? get sentPromptSnapshot => _sentPromptSnapshot;
 
   bool get _isApiReply =>
       !isUser &&
@@ -1541,6 +1544,8 @@ class OxChatMessage {
       'firstPromptProfile': receipt.toJson(),
     if (_firstOperitPrompt case final receipt?)
       'firstOperitPrompt': receipt.toJson(),
+    if (_sentPromptSnapshot case final snapshot?)
+      'sentPromptSnapshot': snapshot.toJson(),
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
     if (_terminalRetryReady) 'terminalRetryReady': true,
@@ -1686,6 +1691,9 @@ class OxChatMessage {
           recall: true,
         );
       }
+      message._sentPromptSnapshot = OxSentPromptSnapshot.read(
+        json['sentPromptSnapshot'],
+      );
     }
     message._providerEnd = OxStreamCompletion.values
         .where((end) => end.name == json['providerEnd'])
@@ -7763,6 +7771,13 @@ class OxChatRuntimeController extends ChangeNotifier {
           throw OxResponsesToolSearchTurn.authorizationChanged;
         }
         final responsesRound = responsesTurn?.prepare(requestBody, responsesPlan!);
+        final sentPromptSnapshot = depth == 0
+            ? OxSentPromptSnapshot.fromRequestBody(
+                protocol: protocol.id,
+                model: model ?? '',
+                requestBody: requestBody,
+              )
+            : null;
         void checkResponsesSearchAuthorization() {
           if (!ownsTurn()) throw OxResponsesToolSearchTurn.authorizationChanged;
           checkRetainedResponsesContext();
@@ -8033,6 +8048,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               : (parameters) {
                   if (!accepts(sessionId)) return;
                   reply._firstRequest = parameters;
+                  reply._sentPromptSnapshot = sentPromptSnapshot;
                   reply._firstCoreMemory = coreReceipt;
                   reply._firstRecallMemory = recallReceipt;
                   reply._firstOperitPrompt = adjusted?.receipt;

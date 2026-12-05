@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:orionekox/core/services/agents/ox_network_resources.dart';
+
 import 'ox_skill_store.dart';
 import 'ox_tool_executor.dart';
 import 'ox_tool_guides.dart';
@@ -90,6 +92,8 @@ abstract final class OxSkillReadTool {
     required bool includeChatEffect,
   }) =>
       identical(store.byName(document.name), document) ||
+      document.name.startsWith('net:') &&
+          OxNetworkResources.byId(document.name.substring(4)) != null ||
       OxToolGuides.isCurrent(document, includeChatEffect: includeChatEffect);
 
   static Map<String, Object> _list(OxSkillStore store, int offset) {
@@ -134,17 +138,21 @@ abstract final class OxSkillReadTool {
       throw const OxToolExecutionError('请使用清单返回的 source。');
     }
     final module = source == 'module';
+    final isNetworkModule = module && name.startsWith('net:');
     final skill = module
-        ? await OxToolGuides.read(
-            name,
-            includeChatEffect: canDescribeChatEffect?.call() == true,
-          )
+        ? (isNetworkModule
+              ? OxNetworkResources.readModuleEntry(name)
+              : await OxToolGuides.read(
+                  name,
+                  includeChatEffect: canDescribeChatEffect?.call() == true,
+                ))
         : store.byName(name);
     checkCurrent();
     if (skill == null || !skill.enabled || !skill.hasBody) {
       throw OxToolExecutionError(module ? '该操作说明不存在。' : '该技能不存在、未启用或没有正文。');
     }
     if (module &&
+        !isNetworkModule &&
         !OxToolGuides.isCurrent(
           skill,
           includeChatEffect: canDescribeChatEffect?.call() == true,

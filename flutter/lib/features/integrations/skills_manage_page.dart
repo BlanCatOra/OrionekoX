@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
+import 'package:orionekox/features/agent/network_resource_section.dart';
 
 part 'skill_catalog.dart';
 part 'skill_update_preview.dart';
@@ -272,6 +273,8 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
           OxSectionHeader(title: '待补充正文', topPadding: t.spacing.lg),
           _list(legacy),
         ],
+        if (widget.providers != null)
+          OxNetworkResourceSection(providers: widget.providers!),
       ],
     );
   }

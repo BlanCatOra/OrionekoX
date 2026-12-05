@@ -15,6 +15,7 @@ import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
 import 'package:orionekox/features/chat/widgets/ox_attachment_name.dart';
 import 'package:orionekox/features/chat/widgets/first_request_memory.dart';
 import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
+import 'package:orionekox/features/chat/widgets/sent_prompt_preview_sheet.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -6993,6 +6994,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               _openMessageDetailSheet(m);
             },
           ),
+          if (!m.isUser && m.sentPromptSnapshot != null)
+            OxListTile(
+              leading: Icon(
+                Icons.article_outlined,
+                size: 18,
+                color: c.brandPrimary,
+              ),
+              title: '查看完整提示词',
+              onTap: () {
+                Navigator.of(context).pop();
+                showOxSentPromptSnapshot(context, m.sentPromptSnapshot!);
+              },
+            ),
           if (_runtime.canEditMessage(m))
             OxListTile(
               leading: Icon(
@@ -7494,6 +7508,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ],
                   ),
                 ),
+              if (!m.isUser && m.sentPromptSnapshot != null)
+                SentPromptSnapshotTile(m.sentPromptSnapshot!),
               if (!m.isUser) FirstRequestMemory(_runtime, m),
               if (m.characterBookSources.isNotEmpty)
                 CharacterBookSourcesTile(m.characterBookSources),

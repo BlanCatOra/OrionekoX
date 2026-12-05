@@ -18,6 +18,16 @@ abstract final class OxToolGuides {
     'netease-cloud-music.md': (description: '网易云音乐播放进度、歌词与队列', version: '2'),
   };
 
+  /// 随包内置的 6 份工具指南显示标题（按界面展示顺序）。
+  static const titles = <String, String>{
+    tools: '工具指南',
+    memory: '记忆指南',
+    app: '应用与作品指南',
+    'ox-container.md': '本机容器指南',
+    'ox-devices.md': '设备与副屏指南',
+    'netease-cloud-music.md': '网易云音乐指南',
+  };
+
   static final _loaded = <(String, bool), OxSkillEntry>{};
 
   static Future<OxSkillEntry?> read(

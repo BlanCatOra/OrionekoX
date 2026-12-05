@@ -1,4 +1,5 @@
 import 'package:orionekox/core/services/agents/ox_casual_dictionary.dart';
+import 'package:orionekox/core/services/agents/ox_network_resources.dart';
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/agents/ox_character_book.dart';
 import 'package:orionekox/core/services/agents/ox_standalone_character_book.dart';
@@ -3080,6 +3081,7 @@ class OxAppProviders extends ChangeNotifier {
 
   final List<OxPromptModule> _promptModules =
       List<OxPromptModule>.of(OxPromptModule.defaultModules());
+  final Set<String> _enabledNetworkResources = <String>{};
   final List<OxTerminalShortcutItem> _terminalShortcuts =
       List<OxTerminalShortcutItem>.of(OxTerminalShortcutItem.defaults());
   final List<OxCustomVaultEntry> _customVaultEntries = <OxCustomVaultEntry>[];
@@ -3097,6 +3099,36 @@ class OxAppProviders extends ChangeNotifier {
       List<OxCustomPermissionProfile>.unmodifiable(_customPermissionProfiles);
   List<OxPromptModule> get promptModules =>
       List<OxPromptModule>.unmodifiable(_promptModules);
+  Set<String> get enabledNetworkResources =>
+      Set<String>.unmodifiable(_enabledNetworkResources);
+
+  bool isNetworkResourceEnabled(String id) {
+    if (id == OxNetworkResources.casualSlangId) {
+      final casual = _promptModules
+          .where((m) => m.id == OxPromptModule.casualChat.id)
+          .firstOrNull;
+      if (casual != null && casual.enabled) return true;
+    }
+    return _enabledNetworkResources.contains(id);
+  }
+
+  Future<void> setNetworkResourceEnabled(String id, bool enabled) async {
+    if (OxNetworkResources.byId(id) == null) return;
+    var changed = enabled
+        ? _enabledNetworkResources.add(id)
+        : _enabledNetworkResources.remove(id);
+    if (id == OxNetworkResources.casualSlangId) {
+      final idx = _promptModules
+          .indexWhere((m) => m.id == OxPromptModule.casualChat.id);
+      if (idx >= 0 && _promptModules[idx].enabled != enabled) {
+        _promptModules[idx] = _promptModules[idx].copyWith(enabled: enabled);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    persistNow();
+    notifyListeners();
+  }
   List<OxTerminalShortcutItem> get terminalShortcuts =>
       List<OxTerminalShortcutItem>.unmodifiable(_terminalShortcuts);
   List<OxCustomVaultEntry> get customVaultEntries =>
@@ -3523,11 +3555,16 @@ class OxAppProviders extends ChangeNotifier {
       );
       if (mod.builtIn && mod.id == OxPromptModule.casualChat.id &&
           block.text.isNotEmpty) casual = mod;
-      modules.add((
-        text: block.text.isEmpty ? '' : '## ${mod.title}\n${block.text}',
-        notes: block.notes,
-        desktop: mod.isOxMd,
-      ));
+      final skipDuplicateCasual = mod.builtIn &&
+          mod.id == OxPromptModule.casualChat.id &&
+          _enabledNetworkResources.contains(OxNetworkResources.casualSlangId);
+      if (!skipDuplicateCasual) {
+        modules.add((
+          text: block.text.isEmpty ? '' : '## ${mod.title}\n${block.text}',
+          notes: block.notes,
+          desktop: mod.isOxMd,
+        ));
+      }
     }
     final writing = OxWritingStyle.resolve(
       OxPromptModule.writingLevels(shared),
@@ -3681,7 +3718,11 @@ class OxAppProviders extends ChangeNotifier {
           }
         }
       }
-      final expression = casual;
+      String? casualHints;
+      final expression = casual ??
+          (_enabledNetworkResources.contains(OxNetworkResources.casualSlangId)
+              ? OxPromptModule.casualChat
+              : null);
       if (expression != null &&
           const {'chat', 'voice', 'tool'}.contains(source)) {
         final input = characterBookConversation == null
@@ -3694,12 +3735,29 @@ class OxAppProviders extends ChangeNotifier {
             final dictionary = _dictionaries[expression] ??=
                 OxCasualDictionary.read(expression.dictionary);
             final hints = dictionary.match(input);
-            if (hints.isNotEmpty) turnSections.add('## 日常聊天词例\n$hints');
+            if (hints.isNotEmpty) {
+              casualHints = hints;
+              if (!_enabledNetworkResources
+                  .contains(OxNetworkResources.casualSlangId)) {
+                turnSections.add('## 日常聊天词例\n$hints');
+              }
+            }
           } on FormatException {
             // 词库损坏时，保留其他插件和角色书。
           }
         }
       }
+      final activeNetworkIds = <String>{
+        ..._enabledNetworkResources,
+        if (casual != null) OxNetworkResources.casualSlangId,
+      };
+      final supportsNetworkIndex =
+          tools.any((tool) => tool.name == OxSkillReadTool.name);
+      final networkInjection = OxNetworkResources.buildPromptInjection(
+        activeNetworkIds,
+        supportsIndex: supportsNetworkIndex,
+        casualHints: casualHints,
+      );
       final turnLore = turnSections.join('\n\n');
       final base = [
         for (final module in visible)
@@ -3710,6 +3768,7 @@ class OxAppProviders extends ChangeNotifier {
         for (final hit in pinned)
           if (hit.entry.afterCharacter) hit.text,
         if (writing.text.isNotEmpty) writing.text,
+        if (networkInjection.isNotEmpty) networkInjection,
         '## 你在应用中的当前资料\n'
             '${OxAgentIdentityTool.describe((name: current.name, avatar: current.avatar))}',
         if (groupConversation)
@@ -5439,6 +5498,15 @@ class OxAppProviders extends ChangeNotifier {
           ]);
       }
     }
+    if (data['enabledNetworkResources'] is List) {
+      _enabledNetworkResources
+        ..clear()
+        ..addAll(
+          (data['enabledNetworkResources'] as List)
+              .whereType<String>()
+              .where((id) => OxNetworkResources.byId(id) != null),
+        );
+    }
     if (data['terminalShortcuts'] is List) {
       final parsed = (data['terminalShortcuts'] as List)
           .whereType<Map>()
@@ -5604,6 +5672,7 @@ class OxAppProviders extends ChangeNotifier {
       'promptModules': (promptModulesOverride ?? _promptModules)
           .map((m) => m.toJson())
           .toList(),
+      'enabledNetworkResources': _enabledNetworkResources.toList()..sort(),
       'terminalShortcuts': _terminalShortcuts.map((k) => k.toJson()).toList(),
       'customVaultEntries': (vaultEntriesOverride ?? _customVaultEntries)
           .map((entry) => entry.toJson()).toList(),
@@ -6695,6 +6764,13 @@ class OxAppProviders extends ChangeNotifier {
         modules.add(module);
       } else {
         modules[index] = module;
+      }
+      if (agentId == null && id == OxPromptModule.casualChat.id) {
+        if (module?.enabled == true) {
+          _enabledNetworkResources.add(OxNetworkResources.casualSlangId);
+        } else {
+          _enabledNetworkResources.remove(OxNetworkResources.casualSlangId);
+        }
       }
       return modules;
     }
