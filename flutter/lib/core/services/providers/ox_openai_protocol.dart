@@ -322,7 +322,7 @@ class OxOpenAiProtocol extends OxProviderProtocol {
     required bool replaceToolArguments,
   }) {
     final content = delta['content'];
-    final reasoning = delta['reasoning_content'] ?? delta['reasoning'];
+    final reasoning = _extractReasoningText(delta);
     final rawCalls = delta['tool_calls'];
 
     final toolDeltas = <OxProviderToolCallDelta>[];
@@ -354,10 +354,28 @@ class OxOpenAiProtocol extends OxProviderProtocol {
 
     final event = OxProviderStreamEvent(
       text: content is String ? content : '',
-      thinking: reasoning is String ? reasoning : '',
+      thinking: reasoning,
       toolCalls: toolDeltas,
     );
     return event.isEmpty ? null : event;
+  }
+
+  static String _extractReasoningText(Map<String, dynamic> delta) {
+    final direct =
+        delta['reasoning_content'] ?? delta['reasoning'] ?? delta['thinking'];
+    if (direct is String && direct.isNotEmpty) return direct;
+    final details = delta['reasoning_details'];
+    if (details is List) {
+      final buf = StringBuffer();
+      for (final item in details) {
+        if (item is Map) {
+          final text = item['text'] ?? item['summary'];
+          if (text is String && text.isNotEmpty) buf.write(text);
+        }
+      }
+      return buf.toString();
+    }
+    return '';
   }
 
   @override

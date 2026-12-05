@@ -86,11 +86,11 @@ class _PaperInkHomePageState extends State<PaperInkHomePage> {
       final visible = last?.visibleTextAt(now) ?? '';
       return _HomeSessionItem(
         id: s.id,
-        title: s.title,
+        title: runtime.sessionLibraryTitle(s),
         snippet: last == null
             ? '还没有消息'
             : (visible.isEmpty ? '（无正文）' : _firstLineOf(visible)),
-        time: [if (s.isPinned) '已置顶', runtime.sessionTimeLabel(s)]
+        time: [if (s.isPinned) '已置顶', runtime.sessionLibraryTimeLabel(s)]
             .where((label) => label.isNotEmpty).join(' · '),
         tag: messages.isEmpty ? '空会话' : '进行中',
       );

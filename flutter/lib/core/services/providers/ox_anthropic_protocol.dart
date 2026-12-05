@@ -235,7 +235,7 @@ class OxAnthropicProtocol extends OxProviderProtocol {
         ? requestedMax
         : defaultMaxTokens;
     if (thinkingBudget != null && resolvedMaxTokens <= thinkingBudget) {
-      resolvedMaxTokens = thinkingBudget + 1024;
+      resolvedMaxTokens = thinkingBudget + 4096;
     }
 
     final body = <String, dynamic>{
@@ -308,7 +308,8 @@ class OxAnthropicProtocol extends OxProviderProtocol {
     final useOutputEffort = isClaude5Plus &&
         explicitBudget == null &&
         rawEffort.isNotEmpty &&
-        rawEffort != 'auto';
+        rawEffort != 'auto' &&
+        rawEffort != 'none';
 
     if (useOutputEffort) {
       // Claude 5.x 原生支持 output_config.effort（low/medium/high/xhigh/max）。
@@ -365,12 +366,18 @@ class OxAnthropicProtocol extends OxProviderProtocol {
       return options.reasoningBudget! < 1024 ? 1024 : options.reasoningBudget!;
     }
     switch (options.reasoningEffort.trim().toLowerCase()) {
+      case 'none':
+        return null;
       case 'low':
         return 1024;
       case 'medium':
         return 4096;
       case 'high':
         return 8192;
+      case 'xhigh':
+        return 16384;
+      case 'max':
+        return 32768;
       default:
         return null;
     }

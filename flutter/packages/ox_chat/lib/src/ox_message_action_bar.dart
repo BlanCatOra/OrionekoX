@@ -9,12 +9,14 @@ class OxMessageQuickAction {
     required this.label,
     required this.onTap,
     this.iconOnly = false,
+    this.semanticLabel,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
   final bool iconOnly;
+  final String? semanticLabel;
 }
 
 /// 助手消息底部微交互工具栏。
@@ -86,49 +88,57 @@ class OxMessageActionBar extends StatelessWidget {
             badgeTextColor: badgeTextColor,
             idleIcon: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: target),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(
-                      Icons.content_copy_rounded,
-                      size: iconSize,
-                      color: foregroundColor,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      copyLabel,
-                      style: labelStyle.copyWith(
-                        fontSize: actionFontSize,
+              child: Align(
+                alignment: Alignment.topCenter,
+                widthFactor: 1.0,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.content_copy_rounded,
+                        size: iconSize,
                         color: foregroundColor,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 4),
+                      Text(
+                        copyLabel,
+                        style: labelStyle.copyWith(
+                          fontSize: actionFontSize,
+                          color: foregroundColor,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
             copiedIcon: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: target),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(
-                      Icons.check_rounded,
-                      size: iconSize,
-                      color: successColor,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      copiedLabel,
-                      style: labelStyle.copyWith(
-                        fontSize: actionFontSize,
+              child: Align(
+                alignment: Alignment.topCenter,
+                widthFactor: 1.0,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.check_rounded,
+                        size: iconSize,
                         color: successColor,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 4),
+                      Text(
+                        copiedLabel,
+                        style: labelStyle.copyWith(
+                          fontSize: actionFontSize,
+                          color: successColor,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -140,73 +150,92 @@ class OxMessageActionBar extends StatelessWidget {
             child: Semantics(
               button: true,
               enabled: action.onTap != null,
-              label: action.label,
+              excludeSemantics: action.semanticLabel != null,
+              label: action.semanticLabel ?? action.label,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: target, minWidth: target),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 6,
-                  ),
-                  child: action.iconOnly
-                      ? Tooltip(
-                          message: action.label,
-                          excludeFromSemantics: true,
-                          child: Icon(
-                            action.icon,
-                            size: iconSize,
-                            color: action.onTap == null
-                                ? foregroundColor.withValues(alpha: 0.52)
-                                : foregroundColor,
-                          ),
-                        )
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  widthFactor: 1.0,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                    child: action.iconOnly
+                        ? Tooltip(
+                            message: action.semanticLabel ?? action.label,
+                            excludeFromSemantics: true,
+                            child: Icon(
                               action.icon,
                               size: iconSize,
                               color: action.onTap == null
                                   ? foregroundColor.withValues(alpha: 0.52)
                                   : foregroundColor,
                             ),
-                            const SizedBox(width: 4),
-                            Text(
-                              action.label,
-                              style: labelStyle.copyWith(
-                                fontSize: actionFontSize,
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                action.icon,
+                                size: iconSize,
                                 color: action.onTap == null
                                     ? foregroundColor.withValues(alpha: 0.52)
                                     : foregroundColor,
                               ),
-                            ),
-                          ],
-                        ),
+                              const SizedBox(width: 3),
+                              Text(
+                                action.label,
+                                style: labelStyle.copyWith(
+                                  fontSize: actionFontSize,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                  color: action.onTap == null
+                                      ? foregroundColor.withValues(alpha: 0.52)
+                                      : foregroundColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
                 ),
               ),
             ),
           ),
         if (statusLabel case final status? when status.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            child: Text(
-              status,
-              style: labelStyle.copyWith(color: foregroundColor),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: target),
+            child: Align(
+              alignment: Alignment.topCenter,
+              widthFactor: 1.0,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                child: Text(
+                  status,
+                  style: labelStyle.copyWith(color: foregroundColor),
+                ),
+              ),
             ),
           ),
         if (timestampLabel.isNotEmpty ||
             (metaLabel != null && metaLabel!.isNotEmpty))
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            child: Text(
-              <String>[
-                if (timestampLabel.isNotEmpty) timestampLabel,
-                if (metaLabel != null && metaLabel!.isNotEmpty) metaLabel!,
-              ].join(' · '),
-              style: monoStyle.copyWith(
-                fontSize: metaFontSize,
-                color: foregroundColor,
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: target),
+            child: Align(
+              alignment: Alignment.topCenter,
+              widthFactor: 1.0,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 5, 4, 8),
+                child: Text(
+                  <String>[
+                    if (timestampLabel.isNotEmpty) timestampLabel,
+                    if (metaLabel != null && metaLabel!.isNotEmpty) metaLabel!,
+                  ].join(' · '),
+                  style: monoStyle.copyWith(
+                    fontSize: metaFontSize,
+                    color: foregroundColor,
+                    fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+                  ),
+                ),
               ),
             ),
           ),

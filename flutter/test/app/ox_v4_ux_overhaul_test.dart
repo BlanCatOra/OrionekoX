@@ -141,9 +141,14 @@ void main() {
 
       expect(find.text('偏好'), findsOneWidget);
       expect(find.text('模型与 Agent'), findsOneWidget);
-      expect(find.text('工作空间与数据'), findsOneWidget);
 
       final settingsScroll = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.text('工作空间与数据'),
+        220.0,
+        scrollable: settingsScroll,
+      );
+      expect(find.text('工作空间与数据'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('系统'),
         220.0,

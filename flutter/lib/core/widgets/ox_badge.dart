@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/widgets/ox_chamfer.dart';
 
 enum OxBadgeTone {
   neutral,
@@ -28,7 +27,6 @@ class OxBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final sp = t.spacing;
 
     final isDark = t.brightness == Brightness.dark;
     final Color bg;
@@ -68,38 +66,6 @@ class OxBadge extends StatelessWidget {
             ? Color.lerp(c.statusError, const Color(0xFFFFFFFF), 0.16)!
             : Color.lerp(c.statusError, const Color(0xFF000000), 0.24)!;
         border = fg;
-    }
-
-    if (t.id == 'terminal_mono') {
-      return Semantics(
-        label: label,
-        child: ExcludeSemantics(
-          child: ClipPath(
-            clipper: const OxChamferClipper(primaryCut: 5, secondaryCut: 5),
-            child: CustomPaint(
-              foregroundPainter: OxChamferBorderPainter(
-                borderColor: border,
-                borderWidth: 1.0,
-                primaryCut: 5,
-                secondaryCut: 5,
-              ),
-              child: Container(
-                color: bg,
-                padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: 3),
-                child: Text(
-                  label,
-                  style: t.typography.topBarSubtitle.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
     }
 
     final badgeRadius = (t.radius.sm * 0.78).clamp(3.0, 12.0);

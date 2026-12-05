@@ -351,10 +351,11 @@ class OxProviderConfig {
     return 'auto';
   }
 
-  String _reasoningEffortFor(String model) {
-    final level = modelSettings[model]?.thinkingLevel;
-    if (level == null) return effectiveReasoningEffort;
-    return capabilitiesForModel(model).supportsThinking ? level : 'auto';
+  String effectiveReasoningEffortFor(String model) {
+    if (!capabilitiesForModel(model).supportsThinking) return 'auto';
+    final level = modelSettings[model]?.thinkingLevel.trim().toLowerCase();
+    if (level != null && level.isNotEmpty && level != 'auto') return level;
+    return effectiveReasoningEffort;
   }
 
   /// 将当前配置映射为协议层请求参数。
@@ -427,8 +428,9 @@ class OxProviderConfig {
           : parameters.frequencyPenalty,
       seed: seed >= 0 ? seed : null,
       stop: stopList,
-      reasoningEffort: _reasoningEffortFor(selected),
+      reasoningEffort: effectiveReasoningEffortFor(selected),
       reasoningBudget: reasoningBudget > 0 ? reasoningBudget : null,
+      includeThoughts: capabilitiesForModel(selected).supportsThinking,
       toolChoice: resolvedToolChoice,
       parallelToolCalls: parallelToolCalls,
       nativeToolSearch: nativeToolSearch,
@@ -460,8 +462,9 @@ class OxProviderConfig {
     return OxProviderRegistry.resolve(protocol).agentSamplingSupport(
       model,
       OxProviderRequestOptions(
-        reasoningEffort: _reasoningEffortFor(model),
+        reasoningEffort: effectiveReasoningEffortFor(model),
         reasoningBudget: reasoningBudget > 0 ? reasoningBudget : null,
+        includeThoughts: capabilitiesForModel(model).supportsThinking,
       ),
     );
   }
@@ -3091,6 +3094,7 @@ class OxAppProviders extends ChangeNotifier {
   bool _notifyTaskComplete = true;
   bool _notifyToolApproval = true;
   bool _notifyQuietHours = false;
+  bool _doubleBackToExit = false;
 
   int get compactKeepRecent => _compactKeepRecent;
   OxToolPermissionMode get toolPermissionMode => _toolPermissionMode;
@@ -3150,6 +3154,14 @@ class OxAppProviders extends ChangeNotifier {
   bool get notifyTaskComplete => _notifyTaskComplete;
   bool get notifyToolApproval => _notifyToolApproval;
   bool get notifyQuietHours => _notifyQuietHours;
+  bool get doubleBackToExit => _doubleBackToExit;
+
+  void updateDoubleBackToExit(bool value) {
+    if (_doubleBackToExit == value) return;
+    _doubleBackToExit = value;
+    persistNow();
+    notifyListeners();
+  }
 
   /// 用户实际添加或已配置的 Provider 列表（新装未添加时不堆积多余默认项）。
   List<OxProviderConfig> get visibleProviders => _providers
@@ -5498,6 +5510,9 @@ class OxAppProviders extends ChangeNotifier {
           ]);
       }
     }
+    if (data['doubleBackToExit'] is bool) {
+      _doubleBackToExit = data['doubleBackToExit'] as bool;
+    }
     if (data['enabledNetworkResources'] is List) {
       _enabledNetworkResources
         ..clear()
@@ -5681,6 +5696,7 @@ class OxAppProviders extends ChangeNotifier {
       'notifyTaskComplete': _notifyTaskComplete,
       'notifyToolApproval': _notifyToolApproval,
       'notifyQuietHours': _notifyQuietHours,
+      'doubleBackToExit': _doubleBackToExit,
     });
     memoryStore.updateStateReferences(existing);
     return existing;

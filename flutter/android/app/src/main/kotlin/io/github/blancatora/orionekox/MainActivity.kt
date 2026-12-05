@@ -159,6 +159,16 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "moveTaskToBack" -> result.success(moveTaskToBack(true))
+                    "hideKeyboard" -> {
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                        val token = window?.decorView?.windowToken
+                        val hidden = if (imm != null && token != null) {
+                            imm.hideSoftInputFromWindow(token, 0)
+                        } else {
+                            false
+                        }
+                        result.success(hidden)
+                    }
                     "openDeveloperOptions" -> result.success(OxAndroidSettings.wirelessDebugging(this))
                     "permissionState" -> result.success(OxAndroidSettings.state(this))
                     "openPermissionSetting" -> result.success(OxAndroidSettings.permissionSetting(this, call.arguments as? String))

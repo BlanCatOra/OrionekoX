@@ -208,6 +208,7 @@ class _SessionListPageState extends State<SessionListPage> {
         widget.providers,
         session.agentId,
       );
+      final displayTitle = runtime.sessionLibraryTitle(session);
       void add(_HistoryLine? hit) {
         final preview =
             hit?.text ??
@@ -220,12 +221,12 @@ class _SessionListPageState extends State<SessionListPage> {
           order: order,
           hit: hit,
           id: session.id,
-          title: session.title,
+          title: displayTitle,
           agentId: session.agentId,
           agentName: name,
           agentArchived: agent?.archived == true,
           avatarSpec: agent?.avatar ?? '',
-          time: runtime.sessionTimeLabel(session),
+          time: runtime.sessionLibraryTimeLabel(session),
           count: messages.length,
           preview: preview,
           status: sessionOrganizationLabel(session),
@@ -239,16 +240,28 @@ class _SessionListPageState extends State<SessionListPage> {
         continue;
       }
       final metadata =
-          pattern.hasMatch(session.title) || pattern.hasMatch(name);
+          pattern.hasMatch(displayTitle) ||
+          pattern.hasMatch(session.title) ||
+          pattern.hasMatch(name);
       if (metadata) {
         add(null);
         if (_batchMode) continue;
       }
-      final hits = _shownQuery == query ? _hits[session.id] : null;
-      if (hits != null &&
-          hits.isNotEmpty &&
-          hits.first.agentId == session.agentId) {
-        for (final hit in hits) {
+      final familyHits = <_HistoryLine>[];
+      if (_shownQuery == query) {
+        final family = runtime.branchFamilyOf(session.id);
+        final members = family.isEmpty ? [session] : family;
+        for (final member in members) {
+          final hits = _hits[member.id];
+          if (hits != null &&
+              hits.isNotEmpty &&
+              hits.first.agentId == session.agentId) {
+            familyHits.addAll(hits);
+          }
+        }
+      }
+      if (familyHits.isNotEmpty) {
+        for (final hit in familyHits) {
           add(hit);
           if (_batchMode) break;
         }
@@ -285,11 +298,12 @@ class _SessionListPageState extends State<SessionListPage> {
       (widget.onOpenSession ?? runtime.switchSession)(row.id);
       return;
     }
+    final targetSessionId = hit?.sessionId ?? row.id;
     // 命中可能落在冷库更早的页：先把那条原文取进内存再定位。
-    if (hit != null) runtime.ensureMessageLoaded(row.id, hit.id);
+    if (hit != null) runtime.ensureMessageLoaded(targetSessionId, hit.id);
     final target = (
       agentId: row.agentId,
-      sessionId: row.id,
+      sessionId: targetSessionId,
       messageId: hit?.id ?? '',
       query: query,
     );
@@ -305,8 +319,8 @@ class _SessionListPageState extends State<SessionListPage> {
     if (open != null) {
       open(target);
     } else {
-      (widget.onOpenSession ?? runtime.switchSession)(row.id);
-      if (hit != null && runtime.activeSessionId == row.id) {
+      (widget.onOpenSession ?? runtime.switchSession)(targetSessionId);
+      if (hit != null && runtime.activeSessionId == targetSessionId) {
         runtime.revealMessage(hit.id);
       }
     }
@@ -334,11 +348,15 @@ class _SessionListPageState extends State<SessionListPage> {
       if (!mounted || chosen == null || !identical(runtime, widget.runtime)) return;
       final remaining = runtime.sessions.where((session) =>
           chosen.contains(session.id) && identical(targets[session.id], session)).toList();
-      if (remaining.isNotEmpty && remaining.length == runtime.sessions.length) {
+      final expandedIds = <String>{
+        for (final session in remaining)
+          ...runtime.branchFamilyOf(session.id).map((member) => member.id),
+      };
+      if (expandedIds.isNotEmpty && expandedIds.length == runtime.sessions.length) {
         runtime.clearAllSessions();
       } else {
         for (final session in remaining) {
-          runtime.deleteSession(session.id);
+          runtime.deleteSessionFamily(session.id);
         }
       }
       setState(() {
@@ -404,7 +422,7 @@ class _SessionListPageState extends State<SessionListPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final runtime = widget.runtime;
-    final archivedCount = runtime?.sessions.where((s) => s.isArchived).length ?? 0;
+    final archivedCount = runtime?.librarySessions.where((s) => s.isArchived).length ?? 0;
     final selected = runtime?.sessions.where((s) => _selected.contains(s.id)).toList() ?? <OxChatSessionMeta>[];
     final filtered = _sessions();
     final pendingBody = _query.isNotEmpty && _shownQuery != _query;

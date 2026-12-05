@@ -2,7 +2,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orionekox/core/widgets/ox_motion.dart';
 
 import 'ox_appearance_types.dart';
 import 'ox_skin_document.dart';
@@ -224,11 +223,8 @@ class OxThemeHost extends StatelessWidget {
           highContrast: highContrast,
           platformBrightness: platformBrightness,
         );
-        final motion = OxMotionScope.of(context);
-        return AnimatedTheme(
+        return Theme(
           data: OxThemes.toMaterialTheme(tokens),
-          duration: motion.scale(OxMotionSpec.moveDuration),
-          curve: OxMotionSpec.standardCurve,
           child: AnnotatedRegion<SystemUiOverlayStyle>(
             value: OxThemes.systemOverlayStyle(tokens),
             child: OxThemeScope(tokens: tokens, child: child),

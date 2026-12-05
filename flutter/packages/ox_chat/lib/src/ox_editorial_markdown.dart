@@ -1333,6 +1333,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         source: line,
         spans: children,
         style: style,
+        styleKey: _OxMarkdownDocumentState._paragraphStyle(theme),
         onPageChanged: onReadingPageChanged,
       );
     }
@@ -1566,9 +1567,17 @@ class _OxMarkdownDocumentState extends State<_OxMarkdownDocument> {
     theme.bodyStyle,
     theme.monoStyle,
     theme.codeBg,
+    theme.codeHeaderBg,
     theme.codeFg,
     theme.borderColor,
     theme.mutedColor,
+    theme.accentColor,
+    theme.quoteBg,
+    theme.copyBadgeBg,
+    theme.copyBadgeFg,
+    theme.successColor,
+    theme.syntaxPalette,
+    theme.showLineNumbersThreshold,
   );
 
   @override
@@ -1721,6 +1730,7 @@ class _OxPagedInline extends StatefulWidget {
     required this.source,
     required this.spans,
     required this.style,
+    this.styleKey,
     this.onPageChanged,
   });
 
@@ -1729,6 +1739,7 @@ class _OxPagedInline extends StatefulWidget {
   final String source;
   final List<InlineSpan> spans;
   final TextStyle style;
+  final Object? styleKey;
   final VoidCallback? onPageChanged;
 
   @override
@@ -1742,7 +1753,9 @@ class _OxPagedInlineState extends State<_OxPagedInline> {
   @override
   void didUpdateWidget(covariant _OxPagedInline oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.source != oldWidget.source || widget.style != oldWidget.style) {
+    if (widget.source != oldWidget.source ||
+        widget.style != oldWidget.style ||
+        widget.styleKey != oldWidget.styleKey) {
       _pages = _splitPages();
       _page = _page.clamp(0, _pages.length - 1);
     }

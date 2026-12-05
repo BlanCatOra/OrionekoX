@@ -2,7 +2,6 @@ import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_action_guard.dart';
-import 'package:orionekox/core/widgets/ox_chamfer.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
@@ -234,8 +233,6 @@ class _OxButtonState extends State<OxButton>
     final EdgeInsetsGeometry visualPadding = isCompact
         ? EdgeInsets.symmetric(horizontal: sp.md, vertical: 7.0)
         : EdgeInsets.symmetric(horizontal: sp.lg, vertical: 10.0);
-    final bool useChamfer =
-        widget.tone == OxButtonTone.primary && t.id == 'terminal_mono';
 
     final labelStyle = widget._labelStyle(context).copyWith(color: fg);
     final resolvedIconSize = widget._iconSize(labelStyle);
@@ -245,35 +242,33 @@ class _OxButtonState extends State<OxButton>
       curve: OxMotionSpec.microCurve,
       constraints: BoxConstraints(minHeight: visualMinHeight),
       padding: visualPadding,
-      decoration: useChamfer
-          ? BoxDecoration(color: bg)
-          : BoxDecoration(
-              color: bg,
-              borderRadius: radius,
-              border: borderColor.a > 0
-                  ? Border.all(
-                      color: borderColor,
-                      width: t.components.borderThin,
-                    )
-                  : null,
-              boxShadow: (widget.tone == OxButtonTone.primary && enabled)
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: c.brandPrimary.withValues(alpha: 0.20),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
-                      ),
-                    ]
-                  : (widget.tone == OxButtonTone.secondary && enabled && isLight)
-                      ? const <BoxShadow>[
-                          BoxShadow(
-                            color: Color(0x0D000000),
-                            blurRadius: 3,
-                            offset: Offset(0, 1),
-                          ),
-                        ]
-                      : null,
-            ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: radius,
+        border: borderColor.a > 0
+            ? Border.all(
+                color: borderColor,
+                width: t.components.borderThin,
+              )
+            : null,
+        boxShadow: (widget.tone == OxButtonTone.primary && enabled)
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: c.brandPrimary.withValues(alpha: 0.20),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ]
+            : (widget.tone == OxButtonTone.secondary && enabled && isLight)
+                ? const <BoxShadow>[
+                    BoxShadow(
+                      color: Color(0x0D000000),
+                      blurRadius: 3,
+                      offset: Offset(0, 1),
+                    ),
+                  ]
+                : null,
+      ),
       child: Row(
         mainAxisSize: widget.expanded ? MainAxisSize.max : MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
@@ -313,20 +308,7 @@ class _OxButtonState extends State<OxButton>
       ),
     );
 
-    final Widget styledVisual = useChamfer
-        ? ClipPath(
-            clipper: const OxChamferClipper(primaryCut: 10, secondaryCut: 10),
-            child: CustomPaint(
-              foregroundPainter: OxChamferBorderPainter(
-                borderColor: enabled ? c.brandPrimary : c.borderDefault,
-                borderWidth: t.components.borderThin,
-                primaryCut: 10,
-                secondaryCut: 10,
-              ),
-              child: visualBox,
-            ),
-          )
-        : visualBox;
+    final Widget styledVisual = visualBox;
 
     final Widget hitZone = ConstrainedBox(
       constraints: BoxConstraints(minHeight: minTouchHeight),

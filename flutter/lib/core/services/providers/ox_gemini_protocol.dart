@@ -345,6 +345,9 @@ class OxGeminiProtocol extends OxProviderProtocol {
 
     // Gemini 2.5 仅支持整数 thinkingBudget（传入 thinkingLevel 会触发 HTTP 400）。
     if (isGemini25) {
+      if (effort == 'none') {
+        return <String, dynamic>{'thinkingBudget': 0};
+      }
       if (budget != null && budget > 0) {
         return <String, dynamic>{
           'includeThoughts': true,
@@ -355,6 +358,7 @@ class OxGeminiProtocol extends OxProviderProtocol {
         'low' => 1024,
         'medium' => 8192,
         'high' => 16384,
+        'xhigh' || 'max' => 24576,
         _ => null,
       };
       if (mappedBudget != null) {
@@ -363,15 +367,20 @@ class OxGeminiProtocol extends OxProviderProtocol {
           'thinkingBudget': mappedBudget,
         };
       }
+      if (options.includeThoughts) {
+        return const <String, dynamic>{'includeThoughts': true};
+      }
       return null;
     }
 
     // Gemini 3+ / 4+ 仅支持分档 thinkingLevel（传入 thinkingBudget 会触发 HTTP 400）。
     if (isGemini3Plus) {
+      if (effort == 'none') return null;
       if (effort.isNotEmpty && effort != 'auto') {
+        final level = (effort == 'xhigh' || effort == 'max') ? 'high' : effort;
         return <String, dynamic>{
           'includeThoughts': true,
-          'thinkingLevel': effort,
+          'thinkingLevel': level,
         };
       }
       if (budget != null && budget > 0) {
@@ -383,9 +392,13 @@ class OxGeminiProtocol extends OxProviderProtocol {
           'thinkingLevel': mappedLevel,
         };
       }
+      if (options.includeThoughts) {
+        return const <String, dynamic>{'includeThoughts': true};
+      }
       return null;
     }
 
+    if (effort == 'none') return null;
     if (budget != null && budget > 0) {
       return <String, dynamic>{
         'includeThoughts': true,
@@ -393,10 +406,14 @@ class OxGeminiProtocol extends OxProviderProtocol {
       };
     }
     if (effort.isNotEmpty && effort != 'auto') {
+      final level = (effort == 'xhigh' || effort == 'max') ? 'high' : effort;
       return <String, dynamic>{
         'includeThoughts': true,
-        'thinkingLevel': effort,
+        'thinkingLevel': level,
       };
+    }
+    if (options.includeThoughts) {
+      return const <String, dynamic>{'includeThoughts': true};
     }
     return null;
   }

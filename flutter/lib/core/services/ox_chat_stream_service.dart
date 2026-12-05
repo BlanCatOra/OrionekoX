@@ -411,14 +411,32 @@ class OxChatStreamService {
     return _eventFromDelta(Map<String, dynamic>.from(deltaObj));
   }
 
+  static String _extractReasoningText(Map<String, dynamic> delta) {
+    final direct =
+        delta['reasoning_content'] ?? delta['reasoning'] ?? delta['thinking'];
+    if (direct is String && direct.isNotEmpty) return direct;
+    final details = delta['reasoning_details'];
+    if (details is List) {
+      final buf = StringBuffer();
+      for (final item in details) {
+        if (item is Map) {
+          final text = item['text'] ?? item['summary'];
+          if (text is String && text.isNotEmpty) buf.write(text);
+        }
+      }
+      return buf.toString();
+    }
+    return '';
+  }
+
   static OxStreamEvent? _eventFromDelta(Map<String, dynamic> delta) {
     final text = delta['content'];
-    final reasoning = delta['reasoning_content'] ?? delta['reasoning'];
+    final reasoning = _extractReasoningText(delta);
     final toolCalls = delta['tool_calls'];
 
     final event = OxStreamEvent(
       text: text is String ? text : '',
-      thinking: reasoning is String ? reasoning : '',
+      thinking: reasoning,
       toolCalls: toolCalls is List
           ? <OxStreamToolCallDelta>[
               for (final tc in toolCalls)

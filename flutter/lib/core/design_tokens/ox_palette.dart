@@ -219,7 +219,7 @@ abstract final class OxPalette {
   static const Color orreryNightSurfaceOverlay = Color(0xB00C0D0D);
   static const Color orreryNightSurfaceTinted = Color(0xFF343632);
   static const Color orreryNightSurfaceMuted = Color(0xFF2F3130);
-  static const Color orreryNightControlTrack = Color(0xFF676B66);
+  static const Color orreryNightControlTrack = Color(0xFF424544);
   static const Color orreryNightControlThumb = Color(0xFFF1EFE9);
   static const Color orreryNightRimHighlight = Color(0x38EAE9DF);
   static const Color orreryNightShadowColor = Color(0x60000000);

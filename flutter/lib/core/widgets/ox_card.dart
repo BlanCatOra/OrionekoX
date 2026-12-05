@@ -77,8 +77,7 @@ class _OxCardState extends State<OxCard> with SingleTickerProviderStateMixin {
     final isLight = t.brightness == Brightness.light;
     final effectivePadding =
         widget.padding ?? EdgeInsets.all(t.spacing.cardPadding);
-    final useChamfer =
-        widget.chamfered ?? (widget.highlighted && t.id == 'terminal_mono');
+    final useChamfer = widget.chamfered == true;
 
     final Color cardBg = widget.highlighted
         ? (isLight ? c.surfaceTinted : c.surfaceElevated)

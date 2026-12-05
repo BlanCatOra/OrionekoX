@@ -36,6 +36,17 @@ class OxLifecycleCoordinator with WidgetsBindingObserver {
     }
   }
 
+  static Future<void> hideAndroidKeyboard() async {
+    try {
+      await const MethodChannel('orionekox/lifecycle')
+          .invokeMethod<bool>('hideKeyboard');
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
   void attach() {
     WidgetsBinding.instance.addObserver(this);
     _restoreLastPosition();

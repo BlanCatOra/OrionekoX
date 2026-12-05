@@ -273,6 +273,7 @@ class OxProviderRequestOptions {
     this.stop = const <String>[],
     this.reasoningEffort = 'auto',
     this.reasoningBudget,
+    this.includeThoughts = false,
     this.toolChoice = 'auto',
     this.parallelToolCalls = true,
     this.nativeToolSearch = false,
@@ -290,6 +291,7 @@ class OxProviderRequestOptions {
   final List<String> stop;
   final String reasoningEffort;
   final int? reasoningBudget;
+  final bool includeThoughts;
   final String toolChoice;
   final bool parallelToolCalls;
   final bool nativeToolSearch;

@@ -2332,10 +2332,12 @@ class OxChatRuntimeController extends ChangeNotifier {
   int? _activeStreamToken;
   String? highlightedMessageId;
   String? _messageRevealQuery;
+  bool _messageRevealPreferContext = false;
   int _messageRevealEpoch = 0;
 
   int get messageRevealEpoch => _messageRevealEpoch;
   String? get messageRevealQuery => _messageRevealQuery;
+  bool get messageRevealPreferContext => _messageRevealPreferContext;
   final _sessionErrors = <String, ({
     String message,
     String? userMessageId,
@@ -2452,6 +2454,76 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
   final List<OxChatSessionMeta> sessions = <OxChatSessionMeta>[];
+  final Map<String, String> _lastActiveBranchByFamily = <String, String>{};
+  static final RegExp _legacyBranchSuffixPattern = RegExp(
+    r'\s*·\s*分支(?:\s*\(\d+\)|\s+\d+)?$',
+  );
+
+  String branchFamilyKey(OxChatSessionMeta session) {
+    final byId = <String, OxChatSessionMeta>{
+      for (final s in sessions) s.id: s,
+    };
+    var cur = session;
+    final visited = <String>{cur.id};
+    while (true) {
+      final fork = cur._fork;
+      if (fork == null || fork.agent != cur.agentId) {
+        return '${session.agentId}\u0000${cur.id}';
+      }
+      final parent = byId[fork.sourceSession];
+      if (parent == null || parent.agentId != cur.agentId) {
+        return '${session.agentId}\u0000${fork.sourceSession}';
+      }
+      if (!visited.add(parent.id)) {
+        return '${session.agentId}\u0000${parent.id}';
+      }
+      cur = parent;
+    }
+  }
+
+  List<OxChatSessionMeta> branchFamilyOf(String sessionId) {
+    final target = sessions.where((s) => s.id == sessionId).firstOrNull;
+    if (target == null) return const [];
+    final key = branchFamilyKey(target);
+    return [
+      for (final s in sessions)
+        if (branchFamilyKey(s) == key) s,
+    ];
+  }
+
+  OxChatSessionMeta? branchFamilyRoot(OxChatSessionMeta session) {
+    for (final s in branchFamilyOf(session.id)) {
+      if (s._fork == null || s._fork!.agent != s.agentId) return s;
+    }
+    return null;
+  }
+
+  String sessionLibraryTitle(OxChatSessionMeta session) {
+    final root = branchFamilyRoot(session);
+    if (root != null) return root.title;
+    final stripped = session.title.replaceFirst(_legacyBranchSuffixPattern, '').trim();
+    return stripped.isEmpty ? session.title : stripped;
+  }
+
+  String sessionLibraryTimeLabel(OxChatSessionMeta session) {
+    final family = branchFamilyOf(session.id);
+    if (family.length <= 1) return sessionTimeLabel(session);
+    var maxTime = _sessionTime(session);
+    var fallback = session.updatedAt;
+    for (final member in family) {
+      final t = _sessionTime(member);
+      if (t > maxTime) {
+        maxTime = t;
+        fallback = member.updatedAt;
+      }
+    }
+    return oxChatTime(maxTime, fallback: fallback);
+  }
+
+  void _rememberBranchFamilySelection(OxChatSessionMeta? session) {
+    if (session == null) return;
+    _lastActiveBranchByFamily[branchFamilyKey(session)] = session.id;
+  }
 
   int _sessionTime(OxChatSessionMeta session) {
     final stored = DateTime.tryParse(session.updatedAt)?.millisecondsSinceEpoch ?? 0;
@@ -2474,12 +2546,60 @@ class OxChatRuntimeController extends ChangeNotifier {
       librarySessions.where((s) => !s.isArchived).toList();
 
   List<OxChatSessionMeta> get librarySessions {
-    final ordered = [
-      for (final (index, session) in sessions.indexed)
-        (index: index, session: session, at: _sessionTime(session)),
-    ]..sort((a, b) {
-      final pin = (b.session.isPinned ? b.session._pinTime : 0)
-          .compareTo(a.session.isPinned ? a.session._pinTime : 0);
+    final grouped = <String, List<({int index, OxChatSessionMeta session, int at})>>{};
+    for (final (index, session) in sessions.indexed) {
+      final key = branchFamilyKey(session);
+      grouped.putIfAbsent(key, () => []).add((
+        index: index,
+        session: session,
+        at: _sessionTime(session),
+      ));
+    }
+    final ordered = <({int index, OxChatSessionMeta session, int pin, int at})>[];
+    grouped.forEach((familyKey, group) {
+      final allArchived = group.every((row) => row.session.isArchived);
+      final pool = [
+        for (final row in group)
+          if (row.session.isArchived == allArchived) row,
+      ];
+      final rememberedId = _lastActiveBranchByFamily[familyKey];
+      var rep = pool.first;
+      var matchedActive = false;
+      var matchedRemembered = false;
+      for (final row in pool) {
+        if (row.session.id == activeSessionId) {
+          rep = row;
+          matchedActive = true;
+          break;
+        }
+        if (!matchedRemembered && rememberedId != null && row.session.id == rememberedId) {
+          rep = row;
+          matchedRemembered = true;
+        } else if (!matchedRemembered &&
+            (row.at > rep.at || (row.at == rep.at && row.index < rep.index))) {
+          rep = row;
+        }
+      }
+      if (matchedActive) {
+        // Active session always wins as the representative.
+      }
+      var familyPin = 0;
+      var familyAt = 0;
+      for (final row in group) {
+        if (!row.session.isArchived && row.session.isPinned && row.session._pinTime > familyPin) {
+          familyPin = row.session._pinTime;
+        }
+        if (row.at > familyAt) familyAt = row.at;
+      }
+      ordered.add((
+        index: rep.index,
+        session: rep.session,
+        pin: familyPin,
+        at: familyAt,
+      ));
+    });
+    ordered.sort((a, b) {
+      final pin = b.pin.compareTo(a.pin);
       if (pin != 0) return pin;
       final time = b.at.compareTo(a.at);
       return time != 0 ? time : a.index.compareTo(b.index);
@@ -4040,8 +4160,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     _sessionMessages[id] = _newChatMessages(id, agentId);
     if (select) {
       activeSessionId = id;
+      _rememberBranchFamilySelection(session);
       highlightedMessageId = null;
       _messageRevealQuery = null;
+      _messageRevealPreferContext = false;
       multiSelect = false;
       selectedIds.clear();
       _syncSelectionToAppProviders();
@@ -4061,12 +4183,15 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void switchSession(String id) {
     if (activeSessionId == id) return;
-    if (!sessions.any((s) => s.id == id)) return;
+    final target = sessions.where((s) => s.id == id).firstOrNull;
+    if (target == null) return;
     flushDraftNow();
     activeSessionId = id;
+    _rememberBranchFamilySelection(target);
     _checkPendingMcpConnection();
     highlightedMessageId = null;
     _messageRevealQuery = null;
+    _messageRevealPreferContext = false;
     multiSelect = false;
     selectedIds.clear();
     _syncSelectionToAppProviders();
@@ -4179,11 +4304,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   };
 
   void renameActiveSession(String title) {
-    final trimmed = title.trim();
-    if (trimmed.isEmpty) return;
-    activeSession.title = trimmed;
-    _persistNow();
-    notifyListeners();
+    renameSession(activeSessionId, title);
   }
 
   void renameSession(String sessionId, String title) {
@@ -4191,7 +4312,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (trimmed.isEmpty) return;
     final idx = sessions.indexWhere((s) => s.id == sessionId);
     if (idx == -1) return;
-    sessions[idx].title = trimmed;
+    final family = branchFamilyOf(sessionId);
+    if (family.length <= 1) {
+      sessions[idx].title = trimmed;
+    } else {
+      for (final member in family) {
+        member.title = trimmed;
+      }
+    }
     _persistNow();
     notifyListeners();
   }
@@ -4253,6 +4381,46 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (activeSessionId == id) {
       activeSessionId = sessions.where((s) => !s.isArchived).firstOrNull?.id ??
           _libraryLanding(sessions.first.agentId).id;
+      _rememberBranchFamilySelection(
+        sessions.where((s) => s.id == activeSessionId).firstOrNull,
+      );
+      _syncSelectionToAppProviders();
+    }
+    _discardInvalidQuotes();
+    _persistNow();
+    notifyListeners();
+  }
+
+  void deleteSessionFamily(String id) {
+    final family = branchFamilyOf(id);
+    if (family.isEmpty || family.length >= sessions.length) return;
+    final target = sessions.where((s) => s.id == id).firstOrNull;
+    final familyKey = target == null ? null : branchFamilyKey(target);
+    final familyIds = <String>{for (final s in family) s.id};
+    if (familyIds.contains(streamingSessionId) || familyIds.contains(_harnessSessionId)) {
+      _stopStream(preserveTerminalReplay: false);
+    }
+    _pendingApprovals.removeWhere((_, pending) => familyIds.contains(pending.sessionId));
+    _appProviders?.forgetSessionToolModes(familyIds);
+    sessions.removeWhere((s) => familyIds.contains(s.id));
+    for (final memberId in familyIds) {
+      _deferredNamedHarnessReplays.remove(memberId);
+      _sessionMessages.remove(memberId);
+      _drafts.remove(memberId);
+      _sessionErrors.remove(memberId);
+      _pendingAttachments.remove(memberId);
+      _harnessContexts.removeWhere((key, _) => key.startsWith('$memberId\u0000'));
+      _harnessContextSerial.removeWhere((key, _) => key.startsWith('$memberId\u0000'));
+    }
+    if (familyKey != null) {
+      _lastActiveBranchByFamily.remove(familyKey);
+    }
+    if (familyIds.contains(activeSessionId)) {
+      activeSessionId = recentSessions.firstOrNull?.id ??
+          _libraryLanding(sessions.first.agentId).id;
+      _rememberBranchFamilySelection(
+        sessions.where((s) => s.id == activeSessionId).firstOrNull,
+      );
       _syncSelectionToAppProviders();
     }
     _discardInvalidQuotes();
@@ -7804,6 +7972,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           }.toList();
         }
         reply._beginRequest();
+        final thinkSplitters = <int, _InlineThinkTagSplitter>{};
         await _streamService.streamWithProtocol(
           protocol: protocol,
           timeoutSec: timeoutSec,
@@ -8091,11 +8260,35 @@ class OxChatRuntimeController extends ChangeNotifier {
           },
           onDelta: (targetSid, delta) {
             if (!accepts(targetSid) || delta.isEmpty) return;
+            final thinkSplitter = thinkSplitters.putIfAbsent(
+              depth,
+              () => _InlineThinkTagSplitter(),
+            );
+            final parts = thinkSplitter.add(delta);
+            if (parts.thinking.isNotEmpty) {
+              final firstThink =
+                  reply.thinkingText.isEmpty || reply._receivingThought != true;
+              reply._providerAttachmentProgress = null;
+              reply._receivingThought = true;
+              final thinkChanged = reply._markAgentTaskStage(
+                OxAgentTaskStage.thinking,
+              );
+              reply.thinkingText += parts.thinking;
+              if (parts.text.isEmpty) {
+                if (thinkChanged || firstThink) {
+                  _notifySafely();
+                } else {
+                  _queueStreamPaint();
+                }
+                return;
+              }
+            }
+            if (parts.text.isEmpty) return;
             final first = reply.text.isEmpty || reply._receivingThought == true;
             reply._providerAttachmentProgress = null;
             reply._receivingThought = false;
             final changed = reply._markAgentTaskStage(OxAgentTaskStage.responding);
-            reply._appendReplyText(delta);
+            reply._appendReplyText(parts.text);
             reply.rawMarkdown = reply.text;
             reply.branches = <String>[reply.text];
             if (changed || first) {
@@ -8147,12 +8340,34 @@ class OxChatRuntimeController extends ChangeNotifier {
           },
           onDone: (targetSid) {
             if (!accepts(targetSid)) return;
+            final flushed = thinkSplitters[depth]?.flush();
+            if (flushed != null) {
+              if (flushed.thinking.isNotEmpty) {
+                reply.thinkingText += flushed.thinking;
+              }
+              if (flushed.text.isNotEmpty) {
+                reply._appendReplyText(flushed.text);
+                reply.rawMarkdown = reply.text;
+                reply.branches = <String>[reply.text];
+              }
+            }
             roundOpen = false;
             reply._endRequest();
             streamDone = true;
           },
           onError: (targetSid, err) {
             if (!accepts(targetSid)) return;
+            final flushed = thinkSplitters[depth]?.flush();
+            if (flushed != null) {
+              if (flushed.thinking.isNotEmpty) {
+                reply.thinkingText += flushed.thinking;
+              }
+              if (flushed.text.isNotEmpty) {
+                reply._appendReplyText(flushed.text);
+                reply.rawMarkdown = reply.text;
+                reply.branches = <String>[reply.text];
+              }
+            }
             roundOpen = false;
             reply._endRequest();
             streamFailed = true;
@@ -10288,9 +10503,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final fork =
         OxChatSessionMeta(
             id: id,
-            title: _deduplicateSessionTitle(
-              '${rootTitle ?? source.title} · 分支',
-            ),
+            title: rootTitle ?? source.title,
             agentId: source.agentId,
             modelOverride: source.modelOverride,
             providerOverride: source.providerOverride,
@@ -10307,8 +10520,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     sessions.insert(0, fork);
     _sessionMessages[id] = history;
     activeSessionId = id;
+    _rememberBranchFamilySelection(fork);
     highlightedMessageId = null;
     _messageRevealQuery = null;
+    _messageRevealPreferContext = false;
     multiSelect = false;
     selectedIds.clear();
     // 发送路径将分支、历史快照和新回复一并落盘。原对话的草稿、附件和工具授权留在原处。
@@ -10354,7 +10569,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       row.rawMarkdown = row.text;
       _persistNow();
     }
-    revealMessage(row.id);
+    revealMessage(row.id, preferContext: true);
     return true;
   }
 
@@ -10466,15 +10681,21 @@ class OxChatRuntimeController extends ChangeNotifier {
   void highlightMessage(String? msgId) {
     highlightedMessageId = msgId;
     _messageRevealQuery = null;
+    _messageRevealPreferContext = false;
     notifyListeners();
   }
 
-  void revealMessage(String msgId, {String? query}) {
+  void revealMessage(
+    String msgId, {
+    String? query,
+    bool preferContext = false,
+  }) {
     if (!messages.any((message) => message.id == msgId)) return;
     final term = query?.trim();
     _messageRevealEpoch += 1;
     highlightedMessageId = msgId;
     _messageRevealQuery = term?.isNotEmpty == true ? term : null;
+    _messageRevealPreferContext = preferContext;
     notifyListeners();
   }
 
@@ -10564,5 +10785,126 @@ class OxChatRuntimeController extends ChangeNotifier {
     _layoutRevision.dispose();
     _replyRevision.dispose();
     super.dispose();
+  }
+}
+
+class _InlineThinkTagSplitter {
+  static const _openTag = '<think>';
+  static const _closeTag = '</think>';
+
+  final _pending = StringBuffer();
+  bool _inThink = false;
+  bool _sawNonWhitespaceText = false;
+  bool _stripLeadingAfterClose = false;
+  bool _inFence = false;
+
+  ({String thinking, String text}) add(String chunk) {
+    _pending.write(chunk);
+    return _drain(flushAll: false);
+  }
+
+  ({String thinking, String text}) flush() => _drain(flushAll: true);
+
+  ({String thinking, String text}) _drain({required bool flushAll}) {
+    final thinkOut = StringBuffer();
+    final textOut = StringBuffer();
+    var buf = _pending.toString();
+    _pending.clear();
+
+    while (buf.isNotEmpty) {
+      if (_inThink) {
+        final closeIdx = buf.indexOf(_closeTag);
+        if (closeIdx >= 0) {
+          if (closeIdx > 0) thinkOut.write(buf.substring(0, closeIdx));
+          buf = buf.substring(closeIdx + _closeTag.length);
+          _inThink = false;
+          _stripLeadingAfterClose = true;
+          continue;
+        }
+        if (!flushAll) {
+          final hold = _partialSuffixLength(buf, _closeTag);
+          if (hold > 0) {
+            thinkOut.write(buf.substring(0, buf.length - hold));
+            _pending.write(buf.substring(buf.length - hold));
+            buf = '';
+            break;
+          }
+        }
+        thinkOut.write(buf);
+        buf = '';
+        break;
+      }
+
+      if (_stripLeadingAfterClose) {
+        final trimmed = buf.replaceFirst(RegExp(r'^[\r\n\t ]+'), '');
+        if (trimmed.isEmpty) {
+          buf = '';
+          break;
+        }
+        buf = trimmed;
+        _stripLeadingAfterClose = false;
+      }
+
+      if (!_inFence) {
+        final openIdx = buf.indexOf(_openTag);
+        if (openIdx >= 0) {
+          final before = buf.substring(0, openIdx);
+          if (!_sawNonWhitespaceText && before.trim().isEmpty) {
+            _inThink = true;
+            buf = buf.substring(openIdx + _openTag.length);
+            continue;
+          }
+          if (!_containsFenceToggle(before)) {
+            if (before.isNotEmpty) {
+              _trackFenceAndText(before);
+              textOut.write(before);
+            }
+            _inThink = true;
+            buf = buf.substring(openIdx + _openTag.length);
+            continue;
+          }
+        }
+        if (!flushAll) {
+          final hold = _partialSuffixLength(buf, _openTag);
+          if (hold > 0) {
+            final safe = buf.substring(0, buf.length - hold);
+            if (safe.isNotEmpty) {
+              _trackFenceAndText(safe);
+              textOut.write(safe);
+            }
+            _pending.write(buf.substring(buf.length - hold));
+            buf = '';
+            break;
+          }
+        }
+      }
+
+      _trackFenceAndText(buf);
+      textOut.write(buf);
+      buf = '';
+    }
+
+    return (thinking: thinkOut.toString(), text: textOut.toString());
+  }
+
+  void _trackFenceAndText(String value) {
+    if (value.trim().isNotEmpty) _sawNonWhitespaceText = true;
+    var index = 0;
+    while (true) {
+      final hit = value.indexOf('```', index);
+      if (hit < 0) break;
+      _inFence = !_inFence;
+      index = hit + 3;
+    }
+  }
+
+  bool _containsFenceToggle(String value) => value.contains('```');
+
+  static int _partialSuffixLength(String input, String tag) {
+    final max = input.length < tag.length - 1 ? input.length : tag.length - 1;
+    for (var len = max; len >= 1; len--) {
+      if (input.endsWith(tag.substring(0, len))) return len;
+    }
+    return 0;
   }
 }

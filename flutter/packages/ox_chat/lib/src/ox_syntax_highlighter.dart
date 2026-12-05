@@ -115,6 +115,31 @@ class OxSyntaxPalette {
     return brightness == Brightness.dark ? obsidianGlass : paperInk;
   }
 
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OxSyntaxPalette &&
+          plain == other.plain &&
+          keyword == other.keyword &&
+          typeName == other.typeName &&
+          string == other.string &&
+          comment == other.comment &&
+          number == other.number &&
+          annotation == other.annotation &&
+          property == other.property;
+
+  @override
+  int get hashCode => Object.hash(
+    plain,
+    keyword,
+    typeName,
+    string,
+    comment,
+    number,
+    annotation,
+    property,
+  );
+
   Color colorFor(OxSyntaxTokenKind kind) {
     switch (kind) {
       case OxSyntaxTokenKind.plain:

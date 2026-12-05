@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
@@ -24,8 +25,13 @@ class OxSwitch extends StatelessWidget {
     final c = t.colors;
     final isDark = t.brightness == Brightness.dark;
     final offTrack = isDark
-        ? Color.lerp(c.controlTrack, c.contentPrimary, 0.24)!
+        ? Color.lerp(c.controlTrack, c.contentPrimary, 0.14)!
         : Color.lerp(c.controlTrack, c.contentPrimary, 0.08)!;
+    final activeThumb =
+        OxContrastAudit.contrastRatio(c.accentOn, c.brandPrimary) >
+                OxContrastAudit.contrastRatio(c.controlThumb, c.brandPrimary)
+            ? c.accentOn
+            : c.controlThumb;
 
     return OxSpringSwitch(
       value: value,
@@ -34,6 +40,7 @@ class OxSwitch extends StatelessWidget {
       activeTrackColor: c.brandPrimary,
       inactiveTrackColor: offTrack,
       thumbColor: c.controlThumb,
+      activeThumbColor: activeThumb,
       disabledTrackColor: c.disabledBg,
       disabledThumbColor: c.contentDisabled,
       activeBorderColor:

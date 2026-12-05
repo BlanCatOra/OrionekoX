@@ -466,12 +466,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     _DraftItemsLayout layout,
     List<OxChatAttachment> attachments,
     List<OxMusicInvitation> invitations,
+    OxThemeTokens tokens,
     Widget child,
   })? _draftItemsCache;
   String? _assistantInputSession;
   int _lastRevealEpoch = 0;
   int? _positionedSearchMatchEpoch;
   int _readingViewportRevision = 0;
+  EdgeInsets _lastMessageListPadding = EdgeInsets.zero;
+  double? _pendingBranchAnchorTop;
   static final _settledMessageChanges = Listenable.merge(const []);
   ({String session, String message, int index})? _searchAnchor;
   ({
@@ -770,6 +773,18 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       final message = _runtime.highlightedMessageId;
       final index = _runtime.messages.indexWhere((row) => row.id == message);
       if (message != null && index >= 0) {
+        if (_runtime.messageRevealPreferContext) {
+          final preferredTop = _pendingBranchAnchorTop;
+          _pendingBranchAnchorTop = null;
+          _revealBranchInContext(
+            sessionId: sessionId,
+            messageId: message,
+            index: index,
+            preferredTop: preferredTop,
+          );
+          return;
+        }
+        _pendingBranchAnchorTop = null;
         setState(() {
           _searchAnchor = (session: sessionId, message: message, index: index);
           _readingViewportRevision++;
@@ -783,6 +798,114 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final shouldFollow = live || _lastLiveSessionId == sessionId;
     _lastLiveSessionId = live ? sessionId : null;
     if (shouldFollow) _scheduleFollowLatest();
+  }
+
+  ({double top, double bottom})? _rowViewportBounds(
+    ScrollPosition position,
+    String messageId,
+  ) {
+    final messages = _runtime.messages;
+    ({double top, double bottom})? bounds;
+    void inspect(Element element) {
+      if (bounds != null) return;
+      final key = element.widget.key;
+      if (key is! _ChatRowKey) {
+        element.visitChildElements(inspect);
+        return;
+      }
+      final box = element.findRenderObject();
+      if (key.value != messageId ||
+          key.index >= messages.length ||
+          messages[key.index].id != key.value ||
+          box is! RenderBox ||
+          !box.hasSize) {
+        return;
+      }
+      final viewport = RenderAbstractViewport.maybeOf(box);
+      if (viewport == null) return;
+      final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+      bounds = (top: top, bottom: top + box.size.height);
+    }
+
+    position.context.notificationContext?.visitChildElements(inspect);
+    return bounds;
+  }
+
+  void _revealBranchInContext({
+    required String sessionId,
+    required String messageId,
+    required int index,
+    required double? preferredTop,
+  }) {
+    final isTail = index == _runtime.messages.length - 1;
+    setState(() {
+      _initialMessageIds.addAll(_runtime.messages.map((row) => row.id));
+      if (isTail) {
+        _searchAnchor = null;
+        _scrollMode = _ChatScrollMode.following;
+      } else {
+        _searchAnchor = (session: sessionId, message: messageId, index: index);
+        _readingViewportRevision++;
+        _scrollMode = _ChatScrollMode.reading;
+      }
+    });
+    final revision = _readingViewportRevision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _runtime.activeSessionId != sessionId ||
+          !_scrollCtrl.hasClients) {
+        return;
+      }
+      final pos = _scrollCtrl.position;
+      if (!pos.hasContentDimensions) return;
+      final topPad = _lastMessageListPadding.top;
+      final bottomPad = _lastMessageListPadding.bottom;
+      final viewportH = pos.viewportDimension;
+      if (isTail) {
+        if ((pos.pixels - pos.maxScrollExtent).abs() > 0.5) {
+          pos.jumpTo(pos.maxScrollExtent);
+        }
+        final targetBounds = _rowViewportBounds(pos, messageId);
+        if (targetBounds != null && targetBounds.top < topPad) {
+          final clamped = (pos.pixels + targetBounds.top - topPad).clamp(
+            pos.minScrollExtent,
+            pos.maxScrollExtent,
+          );
+          if ((pos.pixels - clamped).abs() > 0.5) pos.jumpTo(clamped);
+        }
+        return;
+      }
+      if (_readingViewportRevision != revision) return;
+      final targetBounds = _rowViewportBounds(pos, messageId);
+      if (targetBounds == null) return;
+      final readingHeight = math.max(1.0, viewportH - topPad - bottomPad);
+      final targetHeight = targetBounds.bottom - targetBounds.top;
+      final double desiredTop;
+      if (targetHeight >= readingHeight) {
+        desiredTop = topPad;
+      } else {
+        final maxTop = math.max(topPad, viewportH - bottomPad - 120.0);
+        desiredTop = (preferredTop ?? (topPad + 96.0)).clamp(topPad, maxTop);
+      }
+      var targetPixels = pos.pixels + (targetBounds.top - desiredTop);
+      final lastMessage = _runtime.messages.lastOrNull;
+      if (lastMessage != null) {
+        final lastBounds = _rowViewportBounds(pos, lastMessage.id);
+        if (lastBounds != null) {
+          final contentBottom = lastBounds.bottom + bottomPad;
+          if (contentBottom < viewportH) {
+            targetPixels = math.min(
+              targetPixels,
+              pos.pixels - (viewportH - contentBottom),
+            );
+          }
+        }
+      }
+      final clamped = targetPixels.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      if ((pos.pixels - clamped).abs() > 0.5) {
+        pos.jumpTo(clamped);
+      }
+    });
   }
 
   void _scheduleFollowLatest() {
@@ -1866,6 +1989,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       animation: Listenable.merge([
         _runtime.layoutChanges,
         widget.providers,
+        widget.providers.themeController,
         widget.providers.operitPromptPipeline?.grants,
       ]),
       builder: (context, _) {
@@ -2154,7 +2278,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
 
   Future<void> _renameThread() async {
     final owner = _runtime.activeSession;
-    final renamed = await showChatRenameDialog(context, owner.title);
+    final renamed = await showChatRenameDialog(
+      context,
+      _runtime.sessionLibraryTitle(owner),
+    );
     if (renamed == null || !mounted ||
         owner.id != _runtime.activeSessionId) {
       return;
@@ -2169,7 +2296,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     double viewport,
     double readingWidth,
   ) {
-    final title = _runtime.activeSession.title;
+    final title = _runtime.sessionLibraryTitle(_runtime.activeSession);
     final width = math.min(
       readingWidth,
       math.max(1.0, viewport - 2 * t.spacing.pageHorizontal),
@@ -2372,9 +2499,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
           )
         : null;
 
+    final activeTitle = _runtime.sessionLibraryTitle(_runtime.activeSession);
     final Widget titleWidget = Semantics(
       button: true,
-      label: '会话标题：${_runtime.activeSession.title}，点击${hasMessages ? '重命名' : '打开会话设置'}',
+      label: '会话标题：$activeTitle，点击${hasMessages ? '重命名' : '打开会话设置'}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTitleTap,
@@ -2389,7 +2517,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 children: [
                   Flexible(
                     child: Text(
-                      _runtime.activeSession.title,
+                      activeTitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.resolvedPageTitle.copyWith(
@@ -2636,7 +2764,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _runtime.activeSession.title,
+                    _runtime.sessionLibraryTitle(_runtime.activeSession),
                     style: t.typography.topBarTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -2826,6 +2954,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     EdgeInsets padding, {
     _ChatScrollHeading? heading,
   }) {
+    _lastMessageListPadding = padding;
     final owner = (
       sessionId: _runtime.activeSessionId,
       agentId: _runtime.activeSession.agentId,
@@ -3838,63 +3967,68 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                     ),
             ),
           if (hasReply && !isStreaming)
-            OxMessageActionBar(
-              textToCopy: '',
-              showCopyAction: false,
-              timestampLabel: avatarsEnabled && !showAvatars ? timestamp : '',
-              statusLabel: parkedTerminalReply == null
-                  ? _replyEndLabel(m)
-                  : null,
-              metaLabel: metaTokens.isNotEmpty ? metaTokens : null,
-              foregroundColor: c.contentSecondary,
-              successColor: c.statusSuccess,
-              badgeBackgroundColor: c.contentPrimary,
-              badgeTextColor: c.surface,
-              labelStyle: t.typography.label,
-              monoStyle: t.typography.mono,
-              actions: _runtime.multiSelect
-                  ? const []
-                  : <OxMessageQuickAction>[
-                    OxMessageQuickAction(
-                      icon: Icons.select_all_rounded,
-                      label: '选择文本',
-                      onTap: () => _openReplySelection(m),
-                      iconOnly: true,
-                    ),
-                    if (m.isModelHistory && parkedTerminalReply == null)
+            Transform.translate(
+              offset: Offset(0, -math.max(0.0, sp.sm - 2.0)),
+              child: OxMessageActionBar(
+                textToCopy: '',
+                showCopyAction: false,
+                timestampLabel: avatarsEnabled && !showAvatars ? timestamp : '',
+                statusLabel: parkedTerminalReply == null
+                    ? _replyEndLabel(m)
+                    : null,
+                metaLabel: metaTokens.isNotEmpty ? metaTokens : null,
+                foregroundColor: c.contentSecondary,
+                successColor: c.statusSuccess,
+                badgeBackgroundColor: c.contentPrimary,
+                badgeTextColor: c.surface,
+                labelStyle: t.typography.label,
+                monoStyle: t.typography.mono,
+                actions: _runtime.multiSelect
+                    ? const []
+                    : <OxMessageQuickAction>[
                       OxMessageQuickAction(
-                        icon: Icons.refresh_rounded,
-                        label: resendImplementation
-                            ? '重新发送'
-                            : _regenerateLabel(m, compact: true),
-                        iconOnly: true,
-                        onTap: _requestInFlight
-                            ? null
-                            : resendImplementation
-                            ? _runtime.resendFailedMessage
-                            : () => _runtime.regenerateMessage(m.id),
-                      ),
-                    OxMessageQuickAction(
-                      icon: Icons.format_quote_rounded,
-                      label: '引用',
-                      onTap: () => _setPendingQuote(m),
-                      iconOnly: true,
-                    ),
-                    if (versions.length > 1)
-                      OxMessageQuickAction(
-                        icon: Icons.compare_arrows_rounded,
-                        label:
-                            '分支 ${versions.indexWhere((v) => v.selected) + 1}/${versions.length}',
-                        onTap: () => _openBranchesSheet(m),
+                        icon: Icons.select_all_rounded,
+                        label: '选择文本',
+                        onTap: () => _openReplySelection(m),
                         iconOnly: true,
                       ),
-                    OxMessageQuickAction(
-                      icon: Icons.more_horiz_rounded,
-                      label: '更多',
-                      onTap: () => _openMessageActionsSheet(m),
-                      iconOnly: true,
-                    ),
-                  ],
+                      if (m.isModelHistory && parkedTerminalReply == null)
+                        OxMessageQuickAction(
+                          icon: Icons.refresh_rounded,
+                          label: resendImplementation
+                              ? '重新发送'
+                              : _regenerateLabel(m, compact: true),
+                          iconOnly: true,
+                          onTap: _requestInFlight
+                              ? null
+                              : resendImplementation
+                              ? _runtime.resendFailedMessage
+                              : () => _runtime.regenerateMessage(m.id),
+                        ),
+                      OxMessageQuickAction(
+                        icon: Icons.format_quote_rounded,
+                        label: '引用',
+                        onTap: () => _setPendingQuote(m),
+                        iconOnly: true,
+                      ),
+                      if (versions.length > 1)
+                        OxMessageQuickAction(
+                          icon: Icons.compare_arrows_rounded,
+                          label:
+                              '${versions.indexWhere((v) => v.selected) + 1}/${versions.length}',
+                          semanticLabel:
+                              '分支 ${versions.indexWhere((v) => v.selected) + 1}/${versions.length}',
+                          onTap: () => _openBranchesSheet(m),
+                          iconOnly: false,
+                        ),
+                      OxMessageQuickAction(
+                        icon: Icons.more_horiz_rounded,
+                        label: '更多',
+                        onTap: () => _openMessageActionsSheet(m),
+                        iconOnly: true,
+                      ),
+                    ],
+              ),
             ),
         ],
       ),
@@ -6307,6 +6441,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     final cached = _draftItemsCache;
     if (cached != null &&
         cached.layout == layout &&
+        cached.tokens == t &&
         listEquals(cached.attachments, attachments) &&
         listEquals(cached.invitations, invitations)) {
       return cached.child;
@@ -6363,6 +6498,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       layout: layout,
       attachments: attachments,
       invitations: invitations,
+      tokens: t,
       child: child,
     );
     return child;
@@ -6644,7 +6780,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                           setSheetState(() {});
                         },
                       ),
-                    if (boundProvider.supportsThinking) ...[
+                    if (boundProvider.supportsThinking ||
+                        (effectiveModel.isNotEmpty &&
+                            boundProvider
+                                .capabilitiesForModel(effectiveModel)
+                                .supportsThinking)) ...[
                       SizedBox(height: sp.md),
                       Text('思考强度', style: t.typography.label),
                       SizedBox(height: sp.xs + 2),
@@ -6659,12 +6799,38 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                           OxSegmentItem(value: 'high', label: '高'),
                           OxSegmentItem(value: 'max', label: '最大'),
                         ],
-                        selectedValue: boundProvider.reasoningEffort.isEmpty
-                            ? 'auto'
-                            : boundProvider.reasoningEffort,
+                        selectedValue: effectiveModel.isNotEmpty
+                            ? boundProvider.effectiveReasoningEffortFor(
+                                effectiveModel,
+                              )
+                            : (boundProvider.reasoningEffort.isEmpty
+                                  ? 'auto'
+                                  : boundProvider.reasoningEffort),
                         onChanged: (effort) {
+                          final updatedSettings =
+                              Map<String, OxProviderModelSettings>.from(
+                                boundProvider.modelSettings,
+                              );
+                          if (effectiveModel.isNotEmpty &&
+                              updatedSettings.containsKey(effectiveModel)) {
+                            final prev = updatedSettings[effectiveModel]!;
+                            updatedSettings[effectiveModel] =
+                                OxProviderModelSettings(
+                                  contextTokens: prev.contextTokens,
+                                  maxTokens: prev.maxTokens,
+                                  thinkingLevel: effort,
+                                  temperature: prev.temperature,
+                                  topP: prev.topP,
+                                  topK: prev.topK,
+                                  presencePenalty: prev.presencePenalty,
+                                  frequencyPenalty: prev.frequencyPenalty,
+                                );
+                          }
                           widget.providers.upsertProvider(
-                            boundProvider.copyWith(reasoningEffort: effort),
+                            boundProvider.copyWith(
+                              reasoningEffort: effort,
+                              modelSettings: updatedSettings,
+                            ),
                           );
                           setSheetState(() {});
                           const labels = <String, String>{
@@ -7079,7 +7245,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       title: '会话、智能体与模型',
       child: OxModalControllers(
         create: () => <TextEditingController>[
-          TextEditingController(text: _runtime.activeSession.title),
+          TextEditingController(
+            text: _runtime.sessionLibraryTitle(_runtime.activeSession),
+          ),
         ],
         builder: (_, ctrls) {
           final renameCtrl = ctrls.first;
@@ -7232,9 +7400,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                       children: [
                         for (final (i, session) in recent.indexed) ...[
                           OxListTile(
-                            title: session.title,
+                            title: _runtime.sessionLibraryTitle(session),
                             subtitle:
-                                [if (session.isPinned) '已置顶', widget.providers.resolveAgent(session.agentId).name, _runtime.sessionTimeLabel(session)].where((s) => s.isNotEmpty).join(' · '),
+                                [if (session.isPinned) '已置顶', widget.providers.resolveAgent(session.agentId).name, _runtime.sessionLibraryTimeLabel(session)].where((s) => s.isNotEmpty).join(' · '),
                             selected: session.id ==
                                 _runtime.activeSessionId,
                             showDivider: i < recent.length - 1,
@@ -7244,33 +7412,41 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                                     label: '当前',
                                     tone: OxBadgeTone.accent,
                                   )
-                                : OxButton(
-                                    label: '删除',
-                                    tone: OxButtonTone.ghost,
-                                    size: OxButtonSize.compact,
-                                    onPressed: () async {
-                                      final targetSession = session;
-                                      final confirmed = await OxDialog.confirm(
-                                        ctx,
-                                        title: '删除对话',
-                                        message:
-                                            '将永久删除「${targetSession.title}」及全部消息记录，此操作不可恢复。',
-                                        confirmLabel: '确认删除',
-                                        destructive: true,
-                                      );
-                                      if (!confirmed || !mounted) return;
-                                      _runtime.deleteSession(targetSession.id);
-                                      _syncDraftInputOnSessionChange();
-                                      if (ctx.mounted) {
-                                        Navigator.of(ctx).pop();
-                                      }
-                                      OxToast.show(
-                                        context,
-                                        '已删除对话「${targetSession.title}」',
-                                        tone: OxToastTone.success,
-                                      );
-                                    },
-                                  ),
+                                : (_runtime.librarySessions.length > 1
+                                      ? OxButton(
+                                          label: '删除',
+                                          tone: OxButtonTone.ghost,
+                                          size: OxButtonSize.compact,
+                                          onPressed: () async {
+                                            final targetSession = session;
+                                            final targetTitle = _runtime
+                                                .sessionLibraryTitle(
+                                                  targetSession,
+                                                );
+                                            final confirmed = await OxDialog.confirm(
+                                              ctx,
+                                              title: '删除对话',
+                                              message:
+                                                  '将永久删除「$targetTitle」及全部消息记录，此操作不可恢复。',
+                                              confirmLabel: '确认删除',
+                                              destructive: true,
+                                            );
+                                            if (!confirmed || !mounted) return;
+                                            _runtime.deleteSessionFamily(
+                                              targetSession.id,
+                                            );
+                                            _syncDraftInputOnSessionChange();
+                                            if (ctx.mounted) {
+                                              Navigator.of(ctx).pop();
+                                            }
+                                            OxToast.show(
+                                              context,
+                                              '已删除对话「$targetTitle」',
+                                              tone: OxToastTone.success,
+                                            );
+                                          },
+                                        )
+                                      : null),
                             onTap: () {
                               _runtime.switchSession(session.id);
                               _syncDraftInputOnSessionChange();
@@ -7314,6 +7490,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
                 child: OxCard(
                   highlighted: active,
                   onTap: () {
+                    _pendingBranchAnchorTop = _scrollCtrl.hasClients
+                        ? _readingRow(_scrollCtrl.position, messageId: m.id)?.top
+                        : null;
                     final switched = _runtime.selectReplyVersion(
                       owner,
                       m.id,

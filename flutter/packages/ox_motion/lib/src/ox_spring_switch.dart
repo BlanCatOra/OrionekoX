@@ -16,6 +16,7 @@ class OxSpringSwitch extends StatefulWidget {
     required this.activeTrackColor,
     required this.inactiveTrackColor,
     required this.thumbColor,
+    this.activeThumbColor,
     this.disabledTrackColor,
     this.disabledThumbColor,
     this.activeBorderColor,
@@ -31,6 +32,7 @@ class OxSpringSwitch extends StatefulWidget {
   final Color activeTrackColor;
   final Color inactiveTrackColor;
   final Color thumbColor;
+  final Color? activeThumbColor;
   final Color? disabledTrackColor;
   final Color? disabledThumbColor;
   final Color? activeBorderColor;
@@ -181,9 +183,11 @@ class _OxSpringSwitchState extends State<OxSpringSwitch>
                           p,
                         ) ??
                         widget.activeTrackColor);
-                final effectiveThumb = enabled
-                    ? widget.thumbColor
-                    : (widget.disabledThumbColor ?? widget.thumbColor);
+                final activeThumb = widget.activeThumbColor ?? widget.thumbColor;
+                final effectiveThumb = !enabled
+                    ? (widget.disabledThumbColor ?? widget.thumbColor)
+                    : (Color.lerp(widget.thumbColor, activeThumb, p) ??
+                          activeThumb);
                 final effectiveBorder = Color.lerp(
                   widget.inactiveBorderColor ?? const Color(0x00000000),
                   widget.activeBorderColor ?? const Color(0x00000000),

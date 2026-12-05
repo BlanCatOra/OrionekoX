@@ -349,7 +349,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 child: OxIcon(OxIconGlyph.search, size: 19, color: c.inkMuted),
               )
             : null,
-        hintText: widget.chatRuntime.sessions.any((s) => s.isArchived)
+        hintText: widget.chatRuntime.librarySessions.any((s) => s.isArchived)
             ? '搜索会话，含归档' : '搜索会话',
         hintStyle: t.typography.bodyMuted,
         suffixIcon: _query.isEmpty
@@ -384,18 +384,29 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final archived = library.where((s) =>
         s.isArchived && (providers == null || s.agentId == activeAgentId)).length;
     final inArchive = pattern == null && archived > 0 && _archiveOwner == activeAgentId;
+    final matchedBranchTarget = <String, String>{};
     final chats = library.where((session) {
       if (pattern == null) {
         return session.isArchived == inArchive &&
             (providers == null || session.agentId == activeAgentId);
       }
-      return pattern.hasMatch(session.title) ||
+      final displayTitle = widget.chatRuntime.sessionLibraryTitle(session);
+      if (pattern.hasMatch(displayTitle) ||
+          pattern.hasMatch(session.title) ||
           pattern.hasMatch(
             sessionHistoryAgentName(widget.chatRuntime, providers, session.agentId),
-          ) ||
-          widget.chatRuntime
-              .messagesOf(session.id)
-              .any((message) => pattern.hasMatch(message.visibleTextAt(now)));
+          )) {
+        return true;
+      }
+      for (final member in widget.chatRuntime.branchFamilyOf(session.id)) {
+        if (widget.chatRuntime
+            .messagesOf(member.id)
+            .any((message) => pattern.hasMatch(message.visibleTextAt(now)))) {
+          matchedBranchTarget[session.id] = member.id;
+          return true;
+        }
+      }
+      return false;
     }).toList();
     final allTerminals = widget.terminalController.sessions;
     final terminals = <({int index, OxPtySessionEntry entry})>[
@@ -410,8 +421,14 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final terminalFirst =
         widget.activeDestination == OxV4NavDestination.terminal;
     final gap = SliverToBoxAdapter(child: SizedBox(height: t.spacing.md));
-    final chatSection = _buildChatGroup(t, chats, inArchive,
-        pattern == null ? archived : 0, activeAgentId);
+    final chatSection = _buildChatGroup(
+      t,
+      chats,
+      inArchive,
+      pattern == null ? archived : 0,
+      activeAgentId,
+      matchedBranchTarget: matchedBranchTarget,
+    );
     final terminalSection = _buildTerminalGroup(
       t,
       terminals,
@@ -576,8 +593,14 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     );
   }
 
-  Widget _buildChatGroup(OxThemeTokens t, List<OxChatSessionMeta> sessions,
-      bool inArchive, int archived, String owner) {
+  Widget _buildChatGroup(
+    OxThemeTokens t,
+    List<OxChatSessionMeta> sessions,
+    bool inArchive,
+    int archived,
+    String owner, {
+    Map<String, String> matchedBranchTarget = const <String, String>{},
+  }) {
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
@@ -603,18 +626,19 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           itemCount: sessions.length,
           itemBuilder: (context, i) {
             final session = sessions[i];
+            final targetId = matchedBranchTarget[session.id] ?? session.id;
             return _DrawerSessionItem(
               key: ValueKey(session.id),
-              title: session.title,
+              title: widget.chatRuntime.sessionLibraryTitle(session),
               meta: [
                 sessionOrganizationLabel(session),
-                widget.chatRuntime.sessionTimeLabel(session),
+                widget.chatRuntime.sessionLibraryTimeLabel(session),
               ].where((v) => v.isNotEmpty).join(' · '),
               selected:
                   widget.activeDestination == OxV4NavDestination.chat &&
                   session.id == widget.chatRuntime.activeSessionId,
               showDivider: i < sessions.length - 1,
-              onTap: () => widget.onSelectChatSession(session.id),
+              onTap: () => widget.onSelectChatSession(targetId),
               onLongPress: () => _openChatSessionActions(context, session),
             );
           },
@@ -634,9 +658,11 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     BuildContext context,
     OxChatSessionMeta session,
   ) async {
+    final displayTitle = widget.chatRuntime.sessionLibraryTitle(session);
+    final canManageMultiple = widget.chatRuntime.librarySessions.length > 1;
     await OxSheet.show<void>(
       context,
-      title: session.title,
+      title: displayTitle,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -664,7 +690,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 Navigator.of(context).pop();
                 if (organizeChatSessions(context, widget.chatRuntime, [session], action) &&
                     action == OxSessionAction.restore &&
-                    !widget.chatRuntime.sessions.any((s) => s.agentId == session.agentId && s.isArchived)) {
+                    !widget.chatRuntime.librarySessions.any((s) => s.agentId == session.agentId && s.isArchived)) {
                   setState(() => _archiveOwner = null);
                 }
               },
@@ -672,10 +698,10 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           OxListTile(
             title: '重命名此对话',
             leading: const Icon(Icons.drive_file_rename_outline_rounded),
-            showDivider: widget.chatRuntime.sessions.length > 1,
+            showDivider: canManageMultiple,
             onTap: () async {
               Navigator.of(context).pop();
-              final renamed = await showChatRenameDialog(context, session.title);
+              final renamed = await showChatRenameDialog(context, displayTitle);
               if (renamed == null || !mounted || !context.mounted) return;
               final runtime = widget.chatRuntime;
               if (!runtime.sessions.contains(session)) {
@@ -686,7 +712,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               OxToast.show(context, '对话标题已更新', tone: OxToastTone.success);
             },
           ),
-          if (widget.chatRuntime.sessions.length > 1)
+          if (canManageMultiple)
             OxListTile(
               title: '删除此对话',
               leading: const Icon(Icons.delete_outline_rounded),
@@ -697,17 +723,17 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 final confirmed = await OxDialog.confirm(
                   context,
                   title: '删除对话',
-                  message: '将永久删除「${session.title}」及全部消息记录，此操作不可恢复。',
+                  message: '将永久删除「$displayTitle」及全部消息记录，此操作不可恢复。',
                   confirmLabel: '确认删除',
                   destructive: true,
                 );
                 if (!confirmed || !mounted) return;
-                widget.chatRuntime.deleteSession(session.id);
+                widget.chatRuntime.deleteSessionFamily(session.id);
                 setState(() {});
                 if (context.mounted) {
                   OxToast.show(
                     context,
-                    '已删除对话「${session.title}」',
+                    '已删除对话「$displayTitle」',
                     tone: OxToastTone.success,
                   );
                 }

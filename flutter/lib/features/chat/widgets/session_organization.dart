@@ -30,7 +30,16 @@ bool organizeChatSessions(
   OxSessionAction action,
 ) {
   try {
-    runtime.organizeSessions(sessions, action);
+    final expanded = <OxChatSessionMeta>{};
+    for (final s in sessions) {
+      final family = runtime.branchFamilyOf(s.id);
+      if (family.isEmpty) {
+        expanded.add(s);
+      } else {
+        expanded.addAll(family);
+      }
+    }
+    runtime.organizeSessions(expanded, action);
     OxToast.show(
       context,
       '已${action.label} ${sessions.length} 个对话',

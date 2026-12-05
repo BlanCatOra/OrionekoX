@@ -226,6 +226,35 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final _memoryTabOrigin = Object();
   final _memoryAgentChoice = Expando<String>();
   final _memoryRouteOwner = Expando<String>();
+  FocusNode? _trackedEditableFocus;
+  bool _imeDismissedForFocus = false;
+  double _lastBottomViewInset = 0;
+  DateTime? _lastRootBackAt;
+  final ValueNotifier<int> _imeBackRevision = ValueNotifier<int>(0);
+
+  static bool _isEditableFocus(FocusNode? node) {
+    if (node == null || !node.hasFocus) return false;
+    final ctx = node.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  void _onPrimaryFocusChanged() {
+    final focus = FocusManager.instance.primaryFocus;
+    if (_isEditableFocus(focus)) {
+      if (!identical(focus, _trackedEditableFocus)) {
+        _trackedEditableFocus = focus;
+        _imeDismissedForFocus = false;
+        _lastBottomViewInset = 0.0;
+        _imeBackRevision.value++;
+      }
+    } else if (_trackedEditableFocus != null || _imeDismissedForFocus) {
+      _trackedEditableFocus = null;
+      _imeDismissedForFocus = false;
+      _imeBackRevision.value++;
+    }
+  }
 
   @override
   void initState() {
@@ -249,6 +278,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatRuntime.addListener(_checkMemoryVisit);
     widget.providers.addListener(_checkMemoryVisit);
     FocusManager.instance.addEarlyKeyEventHandler(_handleNavigationKey);
+    FocusManager.instance.addListener(_onPrimaryFocusChanged);
     _chatAttachmentTrayOpen.addListener(_syncAttachmentTrayEscape);
     _popGuardCtrl.addListener(_scheduleReplyNavigation);
     _replyNotifications = OxChatTaskNotifications(
@@ -461,6 +491,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatRuntime.removeListener(_checkMemoryVisit);
     widget.providers.removeListener(_checkMemoryVisit);
     FocusManager.instance.removeEarlyKeyEventHandler(_handleNavigationKey);
+    FocusManager.instance.removeListener(_onPrimaryFocusChanged);
+    _imeBackRevision.dispose();
     _runningFromRoot.dispose();
     _desktopGuiSharing.dispose();
     TerminalBackgroundPage.detach();
@@ -801,16 +833,25 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       _drawerCtrl.value = target;
       return;
     }
-    final spring = ScrollSpringSimulation(
-      motion.scaleSpring(OxMotionSpec.softSpring),
-      _drawerCtrl.value,
-      target,
-      velocity.clamp(-6.0, 6.0),
-    );
     if (open) {
+      final spring = ScrollSpringSimulation(
+        motion.scaleSpring(OxMotionSpec.softSpring),
+        _drawerCtrl.value,
+        target,
+        velocity.clamp(-6.0, 6.0),
+      );
       _drawerCtrl.animateWith(spring);
     } else {
-      _drawerCtrl.animateBackWith(spring);
+      final remaining = _drawerCtrl.value.clamp(0.0, 1.0);
+      final speedBoost = (-velocity).clamp(0.0, 6.0);
+      final baseMs = (190 * remaining.clamp(0.45, 1.0) - speedBoost * 12)
+          .clamp(115.0, 190.0)
+          .round();
+      _drawerCtrl.animateBack(
+        0.0,
+        duration: motion.scale(Duration(milliseconds: baseMs)),
+        curve: Curves.easeOutCubic,
+      );
     }
     _updateDrawerProgress();
   }
@@ -1976,6 +2017,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     _chatAttachmentTrayOpen,
                     _runningFromRoot,
                     _chatRuntime.layoutChanges,
+                    _imeBackRevision,
+                    widget.providers,
                   ]),
                   builder: (context, child) {
                     final overlayVisible = _navOverlayVisible.value;
@@ -1987,12 +2030,29 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         _isChatRoot && _chatRuntime.multiSelect;
                     final backgroundTurn = isAndroid &&
                         _runningFromRoot.value && !shellCanPop;
+                    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+                    if (bottomInset > 0) {
+                      _imeDismissedForFocus = false;
+                    } else if (_lastBottomViewInset > 0 && bottomInset == 0) {
+                      _imeDismissedForFocus = true;
+                    }
+                    _lastBottomViewInset = bottomInset;
+                    final editableFocused =
+                        _isEditableFocus(FocusManager.instance.primaryFocus);
+                    final keyboardActive = isAndroid &&
+                        (bottomInset > 0 ||
+                            (editableFocused && !_imeDismissedForFocus));
+                    final doubleBackGuard = isAndroid &&
+                        !shellCanPop &&
+                        widget.providers.doubleBackToExit;
                     return PopScope<Object?>(
                       canPop: !overlayVisible &&
                           !trayVisible &&
                           !selectingMessages &&
                           !shellCanPop &&
-                          !backgroundTurn,
+                          !backgroundTurn &&
+                          !keyboardActive &&
+                          !doubleBackGuard,
                       onPopInvokedWithResult: (didPop, _) {
                         if (didPop) return;
                         if (_isDrawerVisible) {
@@ -2015,9 +2075,40 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           _chatRuntime.clearMultiSelect();
                           return;
                         }
-                        if (backgroundTurn) {
-                          unawaited(OxLifecycleCoordinator.moveAndroidTaskToBack());
+                        if (keyboardActive) {
+                          _imeDismissedForFocus = true;
+                          _imeBackRevision.value++;
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          unawaited(
+                            SystemChannels.textInput.invokeMethod<void>(
+                              'TextInput.hide',
+                            ),
+                          );
+                          unawaited(OxLifecycleCoordinator.hideAndroidKeyboard());
                           return;
+                        }
+                        if (!shellCanPop) {
+                          if (doubleBackGuard) {
+                            final now = DateTime.now();
+                            if (_lastRootBackAt != null &&
+                                now.difference(_lastRootBackAt!) <=
+                                    const Duration(seconds: 2)) {
+                              _lastRootBackAt = null;
+                              unawaited(
+                                OxLifecycleCoordinator.moveAndroidTaskToBack(),
+                              );
+                            } else {
+                              _lastRootBackAt = now;
+                              OxToast.show(context, '再按一次返回桌面');
+                            }
+                            return;
+                          }
+                          if (backgroundTurn) {
+                            unawaited(
+                              OxLifecycleCoordinator.moveAndroidTaskToBack(),
+                            );
+                            return;
+                          }
                         }
                         unawaited(_popFromShellGuarded());
                       },
@@ -2183,7 +2274,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                         visible:
                                                             !overlaySecondary &&
                                                             tooltipsVisible,
-                                                        child: sourcePage,
+                                                        child: OxMotionScope(
+                                                          config: overlaySecondary
+                                                              ? motion.copyWith(
+                                                                  reduceMotion:
+                                                                      true,
+                                                                )
+                                                              : motion,
+                                                          child: sourcePage,
+                                                        ),
                                                       ),
                                                     ),
                                                   ),
@@ -2302,10 +2401,22 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                     child: IndexedStack(
                                                       index: rootIndex,
                                                       children: [
-                                                        _withDesktopBrowser(
-                                                          canShow: activeSub == null &&
-                                                              _activeDestination == OxV4NavDestination.chat,
-                                                          ChatWorkbenchPage(
+                                                        OxMotionScope(
+                                                          config: (rootIndex != 0 ||
+                                                                  rootSubActive ||
+                                                                  overlaySecondary)
+                                                              ? widget.providers
+                                                                    .motion
+                                                                    .copyWith(
+                                                                      reduceMotion:
+                                                                          true,
+                                                                    )
+                                                              : widget.providers
+                                                                    .motion,
+                                                          child: _withDesktopBrowser(
+                                                            canShow: activeSub == null &&
+                                                                _activeDestination == OxV4NavDestination.chat,
+                                                            ChatWorkbenchPage(
                                                           key: _chatPageKey,
                                                           openWebLink: _openChatWebLink,
                                                           chatVisible: activeSub == null && !_desktopSheetOpen &&
@@ -2412,6 +2523,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                                 .chatSessionSettings,
                                                           ),
                                                           ),
+                                                        ),
                                                         ),
                                                         Padding(
                                                           padding: topBarPadding,
@@ -2591,52 +2703,55 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         if (!_isDrawerVisible) return const SizedBox.shrink();
         final progress = _drawerCtrl.value;
         return Positioned.fill(
-          child: GestureDetector(
-            excludeFromSemantics: true,
-            onHorizontalDragStart: _beginDrawerDrag,
-            onHorizontalDragUpdate: (details) =>
-                _updateDrawerDrag(details, width),
-            onHorizontalDragEnd: (details) => _endDrawerDrag(details, width),
-            onHorizontalDragCancel: _cancelDrawerDrag,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                ModalBarrier(
-                  color: t.colors.surfaceOverlay.withValues(
-                    alpha: progress *
-                        (t.brightness == Brightness.dark ? 0.57 : 0.38),
+          child: IgnorePointer(
+            ignoring: !_drawerRequestedOpen && !_draggingDrawer,
+            child: GestureDetector(
+              excludeFromSemantics: true,
+              onHorizontalDragStart: _beginDrawerDrag,
+              onHorizontalDragUpdate: (details) =>
+                  _updateDrawerDrag(details, width),
+              onHorizontalDragEnd: (details) => _endDrawerDrag(details, width),
+              onHorizontalDragCancel: _cancelDrawerDrag,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ModalBarrier(
+                    color: t.colors.surfaceOverlay.withValues(
+                      alpha: progress *
+                          (t.brightness == Brightness.dark ? 0.57 : 0.38),
+                    ),
+                    barrierSemanticsDismissible: false,
+                    onDismiss: _closeDrawer,
                   ),
-                  barrierSemanticsDismissible: false,
-                  onDismiss: _closeDrawer,
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Transform.translate(
-                    offset: Offset(-width * (1 - progress), 0),
-                    child: IgnorePointer(
-                      ignoring: !_drawerRequestedOpen,
-                      child: ExcludeSemantics(
-                        excluding: !_drawerRequestedOpen,
-                        child: FocusScope(
-                          node: _drawerFocus,
-                          canRequestFocus: _drawerRequestedOpen,
-                          descendantsAreFocusable: _drawerRequestedOpen,
-                          includeSemantics: false,
-                          onKeyEvent: (_, event) {
-                            if (event is KeyDownEvent &&
-                                event.logicalKey == LogicalKeyboardKey.escape) {
-                              _closeDrawer();
-                              return KeyEventResult.handled;
-                            }
-                            return KeyEventResult.ignored;
-                          },
-                          child: panel!,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Transform.translate(
+                      offset: Offset(-width * (1 - progress), 0),
+                      child: IgnorePointer(
+                        ignoring: !_drawerRequestedOpen,
+                        child: ExcludeSemantics(
+                          excluding: !_drawerRequestedOpen,
+                          child: FocusScope(
+                            node: _drawerFocus,
+                            canRequestFocus: _drawerRequestedOpen,
+                            descendantsAreFocusable: _drawerRequestedOpen,
+                            includeSemantics: false,
+                            onKeyEvent: (_, event) {
+                              if (event is KeyDownEvent &&
+                                  event.logicalKey == LogicalKeyboardKey.escape) {
+                                _closeDrawer();
+                                return KeyEventResult.handled;
+                              }
+                              return KeyEventResult.ignored;
+                            },
+                            child: panel!,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         );
@@ -4076,6 +4191,18 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           },
                         ),
                       ),
+                      if (OxSystemAssistant.isAndroid)
+                        OxListTile(
+                          leading:
+                              _settingsIcon(t, Icons.keyboard_return_rounded),
+                          title: OxSearchSetting.doubleBackToExit.title,
+                          subtitle: '在首页连续按两次返回键再退回桌面，防止误触',
+                          trailing: OxSwitch(
+                            value: widget.providers.doubleBackToExit,
+                            semanticLabel: '返回两次回到桌面',
+                            onChanged: widget.providers.updateDoubleBackToExit,
+                          ),
+                        ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.shield_outlined),
                         title: '日志导出自动脱敏',
@@ -5218,6 +5345,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 final route = setting?.route;
                 if (setting == OxSearchSetting.startup) {
                   unawaited(_openStartupRootSheet(context));
+                } else if (setting == OxSearchSetting.doubleBackToExit) {
+                  widget.router.pop();
+                  widget.router.switchTab(OxMainTab.settings);
                 } else if (setting != null && route != null) {
                   if (setting.isAssistantSection) {
                     FocusManager.instance.primaryFocus?.unfocus();

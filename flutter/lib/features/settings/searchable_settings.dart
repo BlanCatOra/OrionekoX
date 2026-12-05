@@ -8,6 +8,7 @@ enum OxSearchSetting {
   font('字体设置', '外观与主题', OxSubRouteId.appearanceFont, 'font 字号 字体大小'),
   motion('减弱动效', '偏好', OxSubRouteId.appearanceMotion, 'motion 动画 减少动态效果'),
   startup('默认起始页', '偏好', null, '启动页 首页 startup'),
+  doubleBackToExit('返回两次回到桌面', '偏好', null, '返回 退出 桌面 防误触 back exit double'),
   providers('Provider', '模型与 Agent', OxSubRouteId.providers, '服务商 模型 API Key base URL'),
   agents('Agent', '模型与 Agent', OxSubRouteId.agentWorkspace, '智能体 角色'),
   persona(
@@ -85,7 +86,9 @@ enum OxSearchSetting {
 
   double score(String term) {
     final android = OxSystemAssistant.isAndroid;
-    if ((route == OxSubRouteId.systemAssistant || this == phoneDisplay) &&
+    if ((route == OxSubRouteId.systemAssistant ||
+            this == phoneDisplay ||
+            this == doubleBackToExit) &&
         !android) {
       return 0;
     }

@@ -175,12 +175,18 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
       body['max_output_tokens'] = effectiveMaxTokens;
     }
 
-    final effort = (options?.reasoningEffort ?? 'auto').trim();
-    if (!isNonReasoningStandard && effort.isNotEmpty && effort != 'auto') {
-      body['reasoning'] = <String, dynamic>{
-        'effort': effort,
-        'summary': 'auto',
-      };
+    final effort = (options?.reasoningEffort ?? 'auto').trim().toLowerCase();
+    if (!isNonReasoningStandard) {
+      if (effort.isNotEmpty && effort != 'auto' && effort != 'none') {
+        body['reasoning'] = <String, dynamic>{
+          'effort': effort == 'max' ? 'high' : effort,
+          'summary': 'auto',
+        };
+      } else if (effort == 'auto' &&
+          options?.includeThoughts == true &&
+          isReasoningOnly) {
+        body['reasoning'] = const <String, dynamic>{'summary': 'auto'};
+      }
     }
 
     if (options != null) {

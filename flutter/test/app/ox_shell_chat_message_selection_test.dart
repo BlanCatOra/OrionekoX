@@ -157,6 +157,7 @@ void main() {
     final fixture = await _Fixture.mount(tester);
     final runtime = fixture.runtime;
     final source = runtime.activeSessionId;
+    final sourceTitle = runtime.activeSession.title;
     const noon = '核对午间云量';
     const night = '核对夜间气压';
     await fixture.send(tester, noon);
@@ -208,7 +209,7 @@ void main() {
 
     expect(fixture.submitted, [noon, night, night]);
     expect(runtime.activeSessionId, isNot(source));
-    expect(runtime.activeSession.title, endsWith(' · 分支'));
+    expect(runtime.activeSession.title, sourceTitle);
     expect(runtime.sessions.length, sessions.length + 1);
     final branchQuestion = runtime.messages.lastWhere((row) => row.isUser);
     final branchReply = runtime.messages.last;
