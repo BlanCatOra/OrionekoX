@@ -235,7 +235,9 @@ class OxAnthropicProtocol extends OxProviderProtocol {
         ? requestedMax
         : defaultMaxTokens;
     if (thinkingBudget != null && resolvedMaxTokens <= thinkingBudget) {
-      resolvedMaxTokens = thinkingBudget + 4096;
+      final headroom =
+          requestedMax != null && requestedMax > 0 ? requestedMax : 4096;
+      resolvedMaxTokens = thinkingBudget + headroom;
     }
 
     final body = <String, dynamic>{

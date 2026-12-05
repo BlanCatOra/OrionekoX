@@ -352,9 +352,11 @@ class OxProviderConfig {
   }
 
   String effectiveReasoningEffortFor(String model) {
+    final settings = modelSettings[model];
+    if (settings == null) return effectiveReasoningEffort;
     if (!capabilitiesForModel(model).supportsThinking) return 'auto';
-    final level = modelSettings[model]?.thinkingLevel.trim().toLowerCase();
-    if (level != null && level.isNotEmpty && level != 'auto') return level;
+    final level = settings.thinkingLevel.trim().toLowerCase();
+    if (level.isNotEmpty && level != 'auto') return level;
     return effectiveReasoningEffort;
   }
 

@@ -8,13 +8,13 @@
 
 ## Download
 
-[Android 5.1.5 / Desktop 1.3.5](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.5) · [Changelog](CHANGELOG.md)
+[Android 5.1.6 / Desktop 1.3.6](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.6) · [Changelog](CHANGELOG.md)
 
 | Platform | Installer or archive |
 | --- | --- |
-| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-5.1.5-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-5.1.5-arm64-v8a_x86_64.apk) |
-| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-Desktop-1.3.5-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-Desktop-1.3.5-windows-arm64.zip) |
-| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-Desktop-1.3.5-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-Desktop-1.3.5-linux-arm64.tar.gz) |
+| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.6/OrionekoX-5.1.6-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.6/OrionekoX-5.1.6-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.6/OrionekoX-Desktop-1.3.6-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.6/OrionekoX-Desktop-1.3.6-windows-arm64.zip) |
+| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.6/OrionekoX-Desktop-1.3.6-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.6/OrionekoX-Desktop-1.3.6-linux-arm64.tar.gz) |
 
 **We recommend against installing any previous version older than the latest release.**
 

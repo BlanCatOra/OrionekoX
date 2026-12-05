@@ -2041,7 +2041,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         _isEditableFocus(FocusManager.instance.primaryFocus);
                     final keyboardActive = isAndroid &&
                         (bottomInset > 0 ||
-                            (editableFocused && !_imeDismissedForFocus));
+                            (!shellCanPop &&
+                                editableFocused &&
+                                !_imeDismissedForFocus));
                     final doubleBackGuard = isAndroid &&
                         !shellCanPop &&
                         widget.providers.doubleBackToExit;
@@ -2274,15 +2276,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                         visible:
                                                             !overlaySecondary &&
                                                             tooltipsVisible,
-                                                        child: OxMotionScope(
-                                                          config: overlaySecondary
-                                                              ? motion.copyWith(
-                                                                  reduceMotion:
-                                                                      true,
-                                                                )
-                                                              : motion,
-                                                          child: sourcePage,
-                                                        ),
+                                                        child: sourcePage,
                                                       ),
                                                     ),
                                                   ),
@@ -2401,22 +2395,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                     child: IndexedStack(
                                                       index: rootIndex,
                                                       children: [
-                                                        OxMotionScope(
-                                                          config: (rootIndex != 0 ||
-                                                                  rootSubActive ||
-                                                                  overlaySecondary)
-                                                              ? widget.providers
-                                                                    .motion
-                                                                    .copyWith(
-                                                                      reduceMotion:
-                                                                          true,
-                                                                    )
-                                                              : widget.providers
-                                                                    .motion,
-                                                          child: _withDesktopBrowser(
-                                                            canShow: activeSub == null &&
-                                                                _activeDestination == OxV4NavDestination.chat,
-                                                            ChatWorkbenchPage(
+                                                        _withDesktopBrowser(
+                                                          canShow: activeSub == null &&
+                                                              _activeDestination == OxV4NavDestination.chat,
+                                                          ChatWorkbenchPage(
                                                           key: _chatPageKey,
                                                           openWebLink: _openChatWebLink,
                                                           chatVisible: activeSub == null && !_desktopSheetOpen &&
@@ -2523,7 +2505,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                                 .chatSessionSettings,
                                                           ),
                                                           ),
-                                                        ),
                                                         ),
                                                         Padding(
                                                           padding: topBarPadding,
