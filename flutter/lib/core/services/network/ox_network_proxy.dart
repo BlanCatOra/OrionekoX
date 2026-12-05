@@ -1031,6 +1031,10 @@ class OxMihomoYamlBuilder {
     root['external-controller'] = '127.0.0.1:$controllerPort';
     root['secret'] = controllerSecret;
     root['tun'] = {'enable': false};
+    root['geo-auto-update'] = false;
+    if (!hasGeoIp && !hasGeoSite) {
+      root['geodata-mode'] = false;
+    }
 
     _normalizeProxies(root);
     _sanitizeDns(root, hasGeoIp: hasGeoIp, hasGeoSite: hasGeoSite);
@@ -1117,9 +1121,21 @@ class OxMihomoYamlBuilder {
     }
     if (dns['fallback-filter'] is Map) {
       final ff = Map<String, dynamic>.from(dns['fallback-filter'] as Map);
-      if (!hasGeoIp) ff['geoip'] = false;
+      if (!hasGeoIp) {
+        ff['geoip'] = false;
+        ff.remove('geoip-code');
+      }
       if (!hasGeoSite) ff.remove('geosite');
       dns['fallback-filter'] = ff;
+    }
+    if (!hasGeoSite && dns['nameserver-policy'] is Map) {
+      final policy = Map<String, dynamic>.from(dns['nameserver-policy'] as Map);
+      policy.removeWhere((k, _) => k.toString().toLowerCase().contains('geosite:'));
+      if (policy.isEmpty) {
+        dns.remove('nameserver-policy');
+      } else {
+        dns['nameserver-policy'] = policy;
+      }
     }
     root['dns'] = dns;
   }

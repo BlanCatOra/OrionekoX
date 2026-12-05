@@ -146,6 +146,62 @@ class OxMihomoController {
     return null;
   }
 
+  static const _mmdbMarker = <int>[
+    0xAB, 0xCD, 0xEF, 0x4D, 0x61, 0x78, 0x4D, 0x69, 0x6E, 0x64, 0x2E, 0x63,
+    0x6F, 0x6D, // \xab\xcd\xefMaxMind.com
+  ];
+
+  /// Checks whether [file] is a complete, non-corrupted MaxMind DB file.
+  static bool isValidMmdbFile(File file) {
+    try {
+      if (!file.existsSync()) return false;
+      final len = file.lengthSync();
+      if (len < 65536) return false;
+      final readLen = len > 131072 ? 131072 : len;
+      final raf = file.openSync(mode: FileMode.read);
+      try {
+        raf.setPositionSync(len - readLen);
+        final tail = raf.readSync(readLen);
+        for (var i = tail.length - _mmdbMarker.length; i >= 0; i--) {
+          var matched = true;
+          for (var j = 0; j < _mmdbMarker.length; j++) {
+            if (tail[i + j] != _mmdbMarker[j]) {
+              matched = false;
+              break;
+            }
+          }
+          if (matched) return true;
+        }
+        return false;
+      } finally {
+        raf.closeSync();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static bool _validateAndHealGeoAssets(
+    Directory workDir, {
+    required bool isMmdb,
+    required List<String> names,
+  }) {
+    var hasValid = false;
+    for (final name in names) {
+      final f = File('${workDir.path}/$name');
+      if (!f.existsSync()) continue;
+      final ok = isMmdb ? isValidMmdbFile(f) : f.lengthSync() >= 65536;
+      if (ok) {
+        hasValid = true;
+      } else {
+        try {
+          f.deleteSync();
+        } catch (_) {}
+      }
+    }
+    return hasValid;
+  }
+
   Future<void> start({
     required String binaryPath,
     required Directory workDir,
@@ -170,9 +226,16 @@ class OxMihomoController {
     final controllerPort = await _allocateLoopbackPort();
     final secret = _randomSecret();
 
-    final hasGeoIp = File('${workDir.path}/geoip.metadb').existsSync() ||
-        File('${workDir.path}/Country.mmdb').existsSync();
-    final hasGeoSite = File('${workDir.path}/geosite.dat').existsSync();
+    final hasGeoIp = _validateAndHealGeoAssets(
+      workDir,
+      isMmdb: true,
+      names: const ['geoip.metadb', 'Country.mmdb'],
+    );
+    final hasGeoSite = _validateAndHealGeoAssets(
+      workDir,
+      isMmdb: false,
+      names: const ['geosite.dat', 'GeoSite.dat'],
+    );
 
     final runtimeYaml = OxMihomoYamlBuilder.buildRuntimeYaml(
       sourceYaml: profile.rawYaml,

@@ -428,5 +428,29 @@ rules:
       expect(runtime.mihomo.isRunning, isFalse);
       expect(runtime.lastError, isEmpty);
     });
+
+    test('isValidMmdbFile rejects corrupt files and accepts MaxMind marker',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('ox-mmdb-test-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+
+      final corrupt = File('${dir.path}/corrupt.metadb')
+        ..writeAsBytesSync(List<int>.filled(4096, 0x41));
+      expect(OxMihomoController.isValidMmdbFile(corrupt), isFalse);
+
+      final bigCorrupt = File('${dir.path}/big-corrupt.metadb')
+        ..writeAsBytesSync(List<int>.filled(70000, 0x41));
+      expect(OxMihomoController.isValidMmdbFile(bigCorrupt), isFalse);
+
+      final validBytes = <int>[
+        ...List<int>.filled(70000, 0x00),
+        0xAB, 0xCD, 0xEF, 0x4D, 0x61, 0x78, 0x4D, 0x69, 0x6E, 0x64, 0x2E, 0x63,
+        0x6F, 0x6D,
+        0xA1, 0x00,
+      ];
+      final valid = File('${dir.path}/valid.metadb')
+        ..writeAsBytesSync(validBytes);
+      expect(OxMihomoController.isValidMmdbFile(valid), isTrue);
+    });
   });
 }
