@@ -1,6 +1,6 @@
 # OrionekoX 桌面版
 
-桌面版把对话、终端和资料放在同一个应用窗口。可以连接模型 API，也可以从电脑上已登录的 CLI 接续对话。 [桌面版下载](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.3)
+桌面版把对话、终端和资料放在同一个应用窗口。可以连接模型 API，也可以从电脑上已登录的 CLI 接续对话。 [桌面版下载](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.5)
 
 ## 安装
 

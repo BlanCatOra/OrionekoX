@@ -8,15 +8,17 @@
 
 ## 下载
 
-[Android 5.1.3 / 桌面 1.3.3](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.3) · [版本记录](CHANGELOG.md)
+[Android 5.1.5 / 桌面 1.3.5](https://github.com/BlanCatOra/OrionekoX/releases/tag/v5.1.5) · [版本记录](CHANGELOG.md)
 
 | 平台 | 安装包 |
 | --- | --- |
-| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-5.1.3-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-5.1.3-arm64-v8a_x86_64.apk) |
-| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-Desktop-1.3.3-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-Desktop-1.3.3-windows-arm64.zip) |
-| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-Desktop-1.3.3-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.3/OrionekoX-Desktop-1.3.3-linux-arm64.tar.gz) |
+| Android | [ARM64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-5.1.5-arm64-v8a.apk) · [ARM64 + x86_64 APK](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-5.1.5-arm64-v8a_x86_64.apk) |
+| Windows 11 | [x64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-Desktop-1.3.5-windows-x64.zip) · [ARM64 ZIP](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-Desktop-1.3.5-windows-arm64.zip) |
+| Linux | [x86_64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-Desktop-1.3.5-linux-x86_64.tar.gz) · [ARM64 tar.gz](https://github.com/BlanCatOra/OrionekoX/releases/download/v5.1.5/OrionekoX-Desktop-1.3.5-linux-arm64.tar.gz) |
 
 **不建议安装最新版本以往的任何历史版本。**
+
+> 内置「网络资源」板块收录的社区提示词框架与索引均保留原作者及仓库署名，版权归原作者所有；如原作者或权利方希望调整署名或下架对应条目，请通过本仓库 Issues 联系移除。
 
 Windows 完整解压后打开 `orionekox.exe`。使用终端前需要安装 PowerShell 7。Linux 解压后运行 `./orionekox`，或执行 `./install-desktop.sh` 添加到应用菜单。 [桌面安装](docs/desktop.md)
 
