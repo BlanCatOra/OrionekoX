@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/network/ox_app_proxy_runtime.dart';
 import 'package:orionekox/core/services/network/ox_local_proxy_bridge.dart';
+import 'package:orionekox/core/services/network/ox_mihomo_controller.dart';
 import 'package:orionekox/core/services/network/ox_network_proxy.dart';
 import 'package:yaml/yaml.dart';
 
@@ -399,6 +400,33 @@ rules:
       );
       expect(kept, contains('GEOSITE,cn,DIRECT'));
       expect(kept, contains('GEOIP,CN,DIRECT'));
+    });
+
+    test('parseContentDispositionName decodes UTF-8 and quoted filenames', () {
+      expect(
+        OxMihomoController.parseContentDispositionName(
+          "attachment;filename*=UTF-8''%E5%90%B9%E9%9B%AA%E4%BA%91",
+        ),
+        '吹雪云',
+      );
+      expect(
+        OxMihomoController.parseContentDispositionName(
+          'attachment; filename="my-sub.yaml"',
+        ),
+        'my-sub.yaml',
+      );
+      expect(OxMihomoController.parseContentDispositionName(null), isNull);
+    });
+
+    test('OxAppProxyRuntime leaves lastError empty when Mihomo has no profile',
+        () async {
+      final runtime = OxAppProxyRuntime.instance;
+      addTearDown(runtime.resetForTest);
+      await runtime.applyConfig(
+        const OxNetworkProxyConfig(mode: OxProxyMode.mihomo),
+      );
+      expect(runtime.mihomo.isRunning, isFalse);
+      expect(runtime.lastError, isEmpty);
     });
   });
 }

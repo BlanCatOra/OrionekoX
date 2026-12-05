@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'ox_app_proxy_runtime.dart';
 import 'ox_network_proxy.dart';
 
 class OxMihomoProxyGroupInfo {
@@ -61,6 +62,7 @@ class OxSubscriptionFetchResult {
   const OxSubscriptionFetchResult({
     required this.rawYaml,
     required this.sourceType,
+    this.suggestedName,
     this.uploadBytes,
     this.downloadBytes,
     this.totalBytes,
@@ -69,6 +71,7 @@ class OxSubscriptionFetchResult {
 
   final String rawYaml;
   final String sourceType; // 'subscription'
+  final String? suggestedName;
   final int? uploadBytes;
   final int? downloadBytes;
   final int? totalBytes;
@@ -388,47 +391,125 @@ class OxMihomoController {
     return null;
   }
 
+  Future<Map<String, int?>> testGroupDelays(
+    List<String> nodeNames, {
+    String url = 'https://www.gstatic.com/generate_204',
+    int timeoutMs = 4500,
+    int concurrency = 4,
+  }) async {
+    final results = <String, int?>{};
+    if (nodeNames.isEmpty) return results;
+    final queue = List<String>.from(nodeNames);
+    final workerCount = concurrency.clamp(1, queue.length);
+
+    Future<void> worker() async {
+      while (queue.isNotEmpty) {
+        final name = queue.removeAt(0);
+        try {
+          results[name] = await testDelay(name, url: url, timeoutMs: timeoutMs);
+        } catch (_) {
+          results[name] = null;
+        }
+      }
+    }
+
+    await Future.wait(List.generate(workerCount, (_) => worker()));
+    return results;
+  }
+
+  static Future<int> allocateLoopbackPort() => _allocateLoopbackPort();
+
+  static String? parseContentDispositionName(String? header) {
+    if (header == null || header.trim().isEmpty) return null;
+    final starMatch = RegExp(
+      r"filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)",
+    ).firstMatch(header);
+    if (starMatch != null) {
+      final raw = starMatch.group(1)?.trim() ?? '';
+      if (raw.isNotEmpty) {
+        try {
+          return Uri.decodeComponent(raw).trim();
+        } catch (_) {
+          return raw;
+        }
+      }
+    }
+    final plainMatch = RegExp(
+      r'filename\s*=\s*"?([^";]+)"?',
+      caseSensitive: false,
+    ).firstMatch(header);
+    if (plainMatch != null) {
+      final raw = plainMatch.group(1)?.trim() ?? '';
+      if (raw.isNotEmpty) return raw;
+    }
+    return null;
+  }
+
   static Future<OxSubscriptionFetchResult> fetchSubscription(String url) async {
     final uri = Uri.tryParse(url.trim());
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw const FormatException('订阅 URL 格式无效');
     }
-    final client = HttpClient()
-      ..findProxy = ((_) => 'DIRECT')
-      ..connectionTimeout = const Duration(seconds: 15);
-    try {
-      final req = await client.getUrl(uri);
-      req.headers.set(HttpHeaders.userAgentHeader, 'ClashMetaForAndroid/2.11');
-      final resp = await req.close().timeout(const Duration(seconds: 25));
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw HttpException('订阅拉取失败: HTTP ${resp.statusCode}');
-      }
-      final body = await utf8.decodeStream(resp);
-      final userInfoHeader = resp.headers.value('subscription-userinfo') ?? '';
-      final stats = _parseSubscriptionUserInfo(userInfoHeader);
 
-      final trimmed = body.trim();
-      String rawYaml;
-      if (trimmed.contains('proxies:') || trimmed.contains('proxy-groups:')) {
-        rawYaml = trimmed;
-      } else {
-        final parsedLinks = OxProxyLinkParser.parseShareInput(trimmed);
-        if (parsedLinks.isEmpty) {
-          throw const FormatException('订阅返回内容既不是 Clash YAML，也不包含受支持的节点链接');
+    Future<OxSubscriptionFetchResult> perform(String? proxyUrl) async {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+      if (proxyUrl != null) {
+        final parsed = Uri.tryParse(proxyUrl);
+        if (parsed != null && parsed.host.isNotEmpty && parsed.hasPort) {
+          client.findProxy = (_) => 'PROXY ${parsed.host}:${parsed.port}';
         }
-        rawYaml = OxProxyLinkParser.buildMihomoYamlFromProxies(parsedLinks);
+      } else {
+        client.findProxy = (_) => 'DIRECT';
       }
+      try {
+        final req = await client.getUrl(uri);
+        req.headers.set(HttpHeaders.userAgentHeader, 'ClashMetaForAndroid/2.11');
+        final resp = await req.close().timeout(const Duration(seconds: 25));
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw HttpException('订阅拉取失败: HTTP ${resp.statusCode}');
+        }
+        final body = await utf8.decodeStream(resp);
+        final userInfoHeader = resp.headers.value('subscription-userinfo') ?? '';
+        final stats = _parseSubscriptionUserInfo(userInfoHeader);
+        final disposition = resp.headers.value('content-disposition');
+        final suggestedName =
+            parseContentDispositionName(disposition) ?? uri.host;
 
-      return OxSubscriptionFetchResult(
-        rawYaml: rawYaml,
-        sourceType: 'subscription',
-        uploadBytes: stats.$1,
-        downloadBytes: stats.$2,
-        totalBytes: stats.$3,
-        expireMs: stats.$4,
-      );
-    } finally {
-      client.close(force: true);
+        final trimmed = body.trim();
+        String rawYaml;
+        if (trimmed.contains('proxies:') || trimmed.contains('proxy-groups:')) {
+          rawYaml = trimmed;
+        } else {
+          final parsedLinks = OxProxyLinkParser.parseShareInput(trimmed);
+          if (parsedLinks.isEmpty) {
+            throw const FormatException('订阅返回内容既不是 Clash YAML，也不包含受支持的节点链接');
+          }
+          rawYaml = OxProxyLinkParser.buildMihomoYamlFromProxies(parsedLinks);
+        }
+
+        return OxSubscriptionFetchResult(
+          rawYaml: rawYaml,
+          sourceType: 'subscription',
+          suggestedName: suggestedName,
+          uploadBytes: stats.$1,
+          downloadBytes: stats.$2,
+          totalBytes: stats.$3,
+          expireMs: stats.$4,
+        );
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    try {
+      return await perform(null);
+    } catch (directError) {
+      final activeProxy = OxAppProxyRuntime.instance.activeHttpProxyUrl;
+      if (activeProxy != null && activeProxy.isNotEmpty) {
+        return await perform(activeProxy);
+      }
+      if (directError is FormatException) rethrow;
+      rethrow;
     }
   }
 

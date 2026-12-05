@@ -68,6 +68,8 @@ class OxTailscaleService implements OxTailscaleBackend {
   String _runningHostname = '';
   String _runningLoginServer = '';
   String _runningAuthKey = '';
+  int? _runningFixedSocksPort;
+  String _runningUpstreamProxy = '';
 
   String _tailscaleIp = '';
   String _magicDnsName = '';
@@ -159,17 +161,23 @@ class OxTailscaleService implements OxTailscaleBackend {
     required OxTailscaleConfig config,
     required Directory workDir,
     String? androidNativeLibDir,
+    int? fixedSocksPort,
+    String? upstreamHttpProxyUrl,
   }) async {
     if (!enabled) {
       await stop();
       return;
     }
 
+    final upstreamProxy = upstreamHttpProxyUrl?.trim() ?? '';
+
     // If already running with same identity, update prefs live via HTTP control API.
     if (isRunning &&
         _runningHostname == config.hostname &&
         _runningLoginServer == config.loginServer &&
-        _runningAuthKey == config.authKey) {
+        _runningAuthKey == config.authKey &&
+        _runningFixedSocksPort == fixedSocksPort &&
+        _runningUpstreamProxy == upstreamProxy) {
       await applyLivePrefs(config);
       await refreshStatus();
       return;
@@ -208,7 +216,19 @@ class OxTailscaleService implements OxTailscaleBackend {
       'TMPDIR': tmpDir.path,
       tokenEnvKey: token,
       if (config.authKey.isNotEmpty) authEnvKey: config.authKey,
+      if (upstreamProxy.isNotEmpty) ...{
+        'HTTP_PROXY': upstreamProxy,
+        'HTTPS_PROXY': upstreamProxy,
+        'http_proxy': upstreamProxy,
+        'https_proxy': upstreamProxy,
+        'NO_PROXY': '127.0.0.1,localhost,::1,100.64.0.0/10,.ts.net',
+        'no_proxy': '127.0.0.1,localhost,::1,100.64.0.0/10,.ts.net',
+      },
     };
+
+    final socksListen = (fixedSocksPort != null && fixedSocksPort > 0)
+        ? '127.0.0.1:$fixedSocksPort'
+        : '127.0.0.1:0';
 
     final args = <String>[
       '--state-dir',
@@ -231,7 +251,7 @@ class OxTailscaleService implements OxTailscaleBackend {
       '--http-listen',
       '127.0.0.1:0',
       '--socks-listen',
-      '127.0.0.1:0',
+      socksListen,
       '--control-listen',
       '127.0.0.1:0',
     ];
@@ -247,6 +267,8 @@ class OxTailscaleService implements OxTailscaleBackend {
     _runningHostname = config.hostname;
     _runningLoginServer = config.loginServer;
     _runningAuthKey = config.authKey;
+    _runningFixedSocksPort = fixedSocksPort;
+    _runningUpstreamProxy = upstreamProxy;
 
     final readyCompleter = Completer<Map<String, dynamic>>();
     proc.stdout

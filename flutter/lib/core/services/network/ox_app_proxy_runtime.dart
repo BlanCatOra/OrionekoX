@@ -26,6 +26,8 @@ abstract class OxTailscaleBackend {
     required OxTailscaleConfig config,
     required Directory workDir,
     String? androidNativeLibDir,
+    int? fixedSocksPort,
+    String? upstreamHttpProxyUrl,
   });
 
   Future<void> stop();
@@ -241,6 +243,15 @@ class OxAppProxyRuntime extends ChangeNotifier {
     return delay;
   }
 
+  Future<Map<String, int?>> testMihomoGroupDelays(List<String> nodeNames) async {
+    final results = await mihomo.testGroupDelays(
+      nodeNames,
+      url: _config.mihomo.latencyTestUrl,
+    );
+    await refreshMihomoSnapshot();
+    return results;
+  }
+
   Future<OxProxyConnectivityResult> testConnectivity({Uri? targetUri}) async {
     final uri =
         targetUri ?? Uri.parse('https://www.gstatic.com/generate_204');
@@ -323,21 +334,14 @@ class OxAppProxyRuntime extends ChangeNotifier {
 
       if (!needsTailscale) {
         await _tailscaleBackend?.stop();
-      } else if (_tailscaleBackend != null) {
-        await _tailscaleBackend!.reconcile(
-          enabled: true,
-          config: cfg.tailscale,
-          workDir: Directory('${rootDir.path}/tailnet'),
-          androidNativeLibDir: _androidNativeLibDir,
-        );
-      } else if (cfg.mode == OxProxyMode.tailscaleOnly) {
-        _lastError = 'Tailscale 用户态核心尚未初始化';
       }
 
-      if (!needsMihomo) {
-        await mihomo.stop();
-        _mihomoSnapshot = const OxMihomoSnapshot();
-      } else {
+      final hasActiveMihomoProfile = cfg.mihomo.activeProfile != null &&
+          cfg.mihomo.activeProfile!.rawYaml.trim().isNotEmpty;
+
+      if (cfg.mode == OxProxyMode.tailscaleAndMihomo &&
+          hasActiveMihomoProfile &&
+          needsMihomo) {
         final bin = await OxMihomoController.resolveBinaryPath(
           overridePath: cfg.mihomo.binaryPathOverride,
           androidNativeLibDir: _androidNativeLibDir,
@@ -349,14 +353,67 @@ class OxAppProxyRuntime extends ChangeNotifier {
           );
           _lastError = '未找到 ox-mihomo 内核二进制文件，请先构建或指定内核路径';
         } else {
+          final tsSocksPort = await OxMihomoController.allocateLoopbackPort();
           await mihomo.start(
             binaryPath: bin,
             workDir: Directory('${rootDir.path}/mihomo'),
             config: cfg.mihomo,
-            tailscaleSocksPort: _tailscaleBackend?.socksPort,
-            chainViaTailscale: cfg.mode == OxProxyMode.tailscaleAndMihomo,
+            tailscaleSocksPort: tsSocksPort,
+            chainViaTailscale: true,
           );
           _mihomoSnapshot = await mihomo.fetchSnapshot();
+          if (_tailscaleBackend != null) {
+            await _tailscaleBackend!.reconcile(
+              enabled: true,
+              config: cfg.tailscale,
+              workDir: Directory('${rootDir.path}/tailnet'),
+              androidNativeLibDir: _androidNativeLibDir,
+              fixedSocksPort: tsSocksPort,
+              upstreamHttpProxyUrl: mihomo.httpProxyUrl,
+            );
+          }
+        }
+      } else {
+        if (needsTailscale) {
+          if (_tailscaleBackend != null) {
+            await _tailscaleBackend!.reconcile(
+              enabled: true,
+              config: cfg.tailscale,
+              workDir: Directory('${rootDir.path}/tailnet'),
+              androidNativeLibDir: _androidNativeLibDir,
+            );
+          } else if (cfg.mode == OxProxyMode.tailscaleOnly) {
+            _lastError = 'Tailscale 用户态核心尚未初始化';
+          }
+        }
+
+        if (!needsMihomo) {
+          await mihomo.stop();
+          _mihomoSnapshot = const OxMihomoSnapshot();
+        } else if (!hasActiveMihomoProfile) {
+          await mihomo.stop();
+          _mihomoSnapshot = const OxMihomoSnapshot();
+        } else {
+          final bin = await OxMihomoController.resolveBinaryPath(
+            overridePath: cfg.mihomo.binaryPathOverride,
+            androidNativeLibDir: _androidNativeLibDir,
+          );
+          if (bin == null) {
+            await mihomo.stop();
+            _mihomoSnapshot = const OxMihomoSnapshot(
+              lastError: '未找到 ox-mihomo 内核二进制文件',
+            );
+            _lastError = '未找到 ox-mihomo 内核二进制文件，请先构建或指定内核路径';
+          } else {
+            await mihomo.start(
+              binaryPath: bin,
+              workDir: Directory('${rootDir.path}/mihomo'),
+              config: cfg.mihomo,
+              tailscaleSocksPort: _tailscaleBackend?.socksPort,
+              chainViaTailscale: false,
+            );
+            _mihomoSnapshot = await mihomo.fetchSnapshot();
+          }
         }
       }
 

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -12,6 +11,7 @@ import 'package:orionekox/core/services/network/ox_network_proxy.dart';
 import 'package:orionekox/core/services/network/ox_tailscale_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class NetworkProxyPage extends StatefulWidget {
   const NetworkProxyPage({super.key, required this.providers});
@@ -25,37 +25,25 @@ class NetworkProxyPage extends StatefulWidget {
 class _NetworkProxyPageState extends State<NetworkProxyPage> {
   final _runtime = OxAppProxyRuntime.instance;
 
-  late final TextEditingController _noProxyCtrl;
   late final TextEditingController _manualHostCtrl;
   late final TextEditingController _manualPortCtrl;
   late final TextEditingController _manualUserCtrl;
   late final TextEditingController _manualPassCtrl;
-  late final TextEditingController _mihomoBinCtrl;
-  late final TextEditingController _tsHostnameCtrl;
-  late final TextEditingController _tsLoginServerCtrl;
-  late final TextEditingController _tsAuthKeyCtrl;
-  late final TextEditingController _tsExitNodeCtrl;
 
   OxProxyConnectivityResult? _connectivityResult;
   bool _testingConnectivity = false;
   bool _busyAction = false;
-  String? _bannerNotice;
+  bool _showManualAuth = false;
 
   @override
   void initState() {
     super.initState();
     final cfg = widget.providers.networkProxy;
-    _noProxyCtrl = TextEditingController(text: cfg.noProxy);
     _manualHostCtrl = TextEditingController(text: cfg.host);
     _manualPortCtrl = TextEditingController(text: '${cfg.port}');
     _manualUserCtrl = TextEditingController(text: cfg.username);
     _manualPassCtrl = TextEditingController(text: cfg.password);
-    _mihomoBinCtrl =
-        TextEditingController(text: cfg.mihomo.binaryPathOverride ?? '');
-    _tsHostnameCtrl = TextEditingController(text: cfg.tailscale.hostname);
-    _tsLoginServerCtrl = TextEditingController(text: cfg.tailscale.loginServer);
-    _tsAuthKeyCtrl = TextEditingController(text: cfg.tailscale.authKey);
-    _tsExitNodeCtrl = TextEditingController(text: cfg.tailscale.exitNode);
+    _showManualAuth = cfg.username.isNotEmpty || cfg.password.isNotEmpty;
 
     widget.providers.addListener(_onStateChanged);
     _runtime.addListener(_onStateChanged);
@@ -65,16 +53,10 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
   void dispose() {
     widget.providers.removeListener(_onStateChanged);
     _runtime.removeListener(_onStateChanged);
-    _noProxyCtrl.dispose();
     _manualHostCtrl.dispose();
     _manualPortCtrl.dispose();
     _manualUserCtrl.dispose();
     _manualPassCtrl.dispose();
-    _mihomoBinCtrl.dispose();
-    _tsHostnameCtrl.dispose();
-    _tsLoginServerCtrl.dispose();
-    _tsAuthKeyCtrl.dispose();
-    _tsExitNodeCtrl.dispose();
     super.dispose();
   }
 
@@ -84,17 +66,15 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
 
   OxNetworkProxyConfig get _cfg => widget.providers.networkProxy;
 
-  Future<void> _save(OxNetworkProxyConfig next, {String? notice}) async {
-    setState(() {
-      _busyAction = true;
-      if (notice != null) _bannerNotice = notice;
-    });
+  Future<void> _save(OxNetworkProxyConfig next, {String? toast}) async {
+    setState(() => _busyAction = true);
     try {
       await widget.providers.updateNetworkProxy(next);
-    } finally {
-      if (mounted) {
-        setState(() => _busyAction = false);
+      if (toast != null && mounted) {
+        OxToast.show(context, toast);
       }
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
     }
   }
 
@@ -108,89 +88,111 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
     }
   }
 
-  Future<bool?> _showTwoFieldSheet({
+  Future<({String name, String value})?> _showImportSheet({
     required String title,
-    required TextEditingController nameCtrl,
-    required TextEditingController valueCtrl,
+    required String defaultName,
+    required String nameHint,
     required String valueLabel,
     required String valueHint,
     required String confirmLabel,
-    int valueMaxLines = 2,
-    bool monoValue = false,
-  }) =>
-      OxSheet.show<bool>(
-        context,
-        title: title,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            OxTextField(
-              controller: nameCtrl,
-              label: '配置名称',
+    int valueMaxLines = 3,
+  }) async {
+    final nameCtrl = TextEditingController();
+    final valueCtrl = TextEditingController();
+    final ok = await OxSheet.show<bool>(
+      context,
+      title: title,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OxTextField(
+            controller: nameCtrl,
+            label: '配置名称（可选）',
+            hint: nameHint,
+          ),
+          const SizedBox(height: 12),
+          OxTextField(
+            controller: valueCtrl,
+            label: valueLabel,
+            hint: valueHint,
+            minLines: valueMaxLines > 1 ? 2 : 1,
+            maxLines: valueMaxLines,
+            mono: true,
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OxButton(
+              label: '从剪贴板粘贴',
+              icon: Icons.content_paste_rounded,
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () async {
+                final data = await Clipboard.getData(Clipboard.kTextPlain);
+                if (data?.text case final text? when text.trim().isNotEmpty) {
+                  valueCtrl.text = text.trim();
+                }
+              },
             ),
-            const SizedBox(height: 12),
-            OxTextField(
-              controller: valueCtrl,
-              label: valueLabel,
-              hint: valueHint,
-              minLines: valueMaxLines > 1 ? 2 : 1,
-              maxLines: valueMaxLines,
-              mono: monoValue,
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OxButton(
-                    label: '取消',
-                    tone: OxButtonTone.secondary,
-                    onPressed: () => Navigator.of(context).pop(false),
-                  ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OxButton(
+                  label: '取消',
+                  tone: OxButtonTone.secondary,
+                  onPressed: () => Navigator.of(context).pop(false),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OxButton(
-                    label: confirmLabel,
-                    tone: OxButtonTone.primary,
-                    onPressed: () => Navigator.of(context).pop(true),
-                  ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OxButton(
+                  label: confirmLabel,
+                  tone: OxButtonTone.primary,
+                  onPressed: () => Navigator.of(context).pop(true),
                 ),
-              ],
-            ),
-          ],
-        ),
-      );
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final name = nameCtrl.text.trim();
+    final value = valueCtrl.text.trim();
+    nameCtrl.dispose();
+    valueCtrl.dispose();
+    if (ok != true || value.isEmpty) return null;
+    return (name: name.isEmpty ? '' : name, value: value);
+  }
 
-  Future<void> _importSubscriptionDialog() async {
-    final nameCtrl = TextEditingController(text: '订阅配置');
-    final urlCtrl = TextEditingController();
-    final ok = await _showTwoFieldSheet(
+  Future<void> _importSubscription() async {
+    final input = await _showImportSheet(
       title: '导入订阅 URL',
-      nameCtrl: nameCtrl,
-      valueCtrl: urlCtrl,
+      defaultName: '订阅配置',
+      nameHint: '留空则自动识别订阅名称',
       valueLabel: '订阅链接 (Clash YAML / Base64 / VLESS)',
       valueHint: 'https://...',
       confirmLabel: '拉取并导入',
       valueMaxLines: 2,
-      monoValue: true,
     );
-    if (ok != true) return;
-    final url = urlCtrl.text.trim();
-    if (url.isEmpty) return;
+    if (input == null) return;
 
-    setState(() {
-      _busyAction = true;
-      _bannerNotice = '正在拉取订阅…';
-    });
+    setState(() => _busyAction = true);
     try {
-      final fetched = await OxMihomoController.fetchSubscription(url);
+      final fetched = await OxMihomoController.fetchSubscription(input.value);
       final id = 'sub_${DateTime.now().millisecondsSinceEpoch}';
+      final resolvedName = input.name.isNotEmpty
+          ? input.name
+          : (fetched.suggestedName?.isNotEmpty == true
+                ? fetched.suggestedName!
+                : '订阅配置');
       final profile = OxMihomoProfile(
         id: id,
-        name: nameCtrl.text.trim().isEmpty ? '订阅配置' : nameCtrl.text.trim(),
+        name: resolvedName,
         sourceType: fetched.sourceType,
-        subscriptionUrl: url,
+        subscriptionUrl: input.value,
         rawYaml: fetched.rawYaml,
         updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         uploadBytes: fetched.uploadBytes,
@@ -198,106 +200,106 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
         totalBytes: fetched.totalBytes,
         expireMs: fetched.expireMs,
       );
-      final nextProfiles = [..._cfg.mihomo.profiles, profile];
+      final nextMode =
+          _cfg.mode == OxProxyMode.off ? OxProxyMode.mihomo : _cfg.mode;
       await _save(
         _cfg.copyWith(
-          mode: _cfg.mode == OxProxyMode.off ? OxProxyMode.mihomo : _cfg.mode,
+          mode: nextMode,
           mihomo: _cfg.mihomo.copyWith(
-            profiles: nextProfiles,
+            profiles: [..._cfg.mihomo.profiles, profile],
             activeProfileId: id,
           ),
         ),
-        notice: '订阅导入成功：${profile.name}',
+        toast: '已导入「$resolvedName」',
       );
     } catch (e) {
       if (mounted) {
-        setState(() => _bannerNotice = '订阅导入失败：$e');
+        OxToast.show(context, '订阅导入失败：$e', tone: OxToastTone.error);
       }
     } finally {
       if (mounted) setState(() => _busyAction = false);
     }
   }
 
-  Future<void> _importShareLinksDialog() async {
-    final nameCtrl = TextEditingController(text: '节点链接导入');
-    final linksCtrl = TextEditingController();
-    final ok = await _showTwoFieldSheet(
-      title: '导入分享链接 (VLESS / Trojan / SS / VMess / Hy2)',
-      nameCtrl: nameCtrl,
-      valueCtrl: linksCtrl,
-      valueLabel: '分享链接（每行一条或 Base64）',
+  Future<void> _importShareLinks() async {
+    final input = await _showImportSheet(
+      title: '导入节点分享链接',
+      defaultName: '节点链接导入',
+      nameHint: '例如：自用节点',
+      valueLabel: '分享链接 (VLESS / Trojan / SS / VMess / Hy2)',
       valueHint: 'vless://uuid@host:443?security=reality&...#Node',
-      confirmLabel: '解析并生成配置',
+      confirmLabel: '解析并启用',
       valueMaxLines: 5,
-      monoValue: true,
     );
-    if (ok != true) return;
+    if (input == null) return;
+
     try {
-      final proxies = OxProxyLinkParser.parseShareInput(linksCtrl.text);
+      final proxies = OxProxyLinkParser.parseShareInput(input.value);
       final yaml = OxProxyLinkParser.buildMihomoYamlFromProxies(proxies);
       final id = 'links_${DateTime.now().millisecondsSinceEpoch}';
       final profile = OxMihomoProfile(
         id: id,
-        name: nameCtrl.text.trim().isEmpty ? '节点链接导入' : nameCtrl.text.trim(),
+        name: input.name.isNotEmpty ? input.name : '节点链接 (${proxies.length})',
         sourceType: 'shareLinks',
         rawYaml: yaml,
         updatedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
+      final nextMode =
+          _cfg.mode == OxProxyMode.off ? OxProxyMode.mihomo : _cfg.mode;
       await _save(
         _cfg.copyWith(
-          mode: _cfg.mode == OxProxyMode.off ? OxProxyMode.mihomo : _cfg.mode,
+          mode: nextMode,
           mihomo: _cfg.mihomo.copyWith(
             profiles: [..._cfg.mihomo.profiles, profile],
             activeProfileId: id,
           ),
         ),
-        notice: '已解析 ${proxies.length} 个节点并设为当前配置',
+        toast: '已解析 ${proxies.length} 个节点并设为当前配置',
       );
     } catch (e) {
-      if (mounted) setState(() => _bannerNotice = '链接解析失败：$e');
+      if (mounted) {
+        OxToast.show(context, '链接解析失败：$e', tone: OxToastTone.error);
+      }
     }
   }
 
-  Future<void> _importRawYamlDialog() async {
-    final nameCtrl = TextEditingController(text: '自定义 YAML');
-    final yamlCtrl = TextEditingController();
-    final ok = await _showTwoFieldSheet(
+  Future<void> _importRawYaml() async {
+    final input = await _showImportSheet(
       title: '粘贴 Clash / Mihomo YAML',
-      nameCtrl: nameCtrl,
-      valueCtrl: yamlCtrl,
+      defaultName: '自定义 YAML',
+      nameHint: '例如：自定义规则配置',
       valueLabel: 'YAML 内容',
       valueHint: 'proxies:\n  - name: ...',
-      confirmLabel: '保存配置',
+      confirmLabel: '保存并启用',
       valueMaxLines: 6,
-      monoValue: true,
     );
-    if (ok != true || yamlCtrl.text.trim().isEmpty) return;
+    if (input == null) return;
+
     final id = 'yaml_${DateTime.now().millisecondsSinceEpoch}';
     final profile = OxMihomoProfile(
       id: id,
-      name: nameCtrl.text.trim().isEmpty ? '自定义 YAML' : nameCtrl.text.trim(),
+      name: input.name.isNotEmpty ? input.name : '自定义 YAML',
       sourceType: 'yaml',
-      rawYaml: yamlCtrl.text.trim(),
+      rawYaml: input.value,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
+    final nextMode =
+        _cfg.mode == OxProxyMode.off ? OxProxyMode.mihomo : _cfg.mode;
     await _save(
       _cfg.copyWith(
-        mode: _cfg.mode == OxProxyMode.off ? OxProxyMode.mihomo : _cfg.mode,
+        mode: nextMode,
         mihomo: _cfg.mihomo.copyWith(
           profiles: [..._cfg.mihomo.profiles, profile],
           activeProfileId: id,
         ),
       ),
-      notice: '已保存配置：${profile.name}',
+      toast: '已保存配置「${profile.name}」',
     );
   }
 
   Future<void> _refreshActiveSubscription(OxMihomoProfile profile) async {
     if (profile.subscriptionUrl.trim().isEmpty) return;
-    setState(() {
-      _busyAction = true;
-      _bannerNotice = '正在更新订阅 ${profile.name}…';
-    });
+    setState(() => _busyAction = true);
     try {
       final fetched =
           await OxMihomoController.fetchSubscription(profile.subscriptionUrl);
@@ -316,18 +318,330 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
         _cfg.copyWith(
           mihomo: _cfg.mihomo.copyWith(profiles: nextProfiles),
         ),
-        notice: '订阅已更新：${profile.name}',
+        toast: '已更新订阅「${profile.name}」',
       );
     } catch (e) {
-      if (mounted) setState(() => _bannerNotice = '订阅更新失败：$e');
+      if (mounted) {
+        OxToast.show(context, '订阅更新失败：$e', tone: OxToastTone.error);
+      }
     } finally {
       if (mounted) setState(() => _busyAction = false);
     }
   }
 
+  Future<void> _openGroupNodesSheet(
+    OxMihomoProxyGroupInfo group,
+  ) async {
+    await OxSheet.show<void>(
+      context,
+      title: group.name,
+      bodyHandlesScroll: true,
+      child: _MihomoGroupNodesSheet(
+        groupName: group.name,
+        runtime: _runtime,
+        providers: widget.providers,
+      ),
+    );
+  }
+
+  Future<void> _openTailscaleExitNodeSheet(OxNetworkProxyConfig cfg) async {
+    final tsCfg = cfg.tailscale;
+    final ctrl = TextEditingController(text: tsCfg.exitNode);
+    final ts = _runtime.tailscale;
+    final peers = ts is OxTailscaleService ? ts.exitNodeOptions : const <OxTailscalePeer>[];
+
+    await OxSheet.show<void>(
+      context,
+      title: '远端出口节点 (Exit Node)',
+      bodyHandlesScroll: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OxTextField(
+            controller: ctrl,
+            label: '指定 Exit Node IP 或节点名',
+            hint: '留空表示不经远端出口',
+            mono: true,
+          ),
+          if (peers.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              '可用节点',
+              style: OxThemeScope.of(context).typography.label,
+            ),
+            const SizedBox(height: 6),
+            Flexible(
+              child: SingleChildScrollView(
+                child: OxCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      OxListTile(
+                        title: '不使用远端出口',
+                        leading: Icon(
+                          ctrl.text.trim().isEmpty
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
+                          size: 18,
+                        ),
+                        showDivider: peers.isNotEmpty,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _save(
+                            cfg.copyWith(tailscale: tsCfg.copyWith(exitNode: '')),
+                            toast: '已关闭远端 Exit Node',
+                          );
+                        },
+                      ),
+                      for (final (i, peer) in peers.indexed)
+                        OxListTile(
+                          title: peer.hostName.isNotEmpty
+                              ? peer.hostName
+                              : peer.displayTarget,
+                          subtitle:
+                              '${peer.displayTarget} · ${peer.online ? '在线' : '离线'}',
+                          leading: Icon(
+                            (tsCfg.exitNode.trim() == peer.displayTarget ||
+                                    tsCfg.exitNode.trim() == peer.hostName)
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            size: 18,
+                          ),
+                          showDivider: i + 1 < peers.length,
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            _save(
+                              cfg.copyWith(
+                                tailscale:
+                                    tsCfg.copyWith(exitNode: peer.displayTarget),
+                              ),
+                              toast: '已切换到 ${peer.hostName.isNotEmpty ? peer.hostName : peer.displayTarget}',
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          OxButton(
+            label: '保存 Exit Node 设置',
+            expanded: true,
+            tone: OxButtonTone.primary,
+            onPressed: () {
+              final target = ctrl.text.trim();
+              Navigator.of(context).pop();
+              _save(
+                cfg.copyWith(tailscale: tsCfg.copyWith(exitNode: target)),
+                toast: target.isEmpty ? '已关闭远端 Exit Node' : '已设置 Exit Node',
+              );
+            },
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+  }
+
+  Future<void> _openTailscaleIdentitySheet(OxNetworkProxyConfig cfg) async {
+    final tsCfg = cfg.tailscale;
+    final hostCtrl = TextEditingController(text: tsCfg.hostname);
+    final serverCtrl = TextEditingController(text: tsCfg.loginServer);
+    final authCtrl = TextEditingController(text: tsCfg.authKey);
+
+    final ok = await OxSheet.show<bool>(
+      context,
+      title: '节点与服务器设置',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OxTextField(
+            controller: hostCtrl,
+            label: '节点主机名 (Hostname)',
+            hint: 'orionekox',
+          ),
+          const SizedBox(height: 12),
+          OxTextField(
+            controller: serverCtrl,
+            label: '控制服务器 (Tailscale / Headscale URL)',
+            hint: 'https://controlplane.tailscale.com',
+            mono: true,
+          ),
+          const SizedBox(height: 12),
+          OxTextField(
+            controller: authCtrl,
+            obscureText: true,
+            label: 'Auth Key（可选，已加密存入凭据库）',
+            hint: 'tskey-auth-...',
+            mono: true,
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: OxButton(
+                  label: '取消',
+                  tone: OxButtonTone.secondary,
+                  onPressed: () => Navigator.of(context).pop(false),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OxButton(
+                  label: '保存并应用',
+                  tone: OxButtonTone.primary,
+                  onPressed: () => Navigator.of(context).pop(true),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final hostname = hostCtrl.text.trim();
+    final server = serverCtrl.text.trim();
+    final auth = authCtrl.text.trim();
+    hostCtrl.dispose();
+    serverCtrl.dispose();
+    authCtrl.dispose();
+    if (ok != true) return;
+
+    await _save(
+      cfg.copyWith(
+        tailscale: tsCfg.copyWith(
+          hostname: hostname.isEmpty ? 'orionekox' : hostname,
+          loginServer:
+              server.isEmpty ? 'https://controlplane.tailscale.com' : server,
+          authKey: auth,
+        ),
+      ),
+      toast: '已应用 Tailscale 节点设置',
+    );
+  }
+
+  Future<void> _openNoProxySheet(OxNetworkProxyConfig cfg) async {
+    final ctrl = TextEditingController(text: cfg.noProxy);
+    final ok = await OxSheet.show<bool>(
+      context,
+      title: '绕过地址 (NO_PROXY)',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OxTextField(
+            controller: ctrl,
+            label: '逗号分隔的域名、IP 或 CIDR',
+            hint: 'localhost,127.0.0.1,::1,100.64.0.0/10,.local',
+            minLines: 2,
+            maxLines: 4,
+            mono: true,
+          ),
+          const SizedBox(height: 16),
+          OxButton(
+            label: '保存绕过列表',
+            expanded: true,
+            tone: OxButtonTone.primary,
+            onPressed: () => Navigator.of(context).pop(true),
+          ),
+        ],
+      ),
+    );
+    final next = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok == true) {
+      await _save(cfg.copyWith(noProxy: next), toast: '已更新绕过地址列表');
+    }
+  }
+
+  Future<void> _openAdvancedDiagnosticsSheet(OxNetworkProxyConfig cfg) async {
+    final binCtrl =
+        TextEditingController(text: cfg.mihomo.binaryPathOverride ?? '');
+    final logs = _runtime.mihomo.recentLogs;
+    final err = _runtime.lastError.isNotEmpty
+        ? _runtime.lastError
+        : (_runtime.mihomoSnapshot.lastError ?? '');
+
+    await OxSheet.show<void>(
+      context,
+      title: '高级与内核日志',
+      bodyHandlesScroll: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OxTextField(
+            controller: binCtrl,
+            label: 'ox-mihomo 内核路径覆盖（留空自动探测）',
+            hint: '/path/to/ox-mihomo',
+            mono: true,
+          ),
+          const SizedBox(height: 10),
+          OxButton(
+            label: '保存内核路径',
+            tone: OxButtonTone.secondary,
+            onPressed: () {
+              final path = binCtrl.text.trim();
+              Navigator.of(context).pop();
+              _save(
+                cfg.copyWith(
+                  mihomo: cfg.mihomo.copyWith(binaryPathOverride: path),
+                ),
+                toast: '已保存内核路径设置',
+              );
+            },
+          ),
+          if (err.isNotEmpty || logs.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '运行诊断与最近日志',
+                    style: OxThemeScope.of(context).typography.sectionTitle,
+                  ),
+                ),
+                OxButton(
+                  label: '复制',
+                  tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
+                  onPressed: () {
+                    final full = [if (err.isNotEmpty) 'ERROR: $err', ...logs]
+                        .join('\n');
+                    Clipboard.setData(ClipboardData(text: full));
+                    OxToast.show(context, '已复制诊断日志');
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: SingleChildScrollView(
+                child: OxCard(
+                  child: SelectableText(
+                    [if (err.isNotEmpty) '错误：$err', ...logs].join('\n'),
+                    style: OxThemeScope.of(context).typography.mono.copyWith(
+                          color: OxThemeScope.of(context).colors.contentPrimary,
+                          fontSize: 12,
+                        ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    binCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final c = OxThemeScope.of(context).colors;
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
     final cfg = _cfg;
     final showMihomo = cfg.mode == OxProxyMode.mihomo ||
         cfg.mode == OxProxyMode.tailscaleAndMihomo;
@@ -338,28 +652,30 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
     return OxPageScaffold(
       title: '网络与代理',
       children: [
-        _buildStatusCard(c, cfg),
-        const SizedBox(height: 16),
-        _buildModeCard(c, cfg),
-        const SizedBox(height: 16),
-        _buildScopesCard(c, cfg),
+        _buildStatusCard(t, cfg),
+        OxSectionHeader(title: '代理模式', topPadding: sp.lg),
+        _buildModeCard(t, cfg),
         if (showMihomo) ...[
-          const SizedBox(height: 16),
-          _buildMihomoCard(c, cfg),
+          SizedBox(height: sp.lg),
+          _buildMihomoWorkspace(t, cfg),
         ],
         if (showTailscale) ...[
-          const SizedBox(height: 16),
-          _buildTailscaleCard(c, cfg),
+          SizedBox(height: sp.lg),
+          _buildTailscaleWorkspace(t, cfg),
         ],
         if (showManual) ...[
-          const SizedBox(height: 16),
-          _buildManualCard(c, cfg),
+          SizedBox(height: sp.lg),
+          _buildManualWorkspace(t, cfg),
         ],
+        OxSectionHeader(title: '生效范围与高级设置', topPadding: sp.lg),
+        _buildScopesCard(t, cfg),
       ],
     );
   }
 
-  Widget _buildStatusCard(OxColorTokens t, OxNetworkProxyConfig cfg) {
+  Widget _buildStatusCard(OxThemeTokens t, OxNetworkProxyConfig cfg) {
+    final c = t.colors;
+    final sp = t.spacing;
     final activeHttp = _runtime.activeHttpProxyUrl;
     final activeSocks = _runtime.activeSocksProxyUrl;
     final ts = _runtime.tailscale;
@@ -367,138 +683,133 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
         ? _runtime.lastError
         : (_runtime.mihomoSnapshot.lastError ?? '');
 
+    final bool isActiveMode = cfg.mode != OxProxyMode.off;
+    final bool hasProxyReady = activeHttp != null && activeHttp.isNotEmpty;
+    final Color dotColor;
+    final String badgeLabel;
+    final OxBadgeTone badgeTone;
+
+    if (!isActiveMode) {
+      dotColor = c.contentSecondary;
+      badgeLabel = '已关闭';
+      badgeTone = OxBadgeTone.neutral;
+    } else if (_runtime.isReconciling || _busyAction) {
+      dotColor = c.warning;
+      badgeLabel = '启动中';
+      badgeTone = OxBadgeTone.warning;
+    } else if (err.isNotEmpty) {
+      dotColor = c.danger;
+      badgeLabel = '异常';
+      badgeTone = OxBadgeTone.danger;
+    } else if (ts != null &&
+        ts.isRunning &&
+        ts.backendState == 'NeedsLogin' &&
+        (cfg.mode == OxProxyMode.tailscaleOnly || !hasProxyReady)) {
+      dotColor = c.warning;
+      badgeLabel = '待登录';
+      badgeTone = OxBadgeTone.warning;
+    } else if (hasProxyReady) {
+      dotColor = c.success;
+      badgeLabel = '运行中';
+      badgeTone = OxBadgeTone.success;
+    } else {
+      dotColor = c.warning;
+      badgeLabel = '待配置';
+      badgeTone = OxBadgeTone.warning;
+    }
+
     return OxCard(
-      chamfered: false,
-      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.shield_outlined, size: 18, color: t.accent),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '纯应用内用户态 · 不占用系统 VPN 槽位',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: t.inkPrimary,
-                  ),
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
                 ),
               ),
-              if (_runtime.isReconciling || _busyAction)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
+              SizedBox(width: sp.sm),
+              Expanded(
+                child: Text(cfg.mode.label, style: t.typography.sectionTitle),
+              ),
+              OxBadge(label: badgeLabel, tone: badgeTone),
             ],
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: sp.xs),
           Text(
-            '当前模式：${cfg.mode.label}',
-            style: TextStyle(color: t.inkSecondary, fontSize: 13),
+            '纯应用内用户态 · 不占用系统 VPN 槽位',
+            style: t.typography.bodyMuted,
           ),
-          const SizedBox(height: 4),
-          Text(
-            '回环 HTTP 代理：${activeHttp ?? '未启用'}',
-            style: TextStyle(color: t.inkSecondary, fontSize: 13),
-          ),
-          if (activeSocks != null) ...[
-            const SizedBox(height: 2),
-            Text(
-              '回环 SOCKS5： $activeSocks',
-              style: TextStyle(color: t.inkSecondary, fontSize: 13),
+          if (hasProxyReady) ...[
+            SizedBox(height: sp.sm),
+            Wrap(
+              spacing: sp.xs,
+              runSpacing: sp.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OxBadge(label: 'HTTP $activeHttp', tone: OxBadgeTone.accent),
+                if (activeSocks != null)
+                  OxBadge(label: 'SOCKS5 $activeSocks'),
+                OxButton(
+                  label: '复制地址',
+                  tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: activeHttp));
+                    OxToast.show(context, '已复制 $activeHttp');
+                  },
+                ),
+              ],
             ),
           ],
-          if (ts != null && ts.isRunning) ...[
-            const SizedBox(height: 2),
+          if (ts != null && ts.isRunning && ts.tailscaleIp.isNotEmpty) ...[
+            SizedBox(height: sp.xs),
             Text(
-              'Tailscale：${ts.backendState} · ${ts.tailscaleIp.isEmpty ? ts.magicDnsName : ts.tailscaleIp}'
-              '${ts.advertisingExitNode ? ' · Exit Node 已广播' : ''}',
-              style: TextStyle(color: t.inkSecondary, fontSize: 13),
-            ),
-          ],
-          if (_bannerNotice != null && _bannerNotice!.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              _bannerNotice!,
-              style: TextStyle(color: t.accent, fontSize: 12),
+              'Tailscale：${ts.tailscaleIp}${ts.magicDnsName.isNotEmpty ? ' · ${ts.magicDnsName}' : ''}',
+              style: t.typography.mono.copyWith(color: c.contentSecondary),
             ),
           ],
           if (err.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            SizedBox(height: sp.sm),
             Text(
               err,
-              style: TextStyle(color: t.danger, fontSize: 12),
-            ),
-            if (_runtime.mihomo.recentLogs.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              SelectableText(
-                _runtime.mihomo.recentLogs
-                    .skip(
-                      _runtime.mihomo.recentLogs.length > 5
-                          ? _runtime.mihomo.recentLogs.length - 5
-                          : 0,
-                    )
-                    .join('\n'),
-                style: OxThemeScope.of(context).typography.mono.copyWith(
-                  color: t.inkSecondary,
-                  fontSize: 11,
-                ),
-              ),
-            ],
-          ],
-          if (_connectivityResult != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _connectivityResult!.ok
-                  ? '连通性正常：HTTP ${_connectivityResult!.statusCode} (${_connectivityResult!.elapsedMs} ms)'
-                  : '连通性失败：${_connectivityResult!.error ?? 'HTTP ${_connectivityResult!.statusCode}'}',
-              style: TextStyle(
-                color: _connectivityResult!.ok ? t.success : t.danger,
-                fontSize: 12,
-              ),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.bodyMuted.copyWith(color: c.danger),
             ),
           ],
-          const SizedBox(height: 12),
+          SizedBox(height: sp.md),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: sp.sm,
+            runSpacing: sp.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               OxButton(
                 label: _testingConnectivity ? '测试中…' : '测试连通性',
+                icon: Icons.speed_rounded,
+                size: OxButtonSize.compact,
+                tone: OxButtonTone.secondary,
                 onPressed: _testingConnectivity ? null : _testConnectivity,
               ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildModeCard(OxColorTokens t, OxNetworkProxyConfig cfg) {
-    final typo = OxThemeScope.of(context).typography;
-    return OxCard(
-      chamfered: false,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('代理引擎模式', style: typo.sectionTitle),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final mode in OxProxyMode.values)
+              if (_connectivityResult != null)
+                OxBadge(
+                  label: _connectivityResult!.ok
+                      ? '连通 HTTP ${_connectivityResult!.statusCode} · ${_connectivityResult!.elapsedMs} ms'
+                      : '失败 · ${_connectivityResult!.error ?? 'HTTP ${_connectivityResult!.statusCode}'}',
+                  tone: _connectivityResult!.ok
+                      ? OxBadgeTone.success
+                      : OxBadgeTone.danger,
+                ),
+              if (err.isNotEmpty || _runtime.mihomo.recentLogs.isNotEmpty)
                 OxButton(
-                  label: mode.label,
+                  label: '查看日志',
+                  tone: OxButtonTone.ghost,
                   size: OxButtonSize.compact,
-                  tone: cfg.mode == mode
-                      ? OxButtonTone.primary
-                      : OxButtonTone.secondary,
-                  onPressed: () => _save(cfg.copyWith(mode: mode)),
+                  onPressed: () => _openAdvancedDiagnosticsSheet(cfg),
                 ),
             ],
           ),
@@ -507,638 +818,792 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
     );
   }
 
-  Widget _buildScopesCard(OxColorTokens t, OxNetworkProxyConfig cfg) {
-    final scopes = cfg.scopes;
+  Widget _buildModeCard(OxThemeTokens t, OxNetworkProxyConfig cfg) {
+    IconData iconFor(OxProxyMode mode) => switch (mode) {
+          OxProxyMode.off => Icons.power_settings_new_rounded,
+          OxProxyMode.mihomo => Icons.hub_outlined,
+          OxProxyMode.tailscaleOnly => Icons.lan_outlined,
+          OxProxyMode.tailscaleAndMihomo => Icons.device_hub_rounded,
+          OxProxyMode.manual => Icons.tune_rounded,
+        };
+
     return OxCard(
-      chamfered: false,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Wrap(
+        spacing: t.spacing.sm,
+        runSpacing: t.spacing.sm,
         children: [
-          Text(
-            '应用内生效范围',
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: t.inkPrimary,
+          for (final mode in OxProxyMode.values)
+            OxButton(
+              label: mode.label,
+              icon: iconFor(mode),
+              size: OxButtonSize.compact,
+              tone: cfg.mode == mode
+                  ? OxButtonTone.primary
+                  : OxButtonTone.secondary,
+              onPressed: () => _save(cfg.copyWith(mode: mode)),
             ),
-          ),
-          const SizedBox(height: 8),
-          _switchRow(
-            title: 'API 请求',
-            subtitle: '模型请求、Web 搜索/抓取、OCR、语音、MCP HTTP、更新检查',
-            value: scopes.apiRequests,
-            onChanged: (v) => _save(
-              cfg.copyWith(scopes: scopes.copyWith(apiRequests: v)),
-            ),
-          ),
-          _switchRow(
-            title: '本机 Shell',
-            subtitle: 'shell_exec 与本机交互终端会话环境变量',
-            value: scopes.shell,
-            onChanged: (v) => _save(
-              cfg.copyWith(scopes: scopes.copyWith(shell: v)),
-            ),
-          ),
-          _switchRow(
-            title: '容器 CLI',
-            subtitle: 'Ubuntu proot 容器命令、容器终端与容器内 MCP',
-            value: scopes.containerCli,
-            onChanged: (v) => _save(
-              cfg.copyWith(scopes: scopes.copyWith(containerCli: v)),
-            ),
-          ),
-          _switchRow(
-            title: '其他工具 (MCP / Host / 浏览器)',
-            subtitle: '桌面 Host、本地 MCP stdio 与内嵌 Chromium',
-            value: scopes.other,
-            onChanged: (v) => _save(
-              cfg.copyWith(scopes: scopes.copyWith(other: v)),
-            ),
-          ),
-          const SizedBox(height: 8),
-          OxTextField(
-            controller: _noProxyCtrl,
-            label: '绕过列表 (NO_PROXY，逗号分隔)',
-            hint: 'localhost,127.0.0.1,::1,100.64.0.0/10,.local',
-            maxLines: 2,
-            mono: true,
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: OxButton(
-              label: '保存 NO_PROXY',
-              onPressed: () => _save(
-                cfg.copyWith(noProxy: _noProxyCtrl.text.trim()),
-                notice: '已更新 NO_PROXY',
-              ),
-            ),
-          ),
         ],
       ),
     );
   }
 
-  Widget _buildMihomoCard(OxColorTokens t, OxNetworkProxyConfig cfg) {
+  Widget _buildMihomoWorkspace(OxThemeTokens t, OxNetworkProxyConfig cfg) {
+    final sp = t.spacing;
+    final c = t.colors;
     final mihomoCfg = cfg.mihomo;
     final activeProfile = mihomoCfg.activeProfile;
     final snap = _runtime.mihomoSnapshot;
     final groups = snap.groups
         .where((g) => g.type.toLowerCase() != 'compatible')
         .toList();
-    final activeGroupName = groups.any((g) => g.name == mihomoCfg.selectedGroup)
-        ? mihomoCfg.selectedGroup
-        : (groups.isNotEmpty ? groups.first.name : mihomoCfg.selectedGroup);
-    final activeGroup =
-        groups.where((g) => g.name == activeGroupName).firstOrNull;
 
-    return OxCard(
-      chamfered: false,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OxSectionHeader(
+          title: 'Mihomo 代理',
+          topPadding: 0,
+          trailing: snap.running
+              ? OxBadge(
+                  label: snap.version.isNotEmpty ? 'v${snap.version}' : '运行中',
+                  tone: OxBadgeTone.success,
+                )
+              : null,
+        ),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Text(
-                  'Mihomo 代理面板（支持 VLESS / Reality / 订阅）',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: t.inkPrimary,
-                  ),
-                ),
+              OxSegmentedControl<OxMihomoRuleMode>(
+                items: [
+                  for (final rule in OxMihomoRuleMode.values)
+                    OxSegmentItem(value: rule, label: rule.label),
+                ],
+                selectedValue: mihomoCfg.ruleMode,
+                onChanged: (rule) async {
+                  await _runtime.setMihomoRuleMode(rule);
+                  await _save(
+                    cfg.copyWith(mihomo: mihomoCfg.copyWith(ruleMode: rule)),
+                  );
+                },
               ),
-              if (snap.running)
-                Text(
-                  snap.version.isNotEmpty ? snap.version : '运行中',
-                  style: TextStyle(color: t.success, fontSize: 12),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          OxSegmentedControl<OxMihomoRuleMode>(
-            items: [
-              for (final rule in OxMihomoRuleMode.values)
-                OxSegmentItem(value: rule, label: rule.label),
-            ],
-            selectedValue: mihomoCfg.ruleMode,
-            onChanged: (rule) async {
-              await _runtime.setMihomoRuleMode(rule);
-              await _save(
-                cfg.copyWith(mihomo: mihomoCfg.copyWith(ruleMode: rule)),
-              );
-            },
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OxButton(
-                label: '导入订阅 URL',
-                onPressed: _importSubscriptionDialog,
-              ),
-              OxButton(
-                label: '导入 vless:// 链接',
-                onPressed: _importShareLinksDialog,
-              ),
-              OxButton(
-                label: '粘贴 YAML',
-                onPressed: _importRawYamlDialog,
-              ),
-            ],
-          ),
-          if (mihomoCfg.profiles.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              '配置文件',
-              style: TextStyle(
-                fontWeight: FontWeight.w500,
-                color: t.inkSecondary,
-                fontSize: 13,
-              ),
-            ),
-            const SizedBox(height: 6),
-            for (final (index, profile) in mihomoCfg.profiles.indexed)
-              OxListTile(
-                leading: Icon(
-                  activeProfile?.id == profile.id
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_off,
-                  size: 19,
-                  color: activeProfile?.id == profile.id
-                      ? t.accent
-                      : t.inkSecondary,
-                ),
-                title: profile.name,
-                subtitle: profile.subscriptionUrl.isNotEmpty
-                    ? profile.subscriptionUrl
-                    : profile.sourceType,
-                showDivider: index + 1 < mihomoCfg.profiles.length,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (profile.subscriptionUrl.isNotEmpty)
-                      IconButton(
-                        icon: const Icon(Icons.refresh, size: 19),
-                        tooltip: '更新订阅',
-                        onPressed: () => _refreshActiveSubscription(profile),
-                      ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 19),
-                      tooltip: '删除配置',
-                      onPressed: () {
-                        final remaining = mihomoCfg.profiles
-                            .where((p) => p.id != profile.id)
-                            .toList();
-                        _save(
-                          cfg.copyWith(
-                            mihomo: mihomoCfg.copyWith(
-                              profiles: remaining,
-                              activeProfileId: remaining.isNotEmpty
-                                  ? remaining.first.id
-                                  : null,
-                              clearActiveProfileId: remaining.isEmpty,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-                onTap: () => _save(
-                  cfg.copyWith(
-                    mihomo: mihomoCfg.copyWith(activeProfileId: profile.id),
-                  ),
-                ),
-              ),
-          ],
-          if (groups.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Text(
-                  '代理组与节点',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w500,
-                    color: t.inkSecondary,
-                    fontSize: 13,
-                  ),
-                ),
-                const Spacer(),
-                OxButton(
-                  label: '刷新节点',
-                  tone: OxButtonTone.ghost,
-                  size: OxButtonSize.compact,
-                  onPressed: () => _runtime.refreshMihomoSnapshot(),
-                ),
-              ],
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final g in groups)
-                  OxButton(
-                    label: '${g.name} (${g.now})',
-                    size: OxButtonSize.compact,
-                    tone: g.name == activeGroupName
-                        ? OxButtonTone.primary
-                        : OxButtonTone.secondary,
-                    onPressed: () => _save(
-                      cfg.copyWith(
-                        mihomo: mihomoCfg.copyWith(selectedGroup: g.name),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            if (activeGroup != null) ...[
-              const SizedBox(height: 8),
-              for (final (index, nodeName) in activeGroup.all.indexed)
-                OxListTile(
-                  leading: Icon(
-                    activeGroup.now == nodeName
-                        ? Icons.check_circle
-                        : Icons.circle_outlined,
-                    size: 18,
-                    color: activeGroup.now == nodeName
-                        ? t.accent
-                        : t.inkSecondary,
-                  ),
-                  title: nodeName,
-                  subtitle: snap.nodes[nodeName]?.type ?? '',
-                  showDivider: index + 1 < activeGroup.all.length,
-                  trailing: OxButton(
-                    label: snap.nodes[nodeName]?.delayMs != null
-                        ? '${snap.nodes[nodeName]!.delayMs} ms'
-                        : '测速',
-                    tone: OxButtonTone.ghost,
-                    size: OxButtonSize.compact,
-                    onPressed: () => _runtime.testMihomoNodeDelay(nodeName),
-                  ),
-                  onTap: () async {
-                    await _runtime.selectMihomoNode(activeGroup.name, nodeName);
-                    final updatedNodes =
-                        Map<String, String>.from(mihomoCfg.selectedNodes)
-                          ..[activeGroup.name] = nodeName;
-                    await widget.providers.updateNetworkProxy(
-                      cfg.copyWith(
-                        mihomo: mihomoCfg.copyWith(selectedNodes: updatedNodes),
-                      ),
-                    );
-                  },
-                ),
-            ],
-          ],
-          const SizedBox(height: 12),
-          OxTextField(
-            controller: _mihomoBinCtrl,
-            label: 'ox-mihomo 内核路径覆盖（留空自动探测）',
-            hint: '/path/to/ox-mihomo',
-            mono: true,
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: OxButton(
-              label: '保存内核路径',
-              onPressed: () => _save(
-                cfg.copyWith(
-                  mihomo: mihomoCfg.copyWith(
-                    binaryPathOverride: _mihomoBinCtrl.text.trim(),
-                  ),
-                ),
-                notice: '已保存 Mihomo 内核路径',
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTailscaleCard(OxColorTokens t, OxNetworkProxyConfig cfg) {
-    final tsCfg = cfg.tailscale;
-    final ts = _runtime.tailscale;
-    return OxCard(
-      chamfered: false,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '内置 Tailscale (Userspace tsnet)',
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: t.inkPrimary,
-            ),
-          ),
-          const SizedBox(height: 6),
-          if (ts != null) ...[
-            Text(
-              '状态：${ts.backendState.isEmpty ? (ts.isRunning ? 'Running' : 'Stopped') : ts.backendState}',
-              style: TextStyle(color: t.inkSecondary, fontSize: 13),
-            ),
-            if (ts.tailscaleIp.isNotEmpty)
-              Text(
-                'Tailscale IP：${ts.tailscaleIp} (${ts.magicDnsName})',
-                style: TextStyle(color: t.inkSecondary, fontSize: 13),
-              ),
-            if (ts.authUrl.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              SelectableText(
-                '登录授权链接：${ts.authUrl}',
-                style: TextStyle(color: t.accent, fontSize: 12),
-              ),
-              const SizedBox(height: 6),
+              SizedBox(height: sp.md),
               Wrap(
-                spacing: 8,
-                runSpacing: 6,
+                spacing: sp.sm,
+                runSpacing: sp.sm,
                 children: [
                   OxButton(
-                    label: '在浏览器中打开登录',
+                    label: '导入订阅 URL',
+                    icon: Icons.cloud_download_outlined,
                     size: OxButtonSize.compact,
                     tone: OxButtonTone.primary,
-                    onPressed: () {
-                      final uri = Uri.tryParse(ts.authUrl);
-                      if (uri != null) {
-                        launchUrl(uri, mode: LaunchMode.externalApplication);
-                      }
-                    },
+                    onPressed: _busyAction ? null : _importSubscription,
                   ),
                   OxButton(
-                    label: '复制登录链接',
-                    tone: OxButtonTone.ghost,
+                    label: '导入 vless:// 链接',
+                    icon: Icons.link_rounded,
                     size: OxButtonSize.compact,
-                    onPressed: () =>
-                        Clipboard.setData(ClipboardData(text: ts.authUrl)),
+                    tone: OxButtonTone.secondary,
+                    onPressed: _busyAction ? null : _importShareLinks,
+                  ),
+                  OxButton(
+                    label: '粘贴 YAML',
+                    icon: Icons.code_rounded,
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.secondary,
+                    onPressed: _busyAction ? null : _importRawYaml,
                   ),
                 ],
               ),
-            ] else if (ts.isRunning &&
-                ts.backendState == 'NeedsLogin' &&
-                ts is OxTailscaleService) ...[
-              const SizedBox(height: 6),
-              OxButton(
-                label: '获取登录链接',
-                size: OxButtonSize.compact,
-                tone: OxButtonTone.secondary,
-                onPressed: () => ts.triggerLogin(),
-              ),
             ],
-            if (ts.lastError.isNotEmpty)
-              Text(
-                ts.lastError,
-                style: TextStyle(color: t.danger, fontSize: 12),
-              ),
-          ],
-          const SizedBox(height: 8),
-          _switchRow(
-            title: 'Enable Exit Node',
-            subtitle: '作为出口节点广播 (Advertise Exit Node，纯用户态)',
-            value: tsCfg.enableExitNode,
-            onChanged: (v) => _save(
-              cfg.copyWith(tailscale: tsCfg.copyWith(enableExitNode: v)),
-            ),
           ),
-          _switchRow(
-            title: '允许局域网直连 (Allow LAN Access)',
-            value: tsCfg.allowLanAccess,
-            onChanged: (v) => _save(
-              cfg.copyWith(tailscale: tsCfg.copyWith(allowLanAccess: v)),
-            ),
-          ),
-          _switchRow(
-            title: '接受 Tailnet MagicDNS',
-            value: tsCfg.acceptDns,
-            onChanged: (v) => _save(
-              cfg.copyWith(tailscale: tsCfg.copyWith(acceptDns: v)),
-            ),
-          ),
-          OxTextField(
-            controller: _tsHostnameCtrl,
-            label: '节点主机名 (Hostname)',
-          ),
-          const SizedBox(height: 8),
-          OxTextField(
-            controller: _tsLoginServerCtrl,
-            label: '控制服务器 (Tailscale / Headscale URL)',
-            mono: true,
-          ),
-          const SizedBox(height: 8),
-          OxTextField(
-            controller: _tsAuthKeyCtrl,
-            obscureText: true,
-            label: 'Auth Key（可选，已加密存入凭据库）',
-            hint: 'tskey-auth-...',
-            mono: true,
-          ),
-          const SizedBox(height: 8),
-          OxTextField(
-            controller: _tsExitNodeCtrl,
-            label: '使用远端 Exit Node（IP 或节点名，留空则不经远端出口）',
-          ),
-          if (ts is OxTailscaleService && ts.exitNodeOptions.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                OxButton(
-                  label: '不使用远端出口',
-                  size: OxButtonSize.compact,
-                  tone: tsCfg.exitNode.trim().isEmpty
-                      ? OxButtonTone.primary
-                      : OxButtonTone.secondary,
-                  onPressed: () {
-                    _tsExitNodeCtrl.text = '';
-                    _save(cfg.copyWith(tailscale: tsCfg.copyWith(exitNode: '')));
-                  },
-                ),
-                for (final peer in ts.exitNodeOptions)
-                  OxButton(
-                    label:
-                        '${peer.hostName.isNotEmpty ? peer.hostName : peer.displayTarget}'
-                        '${peer.online ? '' : ' (离线)'}',
-                    size: OxButtonSize.compact,
-                    tone: (tsCfg.exitNode.trim() == peer.displayTarget ||
-                            tsCfg.exitNode.trim() == peer.hostName)
-                        ? OxButtonTone.primary
-                        : OxButtonTone.secondary,
-                    onPressed: () {
-                      _tsExitNodeCtrl.text = peer.displayTarget;
-                      _save(
-                        cfg.copyWith(
-                          tailscale:
-                              tsCfg.copyWith(exitNode: peer.displayTarget),
+        ),
+        SizedBox(height: sp.sm),
+        OxCard(
+          padding: mihomoCfg.profiles.isEmpty ? null : EdgeInsets.zero,
+          child: mihomoCfg.profiles.isEmpty
+              ? Row(
+                  children: [
+                    Icon(
+                      Icons.inbox_outlined,
+                      size: 20,
+                      color: c.contentSecondary,
+                    ),
+                    SizedBox(width: sp.sm),
+                    Expanded(
+                      child: Text(
+                        '还没有配置文件，点击上方导入订阅链接或粘贴节点后将自动启动代理。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  children: [
+                    for (final (index, profile) in mihomoCfg.profiles.indexed)
+                      OxListTile(
+                        leading: Icon(
+                          activeProfile?.id == profile.id
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
+                          size: 19,
+                          color: activeProfile?.id == profile.id
+                              ? c.brandPrimary
+                              : c.contentSecondary,
                         ),
-                      );
-                    },
+                        title: profile.name,
+                        subtitle: _formatProfileSubtitle(profile),
+                        showDivider: index + 1 < mihomoCfg.profiles.length,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (profile.subscriptionUrl.isNotEmpty)
+                              IconButton(
+                                icon: const Icon(Icons.refresh, size: 19),
+                                tooltip: '更新订阅',
+                                onPressed: _busyAction
+                                    ? null
+                                    : () => _refreshActiveSubscription(profile),
+                              ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, size: 19),
+                              tooltip: '删除配置',
+                              onPressed: () {
+                                final remaining = mihomoCfg.profiles
+                                    .where((p) => p.id != profile.id)
+                                    .toList();
+                                _save(
+                                  cfg.copyWith(
+                                    mihomo: mihomoCfg.copyWith(
+                                      profiles: remaining,
+                                      activeProfileId: remaining.isNotEmpty
+                                          ? remaining.first.id
+                                          : null,
+                                      clearActiveProfileId: remaining.isEmpty,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                        onTap: () => _save(
+                          cfg.copyWith(
+                            mihomo: mihomoCfg.copyWith(
+                              activeProfileId: profile.id,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+        if (groups.isNotEmpty) ...[
+          OxSectionHeader(
+            title: '代理组与节点 (${groups.length})',
+            topPadding: sp.md,
+            trailing: OxButton(
+              label: '刷新',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: () => _runtime.refreshMihomoSnapshot(),
+            ),
+          ),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final (index, g) in groups.indexed)
+                  OxListTile(
+                    leading: Icon(
+                      Icons.alt_route_rounded,
+                      size: 19,
+                      color: c.brandPrimary,
+                    ),
+                    title: g.name,
+                    subtitle: '当前：${g.now.isEmpty ? '自动' : g.now} · ${g.all.length} 个节点',
+                    trailing: _delayBadgeFor(snap.nodes[g.now]?.delayMs),
+                    showChevron: true,
+                    showDivider: index + 1 < groups.length,
+                    onTap: () => _openGroupNodesSheet(g),
                   ),
               ],
             ),
-          ],
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildTailscaleWorkspace(OxThemeTokens t, OxNetworkProxyConfig cfg) {
+    final sp = t.spacing;
+    final c = t.colors;
+    final tsCfg = cfg.tailscale;
+    final ts = _runtime.tailscale;
+    final stateText = ts == null
+        ? '未启动'
+        : (ts.backendState.isEmpty
+              ? (ts.isRunning ? 'Running' : 'Stopped')
+              : ts.backendState);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OxSectionHeader(
+          title: 'Tailscale 组网',
+          topPadding: 0,
+          trailing: OxBadge(
+            label: stateText,
+            tone: stateText == 'Running'
+                ? OxBadgeTone.success
+                : (stateText == 'NeedsLogin'
+                      ? OxBadgeTone.warning
+                      : OxBadgeTone.neutral),
+          ),
+        ),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              OxButton(
-                label: '保存并应用 Tailscale',
-                onPressed: () => _save(
-                  cfg.copyWith(
-                    tailscale: tsCfg.copyWith(
-                      hostname: _tsHostnameCtrl.text.trim().isEmpty
-                          ? 'orionekox'
-                          : _tsHostnameCtrl.text.trim(),
-                      loginServer: _tsLoginServerCtrl.text.trim().isEmpty
-                          ? 'https://controlplane.tailscale.com'
-                          : _tsLoginServerCtrl.text.trim(),
-                      authKey: _tsAuthKeyCtrl.text.trim(),
-                      exitNode: _tsExitNodeCtrl.text.trim(),
-                    ),
-                  ),
-                  notice: '已应用 Tailscale 配置',
+              Padding(
+                padding: EdgeInsets.all(sp.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (ts != null && ts.tailscaleIp.isNotEmpty) ...[
+                      Wrap(
+                        spacing: sp.xs,
+                        runSpacing: sp.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          OxBadge(
+                            label: ts.tailscaleIp,
+                            tone: OxBadgeTone.accent,
+                          ),
+                          if (ts.magicDnsName.isNotEmpty)
+                            OxBadge(label: ts.magicDnsName),
+                        ],
+                      ),
+                      SizedBox(height: sp.sm),
+                    ],
+                    if (ts != null && ts.authUrl.isNotEmpty) ...[
+                      Text(
+                        '需要浏览器完成设备授权：',
+                        style: t.typography.bodyMuted,
+                      ),
+                      SizedBox(height: sp.xs),
+                      SelectableText(
+                        ts.authUrl,
+                        style: t.typography.mono.copyWith(color: c.brandPrimary),
+                      ),
+                      SizedBox(height: sp.sm),
+                      Wrap(
+                        spacing: sp.sm,
+                        runSpacing: sp.xs,
+                        children: [
+                          OxButton(
+                            label: '在浏览器中打开登录',
+                            icon: Icons.open_in_new_rounded,
+                            size: OxButtonSize.compact,
+                            tone: OxButtonTone.primary,
+                            onPressed: () {
+                              final uri = Uri.tryParse(ts.authUrl);
+                              if (uri != null) {
+                                launchUrl(
+                                  uri,
+                                  mode: LaunchMode.externalApplication,
+                                );
+                              }
+                            },
+                          ),
+                          OxButton(
+                            label: '复制登录链接',
+                            tone: OxButtonTone.secondary,
+                            size: OxButtonSize.compact,
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: ts.authUrl),
+                              );
+                              OxToast.show(context, '已复制登录链接');
+                            },
+                          ),
+                        ],
+                      ),
+                    ] else if (ts != null &&
+                        ts.isRunning &&
+                        ts.backendState == 'NeedsLogin' &&
+                        ts is OxTailscaleService) ...[
+                      Wrap(
+                        spacing: sp.sm,
+                        runSpacing: sp.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          OxButton(
+                            label: '获取登录链接',
+                            icon: Icons.login_rounded,
+                            size: OxButtonSize.compact,
+                            tone: OxButtonTone.primary,
+                            onPressed: () => ts.triggerLogin(),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: sp.xs),
+                      Text(
+                        '若直连官方控制面受限，可切换到「Tailscale + Mihomo」或配置 Headscale / Auth Key。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ] else if (ts == null || !ts.isRunning) ...[
+                      Text(
+                        '以纯用户态 tsnet 接入 Tailnet，不占用系统 VPN。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ],
+                    if (ts != null && ts.lastError.isNotEmpty) ...[
+                      SizedBox(height: sp.xs),
+                      Text(
+                        ts.lastError,
+                        style: t.typography.bodyMuted.copyWith(color: c.danger),
+                      ),
+                    ],
+                  ],
                 ),
               ),
+              Divider(height: 1, color: c.borderSubtle),
+              OxListTile(
+                title: 'Enable Exit Node',
+                subtitle: '作为出口节点广播 (Advertise Exit Node，纯用户态)',
+                trailing: OxSwitch(
+                  value: tsCfg.enableExitNode,
+                  semanticLabel: 'Enable Exit Node',
+                  onChanged: (v) => _save(
+                    cfg.copyWith(
+                      tailscale: tsCfg.copyWith(enableExitNode: v),
+                    ),
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: '允许局域网直连 (Allow LAN Access)',
+                trailing: OxSwitch(
+                  value: tsCfg.allowLanAccess,
+                  semanticLabel: '允许局域网直连',
+                  onChanged: (v) => _save(
+                    cfg.copyWith(
+                      tailscale: tsCfg.copyWith(allowLanAccess: v),
+                    ),
+                  ),
+                ),
+              ),
+              OxListTile(
+                title: '接受 Tailnet MagicDNS',
+                trailing: OxSwitch(
+                  value: tsCfg.acceptDns,
+                  semanticLabel: '接受 Tailnet MagicDNS',
+                  onChanged: (v) => _save(
+                    cfg.copyWith(tailscale: tsCfg.copyWith(acceptDns: v)),
+                  ),
+                ),
+              ),
+              OxListTile(
+                leading: const Icon(Icons.alt_route_rounded, size: 19),
+                title: '远端出口节点 (Exit Node)',
+                subtitle: tsCfg.exitNode.trim().isEmpty
+                    ? '未指定远端出口'
+                    : tsCfg.exitNode.trim(),
+                showChevron: true,
+                onTap: () => _openTailscaleExitNodeSheet(cfg),
+              ),
+              OxListTile(
+                leading: const Icon(Icons.dns_outlined, size: 19),
+                title: '节点与服务器设置',
+                subtitle: '${tsCfg.hostname} · ${_hostOf(tsCfg.loginServer)}',
+                showChevron: true,
+                showDivider: ts != null && ts.isRunning,
+                onTap: () => _openTailscaleIdentitySheet(cfg),
+              ),
               if (ts != null && ts.isRunning)
-                OxButton(
-                  label: '注销节点',
-                  onPressed: () async {
+                OxListTile(
+                  leading: Icon(Icons.logout_rounded, size: 19, color: c.danger),
+                  title: '注销当前节点',
+                  showDivider: false,
+                  onTap: () async {
                     await ts.logout();
-                    if (mounted) {
-                      setState(() => _bannerNotice = '已注销当前 Tailscale 节点');
-                    }
+                    if (mounted) OxToast.show(context, '已注销当前 Tailscale 节点');
                   },
                 ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildManualWorkspace(OxThemeTokens t, OxNetworkProxyConfig cfg) {
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const OxSectionHeader(title: '手动代理', topPadding: 0),
+        OxCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OxSegmentedControl<OxProxyScheme>(
+                items: [
+                  for (final scheme in OxProxyScheme.values)
+                    OxSegmentItem(
+                      value: scheme,
+                      label: scheme.name.toUpperCase(),
+                    ),
+                ],
+                selectedValue: cfg.scheme,
+                onChanged: (scheme) => _save(cfg.copyWith(scheme: scheme)),
+              ),
+              SizedBox(height: sp.md),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: OxTextField(
+                      controller: _manualHostCtrl,
+                      label: '主机 / IP',
+                      mono: true,
+                    ),
+                  ),
+                  SizedBox(width: sp.sm),
+                  Expanded(
+                    flex: 2,
+                    child: OxTextField(
+                      controller: _manualPortCtrl,
+                      keyboardType: TextInputType.number,
+                      label: '端口',
+                      mono: true,
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: sp.xs),
+              OxListTile(
+                title: '需要用户名与密码认证',
+                showDivider: false,
+                trailing: OxSwitch(
+                  value: _showManualAuth,
+                  semanticLabel: '需要用户名与密码认证',
+                  onChanged: (v) => setState(() => _showManualAuth = v),
+                ),
+              ),
+              if (_showManualAuth) ...[
+                SizedBox(height: sp.xs),
+                OxTextField(
+                  controller: _manualUserCtrl,
+                  label: '用户名',
+                ),
+                SizedBox(height: sp.sm),
+                OxTextField(
+                  controller: _manualPassCtrl,
+                  obscureText: true,
+                  label: '密码（加密保存）',
+                ),
+              ],
+              SizedBox(height: sp.md),
+              OxButton(
+                label: '保存并应用手动代理',
+                expanded: true,
+                tone: OxButtonTone.primary,
+                onPressed: () {
+                  final port =
+                      int.tryParse(_manualPortCtrl.text.trim()) ?? 7890;
+                  _save(
+                    cfg.copyWith(
+                      host: _manualHostCtrl.text.trim().isEmpty
+                          ? '127.0.0.1'
+                          : _manualHostCtrl.text.trim(),
+                      port: port.clamp(1, 65535),
+                      username:
+                          _showManualAuth ? _manualUserCtrl.text.trim() : '',
+                      password: _showManualAuth ? _manualPassCtrl.text : '',
+                    ),
+                    toast: '已应用手动代理',
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildScopesCard(OxThemeTokens t, OxNetworkProxyConfig cfg) {
+    final scopes = cfg.scopes;
+    final noProxyCount = cfg.noProxy
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .length;
+
+    return OxCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          OxListTile(
+            title: 'API 请求',
+            subtitle: '模型请求、Web 搜索/抓取、OCR、语音、MCP HTTP、更新检查',
+            trailing: OxSwitch(
+              value: scopes.apiRequests,
+              semanticLabel: 'API 请求',
+              onChanged: (v) => _save(
+                cfg.copyWith(scopes: scopes.copyWith(apiRequests: v)),
+              ),
+            ),
+          ),
+          OxListTile(
+            title: '本机 Shell',
+            subtitle: 'shell_exec 与本机交互终端环境变量',
+            trailing: OxSwitch(
+              value: scopes.shell,
+              semanticLabel: '本机 Shell',
+              onChanged: (v) => _save(
+                cfg.copyWith(scopes: scopes.copyWith(shell: v)),
+              ),
+            ),
+          ),
+          OxListTile(
+            title: '容器 CLI',
+            subtitle: 'Ubuntu proot 容器命令、终端与容器内 MCP',
+            trailing: OxSwitch(
+              value: scopes.containerCli,
+              semanticLabel: '容器 CLI',
+              onChanged: (v) => _save(
+                cfg.copyWith(scopes: scopes.copyWith(containerCli: v)),
+              ),
+            ),
+          ),
+          OxListTile(
+            title: '其他工具 (MCP / Host / 浏览器)',
+            subtitle: '桌面 Host、本地 MCP stdio 与内嵌 Chromium',
+            trailing: OxSwitch(
+              value: scopes.other,
+              semanticLabel: '其他工具',
+              onChanged: (v) => _save(
+                cfg.copyWith(scopes: scopes.copyWith(other: v)),
+              ),
+            ),
+          ),
+          OxListTile(
+            leading: const Icon(Icons.filter_alt_outlined, size: 19),
+            title: '绕过地址 (NO_PROXY)',
+            subtitle: noProxyCount == 0
+                ? '使用默认本地/Tailnet 绕过规则'
+                : '已配置 $noProxyCount 条规则',
+            showChevron: true,
+            onTap: () => _openNoProxySheet(cfg),
+          ),
+          OxListTile(
+            leading: const Icon(Icons.terminal_rounded, size: 19),
+            title: '高级与内核日志',
+            subtitle: (cfg.mihomo.binaryPathOverride ?? '').isNotEmpty
+                ? '已自定义内核路径'
+                : '查看运行日志或自定义内核路径',
+            showChevron: true,
+            showDivider: false,
+            onTap: () => _openAdvancedDiagnosticsSheet(cfg),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildManualCard(OxColorTokens t, OxNetworkProxyConfig cfg) {
-    return OxCard(
-      chamfered: false,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '手动代理服务器',
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: t.inkPrimary,
+  static String _hostOf(String url) {
+    final uri = Uri.tryParse(url);
+    return (uri != null && uri.host.isNotEmpty) ? uri.host : url;
+  }
+
+  static String _formatProfileSubtitle(OxMihomoProfile profile) {
+    final parts = <String>[];
+    if (profile.totalBytes != null && profile.totalBytes! > 0) {
+      final used = (profile.uploadBytes ?? 0) + (profile.downloadBytes ?? 0);
+      parts.add('${_fmtBytes(used)} / ${_fmtBytes(profile.totalBytes!)}');
+    } else if (profile.subscriptionUrl.isNotEmpty) {
+      parts.add(_hostOf(profile.subscriptionUrl));
+    } else {
+      parts.add(profile.sourceType);
+    }
+    if (profile.expireMs != null && profile.expireMs! > 0) {
+      final dt = DateTime.fromMillisecondsSinceEpoch(profile.expireMs!);
+      parts.add(
+        '到期 ${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}',
+      );
+    }
+    return parts.join(' · ');
+  }
+
+  static String _fmtBytes(int bytes) {
+    const gb = 1024 * 1024 * 1024;
+    const mb = 1024 * 1024;
+    if (bytes >= gb) return '${(bytes / gb).toStringAsFixed(1)} GB';
+    return '${(bytes / mb).toStringAsFixed(0)} MB';
+  }
+
+  Widget? _delayBadgeFor(int? delayMs) {
+    if (delayMs == null) return null;
+    final tone = delayMs < 200
+        ? OxBadgeTone.success
+        : (delayMs < 500 ? OxBadgeTone.warning : OxBadgeTone.neutral);
+    return OxBadge(label: '$delayMs ms', tone: tone);
+  }
+}
+
+class _MihomoGroupNodesSheet extends StatefulWidget {
+  const _MihomoGroupNodesSheet({
+    required this.groupName,
+    required this.runtime,
+    required this.providers,
+  });
+
+  final String groupName;
+  final OxAppProxyRuntime runtime;
+  final OxAppProviders providers;
+
+  @override
+  State<_MihomoGroupNodesSheet> createState() => _MihomoGroupNodesSheetState();
+}
+
+class _MihomoGroupNodesSheetState extends State<_MihomoGroupNodesSheet> {
+  final _searchCtrl = TextEditingController();
+  bool _testingAll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.runtime.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.runtime.removeListener(_onChanged);
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final c = t.colors;
+    final snap = widget.runtime.mihomoSnapshot;
+    final group = snap.groups
+        .where((g) => g.name == widget.groupName)
+        .firstOrNull;
+    if (group == null) {
+      return Text('未找到代理组', style: t.typography.bodyMuted);
+    }
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = group.all
+        .where((n) => q.isEmpty || n.toLowerCase().contains(q))
+        .toList();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: OxTextField(
+                controller: _searchCtrl,
+                hint: '筛选节点',
+                onChanged: (_) => setState(() {}),
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          OxSegmentedControl<OxProxyScheme>(
-            items: [
-              for (final scheme in OxProxyScheme.values)
-                OxSegmentItem(
-                  value: scheme,
-                  label: scheme.name.toUpperCase(),
-                ),
-            ],
-            selectedValue: cfg.scheme,
-            onChanged: (scheme) => _save(cfg.copyWith(scheme: scheme)),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: OxTextField(
-                  controller: _manualHostCtrl,
-                  label: '主机 / IP',
-                  mono: true,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 1,
-                child: OxTextField(
-                  controller: _manualPortCtrl,
-                  keyboardType: TextInputType.number,
-                  label: '端口',
-                  mono: true,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          OxTextField(
-            controller: _manualUserCtrl,
-            label: '用户名（可选）',
-          ),
-          const SizedBox(height: 8),
-          OxTextField(
-            controller: _manualPassCtrl,
-            obscureText: true,
-            label: '密码（可选，加密保存）',
-          ),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerRight,
-            child: OxButton(
-              label: '保存并应用手动代理',
-              onPressed: () {
-                final port = int.tryParse(_manualPortCtrl.text.trim()) ?? 7890;
-                _save(
-                  cfg.copyWith(
-                    host: _manualHostCtrl.text.trim().isEmpty
-                        ? '127.0.0.1'
-                        : _manualHostCtrl.text.trim(),
-                    port: port.clamp(1, 65535),
-                    username: _manualUserCtrl.text.trim(),
-                    password: _manualPassCtrl.text,
+            SizedBox(width: sp.sm),
+            OxButton(
+              label: _testingAll ? '测速中…' : '一键测速',
+              icon: Icons.speed_rounded,
+              size: OxButtonSize.compact,
+              tone: OxButtonTone.secondary,
+              onPressed: _testingAll
+                  ? null
+                  : () async {
+                      setState(() => _testingAll = true);
+                      try {
+                        await widget.runtime.testMihomoGroupDelays(group.all);
+                      } finally {
+                        if (mounted) setState(() => _testingAll = false);
+                      }
+                    },
+            ),
+          ],
+        ),
+        SizedBox(height: sp.sm),
+        Expanded(
+          child: OxCard(
+            padding: EdgeInsets.zero,
+            child: ListView.builder(
+              itemCount: filtered.length,
+              itemBuilder: (context, index) {
+                final nodeName = filtered[index];
+                final selected = group.now == nodeName;
+                final info = snap.nodes[nodeName];
+                final delay = info?.delayMs;
+                final delayTone = delay == null
+                    ? OxBadgeTone.neutral
+                    : (delay < 200
+                          ? OxBadgeTone.success
+                          : (delay < 500
+                                ? OxBadgeTone.warning
+                                : OxBadgeTone.neutral));
+
+                return OxListTile(
+                  leading: Icon(
+                    selected
+                        ? Icons.check_circle_rounded
+                        : Icons.circle_outlined,
+                    size: 18,
+                    color: selected ? c.brandPrimary : c.contentSecondary,
                   ),
-                  notice: '已应用手动代理',
+                  title: nodeName,
+                  subtitle: info?.type ?? '',
+                  showDivider: index + 1 < filtered.length,
+                  trailing: delay != null
+                      ? GestureDetector(
+                          onTap: () =>
+                              widget.runtime.testMihomoNodeDelay(nodeName),
+                          child: OxBadge(label: '$delay ms', tone: delayTone),
+                        )
+                      : OxButton(
+                          label: '测速',
+                          tone: OxButtonTone.ghost,
+                          size: OxButtonSize.compact,
+                          onPressed: () =>
+                              widget.runtime.testMihomoNodeDelay(nodeName),
+                        ),
+                  onTap: () async {
+                    await widget.runtime.selectMihomoNode(group.name, nodeName);
+                    final cfg = widget.providers.networkProxy;
+                    final updatedNodes =
+                        Map<String, String>.from(cfg.mihomo.selectedNodes)
+                          ..[group.name] = nodeName;
+                    await widget.providers.updateNetworkProxy(
+                      cfg.copyWith(
+                        mihomo: cfg.mihomo.copyWith(selectedNodes: updatedNodes),
+                      ),
+                    );
+                    if (context.mounted) {
+                      OxToast.show(context, '已切换至 $nodeName');
+                    }
+                  },
                 );
               },
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _switchRow({
-    required String title,
-    String? subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) {
-    final c = OxThemeScope.of(context).colors;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: TextStyle(color: c.inkPrimary, fontSize: 14)),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: TextStyle(color: c.inkSecondary, fontSize: 12),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          OxSwitch(
-            value: value,
-            semanticLabel: title,
-            onChanged: onChanged,
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
