@@ -271,7 +271,7 @@ void main() {
     expect(chat.messagesOf('s_main').any((r) => r.id == 'm5'), isTrue);
   });
 
-  test('归档后异步归纳：摘要写回冷库，状态从整理中变为已入记忆库', () async {
+  test('归档后异步归纳：摘要写回冷库，状态从整理中变为已生成本地提要', () async {
     final dir = Directory.systemTemp.createTempSync('ox-archive-summary-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
@@ -297,12 +297,13 @@ void main() {
     final store = OxArchiveStore(dbPath: '${dir.path}/chat_archive.db');
     addTearDown(store.close);
     final archived = store.sessionOf('s_main')!;
-    expect(archived.summaryStatus, 'ready');
+    // 没有挂 App 依赖时只生成本地提要，绝不冒充“已入记忆库”。
+    expect(archived.summaryStatus, 'local');
     expect(archived.summary, contains('共 4 条'));
     expect(archived.summary, contains('开头问的是'));
     expect(archived.summary, contains('最后说到'));
     final archivedMeta = chat.sessions.where((s) => s.id == 's_main').first;
-    expect(archivedMeta.archiveSummaryStatus, 'ready');
+    expect(archivedMeta.archiveSummaryStatus, 'local');
     // 摘要同时成为记忆候选，确认后才算入库。
     final candidates = chat.memoryCandidates();
     expect(candidates.length, 1);
@@ -313,7 +314,7 @@ void main() {
     final sessions = (disk.loadSync()['chatSessions'] as List).cast<Map>();
     expect(
       sessions.where((s) => s['id'] == 's_main').first['archiveSummaryStatus'],
-      'ready',
+      'local',
     );
   });
 }

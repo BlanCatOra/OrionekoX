@@ -30,6 +30,7 @@ import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/chat_features/ox_named_desktop_chat_state.dart';
@@ -2962,7 +2963,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   ///
   /// 只在用户发起正文检索时调用；查完即弃，不写回 `_sessionMessages`，
   /// 免得一次搜索把整段冷数据留在内存里。
-  List<OxChatMessage> searchMessagesOf(String sessionId) {
+  /// 归档会话的检索用正文：带 `query` 时先用冷库 FTS 索引判断有没有命中，
+  /// 整段没命中就直接返回热窗，不再把几千条原文解码出来。
+  List<OxChatMessage> searchMessagesOf(String sessionId, {String query = ''}) {
     final live = _sessionMessages[sessionId];
     final archive = _sessionArchive;
     if (archive == null || !archive.store.contains(sessionId)) {
@@ -2971,6 +2974,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     final liveRows = live ?? const <OxChatMessage>[];
     final liveIds = <String>{for (final row in liveRows) row.id};
     if (archive.store.countOf(sessionId) <= liveIds.length) return liveRows;
+    final needle = query.trim();
+    if (needle.isNotEmpty &&
+        archive.store
+            .search(sessionId, needle, limit: 1, snippets: false)
+            .isEmpty) {
+      return liveRows;
+    }
     final owner = _ownerOf(sessionId);
     final older = <OxChatMessage>[];
     for (final row in archive.store.readAll(sessionId)) {

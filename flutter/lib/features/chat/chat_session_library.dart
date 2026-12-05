@@ -37,6 +37,7 @@ extension OxSessionLibrary on OxChatRuntimeController {
     OxChatSessionMeta session,
     List<OxChatMessage> rows, {
     OxSessionKind kind = OxSessionKind.standard,
+    bool summarize = true,
   }) {
     final archive = _sessionArchive;
     if (archive == null) return;
@@ -56,7 +57,7 @@ extension OxSessionLibrary on OxChatRuntimeController {
       session._sessionKind = kind.wire;
       _sessionMessages.remove(session.id);
       _archiveWindowLoaded.remove(session.id);
-      _queueArchiveSummary(session);
+      if (summarize) _queueArchiveSummary(session);
     } catch (_) {
       session._archive = null;
       session._archivedAt = '';
@@ -95,7 +96,7 @@ extension OxSessionLibrary on OxChatRuntimeController {
   /// 归档后异步归纳：摘要写回冷库与元数据，界面据此显示“正在整理 / 已入记忆库”。
   void _queueArchiveSummary(OxChatSessionMeta session) {
     final archive = _sessionArchive;
-    if (archive == null || session._summaryStatus == 'ready') return;
+    if (archive == null || session._summaryStatus == 'indexed') return;
     session._summaryStatus = 'pending';
     try {
       archive.store.setSummary(session.id, '', status: 'pending');
@@ -108,14 +109,18 @@ extension OxSessionLibrary on OxChatRuntimeController {
   Future<void> _summarizeArchived(String sessionId) async {
     final archive = _sessionArchive;
     if (archive == null) return;
-    var status = 'ready';
+    var status = 'local';
     var text = '';
     try {
       await Future<void>.delayed(Duration.zero);
       text = summarizeArchivedRows(archive.store.readAll(sessionId));
-      archive.store.setSummary(sessionId, text);
-      // 摘要同时排进记忆候选，等用户确认后才算入库。
+      archive.store.setSummary(sessionId, text, status: 'local');
+      // 候选留在冷库里等用户确认；有记忆库时再写 L1 并刷新索引。
       archive.store.addCandidate(sessionId, text);
+      if (await _publishArchiveSummary(sessionId, text)) {
+        status = 'indexed';
+        archive.store.setSummary(sessionId, text, status: status);
+      }
     } catch (_) {
       status = 'failed';
       try {
@@ -129,6 +134,39 @@ extension OxSessionLibrary on OxChatRuntimeController {
     _notifySafely();
   }
 
+  /// 把归档提要写成该 Agent 的 L1 记忆，并刷新正文索引。
+  ///
+  /// 只有这一步行成功，列表才允许显示“已入记忆库”；失败就停在“已生成本地提要”。
+  Future<bool> _publishArchiveSummary(String sessionId, String text) async {
+    final providers = _appProviders;
+    final archive = _sessionArchive;
+    final body = text.trim();
+    if (providers == null || archive == null || body.isEmpty) return false;
+    final session = sessions.where((s) => s.id == sessionId).firstOrNull;
+    final agentId = session?.agentId ?? activeSession.agentId;
+    if (agentId.isEmpty) return false;
+    final rows = archive.store.readAll(sessionId);
+    final lastId = rows.isEmpty ? '' : (rows.last['id'] as String? ?? '');
+    final seq = session?._archivedThroughSeq ?? 0;
+    try {
+      final store = providers.memoryStore;
+      store.upsert(
+        OxMemoryRecord(
+          id: 'archive:$sessionId:$seq',
+          layer: OxMemoryLayer.l1,
+          content: body,
+          agentId: agentId,
+          sourceSession: sessionId,
+          sourceTurnId: lastId,
+        ),
+      );
+      store.rebuildIndex(agentId);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 助手语音浮窗关闭：整段原文进冷库，会话标成语音临时会话。
   ///
   /// 语音对话不进普通会话列表，归档页里单独折叠；转成普通会话只需恢复。
@@ -138,10 +176,36 @@ extension OxSessionLibrary on OxChatRuntimeController {
     if (session == null) return false;
     final rows = messagesOf(sessionId);
     if (rows.isEmpty) return false;
+    // 短指令、单轮工具问答、误唤醒：只封存原文，不调归纳、不进记忆候选。
+    final spoken = rows
+        .where((row) => row.isUser)
+        .map((row) => row.text.trim())
+        .join();
+    final meaningful = spoken.length >= 40 && !OxVoiceGate.isThrowaway(spoken);
     session._archive ??= (tail: rows.lastOrNull?.id ?? '', count: rows.length);
-    _archiveToStore(session, rows, kind: OxSessionKind.assistantEphemeral);
+    _archiveToStore(
+      session,
+      rows,
+      kind: OxSessionKind.assistantEphemeral,
+      summarize: meaningful,
+    );
     if (!session.isArchived) return false;
     _persistSafely();
+    return true;
+  }
+
+  /// 归档里的语音会话转成普通会话：解绑语音类别，其余按普通归档处理。
+  bool convertVoiceToStandard(String sessionId) {
+    final session = sessions.where((s) => s.id == sessionId).firstOrNull;
+    if (session == null || !session.isArchived) return false;
+    if (session._sessionKind == OxSessionKind.standard.wire) return false;
+    session._sessionKind = OxSessionKind.standard.wire;
+    final archive = _sessionArchive;
+    try {
+      archive?.store.setKind(sessionId, OxSessionKind.standard.wire);
+    } catch (_) {}
+    _persistSafely();
+    _notifySafely();
     return true;
   }
 

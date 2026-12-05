@@ -20,6 +20,39 @@ enum OxSessionKind {
   }
 }
 
+/// 语音封存的门槛：把误唤醒、短指令和真正的对话区分开。
+///
+/// 只有过门槛的语音会话才排队做摘要、才允许进记忆库；其余只封存原文。
+abstract final class OxVoiceGate {
+  static final _noise = RegExp(r'[\s，。！？、,.!?~…—\-]+');
+
+  /// 一次性口令，说这些基本等于没说话。
+  static const _throwaway = <String>{
+    '喂',
+    '在吗',
+    '嗯',
+    '嗯嗯',
+    '好',
+    '好的',
+    '可以',
+    '行',
+    '谢谢',
+    '取消',
+    '算了',
+    '没事',
+    '不用了',
+    '收到',
+    '知道了',
+  };
+
+  static bool isThrowaway(String spoken) {
+    final text = spoken.replaceAll(_noise, '');
+    if (text.isEmpty) return true;
+    if (text.length < 8) return true;
+    return _throwaway.contains(text);
+  }
+}
+
 /// 一次归档动作的回执。`elapsed` 只统计同步部分，不含落库。
 class OxArchiveReceipt {
   const OxArchiveReceipt({

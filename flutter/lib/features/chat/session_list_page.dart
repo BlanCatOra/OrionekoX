@@ -141,7 +141,7 @@ class _SessionListPageState extends State<SessionListPage> {
         var size = 0;
         int? nextRelease;
         for (final session in runtime.sessions) {
-          final messages = runtime.searchMessagesOf(session.id);
+          final messages = runtime.searchMessagesOf(session.id, query: query);
           for (var i = messages.length - 1; i >= 0; i--) {
             final row = messages[i];
             final text = row.visibleTextAt(now);
@@ -670,6 +670,18 @@ class _SessionListPageState extends State<SessionListPage> {
               tone: OxButtonTone.secondary,
               size: OxButtonSize.compact,
               onPressed: () => _restoreArchivedAgent(row.agentId, row.agentName),
+            )
+          : _archived && row.voice
+          ? OxButton(
+              label: '转为普通会话',
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: () {
+                if (widget.runtime?.convertVoiceToStandard(row.id) ?? false) {
+                  OxToast.show(context, '已转为普通会话');
+                  setState(() {});
+                }
+              },
             )
           : row.isActive
           ? const OxBadge(label: '当前', tone: OxBadgeTone.accent)
