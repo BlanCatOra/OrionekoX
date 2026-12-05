@@ -119,42 +119,34 @@ class _OxAppShellState extends State<OxAppShell> {
               children: [
                 OxListTile(
                   title: '记忆管理',
-                  subtitle: '分层记忆、召回测试与来源追溯',
                   onTap: () => _push(context, const MemoryPage()),
                 ),
                 OxListTile(
                   title: '全局搜索',
-                  subtitle: '跨会话、记忆、文件与设置精确定位',
                   onTap: () => _push(context, const SearchPage()),
                 ),
                 OxListTile(
                   title: 'Provider 与模型',
-                  subtitle: '服务商端点、能力适配与连接测试',
                   onTap: () => _push(context, const ProvidersPage()),
                 ),
                 OxListTile(
                   title: '通知与后台任务',
-                  subtitle: '运行队列、待审批与定时任务',
                   onTap: () => _push(context, const NotificationsPage()),
                 ),
                 OxListTile(
                   title: '工具与 MCP',
-                  subtitle: '权限边界与 MCP 服务器',
                   onTap: () => _push(context, const ToolsPage()),
                 ),
                 OxListTile(
                   title: 'MCP 服务器管理',
-                  subtitle: '添加、测试与工具清单',
                   onTap: () => _push(context, const McpServersPage()),
                 ),
                 OxListTile(
                   title: '容器与终端管理',
-                  subtitle: '运行时镜像、终端参数与文件传输',
                   onTap: () => _push(context, const ContainerManagePage()),
                 ),
                 OxListTile(
                   title: '外观与主题预设',
-                  subtitle: '预设库、壁纸、字体与动效',
                   onTap: () => _push(
                     context,
                     ThemePresetsPage(controller: widget.appState.themeController),
@@ -162,22 +154,18 @@ class _OxAppShellState extends State<OxAppShell> {
                 ),
                 OxListTile(
                   title: '数据概览与安全',
-                  subtitle: '空间占用、隐私、权限与危险区域',
                   onTap: () => _push(context, const DataOverviewPage()),
                 ),
                 OxListTile(
                   title: '备份与导入导出',
-                  subtitle: '导入预检与历史归档恢复',
                   onTap: () => _push(context, const BackupPage()),
                 ),
                 OxListTile(
                   title: '开发者诊断与关于',
-                  subtitle: '请求检查器、脱敏日志与版本',
                   onTap: () => _push(context, const DiagnosticsPage()),
                 ),
                 OxListTile(
                   title: '关于 OrionekoX',
-                  subtitle: '许可协议与致谢',
                   onTap: () => _push(context, const AboutPage()),
                 ),
               ],

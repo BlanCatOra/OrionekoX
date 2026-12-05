@@ -3376,7 +3376,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
     );
     final bubbleStyleFields =
         controller.committedDocument?.components['bubble'];
-    final contentInset = EdgeInsets.symmetric(horizontal: sp.md);
+    final hasVisibleBubble = bubbleStyle != 'minimal' ||
+        baseBubble.color != null ||
+        baseBubble.border != null;
+    final contentInset = hasVisibleBubble
+        ? EdgeInsets.symmetric(horizontal: sp.md)
+        : EdgeInsets.zero;
     Widget matchedBody(Widget child, {required Object content}) {
       final match = searchMatch;
       if (match == null) return child;
@@ -3416,7 +3421,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
               )
             : baseBubble,
         child: Padding(
-          padding: contentInset.add(EdgeInsets.symmetric(vertical: sp.sm + 2)),
+          padding: hasVisibleBubble
+              ? contentInset.add(EdgeInsets.symmetric(vertical: sp.sm + 2))
+              : const EdgeInsets.symmetric(vertical: 2),
           child: child,
         ),
       );
@@ -3970,6 +3977,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
             Transform.translate(
               offset: Offset(0, -math.max(0.0, sp.sm - 2.0)),
               child: OxMessageActionBar(
+                flushStart: true,
                 textToCopy: '',
                 showCopyAction: false,
                 timestampLabel: avatarsEnabled && !showAvatars ? timestamp : '',

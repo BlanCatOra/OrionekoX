@@ -97,7 +97,6 @@ class _QuoteForwardPageState extends State<QuoteForwardPage> {
 
     return OxPageScaffold(
       title: '引用与转发',
-      subtitle: '选择片段并发送到目标会话',
       children: [
         OxCard(
           child: OxQuoteBanner(

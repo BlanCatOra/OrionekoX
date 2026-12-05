@@ -41,6 +41,7 @@ class OxMessageActionBar extends StatelessWidget {
     this.metaLabel,
     this.statusLabel,
     this.actions = const <OxMessageQuickAction>[],
+    this.flushStart = false,
   });
 
   final String textToCopy;
@@ -61,6 +62,9 @@ class OxMessageActionBar extends StatelessWidget {
   final String? statusLabel;
   final List<OxMessageQuickAction> actions;
 
+  /// Whether to flush-align the first action icon/label to the start edge.
+  final bool flushStart;
+
   @override
   Widget build(BuildContext context) {
     const target = 44.0;
@@ -71,136 +75,159 @@ class OxMessageActionBar extends StatelessWidget {
       15.0,
     );
     final iconSize = (actionFontSize * 1.18).clamp(15.5, 18.0);
-
-    return Wrap(
-      spacing: 2,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        if (showCopyAction)
-          OxCopyFeedbackButton(
-            onCopy: () => Clipboard.setData(
-              ClipboardData(text: readTextToCopy?.call() ?? textToCopy),
-            ),
-            semanticLabel: copyLabel,
-            copiedLabel: copiedLabel,
-            badgeBackgroundColor: badgeBackgroundColor,
-            badgeTextColor: badgeTextColor,
-            idleIcon: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: target),
-              child: Align(
-                alignment: Alignment.topCenter,
-                widthFactor: 1.0,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        Icons.content_copy_rounded,
-                        size: iconSize,
+    final actionWidgets = <Widget>[
+      if (showCopyAction)
+        OxCopyFeedbackButton(
+          onCopy: () => Clipboard.setData(
+            ClipboardData(text: readTextToCopy?.call() ?? textToCopy),
+          ),
+          semanticLabel: copyLabel,
+          copiedLabel: copiedLabel,
+          badgeBackgroundColor: badgeBackgroundColor,
+          badgeTextColor: badgeTextColor,
+          idleIcon: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: target),
+            child: Align(
+              alignment: Alignment.topCenter,
+              widthFactor: 1.0,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.content_copy_rounded,
+                      size: iconSize,
+                      color: foregroundColor,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      copyLabel,
+                      style: labelStyle.copyWith(
+                        fontSize: actionFontSize,
                         color: foregroundColor,
                       ),
-                      const SizedBox(width: 4),
-                      Text(
-                        copyLabel,
-                        style: labelStyle.copyWith(
-                          fontSize: actionFontSize,
-                          color: foregroundColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            copiedIcon: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: target),
-              child: Align(
-                alignment: Alignment.topCenter,
-                widthFactor: 1.0,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        Icons.check_rounded,
-                        size: iconSize,
-                        color: successColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        copiedLabel,
-                        style: labelStyle.copyWith(
-                          fontSize: actionFontSize,
-                          color: successColor,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-        for (final action in actions)
-          OxSpringPress(
-            pressedScale: 0.94,
-            onTap: action.onTap,
-            child: Semantics(
-              button: true,
-              enabled: action.onTap != null,
-              excludeSemantics: action.semanticLabel != null,
-              label: action.semanticLabel ?? action.label,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: target, minWidth: target),
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  widthFactor: 1.0,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-                    child: action.iconOnly
-                        ? Tooltip(
-                            message: action.semanticLabel ?? action.label,
-                            excludeFromSemantics: true,
-                            child: Icon(
+          copiedIcon: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: target),
+            child: Align(
+              alignment: Alignment.topCenter,
+              widthFactor: 1.0,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.check_rounded,
+                      size: iconSize,
+                      color: successColor,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      copiedLabel,
+                      style: labelStyle.copyWith(
+                        fontSize: actionFontSize,
+                        color: successColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      for (final action in actions)
+        OxSpringPress(
+          pressedScale: 0.94,
+          onTap: action.onTap,
+          child: Semantics(
+            button: true,
+            enabled: action.onTap != null,
+            excludeSemantics: action.semanticLabel != null,
+            label: action.semanticLabel ?? action.label,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: target, minWidth: target),
+              child: Align(
+                alignment: Alignment.topCenter,
+                widthFactor: 1.0,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                  child: action.iconOnly
+                      ? Tooltip(
+                          message: action.semanticLabel ?? action.label,
+                          excludeFromSemantics: true,
+                          child: Icon(
+                            action.icon,
+                            size: iconSize,
+                            color: action.onTap == null
+                                ? foregroundColor.withValues(alpha: 0.52)
+                                : foregroundColor,
+                          ),
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
                               action.icon,
                               size: iconSize,
                               color: action.onTap == null
                                   ? foregroundColor.withValues(alpha: 0.52)
                                   : foregroundColor,
                             ),
-                          )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                action.icon,
-                                size: iconSize,
+                            const SizedBox(width: 3),
+                            Text(
+                              action.label,
+                              style: labelStyle.copyWith(
+                                fontSize: actionFontSize,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
                                 color: action.onTap == null
                                     ? foregroundColor.withValues(alpha: 0.52)
                                     : foregroundColor,
                               ),
-                              const SizedBox(width: 3),
-                              Text(
-                                action.label,
-                                style: labelStyle.copyWith(
-                                  fontSize: actionFontSize,
-                                  fontFeatures: const <FontFeature>[
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                  color: action.onTap == null
-                                      ? foregroundColor.withValues(alpha: 0.52)
-                                      : foregroundColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
+                            ),
+                          ],
+                        ),
                 ),
               ),
             ),
           ),
+        ),
+    ];
+    final double leadingInset = !flushStart || actionWidgets.isEmpty
+        ? 0.0
+        : (showCopyAction
+            ? 6.0
+            : (actions.isNotEmpty && actions.first.iconOnly
+                ? (target - iconSize) / 2
+                : 6.0));
+    final dirSign = Directionality.of(context) == TextDirection.rtl ? 1.0 : -1.0;
+
+    return Wrap(
+      spacing: flushStart ? 0 : 2,
+      runSpacing: flushStart ? 0 : 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        if (actionWidgets.isNotEmpty)
+          if (leadingInset > 0)
+            Transform.translate(
+              offset: Offset(dirSign * leadingInset, 0),
+              child: Wrap(
+                spacing: 0,
+                runSpacing: 0,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actionWidgets,
+              ),
+            )
+          else
+            ...actionWidgets,
         if (statusLabel case final status? when status.isNotEmpty)
           ConstrainedBox(
             constraints: const BoxConstraints(minHeight: target),
@@ -208,7 +235,12 @@ class OxMessageActionBar extends StatelessWidget {
               alignment: Alignment.topCenter,
               widthFactor: 1.0,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  flushStart ? 0 : 4,
+                  4,
+                  4,
+                  8,
+                ),
                 child: Text(
                   status,
                   style: labelStyle.copyWith(color: foregroundColor),
@@ -224,7 +256,12 @@ class OxMessageActionBar extends StatelessWidget {
               alignment: Alignment.topCenter,
               widthFactor: 1.0,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(4, 5, 4, 8),
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  flushStart ? 0 : 4,
+                  5,
+                  4,
+                  8,
+                ),
                 child: Text(
                   <String>[
                     if (timestampLabel.isNotEmpty) timestampLabel,

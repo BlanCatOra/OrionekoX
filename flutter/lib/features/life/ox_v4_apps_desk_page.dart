@@ -1030,7 +1030,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
         icon: Icons.terminal_rounded,
         badgeText: termCount > 0 ? '$termCount 条命令' : '终端',
         title: app.title,
-        subtitle: '打开本地终端会话',
+        subtitle: '',
         onTap: widget.onOpenTerminal,
       ),
       OxHomeAppType.sessionPortal => _buildPortalBody(
@@ -1038,7 +1038,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
         icon: Icons.chat_bubble_outline_rounded,
         badgeText: agentCount > 0 ? '$agentCount Agent' : '对话',
         title: app.title,
-        subtitle: '返回当前 Agent 对话工作台',
+        subtitle: '',
         onTap: widget.onOpenChat,
       ),
       OxHomeAppType.memoryPortal => _buildPortalBody(
@@ -1046,7 +1046,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
         icon: Icons.auto_stories_outlined,
         badgeText: memCount > 0 ? '$memCount 条记忆' : 'MD',
         title: app.title,
-        subtitle: '查看 Markdown 记忆源与检索索引',
+        subtitle: '',
         onTap: widget.onOpenMemory,
       ),
     };

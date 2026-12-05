@@ -109,7 +109,6 @@ class _AgentTemplatePageState extends State<AgentTemplatePage> {
 
     return OxPageScaffold(
       title: '复制与模板创建',
-      subtitle: '选择起点快速派生 Agent',
       children: [
         ..._templates.map((tpl) {
           final active = tpl['name'] == _selected;

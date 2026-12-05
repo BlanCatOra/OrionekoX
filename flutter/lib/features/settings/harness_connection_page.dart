@@ -1328,7 +1328,6 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             SizedBox(height: sp.sm),
             OxListTile(
               title: '在 Ox 中审批工具',
-              subtitle: '在聊天中处理 OpenCode 项目要求确认的调用。',
               horizontalPadding: 0,
               trailing: OxSwitch(
                 value: _permissionMode == oxOpenCodeApprovalMode,
@@ -1379,7 +1378,6 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             SizedBox(height: sp.sm),
             OxListTile(
               title: '项目路由',
-              subtitle: '为此工作目录设置常用 CLI 和默认模型。',
               horizontalPadding: 0,
               showChevron: true,
               showDivider: false,

@@ -245,7 +245,6 @@ class _CollectionPageState extends State<CollectionPage> {
 
     return OxPageScaffold(
       title: '收藏与资料库',
-      subtitle: '产出变成可复用对象 · 支持拖拽排序',
       trailing: OxButton(
         label: '+ 从对话保存',
         tone: OxButtonTone.ghost,

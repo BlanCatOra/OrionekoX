@@ -529,7 +529,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   color: t.colors.inkMuted,
                 ),
                 title: '使用统计',
-                subtitle: 'Token 消耗、工具调用与活跃时段',
                 showChevron: true,
                 showDivider: false,
                 onTap: () => Navigator.of(context).push(

@@ -4196,7 +4196,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           leading:
                               _settingsIcon(t, Icons.keyboard_return_rounded),
                           title: OxSearchSetting.doubleBackToExit.title,
-                          subtitle: '在首页连续按两次返回键再退回桌面，防止误触',
                           trailing: OxSwitch(
                             value: widget.providers.doubleBackToExit,
                             semanticLabel: '返回两次回到桌面',

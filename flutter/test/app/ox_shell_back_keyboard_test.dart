@@ -194,4 +194,27 @@ void main() {
     expect(drawer, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: _android);
+
+  testWidgets('设置页「返回两次回到桌面」不渲染冗余描述性副标题', (tester) async {
+    await mountAndroidShell(tester);
+    await tester.tap(find.bySemanticsLabel('打开 OrionekoX 导航面板'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    final toggleTitle = find.text('返回两次回到桌面');
+    await tester.scrollUntilVisible(
+      toggleTitle,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+
+    expect(toggleTitle, findsOneWidget);
+    expect(
+      find.text('在首页连续按两次返回键再退回桌面，防止误触'),
+      findsNothing,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: _android);
 }

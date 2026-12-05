@@ -103,7 +103,6 @@ class _FeedbackLogsPageState extends State<FeedbackLogsPage> {
 
     return OxPageScaffold(
       title: '反馈与日志',
-      subtitle: '导出前自动脱敏',
       children: [
         OxCard(
           child: Row(

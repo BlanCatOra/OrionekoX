@@ -62,7 +62,6 @@ class _AppearanceHubPageState extends State<AppearanceHubPage> {
 
             return OxPageScaffold(
               title: '外观中心',
-              subtitle: '预设 · 编辑器 · 壁纸 · 字体 · 玻璃 · 动效',
               trailing: OxButton(
                 label: '导出',
                 tone: OxButtonTone.ghost,

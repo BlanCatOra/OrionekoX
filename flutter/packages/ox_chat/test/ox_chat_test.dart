@@ -633,6 +633,68 @@ def run():
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('OxMessageActionBar flushStart 时首枚图标齐平左缘且保留 44dp 热区', (
+      tester,
+    ) async {
+      var selected = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(24),
+              child: OxMotionScope(
+                config: const OxMotionConfig(reduceMotion: true),
+                child: OxMessageActionBar(
+                  flushStart: true,
+                  showCopyAction: false,
+                  textToCopy: '',
+                  timestampLabel: '',
+                  foregroundColor: const Color(0xFF4F463D),
+                  successColor: const Color(0xFF245B32),
+                  badgeBackgroundColor: const Color(0xFF1E1914),
+                  badgeTextColor: const Color(0xFFFFFFFF),
+                  labelStyle: const TextStyle(fontSize: 12),
+                  monoStyle: const TextStyle(fontSize: 11),
+                  actions: <OxMessageQuickAction>[
+                    OxMessageQuickAction(
+                      icon: Icons.select_all_rounded,
+                      label: '选择文本',
+                      iconOnly: true,
+                      onTap: () => selected = true,
+                    ),
+                    OxMessageQuickAction(
+                      icon: Icons.refresh_rounded,
+                      label: '重新生成',
+                      iconOnly: true,
+                      onTap: () {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final barLeft = tester.getTopLeft(find.byType(OxMessageActionBar)).dx;
+      final firstIconLeft =
+          tester.getTopLeft(find.byIcon(Icons.select_all_rounded)).dx;
+      expect((firstIconLeft - barLeft).abs(), lessThanOrEqualTo(0.5));
+
+      final pressBox = tester.getSize(
+        find.ancestor(
+          of: find.byIcon(Icons.select_all_rounded),
+          matching: find.byType(OxSpringPress),
+        ),
+      );
+      expect(pressBox.width, greaterThanOrEqualTo(44));
+      expect(pressBox.height, greaterThanOrEqualTo(44));
+
+      await tester.tap(find.byIcon(Icons.select_all_rounded));
+      await tester.pumpAndSettle();
+      expect(selected, isTrue);
+    });
+
     testWidgets('OxPromptSuggestionBar 与 OxComposerCapsule 渲染与点击正常', (
       tester,
     ) async {

@@ -1172,7 +1172,6 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
               Divider(height: 1, color: c.borderSubtle),
               OxListTile(
                 title: 'Enable Exit Node',
-                subtitle: '作为出口节点广播 (Advertise Exit Node，纯用户态)',
                 trailing: OxSwitch(
                   value: tsCfg.enableExitNode,
                   semanticLabel: 'Enable Exit Node',
@@ -1349,7 +1348,6 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
         children: [
           OxListTile(
             title: 'API 请求',
-            subtitle: '模型请求、Web 搜索/抓取、OCR、语音、MCP HTTP、更新检查',
             trailing: OxSwitch(
               value: scopes.apiRequests,
               semanticLabel: 'API 请求',
@@ -1360,7 +1358,6 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
           ),
           OxListTile(
             title: '本机 Shell',
-            subtitle: 'shell_exec 与本机交互终端环境变量',
             trailing: OxSwitch(
               value: scopes.shell,
               semanticLabel: '本机 Shell',
@@ -1371,7 +1368,6 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
           ),
           OxListTile(
             title: '容器 CLI',
-            subtitle: 'Ubuntu proot 容器命令、终端与容器内 MCP',
             trailing: OxSwitch(
               value: scopes.containerCli,
               semanticLabel: '容器 CLI',
@@ -1382,7 +1378,6 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
           ),
           OxListTile(
             title: '其他工具 (MCP / Host / 浏览器)',
-            subtitle: '桌面 Host、本地 MCP stdio 与内嵌 Chromium',
             trailing: OxSwitch(
               value: scopes.other,
               semanticLabel: '其他工具',
@@ -1395,8 +1390,8 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
             leading: const Icon(Icons.filter_alt_outlined, size: 19),
             title: '绕过地址 (NO_PROXY)',
             subtitle: noProxyCount == 0
-                ? '使用默认本地/Tailnet 绕过规则'
-                : '已配置 $noProxyCount 条规则',
+                ? null
+                : '已配置 $noProxyCount 条',
             showChevron: true,
             onTap: () => _openNoProxySheet(cfg),
           ),
@@ -1405,7 +1400,7 @@ class _NetworkProxyPageState extends State<NetworkProxyPage> {
             title: '高级与内核日志',
             subtitle: (cfg.mihomo.binaryPathOverride ?? '').isNotEmpty
                 ? '已自定义内核路径'
-                : '查看运行日志或自定义内核路径',
+                : null,
             showChevron: true,
             showDivider: false,
             onTap: () => _openAdvancedDiagnosticsSheet(cfg),

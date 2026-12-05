@@ -64,7 +64,6 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
     final t = OxThemeScope.of(context);
     return OxPageScaffold(
       title: '隐私设置',
-      subtitle: '本地优先 · 默认关闭遥测',
       children: [
         const OxStatusBanner(
           title: '本地优先数据边界',
@@ -84,7 +83,6 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
                   color: t.colors.inkMuted,
                 ),
                 title: '匿名诊断遥测',
-                subtitle: _telemetryValue ? '已开启' : '已关闭（不上传任何数据）',
                 trailing: OxSwitch(
                   value: _telemetryValue,
                   semanticLabel: '匿名诊断遥测',
@@ -98,7 +96,6 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
                   color: t.colors.inkMuted,
                 ),
                 title: '日志自动脱敏',
-                subtitle: '导出前自动替换 API Key 与路径',
                 showDivider: false,
                 trailing: OxSwitch(
                   value: _redactLogsValue,

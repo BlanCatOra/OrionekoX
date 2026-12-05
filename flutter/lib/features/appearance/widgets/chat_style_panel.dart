@@ -85,11 +85,16 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
             tokens: t,
             fill: decoration.color,
           );
+          final hasVisibleBubble = style != 'minimal' ||
+              decoration.color != null ||
+              decoration.border != null;
           return Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: sp.md,
-              vertical: sp.sm + 2,
-            ),
+            padding: hasVisibleBubble
+                ? EdgeInsets.symmetric(
+                    horizontal: sp.md,
+                    vertical: sp.sm + 2,
+                  )
+                : const EdgeInsets.symmetric(vertical: 2),
             decoration: decoration,
             child: Text(
               text,

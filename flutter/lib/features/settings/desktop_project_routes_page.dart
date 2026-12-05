@@ -673,7 +673,6 @@ class _OxDesktopProjectRouteEditorState
                   ],
                   OxListTile(
                     title: '设为项目默认',
-                    subtitle: '用于桌面与终端在此目录新建的会话。',
                     horizontalPadding: 0,
                     showDivider: false,
                     trailing: OxSwitch(

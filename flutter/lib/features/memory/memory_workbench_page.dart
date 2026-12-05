@@ -1024,7 +1024,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             padding: EdgeInsets.zero,
             child: OxListTile(
               title: '导出训练样本',
-              subtitle: '选择记忆片段，预览并保存 JSONL',
               leading: const Icon(Icons.file_download_outlined),
               showChevron: true,
               showDivider: false,

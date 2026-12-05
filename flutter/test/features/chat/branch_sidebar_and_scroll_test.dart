@@ -8,6 +8,7 @@ import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/main.dart';
@@ -235,5 +236,79 @@ void main() {
     expect(replyRect.top, greaterThan(220));
 
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('助手消息头像、正文/气泡与操作栏首按钮在 minimal 与 paper 样式下均左缘对齐', (
+    tester,
+  ) async {
+    for (final bubbleStyle in const ['minimal', 'paper']) {
+      final dir = Directory.systemTemp.createTempSync('ox_align_$bubbleStyle');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+      final session = OxChatSessionMeta(
+        id: 's_align',
+        title: '对齐测试',
+        agentId: 'ox',
+        updatedAt: '2026-12-05T10:00:00Z',
+      );
+      disk.saveSync({
+        'onboardingCompleted': true,
+        'chatBubbleStyle': bubbleStyle,
+        'activeChatSessionId': 's_align',
+        'chatSessions': [session.toJson()],
+        'chatMessages': {
+          's_align': [
+            OxChatMessage(id: 'u1', isUser: true, text: '你好').toJson(),
+            OxChatMessage(
+              id: 'a1',
+              isUser: false,
+              turnId: 'u1',
+              text: '这是一条用于验证左缘对齐的回复正文。',
+            ).toJson(),
+          ],
+        },
+      });
+      final providers = OxAppProviders(persistence: disk)
+        ..restoreFromDisk()
+        ..updateMotion(const OxMotionConfig(enabled: false));
+      addTearDown(providers.dispose);
+      final router = OxRouter();
+      addTearDown(router.dispose);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        OxApp(persistence: disk, router: router, providers: providers),
+      );
+      await tester.pumpAndSettle();
+
+      final avatarLeft =
+          tester.getTopLeft(find.byType(OxAvatar).last).dx;
+      final contentLeft = tester
+          .getTopLeft(
+            find.byKey(
+              ValueKey(bubbleStyle == 'minimal' ? 'reply-text' : 'reply-slot'),
+            ),
+          )
+          .dx;
+      final firstActionIconLeft =
+          tester.getTopLeft(find.byIcon(Icons.select_all_rounded)).dx;
+
+      expect(
+        (contentLeft - avatarLeft).abs(),
+        lessThanOrEqualTo(1.0),
+        reason: '$bubbleStyle contentLeft=$contentLeft avatarLeft=$avatarLeft',
+      );
+      expect(
+        (firstActionIconLeft - avatarLeft).abs(),
+        lessThanOrEqualTo(1.0),
+        reason:
+            '$bubbleStyle firstActionIconLeft=$firstActionIconLeft avatarLeft=$avatarLeft',
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
   });
 }
