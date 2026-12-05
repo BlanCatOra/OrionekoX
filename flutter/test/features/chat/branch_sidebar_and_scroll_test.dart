@@ -9,8 +9,10 @@ import 'package:orionekox/app/ox_v4_drawer.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/ox_chat_optical_metrics.dart';
 import 'package:orionekox/main.dart';
 import 'package:ox_chat/ox_chat.dart' show OxMessageActionBar;
 
@@ -238,10 +240,10 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('助手消息头像、正文/气泡与操作栏首按钮在 minimal 与 paper 样式下均左缘对齐', (
+  testWidgets('助手消息头像、正文/气泡与操作栏在 minimal、paper 与 bubble 样式下保持水平与双间隔视觉对齐', (
     tester,
   ) async {
-    for (final bubbleStyle in const ['minimal', 'paper']) {
+    for (final bubbleStyle in const ['minimal', 'paper', 'bubble']) {
       final dir = Directory.systemTemp.createTempSync('ox_align_$bubbleStyle');
       addTearDown(() => dir.deleteSync(recursive: true));
       final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
@@ -263,7 +265,7 @@ void main() {
               id: 'a1',
               isUser: false,
               turnId: 'u1',
-              text: '这是一条用于验证左缘对齐的回复正文。',
+              text: '这是一条用于验证视觉对齐与上下间隔均衡的回复正文。',
             ).toJson(),
           ],
         },
@@ -283,28 +285,70 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final avatarLeft =
-          tester.getTopLeft(find.byType(OxAvatar).last).dx;
-      final contentLeft = tester
-          .getTopLeft(
-            find.byKey(
-              ValueKey(bubbleStyle == 'minimal' ? 'reply-text' : 'reply-slot'),
-            ),
-          )
-          .dx;
-      final firstActionIconLeft =
-          tester.getTopLeft(find.byIcon(Icons.select_all_rounded)).dx;
+      final chatCtx = tester.element(find.byType(ChatWorkbenchPage));
+      final t = OxThemeScope.of(chatCtx);
+      final bodyReading = t.typography.resolvedBodyReading;
+      final iconGlyphInset =
+          OxMessageActionBar.iconGlyphInsetFor(t.typography.label);
+      final optical = OxChatOpticalMetrics.resolve(
+        hasVisibleBubble: bubbleStyle != 'minimal',
+        topStartRadius: bubbleStyle == 'bubble'
+            ? 22.0
+            : (bubbleStyle == 'paper' ? t.radius.lg : 0.0),
+        bottomStartRadius: bubbleStyle == 'bubble'
+            ? 6.0
+            : (bubbleStyle == 'paper' ? t.radius.lg : 0.0),
+        contentHorizontalPadding: t.spacing.md,
+        avatarSize: providers.chatAvatarSize.toDouble(),
+        avatarRoundness: providers.chatAvatarRoundness,
+        bodyFontSize: bodyReading.fontSize ?? 15.5,
+        bodyLineHeight: bodyReading.height ?? 1.55,
+        baseSpacing: t.spacing.sm,
+        actionBarOpticalTopInset:
+            OxMessageActionBar.opticalTopInsetFor(t.typography.label),
+        trimReplyTopHalfLeading: bubbleStyle == 'minimal',
+        trimReplyBottomHalfLeading: bubbleStyle == 'minimal',
+      );
+
+      final avatarRect = tester.getRect(find.byType(OxAvatar).last);
+      final replySlotRect = tester.getRect(find.byKey(const ValueKey('reply-slot')));
+      final replyTextRect = tester.getRect(find.byKey(const ValueKey('reply-text')));
+      final firstActionIconRect =
+          tester.getRect(find.byIcon(Icons.select_all_rounded));
+      final actionInkLeft = firstActionIconRect.left + iconGlyphInset;
 
       expect(
-        (contentLeft - avatarLeft).abs(),
-        lessThanOrEqualTo(1.0),
-        reason: '$bubbleStyle contentLeft=$contentLeft avatarLeft=$avatarLeft',
+        (avatarRect.left - (replySlotRect.left + optical.avatarStartOffset)).abs(),
+        lessThanOrEqualTo(0.5),
+        reason: '$bubbleStyle avatarLeft=${avatarRect.left} expected=${replySlotRect.left + optical.avatarStartOffset}',
       );
       expect(
-        (firstActionIconLeft - avatarLeft).abs(),
+        (actionInkLeft - (replySlotRect.left + optical.actionBarOpticalStartInset)).abs(),
+        lessThanOrEqualTo(0.5),
+        reason: '$bubbleStyle actionInkLeft=$actionInkLeft expected=${replySlotRect.left + optical.actionBarOpticalStartInset}',
+      );
+      if (bubbleStyle == 'minimal') {
+        expect(
+          (replyTextRect.left - replySlotRect.left).abs(),
+          lessThanOrEqualTo(0.5),
+        );
+      }
+
+      final hl = OxChatOpticalMetrics.halfLeading(
+        bodyReading.fontSize ?? 15.5,
+        bodyReading.height ?? 1.55,
+      );
+      final double visualGap1 = bubbleStyle == 'minimal'
+          ? (replyTextRect.top + hl) - avatarRect.bottom
+          : replySlotRect.top - avatarRect.bottom;
+      final double visualGap2 = bubbleStyle == 'minimal'
+          ? (firstActionIconRect.top + iconGlyphInset) - (replyTextRect.bottom - hl)
+          : (firstActionIconRect.top + iconGlyphInset) - replySlotRect.bottom;
+
+      expect(
+        (visualGap1 - visualGap2).abs(),
         lessThanOrEqualTo(1.0),
-        reason:
-            '$bubbleStyle firstActionIconLeft=$firstActionIconLeft avatarLeft=$avatarLeft',
+        reason: '$bubbleStyle visualGap1=$visualGap1 visualGap2=$visualGap2',
       );
 
       await tester.pumpWidget(const SizedBox.shrink());

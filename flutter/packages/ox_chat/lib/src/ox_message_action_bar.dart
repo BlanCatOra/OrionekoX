@@ -42,6 +42,7 @@ class OxMessageActionBar extends StatelessWidget {
     this.statusLabel,
     this.actions = const <OxMessageQuickAction>[],
     this.flushStart = false,
+    this.opticalStartInset = 0.0,
   });
 
   final String textToCopy;
@@ -65,6 +66,28 @@ class OxMessageActionBar extends StatelessWidget {
   /// Whether to flush-align the first action icon/label to the start edge.
   final bool flushStart;
 
+  /// Optional optical inset from the start edge when [flushStart] is true
+  /// (e.g. below a rounded card/bubble whose corner curves inward).
+  final double opticalStartInset;
+
+  /// Material 24dp icons carry ~3dp transparent canvas padding on each side.
+  static const double iconGlyphMarginRatio = 0.125;
+
+  /// Top padding inside each action button hit box.
+  static const double buttonTopPadding = 4.0;
+
+  static double iconSizeFor(TextStyle labelStyle) {
+    final baseLabel = (labelStyle.fontSize ?? 12.0).clamp(11.0, 17.0);
+    final actionFontSize = (baseLabel * 0.96).clamp(11.0, 16.5);
+    return (actionFontSize * 1.28).clamp(17.0, 19.5);
+  }
+
+  static double iconGlyphInsetFor(TextStyle labelStyle) =>
+      iconSizeFor(labelStyle) * iconGlyphMarginRatio;
+
+  static double opticalTopInsetFor(TextStyle labelStyle) =>
+      buttonTopPadding + iconGlyphInsetFor(labelStyle);
+
   @override
   Widget build(BuildContext context) {
     const target = 44.0;
@@ -74,7 +97,8 @@ class OxMessageActionBar extends StatelessWidget {
       10.5,
       15.0,
     );
-    final iconSize = (actionFontSize * 1.18).clamp(15.5, 18.0);
+    final iconSize = iconSizeFor(labelStyle);
+    final iconGlyphInset = iconSize * iconGlyphMarginRatio;
     final actionWidgets = <Widget>[
       if (showCopyAction)
         OxCopyFeedbackButton(
@@ -201,13 +225,14 @@ class OxMessageActionBar extends StatelessWidget {
           ),
         ),
     ];
-    final double leadingInset = !flushStart || actionWidgets.isEmpty
-        ? 0.0
-        : (showCopyAction
-            ? 6.0
-            : (actions.isNotEmpty && actions.first.iconOnly
-                ? (target - iconSize) / 2
-                : 6.0));
+    final double firstVisualInset = showCopyAction
+        ? 6.0 + iconGlyphInset
+        : (actions.isNotEmpty && actions.first.iconOnly
+            ? (target - iconSize) / 2 + iconGlyphInset
+            : 6.0 + iconGlyphInset);
+    final double shiftStart = flushStart && actionWidgets.isNotEmpty
+        ? firstVisualInset - opticalStartInset
+        : 0.0;
     final dirSign = Directionality.of(context) == TextDirection.rtl ? 1.0 : -1.0;
 
     return Wrap(
@@ -216,9 +241,9 @@ class OxMessageActionBar extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         if (actionWidgets.isNotEmpty)
-          if (leadingInset > 0)
+          if (shiftStart != 0.0)
             Transform.translate(
-              offset: Offset(dirSign * leadingInset, 0),
+              offset: Offset(dirSign * shiftStart, 0),
               child: Wrap(
                 spacing: 0,
                 runSpacing: 0,
@@ -236,7 +261,7 @@ class OxMessageActionBar extends StatelessWidget {
               widthFactor: 1.0,
               child: Padding(
                 padding: EdgeInsetsDirectional.fromSTEB(
-                  flushStart ? 0 : 4,
+                  flushStart ? opticalStartInset : 4,
                   4,
                   4,
                   8,
@@ -257,7 +282,7 @@ class OxMessageActionBar extends StatelessWidget {
               widthFactor: 1.0,
               child: Padding(
                 padding: EdgeInsetsDirectional.fromSTEB(
-                  flushStart ? 0 : 4,
+                  flushStart ? opticalStartInset : 4,
                   5,
                   4,
                   8,

@@ -6,6 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_skin_document.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/ox_chat_optical_metrics.dart';
 
 /// 外观中心「对话样式与布局」面板：实时预览气泡风格、消息密度、头像昵称与统计显示。
 class ChatStylePanel extends StatefulWidget {
@@ -94,7 +95,7 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                     horizontal: sp.md,
                     vertical: sp.sm + 2,
                   )
-                : const EdgeInsets.symmetric(vertical: 2),
+                : EdgeInsets.zero,
             decoration: decoration,
             child: Text(
               text,
@@ -104,6 +105,24 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
             ),
           );
         }
+
+        final previewHasVisibleBubble = style != 'minimal';
+        final previewBottomRadius = style == 'bubble' ? 6.0 : (style == 'paper' ? t.radius.lg : 0.0);
+        final previewTopRadius = style == 'bubble' ? 22.0 : (style == 'paper' ? t.radius.lg : 0.0);
+        final previewOptical = OxChatOpticalMetrics.resolve(
+          hasVisibleBubble: previewHasVisibleBubble,
+          topStartRadius: previewTopRadius,
+          bottomStartRadius: previewBottomRadius,
+          contentHorizontalPadding: sp.md,
+          avatarSize: avatarSize,
+          avatarRoundness: roundness,
+          bodyFontSize: t.typography.resolvedBodyReading.fontSize ?? 15.5,
+          bodyLineHeight: t.typography.resolvedBodyReading.height ?? 1.55,
+          baseSpacing: 4.0,
+          actionBarOpticalTopInset: 0.0,
+          trimReplyTopHalfLeading: !previewHasVisibleBubble && settings.showAvatars,
+          trimReplyBottomHalfLeading: false,
+        );
 
         return OxCard(
           child: Column(
@@ -125,37 +144,42 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: <Widget>[
                         if (settings.showAvatars)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                if (settings.showTimestamps) ...<Widget>[
-                                  previewTime('18:30'),
-                                  const SizedBox(width: 5),
-                                ],
-                                Flexible(
-                                  child: Text(
-                                    providers.userNickname,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: t.typography.label.copyWith(
-                                      fontSize: t.typography.sp(
-                                        11.0,
-                                        max: 15.0,
+                          Transform.translate(
+                            offset: Offset(-previewOptical.avatarStartOffset, 0),
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                bottom: previewOptical.gapAboveReply,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  if (settings.showTimestamps) ...<Widget>[
+                                    previewTime('18:30'),
+                                    const SizedBox(width: 5),
+                                  ],
+                                  Flexible(
+                                    child: Text(
+                                      providers.userNickname,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.typography.label.copyWith(
+                                        fontSize: t.typography.sp(
+                                          11.0,
+                                          max: 15.0,
+                                        ),
+                                        color: c.contentSecondary,
                                       ),
-                                      color: c.contentSecondary,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 5),
-                                OxAvatar(
-                                  name: providers.userNickname,
-                                  avatarSpec: providers.userAvatar,
-                                  size: avatarSize,
-                                  roundness: roundness,
-                                ),
-                              ],
+                                  const SizedBox(width: 5),
+                                  OxAvatar(
+                                    name: providers.userNickname,
+                                    avatarSpec: providers.userAvatar,
+                                    size: avatarSize,
+                                    roundness: roundness,
+                                  ),
+                                ],
+                              ),
                             ),
                           )
                         else if (settings.showTimestamps)
@@ -171,39 +195,44 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         if (settings.showAvatars)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                OxAvatar(
-                                  name: providers.currentAgent.name,
-                                  avatarSpec: providers.currentAgent.avatar,
-                                  size: avatarSize,
-                                  roundness: roundness,
-                                  isAssistant: true,
-                                ),
-                                const SizedBox(width: 5),
-                                Flexible(
-                                  child: Text(
-                                    providers.currentAgent.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: t.typography.label.copyWith(
-                                      fontSize: t.typography.sp(
-                                        11.0,
-                                        max: 15.0,
+                          Transform.translate(
+                            offset: Offset(previewOptical.avatarStartOffset, 0),
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                bottom: previewOptical.gapAboveReply,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  OxAvatar(
+                                    name: providers.currentAgent.name,
+                                    avatarSpec: providers.currentAgent.avatar,
+                                    size: avatarSize,
+                                    roundness: roundness,
+                                    isAssistant: true,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      providers.currentAgent.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: t.typography.label.copyWith(
+                                        fontSize: t.typography.sp(
+                                          11.0,
+                                          max: 15.0,
+                                        ),
+                                        fontWeight: FontWeight.w600,
+                                        color: c.contentPrimary,
                                       ),
-                                      fontWeight: FontWeight.w600,
-                                      color: c.contentPrimary,
                                     ),
                                   ),
-                                ),
-                                if (settings.showTimestamps) ...<Widget>[
-                                  const SizedBox(width: 5),
-                                  previewTime('18:31'),
+                                  if (settings.showTimestamps) ...<Widget>[
+                                    const SizedBox(width: 5),
+                                    previewTime('18:31'),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           )
                         else if (settings.showTimestamps)
@@ -214,11 +243,16 @@ class _ChatStylePanelState extends State<ChatStylePanel> {
                         bubble('下午三点开会，出门前记得带上电脑。', outgoing: false),
                         if (settings.showTokenStats) ...<Widget>[
                           const SizedBox(height: 3),
-                          Text(
-                            '0.9s · 128 字',
-                            style: t.typography.mono.copyWith(
-                              fontSize: t.typography.sp(10.0, max: 13.5),
-                              color: c.inkMuted,
+                          Padding(
+                            padding: EdgeInsets.only(
+                              left: previewOptical.actionBarOpticalStartInset,
+                            ),
+                            child: Text(
+                              '0.9s · 128 字',
+                              style: t.typography.mono.copyWith(
+                                fontSize: t.typography.sp(10.0, max: 13.5),
+                                color: c.inkMuted,
+                              ),
                             ),
                           ),
                         ],
