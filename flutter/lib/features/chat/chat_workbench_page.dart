@@ -45,6 +45,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_search_field.dart';
 import 'package:orionekox/core/widgets/ox_toolbar_surface.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
@@ -83,6 +84,17 @@ import 'package:ox_glass/ox_glass.dart'
     show OxPaperNoiseOverlay, OxRefractiveBackdrop, OxGlassScope;
 
 enum _ChatConnectionSetup { provider, localHarness }
+
+/// 上下文水位：只有已知窗口且占用达 75% 才提示，平时不出现、不占位。
+({int tokens, int budget, double ratio})? contextPressureOf(
+  int tokens,
+  int? budget,
+) {
+  if (budget == null || budget <= 0 || tokens <= 0) return null;
+  final ratio = tokens / budget;
+  if (ratio < 0.75) return null;
+  return (tokens: tokens, budget: budget, ratio: ratio);
+}
 
 class ChatWorkbenchPage extends StatefulWidget {
   const ChatWorkbenchPage({
@@ -5080,45 +5092,86 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage>
       !widget.providers.highContrast &&
       !MediaQuery.highContrastOf(context);
 
-  /// 上下文横条：按热窗正文字符估 token，并标出冷库还有多少条更早原文。
+  /// 上下文水位：只在逼近窗口上限时出现，平时不占位。
   ///
-  /// 只做数量级提示，不代替真实计费口径；字符数小于 500 时不显示。
-  ({int tokens, int hot, int cold}) _contextEstimate() {
+  /// 未知窗口（没配模型上下文预算）时不显示，避免用一个假分母吓人。
+  ({int tokens, int budget, double ratio})? _contextEstimate() {
+    final budget = _runtime.activeContextCapacity;
+    if (budget == null || budget <= 0) return null;
     final now = DateTime.now().millisecondsSinceEpoch;
-    var chars = 0;
-    final rows = _runtime.messages;
-    for (final row in rows) {
-      chars += row.visibleTextAt(now).length;
+    var tokens = 0;
+    for (final row in _runtime.messages) {
+      tokens += OxCoreMemory.estimateTokens(row.visibleTextAt(now));
     }
-    return (
-      tokens: (chars / 1.6).round(),
-      hot: rows.length,
-      cold: _runtime.olderHistoryCount(_runtime.activeSessionId),
-    );
+    return contextPressureOf(tokens, budget);
   }
 
   String _formatTokenCount(int value) => value >= 1000
       ? '${(value / 1000).toStringAsFixed(1)}k'
       : '$value';
 
+  Future<void> _compactFromMeter() async {
+    if (_runtime.isCompacting || _runtime.isGeneratingLocalSummary) return;
+    final result = await _runtime.requestLocalSessionCompaction();
+    if (!mounted) return;
+    OxToast.show(context, result.message);
+  }
+
+  void _archiveAndNewFromMeter() {
+    final session = _runtime.activeSession;
+    if (session.isArchived) return;
+    _runtime.organizeSessions([session], OxSessionAction.archive);
+  }
+
   Widget? _buildContextMeter(OxThemeTokens t) {
     final estimate = _contextEstimate();
-    if (estimate.tokens < 500) return null;
+    if (estimate == null) return null;
     final c = t.colors;
-    final tail = estimate.cold > 0
-        ? ' · 更早 ${estimate.cold} 条在冷库'
-        : '';
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: 2),
-        child: Semantics(
-          label: '上下文约 ${_formatTokenCount(estimate.tokens)} tokens',
-          child: Text(
-            '上下文 ≈ ${_formatTokenCount(estimate.tokens)} tokens · ${estimate.hot} 条$tail',
-            style: t.typography.label.copyWith(color: c.contentSecondary),
+    final tight = estimate.ratio >= 0.9;
+    final percent = (estimate.ratio * 100).clamp(0, 100).round();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Row(
+        children: [
+          Icon(
+            tight ? Icons.error_outline_rounded : Icons.data_usage_rounded,
+            size: 15,
+            color: tight ? c.danger : c.contentSecondary,
           ),
-        ),
+          SizedBox(width: t.spacing.xs),
+          Expanded(
+            child: Text(
+              '上下文已用 $percent%'
+              '（≈${_formatTokenCount(estimate.tokens)} / '
+              '${_formatTokenCount(estimate.budget)} tok）',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.label.copyWith(
+                color: tight ? c.danger : c.contentSecondary,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _compactFromMeter,
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.symmetric(horizontal: t.spacing.sm),
+              minimumSize: const Size(0, 28),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('压缩前文'),
+          ),
+          TextButton(
+            onPressed: _archiveAndNewFromMeter,
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.symmetric(horizontal: t.spacing.sm),
+              minimumSize: const Size(0, 28),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('归档并新开'),
+          ),
+        ],
       ),
     );
   }

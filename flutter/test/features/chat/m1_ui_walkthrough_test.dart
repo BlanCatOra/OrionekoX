@@ -6,8 +6,6 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
-import 'package:orionekox/features/chat/widgets/session_organization.dart';
-import 'package:ox_chat/ox_chat.dart';
 
 import 'reply_split_page_test.dart' show wrap;
 
@@ -30,6 +28,14 @@ OxChatRuntimeController _seeded(Directory dir, List<Map<String, dynamic>> rows) 
 }
 
 void main() {
+  test('上下文水位只在 75% 之后提示，未知窗口不提示', () {
+    expect(contextPressureOf(740, 1000), isNull);
+    expect(contextPressureOf(750, 1000)?.ratio, 0.75);
+    expect(contextPressureOf(1200, 1000)?.ratio, greaterThan(0.9));
+    expect(contextPressureOf(9000, null), isNull);
+    expect(contextPressureOf(0, 8000), isNull);
+  });
+
   testWidgets('归档长会话里点载入更早能接上前一页，输入区显示上下文与冷库规模', (
     tester,
   ) async {
@@ -66,12 +72,10 @@ void main() {
 
     final coldOnScreen = chat.olderHistoryCount('s_long');
     expect(coldOnScreen, greaterThan(0));
-    final meter = find.textContaining('上下文 ≈');
-    expect(meter, findsOneWidget, reason: '输入区上方应出现上下文横条');
     expect(
-      tester.widget<Text>(meter).data,
-      contains('$coldOnScreen 条在冷库'),
-      reason: '横条要标出冷库里还有多少条更早原文',
+      find.textContaining('上下文已用'),
+      findsNothing,
+      reason: '没到水位就不该常驻一行横条',
     );
 
     // 直接滚到历史那一端（偏移 0）：列表会在触顶时自动接上一页。

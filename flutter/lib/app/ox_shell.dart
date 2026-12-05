@@ -4227,13 +4227,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           onTap: () => widget.router.pushSubRoute(OxSubRouteId.phoneDisplay),
                         ),
                       OxListTile(
-                        leading: _settingsIcon(t, Icons.hub_outlined),
-                        title: OxSearchSetting.networkProxy.title,
-                        showChevron: true,
-                        onTap: () => widget.router
-                            .pushSubRoute(OxSubRouteId.networkProxy),
-                      ),
-                      OxListTile(
                         leading: _settingsIcon(t, Icons.storage_outlined),
                         title: OxSearchSetting.data.title,
                         showChevron: true,
@@ -4265,6 +4258,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         title: OxSearchSetting.guide.title,
                         showChevron: true,
                         onTap: () => widget.router.pushSubRoute(OxSubRouteId.guide),
+                      ),
+                      OxListTile(
+                        leading: _settingsIcon(t, Icons.hub_outlined),
+                        title: OxSearchSetting.networkProxy.title,
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.networkProxy),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.fact_check_outlined),

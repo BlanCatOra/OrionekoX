@@ -26,7 +26,7 @@ enum OxSearchSetting {
   automation('自动化规则', '工作空间与数据', OxSubRouteId.automationRules, 'workflow 工作流 定时任务'),
   permissions('权限', '工作空间与数据', OxSubRouteId.permissions, 'permission Shizuku 无线调试'),
   phoneDisplay('手机副屏', '工作空间与数据', OxSubRouteId.phoneDisplay, '虚拟屏 后台屏 独立屏 手机操控 Shizuku display'),
-  networkProxy('网络与代理', '工作空间与数据', OxSubRouteId.networkProxy, 'proxy mihomo clash flclash vless tailscale exit node vpn 代理 节点 订阅'),
+  networkProxy('网络', '系统', OxSubRouteId.networkProxy, 'proxy mihomo clash flclash vless tailscale exit node vpn 代理 节点 订阅 tailnet 网络'),
   data('数据、备份与隐私', '工作空间与数据', OxSubRouteId.dataSecurityHub, '数据安全 privacy'),
   backup('备份与导入导出', '数据、备份与隐私', OxSubRouteId.backup, 'backup 恢复 oxbak 迁移'),
   credentials('凭据保险箱', '数据、备份与隐私', OxSubRouteId.credentials, 'credentials 凭证 密钥'),

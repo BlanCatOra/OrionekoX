@@ -79,7 +79,8 @@ class OxPersistenceService {
   /// 临时文件后缀：写入先落到独立临时文件，再原子改名到目标路径。
   static const String _tempSuffix = '.tmp';
 
-  final String _filePath;  final OxVaultClient _vault;
+  final String _filePath;
+  final OxVaultClient _vault;
 
   /// 归档冷库。仅用于导出时把归档会话原文并回快照，不影响加密与备份格式。
   OxSessionArchive? archiveForBackup;

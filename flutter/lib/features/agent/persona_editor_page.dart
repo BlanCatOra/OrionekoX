@@ -36,6 +36,16 @@ class PersonaEditorPage extends StatefulWidget {
 }
 
 class _PersonaEditorPageState extends State<PersonaEditorPage> {
+  /// 随包内置的 6 份工具指南：界面上全部列出，点开即读全文。
+  static const _guideTitles = <String, String>{
+    OxToolGuides.tools: '工具指南',
+    OxToolGuides.memory: '记忆指南',
+    OxToolGuides.app: '应用与作品指南',
+    'ox-container.md': '本机容器指南',
+    'ox-devices.md': '设备与副屏指南',
+    'netease-cloud-music.md': '网易云音乐指南',
+  };
+
   late List<OxPromptModule> _fallbackModules;
   final _pendingModuleSwitches = <(String?, String)>{};
   bool _shared = true;
@@ -905,12 +915,12 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         )
         .toList();
 
-    final casual = system
-        .where((m) => m.id == OxPromptModule.casualChat.id)
-        .firstOrNull;
-    if (owner == null && casual != null && providers != null) {
-      system.remove(casual);
-    }
+    final casual = <OxPromptModule>[
+      ...?owner?.promptModules,
+      ...modules,
+      ...?providers?.promptModules,
+    ].where((m) => m.id == OxPromptModule.casualChat.id).firstOrNull;
+    if (owner == null && casual != null) system.remove(casual);
 
     return OxPageScaffold(
       title: widget.agentId == null && providers != null ? '提示词插件' : '人设与资料',
@@ -974,8 +984,8 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                           providers.saveWritingStyles(changes, texts: texts),
                     ),
                   ),
-                if (casual != null && providers != null) ...[
-                  _moduleRow(context, casual),
+                if (providers != null) ...[
+                  if (casual != null) _moduleRow(context, casual),
                   OxListTile(
                     title: '日常聊天词库',
                     leading: const Icon(Icons.menu_book_rounded, size: 19),
@@ -1097,6 +1107,28 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
             ),
           ),
         ],
+        const OxSectionHeader(title: '内置工具指南'),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (final (index, entry) in _guideTitles.entries.indexed)
+                OxListTile(
+                  title: entry.value,
+                  subtitle: () {
+                    final doc = OxToolGuides.catalog[entry.key];
+                    return doc == null
+                        ? null
+                        : '${doc.description} · v${doc.version}';
+                  }(),
+                  leading: const Icon(Icons.menu_book_rounded, size: 19),
+                  showChevron: true,
+                  showDivider: index + 1 < _guideTitles.length,
+                  onTap: () => _openGuide(context, entry.key),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }
